@@ -91,7 +91,7 @@ namespace SysWeaver.OsServices
                 foreach (var part in line.Substring(8).Split(','))
                 {
                     var t = part.Trim();
-                    var a = t.StartsWith("allow") ? FirewallActions.Allow : t.StartsWith("reject") ? FirewallActions.Reject : FirewallActions.Block;
+                    var a = t.StartsWith("allow", StringComparison.Ordinal) ? FirewallActions.Allow : t.StartsWith("reject", StringComparison.Ordinal) ? FirewallActions.Reject : FirewallActions.Block;
                     if (t.Contains("(incoming)"))
                         p.DefaultInbound = a;
                     else if (t.Contains("(outgoing)"))
@@ -278,7 +278,7 @@ namespace SysWeaver.OsServices
             });
             a.Add(r.Direction == FirewallDirections.Out ? "out" : "in");
             var name = (r.Name ?? "").Trim();
-            var comment = (name.Length > 0) && (!name.StartsWith("allow ") && !name.StartsWith("deny ") && !name.StartsWith("reject ") && !name.StartsWith("limit ") && !name.StartsWith("route "));
+            var comment = (name.Length > 0) && (!name.StartsWith("allow ", StringComparison.Ordinal) && !name.StartsWith("deny ", StringComparison.Ordinal) && !name.StartsWith("reject ", StringComparison.Ordinal) && !name.StartsWith("limit ", StringComparison.Ordinal) && !name.StartsWith("route ", StringComparison.Ordinal));
             //  Only a service name (from /etc/services) or app profile: use the simple syntax, ex: "allow in ssh"
             if ((!String.IsNullOrWhiteSpace(r.Service)) && UnixFirewallHelper.IsAny(r.LocalPorts) && UnixFirewallHelper.IsAny(r.RemotePorts) && UnixFirewallHelper.IsAny(r.LocalAddresses)
                 && UnixFirewallHelper.IsAny(r.RemoteAddresses) && UnixFirewallHelper.IsAny(r.Interface) && (r.Direction != FirewallDirections.Forward))

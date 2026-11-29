@@ -284,14 +284,18 @@ namespace SysWeaver.Auth
         /// <summary>
         /// Get the authorizer that an unknown user is made to look like (its salt format, SCRAM parameters and password policy are used in the fake answers).
         /// The choice is deterministic per user name and application: an HMAC of the normalized user name (<see cref="FakeName(string)"/>) keyed with <see cref="FakeSaltKey"/>, the last 3 bytes
-        /// as an integer, modulo the number of authorizers. Repeated questions get the same answer, and nobody can compute which authorizer an unknown
+        /// as an integer, modulo the number of authorizers that have password users (<see cref="AuthorizerBase.HasPasswordLogins"/>; all authorizers if none has).
+        /// Repeated questions get the same answer, and nobody can compute which authorizer an unknown
         /// user maps to (answers from one fixed authorizer would reveal the users of the other authorizers).
         /// </summary>
         /// <param name="username">The user name</param>
         /// <returns>The authorizer, null if there are no authorizers</returns>
         AuthorizerBase GetFakeAuthorizer(String username)
         {
-            var a = OrderdAuths;
+            //  Only the authorizers with password users (a token only authorizer would give an answer that no real user gets)
+            var a = PasswordAuths;
+            if ((a == null) || (a.Length <= 0))
+                a = OrderdAuths;
             if ((a == null) || (a.Length <= 0))
                 return null;
             if (a.Length == 1)
@@ -347,6 +351,16 @@ namespace SysWeaver.Auth
         /// Falls back to a random key per process if it can't be stored.
         /// </summary>
         static readonly byte[] FakeSaltKey = GetFakeSaltKey();
+
+        /// <summary>
+        /// A keyed hash for the made up answers of other services about unknown users (ex: the user image of an unknown guid): stable across restarts
+        /// and nobody can compute it (the same persisted key as the fake salts, see <see cref="FakeSaltKey"/>, with a separate input domain).
+        /// </summary>
+        /// <param name="purpose">What the hash is for (separates the uses), ex: "image"</param>
+        /// <param name="value">The value, ex: a user guid</param>
+        /// <returns>32 bytes</returns>
+        public static byte[] FakeAnswerHash(String purpose, String value)
+            => HMACSHA256.HashData(FakeSaltKey, Encoding.UTF8.GetBytes(String.Concat("answer|", purpose, "|", value)));
 
         static Byte[] GetFakeSaltKey()
         {
@@ -651,6 +665,7 @@ namespace SysWeaver.Auth
             lock (a)
             {
                 OrderdAuths = a.OrderBy(x => x.Value).Select(x => x.Key).ToArray();
+                PasswordAuths = OrderdAuths.Where(x => x.HasPasswordLogins).ToArray();
                 Interlocked.Exchange(ref InternalCommonPasswordPolicy, PasswordPolicyExt.Min(a.Select(x => x.Key.PasswordPolicy)));
             }
         }
@@ -663,6 +678,30 @@ namespace SysWeaver.Auth
         long AuthIndex;
 
         AuthorizerBase[] OrderdAuths;
+
+        /// <summary>
+        /// The authorizers with password users (<see cref="AuthorizerBase.HasPasswordLogins"/>), in priority order
+        /// </summary>
+        AuthorizerBase[] PasswordAuths;
+
+        /// <summary>
+        /// True if an authorizer with password users doesn't support SCRAM (<see cref="AuthorizerBase.ScramDefaults"/> is null): its users sign in with the
+        /// legacy one time hash. When false the sign in page refuses a salt answer without SCRAM (an active man in the middle that strips the SCRAM fields
+        /// would get a proof that is cheap to crack), see auth/Auth.js.
+        /// </summary>
+        public bool LegacyLogins
+        {
+            get
+            {
+                var a = PasswordAuths;
+                if (a == null)
+                    return false;
+                foreach (var x in a)
+                    if (x.ScramDefaults == null)
+                        return true;
+                return false;
+            }
+        }
 
         readonly ConcurrentDictionary<AuthorizerBase, long> Auths = new ConcurrentDictionary<AuthorizerBase, long>();
 

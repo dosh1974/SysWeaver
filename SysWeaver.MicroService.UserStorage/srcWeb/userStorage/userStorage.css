@@ -1,0 +1,42 @@
+/* userStorage/userStorage.css - the file browser (index.html) and the page of a shared link (link.html), Design v2 tokens only.
+   The browser card itself is Sw.FileBrowser (common/fileBrowser.css, the same browser as the explore listing). */
+
+/* the file type icons (img, the icon module) and the icons of links */
+.us-ext {
+    width: 24px;
+    height: 24px;
+    object-fit: contain;
+}
+
+.us-ico-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--sw-text-2);
+}
+
+.sw-fb-pic .us-ico-link svg {
+    width: 48px;
+    height: 48px;
+}
+
+.us-when {
+    white-space: nowrap;
+}
+
+/* the create link dialog: why a scope can't be chosen */
+.us-reasons {
+    margin: var(--sw-space-2) 0 0;
+    padding-left: var(--sw-space-5);
+    color: var(--sw-text-2);
+    font-size: var(--sw-text-sm);
+}
+
+    .us-reasons:empty {
+        display: none;
+    }
+
+/* the link page is shown in the frame of a stored link (no shell padding there) */
+.us-linkpage {
+    padding: var(--sw-space-4);
+}

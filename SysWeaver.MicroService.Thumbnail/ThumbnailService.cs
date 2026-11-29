@@ -70,8 +70,14 @@ namespace SysWeaver.MicroService
             res.TryAdd(Prefix, Tuple.Create(0, 0, 1L, new FastMemCache<string, MediaInfo>(cacheDuration, StringComparer.Ordinal)));
             Comp = CompManager.GetFromHttp("deflate");
             Options = new RequestOptions(30, 30, 0, null, null);
+            AllowPrivateUrls = p.AllowPrivateUrls;
         }
         readonly RequestOptions Options;
+
+        /// <summary>
+        /// <see cref="ThumbnailParams.AllowPrivateUrls"/>
+        /// </summary>
+        readonly bool AllowPrivateUrls;
 
         /// <summary>
         /// The prefix used before the width and height of a thumbnail key, ex: "Thumb"
@@ -116,17 +122,37 @@ namespace SysWeaver.MicroService
         /// <param name="waitForResult">If true wait for the information to be built, else a result might not be available yet</param>
         /// <returns>The media information, null if the key isn't registered</returns>
         public async Task<MediaInfo> GetMediaInfo(String key, String filename, bool fill = false, bool waitForResult = true)
+            => await GetMediaInfo(key, filename, fill, waitForResult, false).ConfigureAwait(false);
+
+        /// <summary>
+        /// Get the media information of a file for a size
+        /// </summary>
+        /// <param name="key">The key of the thumbnail size, ex: "Thumb32x32"</param>
+        /// <param name="filename">The file to get information about</param>
+        /// <param name="fill">If true the thumbnail fills the requested size</param>
+        /// <param name="waitForResult">If true wait for the information to be built</param>
+        /// <param name="publicOnly">If true the file is a url that anyone asked for: it's only fetched if it's a public internet address
+        /// (<see cref="WebTools.IsPublicUrlAsync"/>, checked when the information is built, not on every cached request), else the result is null;
+        /// the build runs in a <see cref="WebTools.UntrustedUrls"/> scope, so its downloads only reach public addresses, also after a redirect (web videos are refused).
+        /// These results are cached apart from the others (under a "\np\n" prefix, no name or url starts with it), so a thumbnail that the server made of a private url is never served by them.</param>
+        /// <returns>The media information, null if the key isn't registered</returns>
+        async Task<MediaInfo> GetMediaInfo(String key, String filename, bool fill, bool waitForResult, bool publicOnly)
         {
             using var perf = PerfMon.Track(nameof(GetMediaInfo));
             if (!MapRes.TryGetValue(key, out var x))
                 return null;
-            return await x.Item4.GetOrUpdateAsync(filename + (fill ? ":f" : ""), fn =>
+            //  The public only results are kept under a prefix that no file name or url can start with (a ":p" suffix could be the end of a name)
+            var cacheKey = String.Concat(publicOnly ? "\np\n" : "", filename, fill ? ":f" : "");
+            return await x.Item4.GetOrUpdateAsync(cacheKey, async fn =>
             {
-//                if (waitForResult)
-                    return MediaInfo.GetAsync(filename, x.Item1, x.Item2, fill, PerfMon, key + ".Build");
-//                TaskExt.StartNewAsyncChain(() => MediaInfo.GetAsync(filename, x.Item1, x.Item2, fill, PerfMon, key + ".Build"));
-//                return NoInfoTask;
-                }, waitForResult).ConfigureAwait(false);
+                if (publicOnly && !await WebTools.IsPublicUrlAsync(filename).ConfigureAwait(false))
+                    return null;
+                if (!publicOnly)
+                    return await MediaInfo.GetAsync(filename, x.Item1, x.Item2, fill, PerfMon, key + ".Build").ConfigureAwait(false);
+                //  Every download of the build (the file hash, the image) can only reach public addresses, also after a redirect (web videos are refused)
+                using (WebTools.UntrustedUrls())
+                    return await MediaInfo.GetAsync(filename, x.Item1, x.Item2, fill, PerfMon, key + ".Build").ConfigureAwait(false);
+            }, waitForResult).ConfigureAwait(false);
         }
 
         static readonly Task<MediaInfo> NoInfoTask = Task.FromResult((MediaInfo)null);
@@ -275,7 +301,8 @@ namespace SysWeaver.MicroService
             }
             if (!FileHash.IsWeb(src))
                 return null;
-            var m = await GetMediaInfo(rname, src, false).ConfigureAwait(false);
+            //  Anyone can ask: only public internet addresses (server side request forgery), unless the site allows private ones (checked when built)
+            var m = await GetMediaInfo(rname, src, false, true, !AllowPrivateUrls).ConfigureAwait(false);
             if (m == null)
                 return null;
             if (m.IconFile == null)

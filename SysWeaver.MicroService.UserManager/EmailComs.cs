@@ -59,6 +59,7 @@ namespace SysWeaver.MicroService
             m[(int)UserManagerComOps.DeletedPhone] = p.DeletedPhone ?? new();
             m[(int)UserManagerComOps.ForcedResetPassword] = p.ForcedResetPassword ?? new();
             m[(int)UserManagerComOps.ChangedEmail] = p.ChangedEmail ?? new();
+            m[(int)UserManagerComOps.AccountExists] = p.AccountExists ?? new();
 
             Footer = p.Footer ?? new();
             Header = p.Header ?? new();
@@ -107,7 +108,7 @@ namespace SysWeaver.MicroService
             if (IsMissing(m) && haveLang && (ops == UserManagerComOps.ForcedResetPassword))
                 m = messages.GetMail(UserManagerComOps.ResetPassword);
             //  Localized message folders without the changed e-mail notice use the built in template
-            if (IsMissing(m) && haveLang && (ops == UserManagerComOps.ChangedEmail))
+            if (IsMissing(m) && haveLang && ((ops == UserManagerComOps.ChangedEmail) || (ops == UserManagerComOps.AccountExists)))
                 m = Messages[(int)ops];
             if (m == null)
                 throw new Exception("Undefined mail message " + ops);

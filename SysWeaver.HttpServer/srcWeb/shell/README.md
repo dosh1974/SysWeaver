@@ -2,7 +2,7 @@
 
 [⬆ srcWeb](../README.md)
 
-> The SysWeaver application shell (namespace `Sw.Shell`): the root page `index.html` with header, main menu and the content frame that hosts every other page, plus the legacy compatibility layer of the legacy `app/application.js`.
+> The SysWeaver application shell (namespace `Sw.Shell`): the root page `index.html` with header, main menu and the content frame that hosts every other page, plus the compatibility layer of `app/application.js`.
 
 | | |
 |---|---|
@@ -15,10 +15,10 @@ These files are the sources of two bundles (built by `SwWeb bundle` from [`../sw
 
 | Bundle | Files | Used by |
 |---|---|---|
-| `sw/shell.js`, `sw/shell.css` | `menu.js`, `content.js`, `shell.js`; `shell.css` | the root page [`../index.html`](../index.html) (new format) |
-| `app/application.js`, `app/application.css` (LEGACY) | the same + `compat_application.js`; `shell.css` + `compat_application.css` | old format pages, other projects and srcData templates that load `../app/application.js` after `../common/common.js` |
+| `sw/shell.js`, `sw/shell.css` | `menu.js`, `content.js`, `shell.js`; `shell.css` | the root page [`../index.html`](../index.html) (a Sw page) |
+| `app/application.js`, `app/application.css` (compatibility) | the same + `compat_application.js`; `shell.css` + `compat_application.css` | pages on the `common/common.js` bundle, other projects and srcData templates that load `../app/application.js` after `../common/common.js` |
 
-The shell needs the core (`sw/core.js`) and the ui library (`sw/ui.js`). Nothing runs at load time except defining `Sw.Shell` (and the global `appMain`), so the legacy bundle is safe to load in any page.
+The shell needs the core (`sw/core.js`) and the ui library (`sw/ui.js`). Nothing runs at load time except defining `Sw.Shell` (and the global `appMain`), so the compatibility bundle is safe to load in any page.
 
 ```html
 <!-- index.html (template, copied to debug.html by the build) -->
@@ -30,7 +30,7 @@ The shell needs the core (`sw/core.js`) and the ui library (`sw/ui.js`). Nothing
 <link rel="stylesheet" href="sw/ui.css">
 <link rel="stylesheet" href="sw/shell.css">
 <link rel="stylesheet" href="app/app.css">       <!-- served empty unless an application supplies it -->
-<body onload="appMain()">
+<body data-sw-main="appMain()">
 ```
 
 ## Contents
@@ -41,8 +41,8 @@ The shell needs the core (`sw/core.js`) and the ui library (`sw/ui.js`). Nothing
 | [`content.js`](content.js) | `Sw.Shell.ContentHost` (the content frame and its reveal protocol), `EncodeHash`, `DecodeHash` |
 | [`shell.js`](shell.js) | `Sw.Shell.Params`, `Sw.Shell.App` (incl. `GetQuickLinks`, `RecordRecent`, `StartEntry`, `CycleFocus`, `FocusContent`, `ShowKeys`, `MarkUser`), `Sw.Shell.Main` (= the global `appMain`), `Sw.Shell.Current`, `PinnedKey`, `RecentKey`, `HasKeyboard()` |
 | [`shell.css`](shell.css) | skip link, header, main menu (filter box, tree, rail, drawer, logo below the items), backdrop, content frame, loading bar |
-| [`compat_application.js`](compat_application.js) | every global of the legacy `application.js` (see below) |
-| [`compat_application.css`](compat_application.css) | the old pop-up elements (`SysWeaver-Blocker`, `SysWeaver-PopupMenu(Back)`, `SysWeaver-PopUpBackground` content ...) |
+| [`compat_application.js`](compat_application.js) | every global of `app/application.js` (see below) |
+| [`compat_application.css`](compat_application.css) | the element based pop-ups (`SysWeaver-Blocker`, `SysWeaver-PopupMenu(Back)`, `SysWeaver-PopUpBackground` content ...) |
 
 ## Behavior
 
@@ -50,10 +50,10 @@ The shell needs the core (`sw/core.js`) and the ui library (`sw/ui.js`). Nothing
 
 1. **Nested shell guard:** inside a frame of a same-origin SysWeaver shell (ex: a sign in page in the content frame navigated to the site root) the top window is reloaded instead (`top.ReloadAll(true, true)`: hash cleared).
 2. The loading overlay (`Sw.Page.Loading`) shows until the menus are loaded and the optional hook `window.AppMain()` (typically defined by `app/app.js`) finished.
-3. `Sw.Shell.App.Create(params)` builds the shell. `params` is a `Sw.Shell.Params` (the legacy `AppParams`), or `window.SysWeaverAppParams` when `appMain` is called without one.
+3. `Sw.Shell.App.Create(params)` builds the shell. `params` is a `Sw.Shell.Params` (alias `AppParams`), or `window.SysWeaverAppParams` when `appMain` is called without one.
 4. The initial page opens: the deep link in the hash, else the first main menu item (the server registers `app/Welcome.html` for anonymous users and `app/Home.html` for signed in users at the top).
 
-Globals set in the shell window: `SysWeaverApp` (the `App`), `SysWeaverAppTitle` (the original document title), `SysWeaverDoneFirst`, `ReloadAll(flushCache, clearHash)` (when not defined by the legacy `common.js`; pages call `top.ReloadAll` to reload the shell, ex: `AuthStartPage` after signing in).
+Globals set in the shell window: `SysWeaverApp` (the `App`), `SysWeaverAppTitle` (the original document title), `SysWeaverDoneFirst`, `ReloadAll(flushCache, clearHash)` (when not defined by `common/common.js`; pages call `top.ReloadAll` to reload the shell, ex: `AuthStartPage` after signing in).
 
 ### Layout
 
@@ -66,7 +66,7 @@ Globals set in the shell window: `SysWeaverApp` (the `App`), `SysWeaverAppTitle`
   <app-capture>              backdrop while the menu is shown over the content
 ```
 
-The custom element names are stable (the legacy application.js uses the same ones), so application style sheets (`app/app.css`) keep working.
+The custom element names are stable (`app/application.js` uses the same ones), so application style sheets (`app/app.css`) keep working.
 
 | State | Wide screens (> 600 px) | Narrow screens (<= 600 px) |
 |---|---|---|
@@ -100,7 +100,7 @@ The custom element names are stable (the legacy application.js uses the same one
 * **Recent pages / quick links:** every shown main menu page (not the start page, not a re-show of the same page) is counted in `localStorage["SysWeaver.RecentPages"]`; `App.GetQuickLinks({MaxRecent, MaxLast, MaxTop, MinCount})` (MinCount: Recent only lists pages opened at least that often, default 1) returns `{Recent, Last, Top}` links `{Name, Title, Icon, Url, Open(ev)}` (most used pages still in the menu, the same pages by last visit, the top level pages) for `app/Home.html`.
 * **Title:** while a page loads, the menu item name of its url (hidden for urls without an item); when shown, the menu item name of the shown page, else the page's `document.title`, else its path, shown as written (never upper cased: titles can be case sensitive paths); a click copies it (the copy toast quotes the full title). The title text is the shell document's `h1` (`h1.sw-shell-title`, styled as header text). On narrow screens (`SwNarrow`) a long title wraps to two lines (then an ellipsis; the tool tip and a tap show the full title). The document title becomes `"<app title> - <page title>"`.
 * **User button:** the user image (`auth/UserImages/Current/small`, refreshed on the InterOp message `UserImageChanged`; shown as the server serves it: the uploaded picture or the server generated one) when signed in ("Logged in as ..." tool tip), else a user icon; click, Enter / Space, long press or right click open the server `User` menu (a single root folder is unwrapped).
-* **Icons (Design v2, PORTING.md B15):** the shell chrome (top bar buttons: menu, back, theme, settings; menu tools; the settings menu items full screen and open in new tab; the plus / minus of folders without an icon) uses the line set (`Sw.Icon`); server menu icons are masks in `--sw-text-3` (hover `--sw-text-2`, the accent on the current item) in the sidebar, the rail and the shell's popup menus: a full colour icon url (`...svg*`) is shown as the mask of the same image (`MonoIcon`) and the colour logo class `IconLogo` (ex: the Application theme item) as a mask too; the colourful variants are for content only (Home tiles, tables). App css styles the header icons through `.sw-shell-hicon` (the header buttons have no `.IconSettings` / `.IconNavBack` classes).
+* **Icons (Design v2):** the shell chrome (top bar buttons: menu, back, theme, settings; menu tools; the settings menu items full screen and open in new tab; the plus / minus of folders without an icon) uses the line set (`Sw.Icon`); server menu icons are masks in `--sw-text-3` (hover `--sw-text-2`, the accent on the current item) in the sidebar, the rail and the shell's popup menus: a full colour icon url (`...svg*`) is shown as the mask of the same image (`MonoIcon`) and the colour logo class `IconLogo` (ex: the Application theme item) as a mask too; the colourful variants are for content only (Home tiles, tables). App css styles the header icons through `.sw-shell-hicon` (the header buttons have no `.IconSettings` / `.IconNavBack` classes).
 * **Settings button:** full screen toggle, the server `Theme` menu as a section (the stored theme is checked; picking a theme closes the menu; a theme item whose icon an earlier theme item already uses gets a distinct one from `Sw.Shell.ThemeIcons`, ex: Pro; the app themes registered with a `Title` (`Sw.Theme.Custom()`, ex: from `app/app.js`) are added to that section, see `_docs/WebBranding.md`), the `User` menu too when there is no user button, the **Density** section and **Text size** (80, 100, 110, 125, 150 %: `Sw.Theme.TextSize`, a section of its own on touch screens and phones, else a submenu at the end of the Density section, since Ctrl + mouse wheel zooms on desktops; `Params.SettingsTextSize`), the **Language** section when the service translates its texts (`Api/application/GetSelectableLanguages` returns the languages, null without a translator; asked once, when the settings button is first pointed at, focused or pressed, so a page load sends no extra request; a press waits up to 1.5 s for it): the current language as a submenu row with every language as a radio item ("Français (French)"); picking one calls `Api/application/SetLanguage` (the session and the signed in user's language), the server pushes a refresh to the pages of the session / user, the page reloads translated (also after 2.5 s without the push); `Params.SettingsLanguage`), "Open in new tab" (the shown page, with the forced theme) and the items added by `Params.OnSettingsMenuOpenFn(menu, close)`.
 
 * **Phones in portrait (< 480 px):** the theme toggle leaves the top bar (the settings menu has the theme section) and the page title wraps to two lines at 15/16 of the size before an ellipsis, so "Process information" or "Recent log entries" are never cut.
@@ -134,7 +134,7 @@ The custom element names are stable (the legacy application.js uses the same one
   menu's 240 ms and easing) while the width animates; nothing moves, the narrowing menu cuts the banner from the right. Reduced motion:
   no animation. A banner of the app's own is drawn in a box of `--sw-brand-banner-ratio` (contain, left); if it has no icon in its left square the change is a
   plain crossfade. The banner file is read ahead once the page has loaded and the browser is idle (earlier when the menu is about to expand),
-  so the first expand shows it at once (it came in the middle of the animation). The app name is announced once (the brand bar is an image named after the app, with the name as its tool tip); there is no name row under the bar (S7a-B-4: the banner shows the name, the row repeated it).
+  so the first expand shows it at once. The app name is announced once (the brand bar is an image named after the app, with the name as its tool tip); there is no name row under the bar (S7a-B-4: the banner shows the name).
   Measured on 8201, 8205, 8208 and 8211 (1920 / 1366, 5 themes, the phone drawer): 0 px of icon movement, the icon box pixel identical outside its right corners.
 * **Phone titles:** a single word wider than the title box is drawn up to 20 % smaller, else on one line with an ellipsis (`FitTitle`,
   `.sw-shell-title-fit`): it never breaks inside the word.
@@ -164,11 +164,11 @@ Urls are relative to the site root. `Flags`: 1 disabled, 2 checked. `Id "-"`: a 
 ### Content frame (`content.js`)
 
 * Each navigation creates a new hidden iframe (class `Hidden`, no generic load fade); the previous one is hidden and removed after 25 ms. The forced theme is forwarded (`?useTheme=`).
-* The frame is revealed when its page posts `{Type: "LoaderRemoved"}` (`Sw.Page.Loaded`, the legacy `PageLoaded`) - only messages from the current frame's window count - or 1 s after its load event. On reveal the frame's `<html>` gets `Embedded`, the menu item of the url is selected (also for pages that redirect before they are shown) and the title is set.
+* The frame is revealed when its page posts `{Type: "LoaderRemoved"}` (`Sw.Page.Loaded`, alias `PageLoaded`) - only messages from the current frame's window count - or 1 s after its load event. On reveal the frame's `<html>` gets `Embedded`, the menu item of the url is selected (also for pages that redirect before they are shown) and the title is set.
 * A shown page that navigates by itself (links, `location`, server redirects) is hidden instantly on `pagehide` and the next document is revealed like a new page (no unthemed flash).
 * A page taking longer than 300 ms shows a thin loading bar and, fading in shortly after, a centered spinner with "Loading..." (`div.sw-shell-pageloading`, a polite status) until it is revealed.
 * History: every navigation pushes `history.state = url`, hash `#` + Base64(url) (the deep link format); the first page replaces the entry of a deep link (so back to it works) and adds nothing otherwise. Back / forward re-show the url without a new entry; the state-less first entry re-opens the first menu item. Navigating clears the page state stored for that url (`Sw.History.ClearOther`).
-* Pages navigate the shell with `Sw.Page.Navigate(url, "_self")` (the legacy `Open`), which posts `{Type: "IframeNavigating", Url, Id}` to the top window and answers it with `{Type: "IframeNavigationHandled", Id, Url, Handled}` (posted back to the content frame when the message has an `Id`; `Handled` true: the shell shows the url, the page cancels its own fallback navigation; false: the url was refused, the page navigates itself at once; a page that gets no answer navigates itself after 100 ms, 1 s inside the shell); the shell only accepts it from the window of its content frame (`event.source === Host.Frame.contentWindow`) and from this origin, so a frame nested in the page, a popup or another tab of this site can't drive the shell by posting messages. This is not an isolation boundary: same-origin script can always reach the content frame (ex: `parent.Sw.Frame.PostTop(...)` from a nested frame posts with the content window as the source). The real guard is `SafeContentUrl`: every accepted url is still limited to http(s) urls of this site or an exact external Embedded menu item.
+* Pages navigate the shell with `Sw.Page.Navigate(url, "_self")` (alias `Open`), which posts `{Type: "IframeNavigating", Url, Id}` to the top window and answers it with `{Type: "IframeNavigationHandled", Id, Url, Handled}` (posted back to the content frame when the message has an `Id`; `Handled` true: the shell shows the url, the page cancels its own fallback navigation; false: the url was refused, the page navigates itself at once; a page that gets no answer navigates itself after 100 ms, 1 s inside the shell); the shell only accepts it from the window of its content frame (`event.source === Host.Frame.contentWindow`) and from this origin, so a frame nested in the page, a popup or another tab of this site can't drive the shell by posting messages. This is not an isolation boundary: same-origin script can always reach the content frame (ex: `parent.Sw.Frame.PostTop(...)` from a nested frame posts with the content window as the source). The real guard is `SafeContentUrl`: every accepted url is still limited to http(s) urls of this site or an exact external Embedded menu item.
 * Security: deep links (the hash), history states and `IframeNavigating` urls are untrusted. `App.SafeContentUrl(url)` accepts only page urls of this site (`Sw.Url.SafeSameOrigin` and `Sw.Url.IsPageUrl`, or the url of a main menu item: never a raw server method such as `Api/...` or `ServerManager/KillProcess`, which may perform an action on GET) and the exact url of an external `Embedded` item of the main menu; anything else (other sites, `javascript:`, `data:`, `blob:`, ...) is refused: a deep link opens the first menu item, and a toast says "This link can't be opened here". `ContentHost.Navigate` also refuses every non http(s) url (returns false). Defense in depth: a content frame that showed a page of this site and then navigates itself to another origin (a plain link or a script in the page) is never revealed; the shell shows the last page again (`OnForeign`) and tells the user. `LoaderRemoved` from a page of this site only counts from this origin. Every refusal is also announced to screen readers (`Sw.Page.Announce`). `Sw.Page.Navigate` itself opens other sites in a new tab (see core/README.md). Titles: a page title set from the url (`Sw.Page.SetLinkTitle`, ex: explore/table.html `n`, explore/api.html / edit/type.html `q`) is shown as plain text (never html), cut to 80 characters (`App.IsLinkTitle` + `Sw.Page.LinkText`; also the tool tip, the frame name and the document title), without a caption (no "Text from the link:" pill: a title is a title).
 
 * **Offline pages (FBK-9, FBK-6):** a page opened while `Sw.Net.Online` is false (no request is sent), a frame whose first document is the browser's network error page, a page still loading when the connection is lost, or one not shown after 15 s while the server can't be reached shows `div.sw-shell-pageerror.sw-shell-pageoffline` ("Could not open <menu name>. The server can't be reached. The page opens by itself when the connection is back", Try now) instead of an endless loader (the header and breadcrumb name the page, "Monitoring > Active sessions"; while it is shown the offline line keeps only its text, so there is one "Try now"), and opens by itself on `net.online` (`ContentHost.ShowOffline`, `OfflineUrl`). A page not shown after 15 s while online gets a developer warning ("call Sw.Page.Loaded()").
@@ -191,19 +191,19 @@ form.OnChange = () => Sw.Page.SetDirty("user", form.Changed ? _T("Your changes t
 await save(); Sw.Page.ClearDirty("user");
 ```
 
-### Legacy globals (`compat_application.js`)
+### Aliases (`compat_application.js`)
 
-| Old name | Implementation |
+| Alias | Implementation |
 |---|---|
 | `WebMenu`, `WebMenuItem` (+ `From`), `MainMenuStyle` | the same data classes |
 | `MainMenu(menu, style, toElement)` | a `Sw.Shell.MenuTree`; `Element`, `Data`, `Style`, `Selected`, `RowMap`, `Select`, `EmbeddContent` (the shell's frame when `style.Content` is the shell's `<app-content>`, else a `ContentHost` on that element, else the page navigates through the shell), `LoaderRemoved`, `SetUrl`, `ReplaceUrl`, `Add`, static `GetEmbeddedUrl`, `SetIcon`, `SetExpIcon`; items get `OnClick` |
 | `PopUpMenu(element, build(close, backEl), rightAlign, bottomAlign)` | a `Sw.Menu` (submenus, check items, keyboard, touch drill down); `backEl` is a detached `<SysWeaver-PopupMenuBack>` |
 | `PopUp(build(el, close, tools), block, dontAllowClose, onClose, haveCloseButton)` | a `Sw.Dialog`; `el` is a `<SysWeaver-PopUpBackground>` with `Close`, `Block`, `MakeFullWidth()`, `MakeMaxHeight()` |
 | `PopUpWorking`, `PopUpSelection`, `SearchablePoupSelection`, `Confirm`, `PopUpEdit` | `Sw.Dialog.Working`, `Sw.Dialog.Select`, `Sw.SearchSelection` (same storage key), `Sw.Dialog.Confirm` (default icons `IconOk` / `IconCancel`), a `Sw.Dialog` with the edit/ library's `Edit` |
-| `CreateTabBlock`, `CreatePopUpBlocker`, `CreatePopUpAtElement`, `PopUpElement`, `PopUpElementMenu` | the old element based pop-ups (focus trap with `Sw.Focus`, kept on screen with `Sw.Place`) for code that builds into them (edit/Edit.js) |
+| `CreateTabBlock`, `CreatePopUpBlocker`, `CreatePopUpAtElement`, `PopUpElement`, `PopUpElementMenu` | the element based pop-ups (focus trap with `Sw.Focus`, kept on screen with `Sw.Place`) for code that builds into them (edit/Edit.js) |
 | `AppParams`, `App`, `appMain` | `Sw.Shell.Params`, `Sw.Shell.App`, `Sw.Shell.Main` |
 
-New format pages use `Sw.Menu`, `Sw.Dialog` and `Sw.Shell` instead (`SwWeb check --strict` reports legacy names).
+Sw pages use `Sw.Menu`, `Sw.Dialog` and `Sw.Shell` instead (`SwWeb check --strict` reports these aliases).
 
 ## Relationships
 

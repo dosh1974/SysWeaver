@@ -29,7 +29,8 @@ namespace SysWeaver.MicroService
     /// - File names are kept so Save as.. gives a nice name.
     /// </summary>
     [WebApiUrl("UserStorage")]
-    public sealed class UserStorageService : IUserStorageService, IHttpServerModule, IDisposable, IPerfMonitored, IHaveStats
+    [WebMenuEmbedded("User", "User/Storage", "My files", "userStorage/index.html", "Your stored files and links: usage, sharing, downloads", "IconFolderShared", 2, "")]
+    public sealed partial class UserStorageService : IUserStorageService, IHttpServerModule, IDisposable, IPerfMonitored, IHaveStats
     {
 
         readonly ServiceManager Manager;
@@ -109,6 +110,7 @@ namespace SysWeaver.MicroService
                     fu.AddRepo(r);
                 }
             }
+            InitBrowser(p);
             PruneTask = new PeriodicTask(Prune, 15000);
         }
 
@@ -768,6 +770,9 @@ namespace SysWeaver.MicroService
         public IHttpRequestHandler Handler(HttpServerRequest context)
         {
             var l = context.LocalUrl;
+            //  A zip download of several files (a one time ticket from PrepareZipDownload)
+            if (l.FastStartsWith(ZipUrlPrefix))
+                return GetZipHandler(context, l);
             if (!Validate(out var fi, out var mime, out var compType, out var isLink, out var scope, context, l, false))
                 return null;
             var qs = context.QueryStringStart;
@@ -782,16 +787,36 @@ namespace SysWeaver.MicroService
                 int type = 0;
                 String newUrl = linkInfo.Url;
                 String title = "embed";
-                if (newUrl.FastStartsWith(BaseUrlPrefix))
+                //  A link without an url groups its files: the file list page of the link (userStorage/link.html, CreateStoredLink)
+                bool isGroup = newUrl == null;
+                if (isGroup)
+                {
+                    newUrl = String.Concat(GroupPage, "?l=", Uri.EscapeDataString(l));
+                    title = "files";
+                }
+                else if (newUrl.FastStartsWith(BaseUrlPrefix))
                     title = newUrl.Substring(newUrl.LastIndexOf('/') + 1);
 
-                mime = MimeTypeMap.GetMimeFromUrl(newUrl);
-                if (mime.Item1.FastStartsWith("image/"))
+                mime = MimeTypeMap.GetMimeFromUrl(isGroup ? GroupPage : newUrl);
+                if (isGroup)
+                {
+                    supportTheme = true;
+                }
+                else if (mime.Item1.FastStartsWith("image/"))
                 {
                 //  Handle images specially
                     type = 1;
                     supportTheme = true;
-                }else { 
+                }
+                else if (!newUrl.FastStartsWith(BaseUrlPrefix) && IsActiveContent(mime.Item1))
+                {
+                    //  A page of this site (ex: explore/table.html, chart/chart.html of the table and chart exporters) is framed as is:
+                    //  the html extension viewer (view/html.html) frames it in a sandbox without allow-same-origin (meant for stored html),
+                    //  where the site's own scripts fail (no storage, Locks API denied) and the page never starts.
+                    supportTheme = true;
+                }
+                else
+                {
                     var view = Manager.GetExtensionViewer("../" + newUrl);
                     if (view != null)
                     {
@@ -880,6 +905,13 @@ namespace SysWeaver.MicroService
 
 
         /// <summary>
+        /// <see cref="FetchStoredFiles"/> and <see cref="FetchStoredUrls"/> as delegates, made once (a method group is a new delegate per call)
+        /// </summary>
+        Func<String, Task<Tuple<IReadOnlyList<StoredFile>, String>>> FetchStoredFilesFunc;
+
+        Func<String, Task<Tuple<IReadOnlyList<StoredUrl>, String>>> FetchStoredUrlsFunc;
+
+        /// <summary>
         /// Read files from disc
         /// </summary>
         /// <param name="userGuid">Guid of the user</param>
@@ -964,6 +996,8 @@ namespace SysWeaver.MicroService
         /// <exception cref="HttpResponseException">409: the file was not found (it may already be deleted)</exception>
         [WebApi]
         [WebApiAuth]
+        [WebApiAudit("UserStorage")]
+        [WebApiSessionRateLimit(30, 10, 5, 5)]
         public bool DeleteStoredFile(String url, HttpServerRequest context)
             => LinkedDeleteStoredFile(url, context) ? true : throw HttpResponseException.Gone("The file was not found (it may already be deleted): refresh the list");
         
@@ -997,12 +1031,15 @@ namespace SysWeaver.MicroService
             if (shardIndex >= (uint)paths.Length)
                 return false;
             var randomGuid = parts[2 + r];
+            if (randomGuid.Length <= 0)
+                return false;     //  (an empty segment: "a//b" was an IndexOutOfRangeException, a 500)
             if (!isLinked)
             {
-                UserStorageFileFlags flags = (UserStorageFileFlags)(randomGuid[randomGuid.Length - 1] - 'a');
-                if (randomGuid.FastEquals("u"))
-                    flags = UserStorageFileFlags.UserDeletable;
-                if ((flags & UserStorageFileFlags.UserDeletable) == 0)
+                //  A file that is part of a link can't be deleted, the link must be deleted first (it would show a missing file).
+                //  Checked against the links on disc (not the cached list): another session may just have created a link.
+                if (IsFileInAnyLink(parts[0 + r], url))
+                    throw HttpResponseException.Refused(FileInLinkMessage);
+                if (!IsUserDeletableFolder(randomGuid))
                     throw new UserNotAllowedException();
             }
             var pathShard = paths[shardIndex];
@@ -1093,36 +1130,10 @@ namespace SysWeaver.MicroService
             if (a == null)
                 throw new NoUserLoggedInException();
             var key = String.Join('\n', a.Guid, session.CacheTimeStamp);
-            return StoredFileCache.GetOrUpdateAsync(key, FetchStoredFiles);
+            return StoredFileCache.GetOrUpdateAsync(key, FetchStoredFilesFunc ??= FetchStoredFiles);
         }
 
-        /// <summary>
-        /// Get all files stored by the logged in user
-        /// </summary>
-        /// <param name="r">Parameters</param>
-        /// <param name="context">The request context</param>
-        /// <returns>Table data with the files</returns>
-        [WebApi]
-        [WebApiAuth]
-
-        public async Task<TableData> MyStoredFiles(TableDataRequest r, HttpServerRequest context)
-        {
-            var sf = await InternalGetStoredFiles(context).ConfigureAwait(false);
-            var files = sf.Item1;
-            var userPath = sf.Item2;
-            var root = String.Join(userPath, BaseUrlPrefix, '/');
-            var cl = root.Length;
-            var res = TableDataTools.Get(r, 15000, files.Select(x => new StoredFileAction(x, cl)));
-            var cols = res.Cols;
-            if (cols != null)
-            {
-                cols[StoredFileUrlIndex].Format = new TableDataUrlAttribute("{0}", String.Join(root, "../", "{0}")).Value;
-                res.Title = "Stored files";
-            }
-            return res;
-        }
-
-        static readonly int StoredFileUrlIndex = TableDataTools.GetColumnIndex<StoredFileAction>(nameof(StoredFileAction.Url));
+        //  (the MyStoredFiles / MyStoredUrls tables were replaced by the file browser page userStorage/index.html, see UserStorageService_Browser.cs)
 
         readonly FastMemCache<string, Tuple<IReadOnlyList<StoredFile>, String>> StoredFileCache = new FastMemCache<string, Tuple<IReadOnlyList<StoredFile>, String>>(TimeSpan.FromSeconds(14), StringComparer.Ordinal);
 
@@ -1221,6 +1232,8 @@ namespace SysWeaver.MicroService
         /// <exception cref="HttpResponseException">409: the url was not found (it may already be deleted)</exception>
         [WebApi]
         [WebApiAuth]
+        [WebApiAudit("UserStorage")]
+        [WebApiSessionRateLimit(30, 10, 5, 5)]
         public bool DeleteStoredUrl(String url, HttpServerRequest context)
             => InternalDeleteStoredUrl(url, context) ? true : throw HttpResponseException.Gone("The url was not found (it may already be deleted): refresh the list");
 
@@ -1276,12 +1289,23 @@ namespace SysWeaver.MicroService
             }
             var link = InternalLoadLink(fi.FullName);
             var linkedFiles = link.Files;
+            //  The link is deleted first: its files are then no longer part of it
+            DeleteFileAndEmptyPath(fi.FullName, pathShard.Length, true);
             if (linkedFiles != null)
             {
-                foreach (var x in link.Files)
+                //  Only the files that belong to the link (stored for it, not user deletable, ex: the copies the chat made) are deleted with it,
+                //  the user's own files that a link groups (CreateStoredLink) are kept.
+                //  A file that another link of the user still uses is kept too.
+                foreach (var x in linkedFiles)
+                {
+                    var rf = GetRandomFolder(x);
+                    if ((rf == null) || IsUserDeletableFolder(rf))
+                        continue;
+                    if (IsFileInAnyLink(userPath, x))
+                        continue;
                     LinkedDeleteStoredFile(x, context, true);
+                }
             }
-            DeleteFileAndEmptyPath(fi.FullName, pathShard.Length, true);
             context.Session.InvalidateCache();
             return true;
         }
@@ -1324,35 +1348,8 @@ namespace SysWeaver.MicroService
             if (a == null)
                 throw new NoUserLoggedInException();
             var key = String.Join('\n', a.Guid, session.CacheTimeStamp);
-            return StoredUrlCache.GetOrUpdateAsync(key, FetchStoredUrls);
+            return StoredUrlCache.GetOrUpdateAsync(key, FetchStoredUrlsFunc ??= FetchStoredUrls);
         }
-
-        /// <summary>
-        /// Get all urls stored by the logged in user
-        /// </summary>
-        /// <param name="r">Parameters</param>
-        /// <param name="context">The request context</param>
-        /// <returns>Table data with the urls</returns>
-        [WebApi]
-        [WebApiAuth]
-        public async Task<TableData> MyStoredUrls(TableDataRequest r, HttpServerRequest context)
-        {
-            var sf = await InternalGetStoredUrls(context).ConfigureAwait(false);
-            var urls = sf.Item1;
-            var userPath = sf.Item2;
-            var root = String.Join(userPath, BaseUrlPrefix, '/');
-            var cl = root.Length;
-            var res = TableDataTools.Get(r, 15000, urls.Select(x => new StoredUrlAction(x, cl)));
-            var cols = res.Cols;
-            if (cols != null)
-            {
-                cols[StoredUrlUrlIndex].Format = new TableDataUrlAttribute("{0}", String.Join(root, "../", "{0}")).Value;
-                res.Title = "Stored links";
-            }
-            return res;
-        }
-
-        static readonly int StoredUrlUrlIndex = TableDataTools.GetColumnIndex<StoredUrlAction>(nameof(StoredUrlAction.Url));
 
         readonly FastMemCache<string, Tuple<IReadOnlyList<StoredUrl>, String>> StoredUrlCache = new FastMemCache<string, Tuple<IReadOnlyList<StoredUrl>, String>>(TimeSpan.FromSeconds(14), StringComparer.Ordinal);
 

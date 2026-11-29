@@ -94,11 +94,7 @@ namespace SysWeaver.Email
 
         void Add(AnyEmail m)
         {
-            lock (Messages)
-            {
-                Messages.AddFirst(m);
-                Messages.Drain(Size);
-            }
+            Messages.AddFirstLocked(m, Size);
             Changed.Change();
         }
 
@@ -242,7 +238,7 @@ namespace SysWeaver.Email
         [WebApiRequestCache(1)]
         [WebMenuTable(null, "Emails", "Emails", "The list of emails")]
         public TableData MessageTable(TableDataRequest request)
-            => TableDataTools.Get(request, 2000, Messages, "Emails");
+            => TableDataTools.Get(request, 2000, Messages.ToArrayLocked(), "Emails");
 
 
         readonly LinkedList<AnyEmail> Messages = new ();

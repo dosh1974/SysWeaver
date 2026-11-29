@@ -2,7 +2,7 @@
 
 [⬆ _docs](README.md)
 
-> How a SysWeaver web page talks to the server and to the other windows of the site, as implemented by the `Sw` core: the session (the GetMessages long poll and its master election), the server events and their default reactions, the server time, InterOp (cross window messages) and the frame protocol, the theme hand-shake (`?setTheme`, `?useTheme`) and the automatic html / body classes. The core starts all of it by itself, wire compatible with the legacy `common/common.js` (`SessionManager.Create(); SysWeaverInit();`), and a page that renders its own UI gets it from the small bundle `sw/session.js`.
+> How a SysWeaver web page talks to the server and to the other windows of the site, as implemented by the `Sw` core: the session (the GetMessages long poll and its master election), the server events and their default reactions, the server time, InterOp (cross window messages) and the frame protocol, the theme hand-shake (`?setTheme`, `?useTheme`) and the automatic html / body classes. The core starts all of it by itself (also in the `common/common.js` bundle), and a page that renders its own UI gets it from the small bundle `sw/session.js`.
 
 | | |
 |---|---|
@@ -22,7 +22,7 @@ Related: [core/README](../SysWeaver.HttpServer/srcWeb/core/README.md) (the api o
 - [7. InterOp and the frame protocol](#7-interop-and-the-frame-protocol)
 - [8. Themes](#8-themes)
 - [9. The automatic classes](#9-the-automatic-classes)
-- [10. Legacy names](#10-legacy-names)
+- [10. Global names](#10-global-names)
 - [11. Cross-origin hosts](#11-cross-origin-hosts)
 
 ## 1. Which script
@@ -32,10 +32,10 @@ Related: [core/README](../SysWeaver.HttpServer/srcWeb/core/README.md) (the api o
 | A page with its own UI | `sw/session.js` | yes | no (the requested theme is known: `Sw.Session.RequestedTheme`) | no |
 | A page with its own UI and the SysWeaver theme | `sw/session.js` + `sw/theme.js` | yes | yes | no |
 | ... that signs in or calls apis with `Sw.Net` | + `sw/net.js` (+ `auth/Auth.js`) | yes | as above | no |
-| A new format page | `sw/core.js` + `sw/ui.js` | yes | yes | yes |
-| A legacy format page | `common/common.js` | yes | yes | yes (legacy names) |
+| A Sw page | `sw/core.js` + `sw/ui.js` | yes | yes | yes |
+| A page on the global names | `common/common.js` | yes | yes | yes (global names) |
 
-Every JavaScript bundle is built from the same source files with a load once guard per source file (SwWeb `"LoadOnce"`, all of them: `SwWeb bundle` refuses a bundle that shares a source with a load once bundle without being one): a page that loads `sw/session.js` and later `sw/core.js` runs every shared file once, and a legacy page with `common/common.js` that adds `sw/ui.js` (or `sw/shell.js`, `app/application.js`) runs the ui library once (`SwWeb check` warns that the include adds nothing, rule `bundle-overlap`). `sw/session.js` is about 208 KB raw / 52 KB gzip (the doc comments are kept; its budget in `sw/bundles.json`, checked by `SwWeb bundle --check`, is 218 / 54 KB), `sw/theme.js` 54 / 14 KB.
+Every JavaScript bundle is built from the same source files with a load once guard per source file (SwWeb `"LoadOnce"`, all of them: `SwWeb bundle` refuses a bundle that shares a source with a load once bundle without being one): a page that loads `sw/session.js` and later `sw/core.js` runs every shared file once, and a page with `common/common.js` that adds `sw/ui.js` (or `sw/shell.js`, `app/application.js`) runs the ui library once (`SwWeb check` warns that the include adds nothing, rule `bundle-overlap`). `sw/session.js` is about 208 KB raw / 52 KB gzip (the doc comments are kept; its budget in `sw/bundles.json`, checked by `SwWeb bundle --check`, is 218 / 54 KB), `sw/theme.js` 54 / 14 KB.
 
 **Script order**: `sw/theme.js` may come before or after `sw/session.js` (a classic `<script>` before a deferred `sw/session.js`, or `async` scripts): run first, it starts when the messaging core starts (`Sw.AfterSession`); a page without `sw/session.js` / `sw/core.js` gets a console error when it has loaded. `sw/net.js` and `auth/Auth.js` come after `sw/session.js` (`Auth.js` checks at load).
 
@@ -58,7 +58,7 @@ InterOp messages are buffered from the moment the script runs until this window 
 
 **Election** (Web Lock `SysWeaver.SessionManager` around it when the browser has Web Locks): the window posts the InterOp message `SessionManager.Ping` and waits 100 ms for `SessionManager.Pong {To: its id}`. No answer: it becomes master. Else it is a child and tries again every second. When the waiting window was itself busy (its own start up: the timer came late), it waits another 100 ms for the answer, up to 10 times, so a busy page does not become a second master.
 
-**Exactly one master.** The Ping / Pong alone cannot tell a missing master from a slow one: a master tab that is busy or throttled (a background tab, a loaded machine) may answer after the 100 ms. So the master holds a second Web Lock, `SysWeaver.SessionManager.Master`, for as long as it is the master: a window without a Pong in time becomes master only when it gets that lock at once (`ifAvailable`); else a master exists and it stays a child. After `MasterClosed` the taking-over window waits up to 1 s for the lock, which the closing master releases right after posting `MasterClosed` (also when it goes into the back/forward cache). A crashed or killed tab's lock is released by the browser; a frozen master (page lifecycle `freeze`) releases it too, and on `resume` steps down if another window took over. Without Web Locks (an http page on a host other than localhost: Web Locks need a secure context) the Ping / Pong election alone applies, with these safeguards: a master that gets a Pong addressed to it (the late answer to its election Ping) steps down (its poll ends, the other master keeps polling; it rejoins as a child), and a window that saw a late Pong waits twice that long (at most 1 s) in later elections. Two masters can still happen (every child gets the same `MasterClosed` at the same moment and nothing serializes them), so without Web Locks: a child that takes over after `MasterClosed` first waits a random 0-300 ms (the first one's Pong keeps the others children), and the master Pings every second; a master answers a Ping with `{To, Ms}` (`Ms`: when it became master), and of two masters the younger steps down (equal: the higher id), so two masters heal within about a second (a legacy `common.js` master answers without `Ms`: the new window steps down). With Web Locks none of this is sent. A `MasterClosed` that arrives while an election from the 1 s retry is running hands over its `Cc` to it.
+**Exactly one master.** The Ping / Pong alone cannot tell a missing master from a slow one: a master tab that is busy or throttled (a background tab, a loaded machine) may answer after the 100 ms. So the master holds a second Web Lock, `SysWeaver.SessionManager.Master`, for as long as it is the master: a window without a Pong in time becomes master only when it gets that lock at once (`ifAvailable`); else a master exists and it stays a child. After `MasterClosed` the taking-over window waits up to 1 s for the lock, which the closing master releases right after posting `MasterClosed` (also when it goes into the back/forward cache). A crashed or killed tab's lock is released by the browser; a frozen master (page lifecycle `freeze`) releases it too, and on `resume` steps down if another window took over. Without Web Locks (an http page on a host other than localhost: Web Locks need a secure context) the Ping / Pong election alone applies, with these safeguards: a master that gets a Pong addressed to it (the late answer to its election Ping) steps down (its poll ends, the other master keeps polling; it rejoins as a child), and a window that saw a late Pong waits twice that long (at most 1 s) in later elections. Two masters can still happen (every child gets the same `MasterClosed` at the same moment and nothing serializes them), so without Web Locks: a child that takes over after `MasterClosed` first waits a random 0-300 ms (the first one's Pong keeps the others children), and the master Pings every second; a master answers a Ping with `{To, Ms}` (`Ms`: when it became master), and of two masters the younger steps down (equal: the higher id), so two masters heal within about a second. With Web Locks none of this is sent. A `MasterClosed` that arrives while an election from the 1 s retry is running hands over its `Cc` to it.
 
 **The poll** (master): `POST Api/application/GetMessages` with `{"Cc": <change counter>, "MessageTypes": [<subscribed types>]}`:
 
@@ -101,14 +101,14 @@ The server always delivers these types (no subscription needed): `user.logout`, 
 const fn = Sw.Session.Subscribe("my.type", msg => show(msg.Value));   //  lower-cased; subscribes the server type
 Sw.Session.Unsubscribe("my.type", fn);
 Sw.Session.Subscribe("my.local", fn, true);                            //  an InterOp message only (no server subscription)
-//  legacy: SessionManager.AddMessageHandler(type, fn, ignoreServer) / RemoveMessageHandler(...)
+//  global names: SessionManager.AddMessageHandler(type, fn, ignoreServer) / RemoveMessageHandler(...)
 ```
 
 Subscriptions are ref counted per window; the first (last) one posts `SessionManager.AddEvents` (`RemoveEvents`) `{Events: [type]}` to the master, which re-issues its poll with the new `MessageTypes` at once. Handlers of a type are awaited in order; an exception is logged. A closing window releases its subscriptions. The server drops messages of unsubscribed types: subscribe before you need them. The server side: `HttpSession.PushMessage`, `HttpServerBase.PushMessageUser / AllUsers / AllSessions` (`PushMessage` with `Type`, `PushMessageStringValue` {Value} ...).
 
 ## 6. Server time
 
-The master reads `serverTime` (the first call `serverTime?<time zone>;<language>`, which tells the server the browser's zone; the answer is `<ms>` or `<ms>;<server utc offset in minutes>`), takes half the round trip as latency, and posts `SessionManager.TimeOffset {O, Z}`; a later different offset is reached in 500 ms steps. It syncs again after 5 s, doubling up to 300 s (on a failure after 2 s, then 15 s). Children and frames ask with `SessionManager.GetTimeOffset`. Api: `Sw.Session.ServerTime()` (a Date), `ServerTick()`, `TimeOffset`; legacy `GetServerTime()`, `GetServerTick()`, `window.SysWeaverServerTimeOffset`.
+The master reads `serverTime` (the first call `serverTime?<time zone>;<language>`, which tells the server the browser's zone; the answer is `<ms>` or `<ms>;<server utc offset in minutes>`), takes half the round trip as latency, and posts `SessionManager.TimeOffset {O, Z}`; a later different offset is reached in 500 ms steps. It syncs again after 5 s, doubling up to 300 s (on a failure after 2 s, then 15 s). Children and frames ask with `SessionManager.GetTimeOffset`. Api: `Sw.Session.ServerTime()` (a Date), `ServerTick()`, `TimeOffset`; the globals `GetServerTime()`, `GetServerTick()`, `window.SysWeaverServerTimeOffset`.
 
 ## 7. InterOp and the frame protocol
 
@@ -117,12 +117,12 @@ The master reads `serverTime` (the first call `serverTime?<time zone>;<language>
 ```js
 const off = Sw.InterOp.On("my.event", m => console.log(m.From, m.Value));    //  "*" = every message
 Sw.InterOp.Post("my.event", { Value: 1 });
-//  legacy: InterOp.Post(type, data), InterOp.AddListener(fn) (raw: InterOp.GetMessage(ev)), InterOp.Id
+//  global names: InterOp.Post(type, data), InterOp.AddListener(fn) (raw: InterOp.GetMessage(ev)), InterOp.Id
 ```
 
 Message types of SysWeaver itself: the session (`SessionManager.*`), the server types (`From: "Server"`), `Theme.Changed`, `theme.set`, `theme.use`, `color.scheme`, `Density.Changed`, `WindowLoaded`, `filereload`, `SysWeaver.SignedOut`, `SysWeaver.AuthCheck`.
 
-**The frame protocol** (raw `window.postMessage` of `{Type, ...}` without the marker): `Sw.Frame.PostParent(name, data)` (the parent, or the opener of a top window), `PostTop`, `PostAll` (the opener, else the top); legacy `PostParent`, `PostTop`, `PostAll`. The page messages `PageLoaded` (to the parent) and `LoaderRemoved` (to the top) come from the page protocol of `sw/core.js` (`Sw.Page`), `IframeNavigating {Url}` asks the app shell to navigate. `Sw.Frame.On(type, fn)` listens. **Same origin only**: the posts go to windows of this origin (target origin `"/"`), and `On` passes on messages of this origin only, so a foreign page framing a SysWeaver page gets nothing and cannot drive the shell (`IframeNavigating`); see section 11.
+**The frame protocol** (raw `window.postMessage` of `{Type, ...}` without the marker): `Sw.Frame.PostParent(name, data)` (the parent, or the opener of a top window), `PostTop`, `PostAll` (the opener, else the top); the globals `PostParent`, `PostTop`, `PostAll`. The page messages `PageLoaded` (to the parent) and `LoaderRemoved` (to the top) come from the page protocol of `sw/core.js` (`Sw.Page`), `IframeNavigating {Url}` asks the app shell to navigate. `Sw.Frame.On(type, fn)` listens. **Same origin only**: the posts go to windows of this origin (target origin `"/"`), and `On` passes on messages of this origin only, so a foreign page framing a SysWeaver page gets nothing and cannot drive the shell (`IframeNavigating`); see section 11.
 
 ## 8. Themes
 
@@ -131,7 +131,7 @@ The theme is chosen in this order: the theme forced for this window, else the st
 | Url flag / call | Stored | Effect |
 |---|---|---|
 | `?setTheme=X` | yes | stored and applied in this window; other open windows pick it up on their next apply (no message). A frame started with it follows `theme.set` {Value} from its host |
-| `?useTheme=X` | no | forced for this window only (`Sw.Session.RequestedTheme`, legacy `window.UseTheme`); `appendTheme(url)` / `Sw.Url.AppendTheme` add `useTheme=X` to the urls this page opens (the shell does it for every content frame). A frame started with it follows `theme.use` {Value} from its host |
+| `?useTheme=X` | no | forced for this window only (`Sw.Session.RequestedTheme`, global `window.UseTheme`); `appendTheme(url)` / `Sw.Url.AppendTheme` add `useTheme=X` to the urls this page opens (the shell does it for every content frame). A frame started with it follows `theme.use` {Value} from its host |
 | `setTheme(X)` (the server Theme menu) | yes | applied and posted as `Theme.Changed`: **every other window drops its forced theme** and re-applies |
 | `resetTheme()` | removed | applied, `Theme.Changed` |
 | `toggleTheme()` | yes | light / dark |
@@ -155,13 +155,13 @@ On **both html and body**:
 | `FillScreen` | `?fillscreen` |
 | `SwNested` | a frame of a page of this site that is not the app shell (one page padding level) |
 
-They are set at once and updated on every resize (and at the window `load`). Body events on a change (detail = the boolean, not bubbling): `SwOrientation` + `SwPortrait` / `SwLandscape`, `SwLayout` + `SwNarrow` / `SwWide`, and the `SwSelf*` pairs; `Sw.Events` `layout.changed`. State: `Sw.Layout` (`Mobile`, `Portrait`, `Narrow`, `SelfPortrait`, `SelfNarrow`, `Width`, `Height`), legacy `window.Mobile`, `Portrait`, `Narrow`, `SelfPortrait`, `SelfNarrow`, `SwWidth`, `SwHeight`. A child frame reads its parent only on its own resize. `data-density` is not one of them: it belongs to the theme (`sw/theme.js`).
+They are set at once and updated on every resize (and at the window `load`). Body events on a change (detail = the boolean, not bubbling): `SwOrientation` + `SwPortrait` / `SwLandscape`, `SwLayout` + `SwNarrow` / `SwWide`, and the `SwSelf*` pairs; `Sw.Events` `layout.changed`. State: `Sw.Layout` (`Mobile`, `Portrait`, `Narrow`, `SelfPortrait`, `SelfNarrow`, `Width`, `Height`), the globals `window.Mobile`, `Portrait`, `Narrow`, `SelfPortrait`, `SelfNarrow`, `SwWidth`, `SwHeight`. A child frame reads its parent only on its own resize. `data-density` is not one of them: it belongs to the theme (`sw/theme.js`).
 
-## 10. Legacy names
+## 10. Global names
 
-`sw/session.js` (and `common/common.js`, `sw/compat.js`) define the legacy names as window properties: `SessionManager` (`AddMessageHandler`, `RemoveMessageHandler`, `AddServerEvent`, `RemoveServerEvent`, `IsMaster`, `Url`, `Current`, `ServerEvents`, `OwnedEvents`, `Create`, `Init`), `InterOp` (`Id`, `B`, `Post`, `AddListener`, `RemoveListener`, `GetMessage`), `InterOpBroadcast`, `InterOpWindows`, `SysWeaverInit`, `SysWeaverIgnoreUserChanges`, `GetServerTime`, `GetServerTick`, `PostTop`, `PostParent`, `PostAll`, `ReloadAll`, `getUrlParams`, `isMobile`, `getPlatform`, `getMobileParams`, and the window state `Mobile`, `Portrait`, `Narrow`, `SelfPortrait`, `SelfNarrow`, `SwWidth`, `SwHeight`, `IsTop`, `UseTheme`, `SysWeaverServerTimeOffset`, `SysWeaverId`, `IgnoreUserChanged`, `HaveSysWeaverInit`, `HaveSessionManager`. The theme globals (`getTheme` ... `appendTheme`) come with the theme. `sw/core.js` has the theme globals but not the legacy messaging names: new pages use the `Sw.*` api.
+`sw/session.js` (and `common/common.js`, `sw/compat.js`) define the global names as window properties: `SessionManager` (`AddMessageHandler`, `RemoveMessageHandler`, `AddServerEvent`, `RemoveServerEvent`, `IsMaster`, `Url`, `Current`, `ServerEvents`, `OwnedEvents`, `Create`, `Init`), `InterOp` (`Id`, `B`, `Post`, `AddListener`, `RemoveListener`, `GetMessage`), `InterOpBroadcast`, `InterOpWindows`, `SysWeaverInit`, `SysWeaverIgnoreUserChanges`, `GetServerTime`, `GetServerTick`, `PostTop`, `PostParent`, `PostAll`, `ReloadAll`, `getUrlParams`, `isMobile`, `getPlatform`, `getMobileParams`, and the window state `Mobile`, `Portrait`, `Narrow`, `SelfPortrait`, `SelfNarrow`, `SwWidth`, `SwHeight`, `IsTop`, `UseTheme`, `SysWeaverServerTimeOffset`, `SysWeaverId`, `IgnoreUserChanged`, `HaveSysWeaverInit`, `HaveSessionManager`. The theme globals (`getTheme` ... `appendTheme`) come with the theme. `sw/core.js` has the theme globals but not the global messaging names: Sw pages use the `Sw.*` api.
 
-Their behavior (checked by the parity scenarios `msg-legacy-api-*`): `SysWeaverInit()` returns a Promise (it starts nothing more: the core starts itself); `PostTop` / `PostParent` / `PostAll` set `data.Type` on the caller's object; `SessionManager.ServerEvents` / `OwnedEvents` are live ref count Maps with the legacy counts (in the master its own `AddEvents` echo counts too: 2 after one handler, 3 after two; `AddServerEvent` ×2 then `RemoveServerEvent` ×3 return true, false, false, false, true), while the real subscriptions are `Sw.Session`'s exact ref counts; `window.IgnoreUserChanged = false` turns the reloads on again (`Sw.Session.IgnoreUserChanges(false)`).
+Their behavior (checked by the parity scenarios `msg-legacy-api-*`): `SysWeaverInit()` returns a Promise (it starts nothing more: the core starts itself); `PostTop` / `PostParent` / `PostAll` set `data.Type` on the caller's object; `SessionManager.ServerEvents` / `OwnedEvents` are live ref count Maps with their own counts (in the master its own `AddEvents` echo counts too: 2 after one handler, 3 after two; `AddServerEvent` ×2 then `RemoveServerEvent` ×3 return true, false, false, false, true), while the real subscriptions are `Sw.Session`'s exact ref counts; `window.IgnoreUserChanged = false` turns the reloads on again (`Sw.Session.IgnoreUserChanges(false)`).
 
 ## 11. Cross-origin hosts
 

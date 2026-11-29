@@ -58,7 +58,12 @@ namespace SysWeaver.AI
         /// <param name="create">Function used to create the API specific representation</param>
         /// <returns>The API specific representation</returns>
         public T GetApiTool<T>(Func<AiToolFunction, T> create) where T : class
-            => (T)ApiTools.GetOrAdd(typeof(T), (_, c) => c(this), create);
+        {
+            //  The cached case without a closure (the factory used this instance: a new delegate per call, and the tools are converted per model request)
+            if (ApiTools.TryGetValue(typeof(T), out var v))
+                return (T)v;
+            return (T)ApiTools.GetOrAdd(typeof(T), static (_, s) => s.create(s.self), (self: this, create));
+        }
 
         readonly System.Collections.Concurrent.ConcurrentDictionary<Type, Object> ApiTools = new();
     }

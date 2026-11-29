@@ -15,7 +15,7 @@ Everything the browser needs to show media lives here. The folder has no files o
 
 ## How it is built
 
-The `EmbedLocal` target in [`SysWeaver.MicroService.Media.csproj`](../SysWeaver.MicroService.Media.csproj) runs `Compress.exe -Methods br .\srcWeb\*+ .\web` before each build. This writes Brotli compressed copies of all files to the generated `web/` folder (not in git), and every `web/**/*.br` file is embedded as a resource. The files are then served relative to the site root, e.g. `mediaView/MediaView.html` or `mediaPlayer/media_player.js`. The pages also use shared scripts and styles (`common/common.js`, `common/anim.js`, `common/theme.css`, ...) that are provided by [SysWeaver.HttpServer](../../SysWeaver.HttpServer/README.md), not by this project.
+The `EmbedLocal` target in [`SysWeaver.MicroService.Media.csproj`](../SysWeaver.MicroService.Media.csproj) runs `Compress.exe -Methods br .\srcWeb\*+ .\web` before each build. This writes Brotli compressed copies of all files to the generated `web/` folder (not in git), and every `web/**/*.br` file is embedded as a resource. The files are then served relative to the site root, e.g. `mediaView/MediaView.html` or `mediaPlayer/media_player.js`. The pages also use shared scripts and styles (`sw/core.js`, `sw/ui.js`, `sw/ui.css`, `common/anim.js`, `common/theme.css`, ...) that are provided by [SysWeaver.HttpServer](../../SysWeaver.HttpServer/README.md), not by this project.
 
 ## Contents
 

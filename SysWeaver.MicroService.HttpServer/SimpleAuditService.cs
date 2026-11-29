@@ -293,6 +293,25 @@ namespace SysWeaver.MicroService
                     yield return e;
         }
 
+        /// <summary>
+        /// Verify that the audit files were not changed: every written record is part of a keyed hash chain (its place, the hash of the record before it
+        /// and its own HMAC, the key is kept outside the audit files), and the last place is kept outside the files too. The report names every record
+        /// that was changed, removed (other than by pruning), added or reordered, and records missing at the end.
+        /// The pending records are written first.
+        /// </summary>
+        /// <returns>The report</returns>
+        [WebApi]
+        [WebApiAuth(ApiAuditTools.ReadAuth)]
+        [WebApiAudit("audit")]
+        public AuditChainReport VerifyAuditChain()
+        {
+            WriteData();
+            var r = Storage.Verify();
+            if (!r.Ok)
+                Msg?.AddMessage("[SimpleAudit] The audit hash chain is broken: " + String.Join("; ", r.Problems.Take(5)), MessageLevels.Error);
+            return r;
+        }
+
         /// <inheritdoc />
         [WebApi]
         [WebApiAuth(ApiAuditTools.ReadAuth)]

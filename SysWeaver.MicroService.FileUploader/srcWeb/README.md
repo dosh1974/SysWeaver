@@ -27,4 +27,4 @@ The `EmbedLocal` target of [`SysWeaver.MicroService.FileUploader.csproj`](../Sys
 ## Relationships
 
 - **Part of:** [SysWeaver.MicroService.FileUploader](../README.md)
-- **Uses:** `common/common.js`, `common/md5.js`, `common/UZIP.js` and `common/theme.css` from [SysWeaver.HttpServer](../../SysWeaver.HttpServer/README.md)
+- **Uses:** `sw/core.js`, `sw/ui.js`, `sw/ui.css`, `common/theme.css` and (loaded on demand) `common/md5.js` / `common/UZIP.js` from [SysWeaver.HttpServer](../../SysWeaver.HttpServer/README.md)

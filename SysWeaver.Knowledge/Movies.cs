@@ -177,9 +177,9 @@ namespace SysWeaver.Knowledge
             {
                 if (x.Value.Item1 < 2)
                     continue;
-                if (x.Key.StartsWith("part"))
+                if (x.Key.StartsWith("part", StringComparison.Ordinal))
                     continue;
-                if (x.Key.StartsWith("episode"))
+                if (x.Key.StartsWith("episode", StringComparison.Ordinal))
                     continue;
                 var cat = Info.GetInfo(out var wasNew, x.Value.Item2, "The " + x.Value.Item2 + " movies", Group, MediaCat.AllMedia, true);
                 if (wasNew)

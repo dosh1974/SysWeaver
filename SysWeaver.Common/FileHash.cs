@@ -34,11 +34,7 @@ namespace SysWeaver
         /// <exception cref="ArgumentNullException">If <paramref name="hashStringh16"/> is null</exception>
         /// <exception cref="ArgumentException">If <paramref name="hashStringh16"/> is shorter than 26 chars</exception>
         public static String ToHexHash(String hashStringh16)
-        {
-            Span<Byte> d = stackalloc byte[16];
-            HashTools.GetHashFromString26(d, hashStringh16);
-            return d.ToHexString();
-        }
+            => HashTools.ToHexHash(hashStringh16);
 
         /// <summary>
         /// Determines if two files have equal content.
@@ -372,7 +368,7 @@ namespace SysWeaver
         public static bool IsWeb(string filename)
         {
             var s = filename.AsSpan();
-            var t = s.IndexOf("://");
+            var t = s.IndexOf("://", StringComparison.Ordinal);
             if (t < 0)
                 return false;
             var x = s.Slice(0, t);

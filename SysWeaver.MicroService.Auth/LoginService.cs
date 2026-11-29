@@ -63,6 +63,14 @@ namespace SysWeaver.MicroService
             return [p.Item1, pad, ScramTools.SchemeName, scram.Salt, scram.Iterations.ToString(System.Globalization.CultureInfo.InvariantCulture), scram.Binding ?? ""];
         }
 
+        /// <summary>
+        /// True if some users sign in with the legacy one time hash (an authorizer with password users that doesn't support SCRAM, see <see cref="AuthManager.LegacyLogins"/>).
+        /// When false the sign in page refuses a <see cref="GetUserSalt"/> answer without SCRAM (and remembers for a while that the site only uses SCRAM), so
+        /// a man in the middle that strips the SCRAM fields gets no proof that is cheap to crack.
+        /// </summary>
+        /// <returns>True if the legacy proof may be used</returns>
+        [WebApi]
+        public bool LegacyLogins() => Am.Auth.LegacyLogins;
 
         /// <summary>
         /// Try to login a user, using the SCRAM proof if <see cref="LoginRequest.ClientProof"/> is set, else the legacy one time hash

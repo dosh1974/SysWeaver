@@ -238,6 +238,11 @@ namespace SysWeaver.Net
         }
 
         /// <summary>
+        /// The state factory of <see cref="States"/> (made once: a lambda that uses the instance would be a new delegate per call)
+        /// </summary>
+        Func<String, AddressState, AddressState> NewState;
+
+        /// <summary>
         /// True if a status code counts as an error
         /// </summary>
         /// <param name="statusCode">The status code</param>
@@ -257,7 +262,7 @@ namespace SysWeaver.Net
 
         AddressState GetState(HttpServerRequest request, out String address)
         {
-            var a = HttpIpRateLimiters.GetKey(request.GetIpAddress());
+            var a = request.ClientKey;
             var max = Math.Max(1, P.MaxAddresses);
             if ((Volatile.Read(ref ApproxCount) >= max) && !States.TryGet(a, out _))
             {
@@ -273,7 +278,7 @@ namespace SysWeaver.Net
             }
             address = a;
             //  Updating the entry extends its life time (the window restarts with every tracked request)
-            return States.GetOrUpdateWithExisting(a, (k, existing) =>
+            return States.GetOrUpdateWithExisting(a, NewState ??= (k, existing) =>
             {
                 if (existing != null)
                     return existing;

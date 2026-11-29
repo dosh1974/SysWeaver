@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Text;
 using System.Threading;
@@ -57,10 +58,33 @@ namespace SysWeaver.MicroService
         PeriodicTask WriteTask;
 
 
-        async Task<long> GetClient(OrmConnection c, Temp t)
+        /// <summary>
+        /// The client rows used by one batch of calls, by (ip, language, time zone, user agent, device id): a client with many calls in a batch is
+        /// read once and written once (<see cref="WriteClients"/>), not once per call
+        /// </summary>
+        sealed class BatchClient
+        {
+            public DbAuditApiClient Row;
+            public bool Changed;
+        }
+
+        /// <summary>
+        /// Get the id of the client of a call (the client row is created or counted)
+        /// </summary>
+        async Task<long> GetClient(OrmConnection c, Temp t, Dictionary<(String, String, String, String, String), BatchClient> batch)
         {
             var ua = (t.UserAgent ?? "").LimitLength(768, "");
-            var client = await c.FirstOrDefaultAsync<DbAuditApiClient>(x => 
+            var key = (t.Ip, t.Language, t.TimeZone, ua, t.DeviceId);
+            if (batch.TryGetValue(key, out var bc))
+            {
+                var r = bc.Row;
+                r.Count += 1;
+                r.Last = t.Time;
+                r.LastId = t.Id;
+                bc.Changed = true;
+                return r.Id;
+            }
+            var client = await c.FirstOrDefaultAsync<DbAuditApiClient>(x =>
             x.Ip == t.Ip &&
             x.Language == t.Language &&
             x.TimeZone == t.TimeZone &&
@@ -81,15 +105,39 @@ namespace SysWeaver.MicroService
             };
             if (client == null)
             {
-                return await c.InsertAsync<long, DbAuditApiClient>(nd).ConfigureAwait(false);
-            }else
-            {
-                client.Count += 1;
-                client.Last = t.Time;
-                client.LastId = t.Id;
-                await c.UpdateAsync(client, x => new { x.Count, x.Last, x.LastId }).ConfigureAwait(false);
-                return client.Id;
+                nd.Id = await c.InsertAsync<long, DbAuditApiClient>(nd).ConfigureAwait(false);
+                batch[key] = new BatchClient { Row = nd };
+                return nd.Id;
             }
+            //  The database compares the texts by its collation (ex: case insensitive): another key of this batch may already have this row, it's
+            //  counted there (two copies of the row would each write their own count, and one increment would be lost)
+            foreach (var other in batch.Values)
+            {
+                if (other.Row.Id != client.Id)
+                    continue;
+                var r = other.Row;
+                r.Count += 1;
+                r.Last = t.Time;
+                r.LastId = t.Id;
+                other.Changed = true;
+                batch[key] = other;
+                return r.Id;
+            }
+            client.Count += 1;
+            client.Last = t.Time;
+            client.LastId = t.Id;
+            batch[key] = new BatchClient { Row = client, Changed = true };
+            return client.Id;
+        }
+
+        /// <summary>
+        /// Write the counted client rows of a batch (one update per client row, keys that share a row share the entry)
+        /// </summary>
+        static async Task WriteClients(OrmConnection c, Dictionary<(String, String, String, String, String), BatchClient> batch)
+        {
+            foreach (var x in batch.Values.Distinct())
+                if (x.Changed)
+                    await c.UpdateAsync(x.Row, r => new { r.Count, r.Last, r.LastId }).ConfigureAwait(false);
         }
 
         readonly ITextSerializerType JsonSer = SerManager.GetText("json");
@@ -122,6 +170,7 @@ namespace SysWeaver.MicroService
                 using (var c = await Db.GetAsync().ConfigureAwait(false))
                 {
                     using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+                    var clients = new Dictionary<(String, String, String, String, String), BatchClient>();
                     for (int i = 0; i < count; ++ i)
                     {
                         var temp = write[i];
@@ -132,7 +181,7 @@ namespace SysWeaver.MicroService
                         var val = temp.Value;
                         if (type == 0)
                         {
-                            var clientId = await GetClient(c, temp).ConfigureAwait(false);
+                            var clientId = await GetClient(c, temp, clients).ConfigureAwait(false);
                             var api = temp.Api;
                             data = new DbAuditApiCall
                             {
@@ -170,6 +219,7 @@ namespace SysWeaver.MicroService
                                 data.Output = (temp.Value as Exception).Message.LimitLength(MaxDataLength, "");
                         }
                     }
+                    await WriteClients(c, clients).ConfigureAwait(false);
                     foreach (var oc in orderedCalls)
                     {
                         if (oc.Api == null)

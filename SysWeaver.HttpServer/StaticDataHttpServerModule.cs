@@ -286,7 +286,7 @@ namespace SysWeaver.Net
             {
                 s.name.AsSpan(s.start, dst.Length).CopyTo(dst);
                 dst.Slice(0, s.keep).Replace('.', '/');
-                var i = dst.LastIndexOf("/min.js");
+                var i = dst.LastIndexOf("/min.js", StringComparison.Ordinal);
                 if (i >= 0)
                     dst[i] = '.';
             }));

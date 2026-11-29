@@ -225,6 +225,10 @@ namespace SysWeaver.Media
             }
             using var _ = mon?.Track(monName + "." + ext);
             type = MediaFileTypes.GetMediaType(ext);
+            //  Decoding is heavy (memory and cpu): only a few builds at a time
+            await BuildLimit.WaitAsync().ConfigureAwait(false);
+            try
+            {
             foreach (var t in Orders[(int)type])
             {
                 try
@@ -241,11 +245,21 @@ namespace SysWeaver.Media
                 {
                 }
             }
+            }
+            finally
+            {
+                BuildLimit.Release();
+            }
             return new MediaInfo
             {
                 FailedAt = DateTime.UtcNow.Ticks,
             };
         }
+
+        /// <summary>
+        /// Limits the number of concurrent media decodes (thumbnail builds) to the number of processors
+        /// </summary>
+        static readonly System.Threading.SemaphoreSlim BuildLimit = new System.Threading.SemaphoreSlim(Environment.ProcessorCount, Environment.ProcessorCount);
 
         static readonly ConcurrentDictionary<(int Width, int Height, bool Fill), FileMetaDataDbAsync<MediaInfo>> Dbs = new ConcurrentDictionary<(int Width, int Height, bool Fill), FileMetaDataDbAsync<MediaInfo>>();
 

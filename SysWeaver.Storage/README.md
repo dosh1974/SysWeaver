@@ -56,7 +56,7 @@ The HTTP server serves pre-compressed static files through `CompressedFile`, aut
 await KeyValueStore.AllApp.SetAsync("last-sync", DateTime.UtcNow);
 var last = await KeyValueStore.AllApp.TryGetAsync<DateTime>("last-sync");
 
-using (SystemLock.Get("MyApp.Migration")) { /* one process at a time */ }
+using (SystemLock.Get("MyApp.Setup")) { /* one process at a time */ }
 
 using var s = await CompressedFile.OpenAsync(path, CompManager.GetFromHttp("br"));
 ```

@@ -2108,7 +2108,7 @@ class MediaPlayerImageTexture extends MediaPlayerTexture {
 
     /**
      * Loads the image (MediaPlayerTools.waitEvent2), stores it in Image and uploads it (MediaPlayerTexture.Upload: Width / Height,
-     * mipmaps when haveLod or Params.EffectParams.MipMap).
+     * mipmaps when haveLod or Params.EffectParams.MipMap); an svg (IsSvg) is uploaded as a canvas (SvgPicture).
      * @param {boolean} haveLod - The effect uses texture2DLod.
      * @returns {Promise<Array<number>|null|false>} [w,h] when Params.EffectSizeFromImage, null otherwise,
      * false if the image failed to load.
@@ -2135,7 +2135,56 @@ class MediaPlayerImageTexture extends MediaPlayerTexture {
             return false;
         }
         t.Image = image;
-        return t.Upload(image, haveLod);
+        if (!MediaPlayerImageTexture.IsSvg(t.Url))
+            return t.Upload(image, haveLod);
+        //  An svg is drawn on a canvas first: WebGL can't upload an svg without a width and height of its own ("bad image data", an empty
+        //  texture: the effect draws black), and the minifiers (SvgOpt, SvgTransformer) remove them when there is a view box. As the
+        //  Effect Weaver editor does (EwMedia.Picture): the longest side SvgSize, the aspect of the svg. The effect's size from the image
+        //  (EffectSizeFromImage) stays the size the svg has as a picture (MediaPlayerImage)
+        const size = t.Upload(MediaPlayerImageTexture.SvgPicture(t.GL, image), haveLod);
+        return size ? [image.naturalWidth, image.naturalHeight] : size;
+    }
+
+    /** @type {number} The longest side (pixels) of an svg drawn as a texture (as EwMedia.SvgSize of the Effect Weaver editor). */
+    static SvgSize = 2048;
+
+    /**
+     * Tests if a url is an svg: a path ending with ".svg" (any query / fragment), or an "image/svg+xml" data url.
+     * @param {string} url - The image url.
+     * @returns {boolean} True for an svg.
+     */
+    static IsSvg(url) {
+        if (typeof url !== "string")
+            return false;
+        if (/^data:image\/svg\+xml[;,]/i.test(url))
+            return true;
+        try {
+            return /\.svg$/i.test(new URL(url, document.baseURI).pathname);
+        }
+        catch {
+            return false;
+        }
+    }
+
+    /**
+     * Draws a loaded svg on a canvas with the aspect of the svg (naturalWidth / naturalHeight, the browser's default size when the svg
+     * has none) and the longest side SvgSize (at most the max texture size).
+     * @param {WebGLRenderingContext|WebGL2RenderingContext} gl - The effect's GL context (max texture size).
+     * @param {HTMLImageElement} image - The loaded svg.
+     * @returns {HTMLCanvasElement} The picture.
+     */
+    static SvgPicture(gl, image) {
+        const iw = image.naturalWidth || 0;
+        const ih = image.naturalHeight || 0;
+        const a = (iw > 0) && (ih > 0) ? iw / ih : 1;
+        const s = Math.min(MediaPlayerImageTexture.SvgSize, gl.getParameter(gl.MAX_TEXTURE_SIZE) || 2048);
+        const c = document.createElement("canvas");
+        c.width = Math.max(1, a >= 1 ? s : Math.round(s * a));
+        c.height = Math.max(1, a >= 1 ? Math.round(s / a) : s);
+        const g = c.getContext("2d");
+        g.imageSmoothingQuality = "high";
+        g.drawImage(image, 0, 0, c.width, c.height);
+        return c;
     }
 }
 

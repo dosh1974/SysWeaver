@@ -54,10 +54,10 @@ namespace SysWeaver.IpLocation.Caches
 
         async Task<Location> DbGet(string ip, Func<string, Task<Location>> getFromSource)
         {
+            DbIpLocation res;
             using (var c = await Db.GetAsync().ConfigureAwait(false))
             {
-                using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
-                var res = await c.FirstOrDefaultAsync<DbIpLocation>(x => x.Ip == ip).ConfigureAwait(false);
+                res = await c.FirstOrDefaultAsync<DbIpLocation>(x => x.Ip == ip).ConfigureAwait(false);
                 if (res != null)
                 {
                     var old = DateTime.UtcNow.AddDays(-MaxDays);
@@ -67,14 +67,21 @@ namespace SysWeaver.IpLocation.Caches
                         if (d == null)
                             return null;
                         var ipl = Ser.FromString<Location>(d);
-                        if (ipl.City != null) 
+                        if (ipl.City != null)
                             return ipl;
                         if (res.Added > CityAdded)
                             return ipl;
                     }
-                    await c.DeleteAsync(res).ConfigureAwait(false);
                 }
-                var data = await getFromSource(ip).ConfigureAwait(false);
+            }
+            //  The source (a remote service) is asked without a database connection or transaction: a slow source no longer holds a pooled
+            //  connection and the row locks for every new address
+            var data = await getFromSource(ip).ConfigureAwait(false);
+            using (var c = await Db.GetAsync().ConfigureAwait(false))
+            {
+                using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+                if (res != null)
+                    await c.DeleteAsync(res).ConfigureAwait(false);
                 await c.InsertAsync(new DbIpLocation
                 {
                     Ip = ip,
@@ -82,8 +89,8 @@ namespace SysWeaver.IpLocation.Caches
                     Data = data == null ? null : Ser.ToString(data),
                 }).ConfigureAwait(false);
                 await tr.CommitAsync().ConfigureAwait(false);
-                return data;
             }
+            return data;
         }
 
         /// <summary>

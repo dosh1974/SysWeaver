@@ -161,34 +161,7 @@ namespace SysWeaver.Db
         {
             using var _ = await SyncLock.Lock().ConfigureAwait(false);
             using var __ = PerfMon.Track(PerfSyncName);
-            var d = new Dictionary<K, T>(Comparer);
-            var extractKey = ExtractKey;
-            var dp = c.DialectProvider;
-            var s = new TypedSelectStatement<T>(dp);
-            if (!String.IsNullOrEmpty(TableName))
-                s.From(TableName);
-            RefineSelect?.Invoke(s, dp);
-            var cmd = dp.ToSelectStatement(s.Statement, CommandFlags.Buffered);
-            DateTime start = DateTime.UtcNow;
-            using var reader = await c.ExecuteReaderAsync(cmd).ConfigureAwait(false);
-            while (await reader.ReadAsync().ConfigureAwait(false))
-            {
-                var value = reader.CreateObject<T>();
-                var key = extractKey(value);
-                d[key] = value;
-            }
-            DateTime end = DateTime.UtcNow;
-            var fd = d.Freeze();
-            var newVal = new DbCachedValues<K, T>(fd, start, end);
-            Interlocked.Exchange(ref InternalValues, newVal);
-            var os = OnSynced;
-            var osa = OnSyncedAsync;
-            if ((os != null) || (osa != null))
-            {
-                using var ___ = PerfMon.Track(PerfSyncEventsName);
-                os.RaiseEvents(newVal);
-                await osa.RaiseEvents(newVal).ConfigureAwait(false);
-            }
+            await Publish(await ReadAll(c).ConfigureAwait(false)).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -221,14 +194,7 @@ namespace SysWeaver.Db
         readonly AsyncLock SyncLock = new AsyncLock();
 
         async ValueTask<IReadOnlyDictionary<K, T>> InternalGetValues()
-        {
-            using var _ = await SyncLock.Lock().ConfigureAwait(false);
-            var c = InternalValues;
-            if (c != null)
-                return c.Values;
-            await InternalSyncNow().ConfigureAwait(false);
-            return InternalValues.Values;
-        }
+            => (await InternalGetCurrent().ConfigureAwait(false)).Values;
 
 
         async ValueTask<DbCachedValues<K, T>> InternalGetCurrent()
@@ -255,30 +221,43 @@ namespace SysWeaver.Db
         async Task InternalSyncNow()
         {
             using var _ = PerfMon.Track(PerfSyncName);
+            DbCachedValues<K, T> v;
+            //  The connection goes back to the pool before the events run
+            using (var c = await Db.GetAsync().ConfigureAwait(false))
+                v = await ReadAll(c).ConfigureAwait(false);
+            await Publish(v).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Read all rows (the select of <see cref="TableName"/>, refined by <see cref="RefineSelect"/>) into new values
+        /// </summary>
+        async Task<DbCachedValues<K, T>> ReadAll(OrmConnection c)
+        {
             var d = new Dictionary<K, T>(Comparer);
             var extractKey = ExtractKey;
-            DateTime start;
-            DateTime end;
-            using (var c = await Db.GetAsync().ConfigureAwait(false))
+            var dp = c.DialectProvider;
+            var s = new TypedSelectStatement<T>(dp);
+            if (!String.IsNullOrEmpty(TableName))
+                s.From(TableName);
+            RefineSelect?.Invoke(s, dp);
+            var cmd = dp.ToSelectStatement(s.Statement, CommandFlags.Buffered);
+            var start = DateTime.UtcNow;
+            using (var reader = await c.ExecuteReaderAsync(cmd).ConfigureAwait(false))
             {
-                var dp = c.DialectProvider;
-                var s = new TypedSelectStatement<T>(dp);
-                if (!String.IsNullOrEmpty(TableName))
-                    s.From(TableName);
-                RefineSelect?.Invoke(s, dp);
-                var cmd = dp.ToSelectStatement(s.Statement, CommandFlags.Buffered);
-                start = DateTime.UtcNow;                
-                using var reader = await c.ExecuteReaderAsync(cmd).ConfigureAwait(false);
                 while (await reader.ReadAsync().ConfigureAwait(false))
                 {
                     var value = reader.CreateObject<T>();
-                    var key = extractKey(value);
-                    d[key] = value;
+                    d[extractKey(value)] = value;
                 }
-                end = DateTime.UtcNow;
             }
-            var fd = d.Freeze();
-            var newVal = new DbCachedValues<K, T>(fd, start, end);
+            return new DbCachedValues<K, T>(d.Freeze(), start, DateTime.UtcNow);
+        }
+
+        /// <summary>
+        /// Make new values the current values and raise the sync events
+        /// </summary>
+        async Task Publish(DbCachedValues<K, T> newVal)
+        {
             Interlocked.Exchange(ref InternalValues, newVal);
             var os = OnSynced;
             var osa = OnSyncedAsync;

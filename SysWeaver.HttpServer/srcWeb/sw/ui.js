@@ -9892,8 +9892,9 @@ window.Sw.Sources["ui/overlay.js"] = "sw/ui.js";
         if (!on) {
             if (c) {
                 frameCatches.delete(win);
-                window.removeEventListener("resize", c.Place);
-                window.removeEventListener("scroll", c.Place, true);
+                window.removeEventListener("resize", c.Later);
+                window.removeEventListener("scroll", c.Later, true);
+                c.Stop();
                 /* SwWeb:allow ux-mot-1 (a transparent press catcher, nothing visible leaves) */
                 c.Host.remove();
             }
@@ -9959,12 +9960,21 @@ window.Sw.Sources["ui/overlay.js"] = "sw/ui.js";
                 p.style.height = Math.max(0, q[i][3]) + "px";
             });
         };
-        c = { Frame: frame, Host: host, Place: place };
+        //  Scroll (of any element) and resize events are coalesced to one placement per animation frame (each placement reads the layout)
+        let raf = 0;
+        const later = () => {
+            if (!raf)
+                raf = requestAnimationFrame(() => {
+                    raf = 0;
+                    place();
+                });
+        };
+        c = { Frame: frame, Host: host, Place: place, Later: later, Stop: () => cancelAnimationFrame(raf) };
         frameCatches.set(win, c);
         document.body.append(host);
         place();
-        window.addEventListener("resize", place);
-        window.addEventListener("scroll", place, true);
+        window.addEventListener("resize", later);
+        window.addEventListener("scroll", later, true);
     }
 
     /**

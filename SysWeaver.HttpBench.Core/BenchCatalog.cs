@@ -205,7 +205,8 @@ namespace SysWeaver.HttpBench
 
             Module("Auth", "Auth and validation", "shield", true,
                 "Public helpers of the auth service that parse and validate input (POSTed json): password policies, e-mail addresses and phone numbers (iso data look ups).",
-                Get("GetPasswordPolicy", "Api/auth/GetPasswordPolicy", "The password policy of the server"),
+                //  Not GetPasswordPolicy (the policy of a user name): it has a per ip rate limit like the sign in apis, so a bench only gets 429 responses
+                Get("GetCommonPasswordPolicy", "Api/auth/GetCommonPasswordPolicy", "The common password policy of the server (the minimum of all authorizers)"),
                 Post("ValidateEmailAddress", "Api/auth/ValidateEmailAddress", "\"someone.else@example.com\"", "Validate an e-mail address"),
                 Post("ValidatePhoneNumber", "Api/auth/ValidatePhoneNumber", "\"+46 70 123 45 67\"", "Validate a phone number"),
                 Post("GetPhoneNumberInfo", "Api/auth/GetPhoneNumberInfo", "\"+46701234567\"", "The country and parts of a phone number"),

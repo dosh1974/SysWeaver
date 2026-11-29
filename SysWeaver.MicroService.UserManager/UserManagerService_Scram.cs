@@ -32,6 +32,11 @@ namespace SysWeaver.MicroService
         };
 
         /// <summary>
+        /// True unless the password sign in is disabled (<see cref="UserManagerParams.DisableLogin"/>): then no user signs in with a password here
+        /// </summary>
+        public override bool HasPasswordLogins => !DisableLogin;
+
+        /// <summary>
         /// Get the verifier of a stored password
         /// </summary>
         /// <param name="a">The stored password, may be null</param>

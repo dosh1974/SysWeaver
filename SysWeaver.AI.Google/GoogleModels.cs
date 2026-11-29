@@ -273,7 +273,7 @@ namespace SysWeaver.AI
             if ((v == FinishReason.Stop.Value) || (v == FinishReason.FinishReasonUnspecified.Value))
                 return null;
             if (v == FinishReason.MaxTokens.Value)
-                return "Error: Incomplete model output due to MaxTokens parameter or token limit exceeded.";
+                return AiStopTexts.MaxTokens;
             if ((v == FinishReason.Safety.Value)
                 || (v == FinishReason.Blocklist.Value)
                 || (v == FinishReason.ProhibitedContent.Value)

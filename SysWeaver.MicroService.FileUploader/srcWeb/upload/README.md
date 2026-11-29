@@ -17,8 +17,8 @@ Served as `upload/Example.html`, the same url folder as the upload api (`upload/
 
 | Item | Description |
 |---|---|
-| [`Example.html`](Example.html) | The page: new format includes (`../sw/core.js`, `../sw/ui.js`, `../common/fileUploader.js`, `example.js`; `../common/theme.css`, `../sw/ui.css`, `example.css`), a page header (`header.sw-ph`: "Upload files" and a one line description) in a reading page (`main.UploadExample.sw-page-read`), a *Save to repository* input, the drop zone `#drop` (with the words "Drop files here or select to choose", `.DropText`), the result link `#link` and the example figure `.UploadUserImage`: the current user image `#userimage` with the caption "Example: your user picture, stored in the UserImage repository" |
-| [`example.js`](example.js) | `exampleMain()` (body onload) and `exampleShowResult(res, files)` |
+| [`Example.html`](Example.html) | The page: includes (`../sw/core.js`, `../sw/ui.js`, `../common/fileUploader.js`, `example.js`; `../common/theme.css`, `../sw/ui.css`, `example.css`), a page header (`header.sw-ph`: "Upload files" and a one line description) in a reading page (`main.UploadExample.sw-page-read`), a *Save to repository* input, the drop zone `#drop` (with the words "Drop files here or select to choose", `.DropText`), the result link `#link` and the example figure `.UploadUserImage`: the current user image `#userimage` with the caption "Example: your user picture, stored in the UserImage repository" |
+| [`example.js`](example.js) | `exampleMain()` (the page entry, `data-sw-main`) and `exampleShowResult(res, files)` |
 | [`example.css`](example.css) | Page styles on the Sw tokens: input, drop zone states, link, image |
 
 ## Relationships

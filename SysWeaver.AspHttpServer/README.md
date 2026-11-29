@@ -31,6 +31,7 @@ flowchart LR
 - Optional firewall rule per prefix (`AddToFirewall`).
 - Pause stops Kestrel until Continue (requests that arrive while it stops are answered with 503); Stop asks ongoing requests to cancel and gives them about 3 seconds.
 - Kestrel logging routed into the SysWeaver message system.
+- Urls are decoded exactly once, as with `NetHttpServer`: the path comes from Kestrel's raw request target (`IHttpRequestFeature.RawTarget`, dot segments removed with `HttpServerTools.TryGetRawPath`), not from its decoded `Path` (decoding that again turned "%256E" into "n").
 
 ## Key components
 

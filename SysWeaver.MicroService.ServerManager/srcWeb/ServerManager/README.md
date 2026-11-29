@@ -13,7 +13,7 @@
 
 `ServerManagerService` adds these pages to the menu: *Server* (`server.html`, Admin / Ops), *Managed services* (`services.html`), *Key files* (`keys.html`, Admin only) and *Allowed addresses* / *Allowed ports* / *Allowed countries* (`allowed.html?k=ip|port|country`, Admin / Ops). The other pages are opened from links: the `TableData` urls of `SmServiceBrief` (`*../ServerManager/serviceInfo.html?p={0}`), `SmDriveInfo` / `SmProcessMetrics` (`*../ServerManager/server_metrics.html?q1=..&q2=..&q3=..&title=..`), and `serviceInfo.html` opens `versionInfo.html`. `cards.html` is not a page: it holds the card templates of the server manager tables.
 
-All pages use the new front end format (Sw core + ui, no `common/common.js` / `app/application.js`) and are built from the shared ui components (`Sw.PageLayout`, `Sw.Facts`, `Sw.Kpi`, `Sw.Card`, `Sw.Grid`, `Sw.StateView`, see "Page anatomy" in the [ui README](../../../SysWeaver.HttpServer/srcWeb/ui/README.md)), so the page css files only hold a few sizes.
+All pages use the Sw core + ui (`sw/core.js`, `sw/ui.js`) and are built from the shared ui components (`Sw.PageLayout`, `Sw.Facts`, `Sw.Kpi`, `Sw.Card`, `Sw.Grid`, `Sw.StateView`, see "Page anatomy" in the [ui README](../../../SysWeaver.HttpServer/srcWeb/ui/README.md)), so the page css files only hold a few sizes.
 
 ## Contents
 
@@ -66,7 +66,7 @@ A refused request (403) shows the shared "not allowed" state of `Sw.Access` inst
 
 ### smShared.js (global `SmShared`)
 
-`ReportUpload`, `UploadTarget`, `UploadButton` and `FillTable` are aliases of the shared components `Sw.ReportUpload`, `Sw.UploadTarget`, `Sw.UploadButton` and `Sw.FillTable` (the local versions only run on an older framework without them); the aliases keep the classes `sm-dropbtn` / `sm-fill`.
+`ReportUpload`, `UploadTarget`, `UploadButton` and `FillTable` are aliases of the shared components `Sw.ReportUpload`, `Sw.UploadTarget`, `Sw.UploadButton` and `Sw.FillTable`; the aliases keep the classes `sm-dropbtn` / `sm-fill`.
 
 | Member | Description |
 |---|---|

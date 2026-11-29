@@ -49,6 +49,8 @@ List it after the icon module and a file module.
 
 ## Limitations and considerations
 
+- **Untrusted urls:** a thumbnail of `thumbnail/[name].png?[url]` (anyone may ask) is only made for urls whose host is a public internet address (`WebTools.IsPublicUrlAsync`): never the server itself, the LAN or a cloud metadata service. `AllowPrivateUrls` allows private addresses (a LAN site). The build runs in a `WebTools.UntrustedUrls()` scope: its downloads (the file hash, the image) use the public address client, checked on every connection, so a redirect or a name that changes its address (DNS rebinding) can't reach an internal address either; web video urls are refused (ffmpeg opens urls itself). These thumbnails are cached apart from the ones that server code makes.
+
 - Requires the icon module and a file module; only files served by the file module are covered
 - Unsupported formats get file-type icons rather than previews
 - Resolutions are maximum sizes for guidance; the image is fitted inside

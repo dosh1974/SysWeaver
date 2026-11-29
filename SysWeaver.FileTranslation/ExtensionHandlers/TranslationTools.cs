@@ -45,7 +45,7 @@ namespace SysWeaver.MicroService.ExtensionHandlers
             var key = String.Join('\n', text, context);
             if (vars.TryGetValue(key, out var x))
                 return x.VarName;
-            var t = text.IndexOf("${");
+            var t = text.IndexOf("${", StringComparison.Ordinal);
             var hasVars = (t >= 0) && (text.IndexOf('}', t + 3) > t);
             var varName = (hasVars ? "Vr" : "Tr") + vars.Count;
             vars.Add(key, new LanguageTemplateVar(varName, text, context));

@@ -100,6 +100,17 @@ namespace SysWeaver.Auth
         public virtual Task<String> GetSaltAsync(String userName)
              => TaskExt.NullStringTask;
 
+        /// <summary>
+        /// True if users of this authorizer can sign in with a password (the sign in page asks it for salts).
+        /// The default is true when <see cref="GetSaltAsync"/> is overridden; an authorizer that only takes tokens or keys (ex: bearer tokens) is false.
+        /// Only these authorizers shape the made up answers for unknown users (an unknown user that looks like a user of a token only authorizer
+        /// would get an answer that no real user gets), and decide if the sign in page may use the legacy (non SCRAM) proof (<see cref="AuthManager.LegacyLogins"/>).
+        /// </summary>
+        public virtual bool HasPasswordLogins => OverridesGetSalt.GetOrAdd(GetType(), t =>
+            t.GetMethod(nameof(GetSaltAsync), [typeof(String)])?.DeclaringType != typeof(AuthorizerBase));
+
+        static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, bool> OverridesGetSalt = new();
+
 
         #region SCRAM
 

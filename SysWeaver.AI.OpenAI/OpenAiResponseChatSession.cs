@@ -206,7 +206,7 @@ namespace SysWeaver.AI
                 case ResponseStatus.Incomplete:
                     var reason = v.IncompleteStatusDetails?.Reason;
                     if (reason == ResponseIncompleteStatusReason.MaxOutputTokens)
-                        return "Error: Incomplete model output due to MaxTokens parameter or token limit exceeded.";
+                        return AiStopTexts.MaxTokens;
                     if (reason == ResponseIncompleteStatusReason.ContentFilter)
                         return "Error: Omitted content due to a content filter flag.";
                     return "Error: Incomplete model output: " + reason;
@@ -466,7 +466,7 @@ namespace SysWeaver.AI
                 return statusError;
             if ((sb.Length > 0) || (link.Length > 0))
                 return null;
-            return "No text response!";
+            return AiStopTexts.NoText;
         }
 
         /// <inheritdoc />

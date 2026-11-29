@@ -90,6 +90,11 @@ namespace SysWeaver.MicroService
         /// </summary>
         public ChangedEmailMail ChangedEmail;
 
+        /// <summary>
+        /// An optional mail template to use for the notice sent when someone signs up with the address of an existing account.
+        /// </summary>
+        public AccountExistsMail AccountExists;
+
 
         /// <summary>
         /// An optional mail template to use for add phone number emails.
@@ -354,6 +359,22 @@ namespace SysWeaver.MicroService
         }
     }
 
+
+    /// <summary>
+    /// The default template (embedded resources) of the <see cref="UserManagerComOps.AccountExists"/> e-mail
+    /// </summary>
+    public sealed class AccountExistsMail : ManagedMailMessage
+    {
+        /// <summary>
+        /// Create the template with the default embedded subject and body
+        /// </summary>
+        public AccountExistsMail()
+        {
+            Subject = "data.AccountExistsMail.txt";
+            Body = "data.AccountExistsMail.html";
+            IsHtml = true;
+        }
+    }
 
     /// <summary>
     /// The default template (embedded resources) of the <see cref="UserManagerComOps.ChangedEmail"/> e-mail

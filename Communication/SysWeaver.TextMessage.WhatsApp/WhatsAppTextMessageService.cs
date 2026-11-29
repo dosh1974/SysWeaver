@@ -534,11 +534,7 @@ namespace SysWeaver.TextMessage
 
         void AddRecord(WhatsAppTextMessage rec)
         {
-            lock (Messages)
-            {
-                Messages.AddFirst(rec);
-                Messages.Drain(Size);
-            }
+            Messages.AddFirstLocked(rec, Size);
         }
 
         void PublishIncoming(IncomingTextMessage m)
@@ -598,7 +594,7 @@ namespace SysWeaver.TextMessage
         [WebApiRequestCache(1)]
         [WebMenuTable(null, "WhatsAppMessages", "WhatsApp messages", "The list of WhatsApp messages")]
         public TableData MessageTable(TableDataRequest request)
-            => TableDataTools.Get(request, 2000, Messages, "WhatsApp messages");
+            => TableDataTools.Get(request, 2000, Messages.ToArrayLocked(), "WhatsApp messages");
 
         #endregion//Receiving
 

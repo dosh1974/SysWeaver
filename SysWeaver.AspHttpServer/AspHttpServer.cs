@@ -542,16 +542,14 @@ namespace SysWeaver.Net
         async Task HandlePause(HttpRequest req, HttpResponse res)
         {
             res.StatusCode = 503;
-            var lang = await GetAcceptLanguage(req.Headers["Accept-Language"]).ConfigureAwait(false);
-            var text = await Translator.TranslateSafe("The service is temporarily paused", lang).ConfigureAwait(false);
+            var text = await GetListenerText(req.Headers["Accept-Language"], true).ConfigureAwait(false);
             await WriteResponseString(res, text).ConfigureAwait(false);
         }
 
         async Task HandleInvalidPrefix(HttpRequest req, HttpResponse res)
         {
             res.StatusCode = 404;
-            var lang = await GetAcceptLanguage(req.Headers["Accept-Language"]).ConfigureAwait(false);
-            var text = await Get404Text(lang).ConfigureAwait(false);
+            var text = await GetListenerText(req.Headers["Accept-Language"], false).ConfigureAwait(false);
             await WriteResponseString(res, text).ConfigureAwait(false);
         }
 
@@ -601,15 +599,28 @@ namespace SysWeaver.Net
                     await HandlePause(req, res).ConfigureAwait(false);
                     return;
                 }
-                //  Kestrel decodes the path (except "%2F"), the raw url uses the (re-)escaped path so that encoded '?', '#', '%', space etc are kept encoded (same as NetHttpServer)
-                var pathBase = req.PathBase.Value ?? String.Empty;
-                var path = req.Path.Value ?? String.Empty;
-                var url = GetDisplayUrl(req, pathBase, path);
-                var escPathBase = req.PathBase.ToUriComponent();
-                var escPath = req.Path.ToUriComponent();
-                var rawUrl = (String.Equals(escPathBase, pathBase, StringComparison.Ordinal) && String.Equals(escPath, path, StringComparison.Ordinal))
-                    ? url
-                    : GetDisplayUrl(req, escPathBase, escPath);
+                //  Kestrel decodes the path (except "%2F"), and GetHost decodes the url: the path is taken from the raw request target (dot segments removed,
+                //  escapes kept), so it's decoded exactly once (same as NetHttpServer). Else "%256E" would be "n" after the second decoding: a proxy or
+                //  firewall in front would see another url than the handlers.
+                //  The raw url keeps the escapes, so that encoded '?', '#', '%', space etc stay encoded.
+                String url;
+                String rawUrl;
+                if (HttpServerTools.TryGetRawPath(c.Features.Get<IHttpRequestFeature>()?.RawTarget, out var rawPath))
+                {
+                    url = GetDisplayUrl(req, String.Empty, rawPath);
+                    rawUrl = url;
+                }
+                else
+                {
+                    var pathBase = req.PathBase.Value ?? String.Empty;
+                    var path = req.Path.Value ?? String.Empty;
+                    url = GetDisplayUrl(req, pathBase, path);
+                    var escPathBase = req.PathBase.ToUriComponent();
+                    var escPath = req.Path.ToUriComponent();
+                    rawUrl = (String.Equals(escPathBase, pathBase, StringComparison.Ordinal) && String.Equals(escPath, path, StringComparison.Ordinal))
+                        ? url
+                        : GetDisplayUrl(req, escPathBase, escPath);
+                }
                 var host = GetHost(out var prefix, out var queryStart, out var didIndex, ref url);
                 if (prefix == null)
                 {

@@ -230,11 +230,17 @@ namespace SysWeaver.AI
         {
             if (!Enum.TryParse<AiDebugInfo>(value, out var v))
                 throw new Exception("Invalid value " + value.ToQuoted());
+            //  The reply goes to the asking user only: an anonymous caller (no user to send it to) would have published the debug data of any
+            //  message (tool parameters and results) to everyone in the session
+            var guid = session?.Auth?.Guid;
+            if (String.IsNullOrEmpty(guid))
+                throw new Exception("Sign in to see the debug information of a message");
             Chat.ChatMessage m;
             lock (Messages)
             {
                 MessageLookup.TryGetValue(messageId, out m);
-                if (m == null)
+                //  (a message to another user is not found)
+                if ((m == null) || !m.IsFor(guid))
                     throw new Exception("Message #" + messageId + " not found!");
             }
             var val = m.GetData(AiTools.DebugKey) as AiDebugMessage;

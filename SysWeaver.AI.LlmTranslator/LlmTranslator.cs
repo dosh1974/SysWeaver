@@ -344,7 +344,7 @@ namespace SysWeaver.AI
             if (i < 0)
                 return false;
             var t = val.Substring(0, i);
-            if (!val.Contains(t))
+            if (!set.Contains(t))
                 return false;
             val = t;
             return true;

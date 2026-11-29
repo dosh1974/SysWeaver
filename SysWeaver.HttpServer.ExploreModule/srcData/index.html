@@ -11,17 +11,18 @@
         }
     </style>
     <title data-translation_context="Browser tab title of the page that lists the files of a folder on the web server: exploring means browsing, and the quoted variable holds the path of the folder">Exploring "$(TITLE)"</title>
-    <script defer src="$(COMMONJSFILE)"></script>
+    <script defer src="$(BASE)sw/core.js"></script>
+    <script defer src="$(BASE)sw/ui.js"></script>
+    <script defer src="$(BASE)common/fileBrowser.js"></script>
     <script defer src="$(JSFILE)"></script>
     <link rel="icon" href="$(FOLDERICON)">
-    <link rel="stylesheet" href="$(STYLECSSFILE)">
+    <link rel="stylesheet" href="$(BASE)common/theme.css">
+    <link rel="stylesheet" href="$(BASE)sw/ui.css">
+    <link rel="stylesheet" href="$(BASE)common/fileBrowser.css">
     <link rel="stylesheet" href="$(CSSFILE)">
-    <script>
-        function exploreMain() {
-            Build($(DATA));
-        }
-    </script>
+    <!-- The data of the folder (json, script safe: see ExploreHttpServerModule.ScriptSafeJson), read by exploreMain in explore.js: no inline script. text/plain, not application/json: the build minifier validates json blocks, and the template variable is not json -->
+    <script type="text/plain" id="swExploreData">$(DATA)</script>
 </head>
-<body onload="exploreMain()">
+<body class="sw-root" data-sw-main="exploreMain()">
 </body>
 </html>

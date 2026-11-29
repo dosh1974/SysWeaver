@@ -1,0 +1,80 @@
+/*
+ * mcp_connect.css - styles of mcp_connect/index.html, the MCP connect page (see mcp_connect.js). Loaded after ../common/theme.css and
+ * ../sw/ui.css. Plain static css, Sw tokens only, laid out like the MCP debug page's connection card (mcp_tools.css .mcpd-rows).
+ * .mcpc-body: a card's content; .mcpc-rows: label | value | copy button rows; .mcpc-config: the client config row (multi line json).
+ */
+
+.mcpc-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sw-space-3);
+    min-width: 0;
+}
+
+.mcpc-rows {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--sw-space-2) var(--sw-space-3);
+}
+
+    .mcpc-rows[hidden], .mcpc-row[hidden], .mcpc-hint[hidden] {
+        display: none;
+    }
+
+.mcpc-row {
+    display: contents;
+}
+
+.mcpc-label {
+    color: var(--sw-text-2);
+    font-size: var(--sw-text-sm);
+    user-select: none;
+}
+
+.mcpc-value {
+    min-width: 0;
+    padding: var(--sw-space-1) var(--sw-space-2);
+    border: 1px solid var(--sw-line);
+    border-radius: var(--sw-radius-sm);
+    background: var(--sw-surface-sunken);
+    font-family: var(--sw-font-mono);
+    font-size: var(--sw-mono-size);
+    overflow-wrap: anywhere;
+}
+
+/* A redacted secret: not selectable (the copy button copies the real value) */
+.mcpc-redacted {
+    user-select: none;
+    color: var(--sw-text-2);
+}
+
+/* The client config: the json (key redacted), its label and copy button on its first line */
+.mcpc-config > .mcpc-value {
+    white-space: pre-wrap;
+}
+
+.mcpc-config > .mcpc-label, .mcpc-config > :last-child {
+    align-self: start;
+}
+
+.mcpc-config > .mcpc-label {
+    padding-top: var(--sw-space-1);
+}
+
+.mcpc-hint {
+    margin: 0;
+    color: var(--sw-text-2);
+    font-size: var(--sw-text-sm);
+}
+
+@media (max-width: 600px) {
+    .mcpc-rows {
+        grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .mcpc-label {
+        grid-column: 1 / -1;
+        margin-top: var(--sw-space-1);
+    }
+}

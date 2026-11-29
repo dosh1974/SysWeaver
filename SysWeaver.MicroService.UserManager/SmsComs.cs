@@ -47,6 +47,7 @@ namespace SysWeaver.MicroService
             m[(int)UserManagerComOps.ChangePhone] = new(p.ChangePhone ?? "data.ChangePhoneText.txt");
             m[(int)UserManagerComOps.DeletedPhone] = new(p.DeletedPhone ?? "data.DeletedPhoneText.txt");
             m[(int)UserManagerComOps.ForcedResetPassword] = new(p.ForcedResetPassword ?? "data.ForcedResetPasswordText.txt");
+            m[(int)UserManagerComOps.AccountExists] = new(p.AccountExists ?? "data.AccountExistsText.txt");
 
 
             Footer = new(p.Footer ?? "data.FooterText.txt");
@@ -81,6 +82,9 @@ namespace SysWeaver.MicroService
             //  Localized message folders without the forced reset template use the reset template
             if ((m == null) && haveLang && (ops == UserManagerComOps.ForcedResetPassword))
                 m = messages.GetText(UserManagerComOps.ResetPassword);
+            //  Localized message folders without the account exists notice use the built in template
+            if ((m == null) && haveLang && (ops == UserManagerComOps.AccountExists))
+                m = Messages[(int)ops];
             if (m == null)
                 throw new Exception("Undefined text message " + ops);
             PhonePrefix.GetValidatedPhoneNumber(out var name, out var isoCountry, out var pre, out var num, target);

@@ -1100,3 +1100,10 @@ body.MediaPreview {
     user-select: text;
     -webkit-user-select: text;
 }
+
+/* Full screen without the Fullscreen api (an iPhone, media.js CreateChrome): the view fills the window (and its frames fill theirs) */
+Media-View.MediaChrome.MediaPseudoFull {
+    position: fixed;
+    inset: 0;
+    z-index: 999;
+}

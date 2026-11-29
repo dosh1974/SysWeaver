@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading.Tasks;
 using SysWeaver.Data;
@@ -258,8 +259,36 @@ namespace SysWeaver.Net
             {
                 r["EnvInfo.AppDescription"] = await tr.TranslateSafe(EnvInfo.AppDescription, language, "en", String.Concat("This is a description of the application named \"", EnvInfo.AppDisplayName, "\" and is displayed to the user"));
             }
-            return r.Freeze();
+            var frozen = r.Freeze();
+            //  Most pages have no translation that uses other variables: marked once here, so a request doesn't scan the translations for them
+            if (!HasInnerVars(frozen))
+                NoInnerVars.AddOrUpdate(frozen, null);
+            return frozen;
         }
+
+        /// <summary>
+        /// The translation variables (made by <see cref="GetTranslationVars"/>) that have no "${" in any variable whose name starts with 'V': nothing to
+        /// substitute per request (<see cref="SubstituteTranslationVars"/> returns them as they are)
+        /// </summary>
+        static readonly ConditionalWeakTable<IReadOnlyDictionary<String, String>, Object> NoInnerVars = new();
+
+        static bool HasInnerVars(IReadOnlyDictionary<String, String> translations)
+        {
+            foreach (var kv in translations)
+            {
+                var key = kv.Key;
+                if ((key.Length > 0) && (key[0] == 'V') && (kv.Value?.IndexOf("${", StringComparison.Ordinal) >= 0))
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// <see cref="GetTranslationVars"/> as a delegate, made once (a method group is a new delegate per call, it's used per templated request)
+        /// </summary>
+        Func<String, LanguageTemplate, Task<IReadOnlyDictionary<String, String>>> GetTranslationVarsFunc;
+
+        Func<String, LanguageTemplate, Task<IReadOnlyDictionary<String, String>>> TranslationVarsFunc => GetTranslationVarsFunc ??= GetTranslationVars;
 
         /// <summary>
         /// Substitute the variables inside of the translation variables whose name starts with 'V' (ex: "Welcome ${Session.NickName}") using the per request variables.
@@ -270,6 +299,8 @@ namespace SysWeaver.Net
         static IReadOnlyDictionary<String, String> SubstituteTranslationVars(IReadOnlyDictionary<String, String> translations, IReadOnlyDictionary<String, String> vars)
         {
             if ((translations == null) || (vars == null))
+                return translations;
+            if (NoInnerVars.TryGetValue(translations, out _))
                 return translations;
             Dictionary<String, String> r = null;
             foreach (var kv in translations)

@@ -497,12 +497,14 @@ namespace SysWeaver.Chat
                 throw new ArgumentException("Unknown chat id!", nameof(translateRequest.ChatId));
             var mid = translateRequest.MessageId;
             var m = await c.Provider.GetChatMessage(pid, mid, context).ConfigureAwait(false);
-            if (m == null)
+            //  A message to another user (an AI command result, a debug reply) is treated as unknown: the providers only check the room
+            if ((m == null) || !m.IsFor(context.Session?.Auth?.Guid))
                 throw new ArgumentException("Unknown message id!", nameof(translateRequest.MessageId));
             var to = context.Language;
             try
             {
-                return await TranslationCache.GetOrUpdateValueAsync(String.Join('\n', mid, to), async key =>
+                //  (the chat is part of the key: message ids are per chat, the same id in another chat is another message)
+                return await TranslationCache.GetOrUpdateValueAsync(String.Join('\n', translateRequest.ChatId, mid, to), async key =>
                 {
                     var translated = await context.Translator.TranslateOne(new TranslateRequest
                     {

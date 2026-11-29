@@ -33,6 +33,7 @@ namespace SysWeaver.MicroService
     [WebMenuEmbedded("User", "User/AddEmail", "Add email address", "auth/AddEmail.html", "Click to associate an email address to your account", "IconAddEmail", 40, "", false, nameof(SysWeaver) + "." + nameof(MicroService) + "." + nameof(UserManagerService) + "." + nameof(UserManagerService.CanAddEmail))]
     [WebMenuEmbedded("User", "User/ChangeEmail", "Change email address", "auth/ChangeEmail.html", "Click to change your associated email address", "IconChangeEmail", 41, "", false, nameof(SysWeaver) + "." + nameof(MicroService) + "." + nameof(UserManagerService) + "." + nameof(UserManagerService.CanChangeEmail))]
     [WebMenuEmbedded("User", "User/DeleteEmail", "Remove email address", "auth/DeleteEmail.html", "Click to remove your associated email address", "IconDeleteEmail", 42, "", false, nameof(SysWeaver) + "." + nameof(MicroService) + "." + nameof(UserManagerService) + "." + nameof(UserManagerService.CanDeleteEmail))]
+    [WebMenuEmbedded("User", "User/KeepEmail", "Keep email change", "auth/KeepEmail.html", "Stop the undo link that was sent to your old email address from working", "IconChangeEmail", 43, "", false, nameof(SysWeaver) + "." + nameof(MicroService) + "." + nameof(UserManagerService) + "." + nameof(UserManagerService.CanKeepEmailChange))]
 
     [WebMenuEmbedded("User", "User/AddPhone", "Add phone number", "auth/AddPhone.html", "Click to associate a phone number to your account", "IconAddPhone", 50, "", false, nameof(SysWeaver) + "." + nameof(MicroService) + "." + nameof(UserManagerService) + "." + nameof(UserManagerService.CanAddPhone))]
     [WebMenuEmbedded("User", "User/ChangePhone", "Change phone number", "auth/ChangePhone.html", "Click to change your associated phone number", "IconChangePhone", 51, "", false, nameof(SysWeaver) + "." + nameof(MicroService) + "." + nameof(UserManagerService) + "." + nameof(UserManagerService.CanChangePhone))]
@@ -146,7 +147,20 @@ namespace SysWeaver.MicroService
             return await HaveAnyEmail(uid).ConfigureAwait(false);
         }
 
-
+        /// <summary>
+        /// Show "Keep e-mail change" while an undo link of an e-mail address change still works (see <see cref="KeepEmailChange"/>)
+        /// </summary>
+        async Task<bool> CanKeepEmailChange(HttpServerRequest context, WebMenuItem item)
+        {
+            var s = context.Session;
+            if (s == null)
+                return false;
+            var uid = GetUid(s.Auth);
+            if (uid == 0)
+                return false;
+            using var c = await DbGetAsync().ConfigureAwait(false);
+            return (await GetUndoEmails(c, uid).ConfigureAwait(false)).Count > 0;
+        }
 
         async Task<bool> CanAddPhone(HttpServerRequest context, WebMenuItem item)
         {
@@ -297,6 +311,9 @@ namespace SysWeaver.MicroService
             if (shortCodeDigits > 16)
                 shortCodeDigits = 16;
             ShortCodeDigits = shortCodeDigits;
+            UndoEmailTimeout = TimeSpan.FromHours(Math.Clamp(p.UndoEmailHours, 1, 720));
+            KeepEmailDeviceAge = TimeSpan.FromDays(Math.Clamp(p.KeepEmailDeviceDays, 0, 365));
+            SignUpTargetLimits = GetCodeTryLimits(p.SignUpsPerTarget);
             CodeTryLimits = GetCodeTryLimits(p.CodeTriesPerUser);
             ResetCodeTryLimits = CodeTryLimits.Length > 0 ? CodeTryLimits : [new RateLimiterParams { Count = 10, Duration = 15 * 60 }];
 
@@ -354,6 +371,7 @@ namespace SysWeaver.MicroService
                 "DeletedPhone",
                 //  Optional (newer than the other templates): folders without it use the built in template
                 "*ChangedEmail",
+                "*AccountExists",
                 "*Header",
                 "*Footer"
                 );
@@ -1670,9 +1688,12 @@ namespace SysWeaver.MicroService
             public int TriesLeft;
             /// <summary>The account of the code, 0 for none (a sign up): its wrong tries also count per account, see <see cref="TrySessionCode"/></summary>
             public readonly long UserId;
+            /// <summary>The address of a code without an account (a sign up or an invitation: the subject, ex: "signup:x@example.com"), null for none: its wrong tries also count per address, see <see cref="TrySessionCode"/></summary>
+            public readonly String Target;
 
-            public ShortData(string shortCode, string token, DateTime expiration, string type, long userId, int triesLeft = 10)
+            public ShortData(string shortCode, string token, DateTime expiration, string type, long userId, int triesLeft = 10, String target = null)
             {
+                Target = target;
                 ShortCode = shortCode;
                 Token = token;
                 Expiration = expiration;
@@ -1904,6 +1925,7 @@ namespace SysWeaver.MicroService
                 case CauseUsed: return p + "it was already used.";
                 case CauseReplaced: return p + "a newer link was sent, use the link in the newest message.";
                 case CauseExpired: return p + "it has expired.";
+                case CauseKept: return p + "the owner of the account confirmed the change (signed in with a passkey from before it). If that wasn't you, contact the support of this site.";
                 case CauseNewerContact: return p + (kindType == DbAction.AddPhone ? "a newer phone number was confirmed for the account after it was sent." : "a newer e-mail address was confirmed for the account after it was sent.");
                 case AccountEvents.PasswordChanged: return p + "the password of the account was changed after it was sent.";
                 case AccountEvents.PasswordForcedReset: return p + "an administrator required a new password after it was sent.";
@@ -2047,7 +2069,7 @@ namespace SysWeaver.MicroService
                 await tr.CommitAsync().ConfigureAwait(false);
             }
             if (context != null)
-                context.Session.Set(ShortCodeName, new ShortData(shortCode, token.Replace(' ', '+'), shortExpiration ?? expiration, type, SubjectUserId(subject)));
+                context.Session.Set(ShortCodeName, new ShortData(shortCode, token.Replace(' ', '+'), shortExpiration ?? expiration, type, SubjectUserId(subject), target: SubjectUserId(subject) == 0 ? subject : null));
             return Tuple.Create(token, shortCode);
         }
 
@@ -2163,7 +2185,24 @@ namespace SysWeaver.MicroService
             //  Every com but Email sends to a phone number (Sms and WhatsApp): the phone is kept for any of them (AS7-11: with WhatsApp first in the
             //  coms order the sign up lost the phone, only "Sms" was checked)
             var isEmail = cn == "Email";
-            var tokens = await GetNewUserToken("signup", null, isEmail ? target : null, isEmail ? null : target, salt, null, null, null, null, context).ConfigureAwait(false);
+            //  Too many sign up messages to this address: the same answer, nothing is sent (so the limit tells nothing about the address)
+            if (!TrySignUpTarget(TargetSubject("signup", target)))
+            {
+                SetDecoySignUpCode(target, context);
+                Manager.AddMessage("Sign up: too many sign up messages to the address, nothing was sent", MessageLevels.Debug);
+                return true;
+            }
+            Tuple<String, String> tokens;
+            try
+            {
+                tokens = await GetNewUserToken("signup", null, isEmail ? target : null, isEmail ? null : target, salt, null, null, null, null, context).ConfigureAwait(false);
+            }
+            catch (UserAlreadyExistException)
+            {
+                //  The same answer as for a new account (no account enumeration): the owner gets a notice instead of a code
+                await SendAccountExists(com, target, context).ConfigureAwait(false);
+                return true;
+            }
             String link = String.Concat(LinkRoot(context), "auth/ChoosePassword.html?", HttpUtility.UrlEncode(tokens.Item1));
             /*            String link = String.Concat(LinkRoot(context), "auth/ChoosePassword.html?user=",
                             HttpUtility.UrlEncode(target),
@@ -2181,6 +2220,39 @@ namespace SysWeaver.MicroService
             var lang = await GetLang(context?.Session?.Language).ConfigureAwait(false);
             await com.Send(UserManagerComOps.SignUp, lang, target, d, TextSystemString).ConfigureAwait(false);
             return true;
+        }
+
+        /// <summary>
+        /// Sign up with the address (or phone number) of an existing account: the session gets a short code as for a new account (that code was
+        /// never sent, so the code step answers as it does for a wrong code), and the address gets a notice that it has an account, with a link to
+        /// reset the password (<see cref="UserManagerComOps.AccountExists"/>). Nothing else changes.
+        /// </summary>
+        async Task SendAccountExists(IUserManagerComs com, String target, HttpServerRequest context)
+        {
+            SetDecoySignUpCode(target, context);
+            var d = GetMessageParams(context,
+                    "[Email]", target,
+                    "[Link]", String.Concat(LinkRoot(context), "auth/ForgotPassword.html")
+                );
+            var lang = await GetLang(context?.Session?.Language).ConfigureAwait(false);
+            await com.Send(UserManagerComOps.AccountExists, lang, target, d, TextSystemString).ConfigureAwait(false);
+            Manager.AddMessage("Sign up with the address of an existing account: sent the account exists notice instead of a code", MessageLevels.Debug);
+        }
+
+        /// <summary>
+        /// Give the session a sign up code that was never sent (and a token that matches no link), so that the code step of a sign up that sent no code
+        /// answers as for a wrong code (the same as a real sign up)
+        /// </summary>
+        void SetDecoySignUpCode(String target, HttpServerRequest context)
+        {
+            String code;
+            String token;
+            using (var rng = SecureRng.Get())
+            {
+                code = rng.GetNumericCode(ShortCodeDigits);
+                token = rng.GetGuid48();
+            }
+            context.Session.Set(ShortCodeName, new ShortData(code, token, DateTime.UtcNow + NewUserShortTimeout, DbAction.CreateUser, 0, target: TargetSubject("signup", target)));
         }
 
         static readonly new Task<ManagedLanguageMessages> NoLang = Task.FromResult((ManagedLanguageMessages)null);

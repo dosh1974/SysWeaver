@@ -64,6 +64,21 @@ namespace SysWeaver
         internal static readonly ConcurrentDictionary<String, Tuple<DateTime, Object>> Cache = new ConcurrentDictionary<string, Tuple<DateTime, object>>(StringComparer.Ordinal);
 
         /// <summary>
+        /// The most entries of <see cref="Cache"/> (one per processed file content, kept for the life of the process before): when full it's cleared,
+        /// the meta data is then read from the disc again
+        /// </summary>
+        internal const int MaxCached = 20_000;
+
+        static void Remember(String dataName, DateTime lwt, T data)
+        {
+            var c = Cache;
+            //  (Count takes every lock, but this only runs after a disc read or write)
+            if (c.Count >= MaxCached)
+                c.Clear();
+            c[dataName] = Tuple.Create(lwt, (Object)data);
+        }
+
+        /// <summary>
         /// Process a single file and return it's meta data.
         /// Reads any existing meta data, calls the process function and stores the result if non null.
         /// Failure to store the meta data is ignored (the associated files are deleted at process exit).
@@ -104,12 +119,12 @@ namespace SysWeaver
                 {
                     try
                     {
-                        using var ms = new MemoryStream((int)fi.Length * 4);
+                        using var ms = new MemoryStream((int)Math.Min(fi.Length * 4, 64L << 20));
                         using (var s = fi.OpenRead())
                             await comp.DecompressAsync(s, ms).ConfigureAwait(false);
                         data = ser.Create<T>(ms.GetBuffer().AsSpan().Slice(0, (int)ms.Length));
                         FileMetaData.Touch(fi);
-                        cache[dataName] = Tuple.Create(lwt, (Object)data);
+                        Remember(dataName, lwt, data);
                     }
                     catch
                     {
@@ -145,7 +160,7 @@ namespace SysWeaver
                         await comp.CompressAsync(ser.Serialize(data), o, CompEncoderLevels.Balanced).ConfigureAwait(false);
                 }
                 fi.Refresh();
-                cache[dataName] = Tuple.Create(fi.LastWriteTimeUtc, (Object)data);
+                Remember(dataName, fi.LastWriteTimeUtc, data);
             }
             catch
             {

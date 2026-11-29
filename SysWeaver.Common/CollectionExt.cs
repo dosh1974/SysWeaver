@@ -230,6 +230,40 @@ namespace SysWeaver
                 col.RemoveLast();
         }
 
+        /// <summary>
+        /// Add an item first in a list of the most recent items and drop the oldest above a size, locked on the list (the "recent messages" of the
+        /// email and text message services: read them with <see cref="ToArrayLocked{T}(LinkedList{T})"/>, or in a lock on the list)
+        /// </summary>
+        /// <typeparam name="T">The element type</typeparam>
+        /// <param name="col">The list (also the lock)</param>
+        /// <param name="item">The new item</param>
+        /// <param name="keep">The most items to keep</param>
+        public static void AddFirstLocked<T>(this LinkedList<T> col, T item, int keep)
+        {
+            lock (col)
+            {
+                col.AddFirst(item);
+                col.Drain(keep);
+            }
+        }
+
+        /// <summary>
+        /// A copy of a list that is changed in a lock on itself (ex: <see cref="AddFirstLocked{T}"/>): enumerating the list while another thread
+        /// adds to it throws ("Collection was modified")
+        /// </summary>
+        /// <typeparam name="T">The element type</typeparam>
+        /// <param name="col">The list (also the lock)</param>
+        /// <returns>The items, first to last</returns>
+        public static T[] ToArrayLocked<T>(this LinkedList<T> col)
+        {
+            lock (col)
+            {
+                var a = new T[col.Count];
+                col.CopyTo(a, 0);
+                return a;
+            }
+        }
+
     }
 
 

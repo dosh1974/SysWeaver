@@ -133,7 +133,7 @@ namespace SysWeaver
                 if (Environment.ProcessId == 1) // Running inside docker container or similar, no terminal available
                     return false;
                 var term = Environment.GetEnvironmentVariable("TERM");
-                return term != null && term.ToLower() != "dumb";
+                return term != null && !String.Equals(term, "dumb", StringComparison.OrdinalIgnoreCase);
             }
         }
 

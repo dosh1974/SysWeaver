@@ -543,6 +543,37 @@ namespace SimpleStack.Orm
             }
         }
 
+        /// <summary>
+        /// The escape character of the LIKE patterns made by StartsWith / EndsWith / Contains: '!' (not a backslash, that MySQL and
+        /// PostgreSQL also treat as an escape inside string literals; '!' means the same on MySQL, PostgreSQL, SQLite and SQL Server)
+        /// </summary>
+        public const char LikeEscapeChar = '!';
+
+        /// <summary>
+        /// Escape a text for use inside a LIKE pattern with <see cref="LikeEscapeChar"/>: the wildcards '%' and '_', the SQL Server
+        /// character class '[' and the escape character itself match literally.
+        /// SysWeaver change (2026-11-28): before, the value was used as it is, so "a_b" also matched "axb" and "100%" matched everything starting with "100".
+        /// </summary>
+        /// <param name="value">The text</param>
+        /// <returns>The escaped text</returns>
+        public static string EscapeLike(string value)
+        {
+            if (string.IsNullOrEmpty(value))
+                return value;
+            if (value.IndexOfAny(LikeSpecial) < 0)
+                return value;
+            var sb = new System.Text.StringBuilder(value.Length + 8);
+            foreach (var c in value)
+            {
+                if (Array.IndexOf(LikeSpecial, c) >= 0)
+                    sb.Append(LikeEscapeChar);
+                sb.Append(c);
+            }
+            return sb.ToString();
+        }
+
+        static readonly char[] LikeSpecial = { '%', '_', '[', LikeEscapeChar };
+
         public virtual string GetStringFunction(string functionName, string quotedColumnName,
             StatementParameters parameters, params string[] availableParameters)
         {
@@ -561,14 +592,14 @@ namespace SimpleStack.Orm
                 case "tolower":
                     return $"lower({quotedColumnName})";
                 case "startswith":
-                    parameters[availableParameters[0]].Value = parameters[availableParameters[0]].Value.ToString().ToUpper() + "%";
-                    return $"upper({quotedColumnName}) LIKE {availableParameters[0]} ";
+                    parameters[availableParameters[0]].Value = EscapeLike(parameters[availableParameters[0]].Value.ToString().ToUpper()) + "%";
+                    return $"upper({quotedColumnName}) LIKE {availableParameters[0]} ESCAPE '!' ";
                 case "endswith":
-                    parameters[availableParameters[0]].Value = "%" + parameters[availableParameters[0]].Value.ToString().ToUpper();
-                    return $"upper({quotedColumnName}) LIKE {availableParameters[0]} ";
+                    parameters[availableParameters[0]].Value = "%" + EscapeLike(parameters[availableParameters[0]].Value.ToString().ToUpper());
+                    return $"upper({quotedColumnName}) LIKE {availableParameters[0]} ESCAPE '!' ";
                 case "contains":
-                    parameters[availableParameters[0]].Value = "%" + parameters[availableParameters[0]].Value.ToString().ToUpper() + "%";
-                    return $"upper({quotedColumnName}) LIKE {availableParameters[0]} ";
+                    parameters[availableParameters[0]].Value = "%" + EscapeLike(parameters[availableParameters[0]].Value.ToString().ToUpper()) + "%";
+                    return $"upper({quotedColumnName}) LIKE {availableParameters[0]} ESCAPE '!' ";
                 case "compareto":
                     return $"strcmp({quotedColumnName},{availableParameters[0]})";
                 case "substring":

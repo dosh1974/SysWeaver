@@ -267,6 +267,12 @@ namespace SysWeaver.AI
                     return t;
                 t = LoadWorkflow(name);
                 w[name] = t;
+                //  A failed load (ex: an unknown name) is not kept: every made up name would stay in the dictionary
+                t.ContinueWith(static (x, s) =>
+                {
+                    var (d, n) = ((System.Collections.Concurrent.ConcurrentDictionary<String, Task<ComfyUiWorkflow>>, String))s;
+                    d.TryRemove(new KeyValuePair<String, Task<ComfyUiWorkflow>>(n, x));
+                }, (w, name), CancellationToken.None, TaskContinuationOptions.NotOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
                 return t;
             }
         }

@@ -871,6 +871,32 @@
             Optional child items
             </summary>
         </member>
+        <member name="F:SysWeaver.MicroService.WebMenuItem.Flags">
+            <summary>
+            State flags (disabled, checked), typically set by the dynamic function of the menu attribute
+            </summary>
+        </member>
+        <member name="T:SysWeaver.MicroService.WebMenuItemFlags">
+            <summary>
+            State flags of a menu item (<see cref="F:SysWeaver.MicroService.WebMenuItem.Flags"/>), read by the app shell (srcWeb/shell/menu.js, MenuFlags).
+            Typically set by the dynamic function of a menu attribute (ex: check the active choice, disable an item that can't be used right now).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.MicroService.WebMenuItemFlags.None">
+            <summary>
+            A normal item
+            </summary>
+        </member>
+        <member name="F:SysWeaver.MicroService.WebMenuItemFlags.Disabled">
+            <summary>
+            The item is shown disabled (it can't be activated)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.MicroService.WebMenuItemFlags.Checked">
+            <summary>
+            The item is shown checked (ex: the active theme)
+            </summary>
+        </member>
         <member name="T:SysWeaver.MicroService.WebMenuItemTypes">
             <summary>
             The type (action) of a menu item

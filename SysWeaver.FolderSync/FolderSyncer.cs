@@ -121,7 +121,7 @@ namespace SysWeaver.FolderSync
             Byte[] data = new Byte[mem];
             var e = Encoding.ASCII;
             --count;
-            var h = MD5.Create();
+            using var h = MD5.Create();
             int l;
             for (int i = 0; i < count; ++ i)
             {
@@ -684,17 +684,18 @@ namespace SysWeaver.FolderSync
             version = res.Version;
             sourceBytes = 0;
             sourceFileCount = 0;
+            //  The names come from the server: each one must stay inside the local folders (path traversal: "../../x" read or wrote any local file)
             await res.Keep.Nullable().ProcessAsyncValue(async x =>
             {
-                var fn = x.Replace('/', Path.DirectorySeparatorChar);
-                var dst = Path.Combine(downloadFolder, fn);
+                if (!PathExt.TryCombineRelative(out var dst, downloadFolder, x) || !PathExt.TryCombineRelative(out var src, destFolder, x))
+                    throw new Exception("Invalid file name " + x.ToQuoted() + " from the server!");
                 var fi = new FileInfo(dst);
                 if (!fi.Exists)
                 {
                     var ex = await PathExt.EnsureCanWriteFileAsync(dst).ConfigureAwait(false);
                     if (ex != null)
                         throw ex;
-                    ex = await PathExt.TryCopyFileAsync(Path.Combine(destFolder, fn), dst).ConfigureAwait(false);
+                    ex = await PathExt.TryCopyFileAsync(src, dst).ConfigureAwait(false);
                     onEvent?.Invoke(FolderSyncEvents.Completed, dst);
                     if (ex != null)
                         throw ex;
@@ -721,9 +722,10 @@ namespace SysWeaver.FolderSync
 
                 async Task<ReadOnlyMemory<Byte>> CacheCdc(String fn)
                 {
-                    var dst = Path.Combine(downloadFolder, fn);
-                    if (!File.Exists(dst))
-                        dst = Path.Combine(destFolder, fn);
+                    if (!PathExt.TryCombineRelative(out var dst, downloadFolder, fn))
+                        return ReadOnlyMemory<Byte>.Empty;
+                    if (!File.Exists(dst) && !PathExt.TryCombineRelative(out dst, destFolder, fn))
+                        return ReadOnlyMemory<Byte>.Empty;
                     if (File.Exists(dst))
                         await ContentDependentChunking.Add(dst, props).ConfigureAwait(false);
                     return ReadOnlyMemory<Byte>.Empty;
@@ -733,7 +735,8 @@ namespace SysWeaver.FolderSync
                 {
                     var x = dl.Name;
                     var fn = x.Replace('/', Path.DirectorySeparatorChar);
-                    var targetFile = Path.Combine(downloadFolder, fn);
+                    if (!PathExt.TryCombineRelative(out var targetFile, downloadFolder, x))
+                        throw new Exception("Invalid file name " + x.ToQuoted() + " from the server!");
                     var ex = await PathExt.EnsureCanWriteFileAsync(targetFile).ConfigureAwait(false);
                     if (ex != null)
                         throw ex;

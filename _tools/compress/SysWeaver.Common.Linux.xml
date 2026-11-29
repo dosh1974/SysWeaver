@@ -15,6 +15,12 @@
             <see cref="M:SysWeaver.LinuxPlatformTools.FlushToDisc(System.Runtime.InteropServices.SafeHandle)"/> is a no-op. <see cref="M:SysWeaver.LinuxPlatformTools.MakeDirectoryAccessableToEveryOne(System.String)"/> uses mode bits and POSIX default ACL's (setfacl).</para>
             <para>Failures are counted in an <see cref="T:SysWeaver.ExceptionTracker"/> exposed through <see cref="M:SysWeaver.LinuxPlatformTools.GetStats"/>.</para>
             </remarks>
+            <summary>
+            The network connections (<see cref="T:SysWeaver.Net.INetConnections"/>), read from /proc/net/tcp, tcp6, udp and udp6.
+            The owning process is found by matching the socket inodes with the open files of the processes (/proc/[pid]/fd),
+            only the processes that this process may inspect are found (all of them when running as root).
+            Linux doesn't tell when a connection was created (<see cref="F:SysWeaver.Net.NetConnection.Created"/> is default).
+            </summary>
         </member>
         <member name="P:SysWeaver.LinuxPlatformTools.Name">
             <summary>
@@ -115,6 +121,31 @@
             Returns the exception statistics (system "Linux.Platform", names prefixed with "Exception.").
             </summary>
             <returns>The statistics.</returns>
+        </member>
+        <member name="M:SysWeaver.LinuxPlatformTools.TryGetConnections(System.Collections.Generic.List{SysWeaver.Net.NetConnection},System.Boolean)">
+            <summary>
+            Get all network connections of this computer (TCP connections and listeners, and the bound UDP ports), with the owning process (if it can be found).
+            </summary>
+            <param name="into">The connections are added to this list</param>
+            <param name="includeUdp">True to include the bound UDP ports</param>
+            <returns>True if successful, false if /proc/net couldn't be read (the exception is tracked in the stats)</returns>
+        </member>
+        <member name="M:SysWeaver.LinuxPlatformTools.Read(System.Collections.Generic.List{SysWeaver.Net.NetConnection},System.Collections.Generic.List{System.Int64},System.String,SysWeaver.Net.NetConnectionProtocols,System.Boolean)">
+            <summary>
+            Read a /proc/net file, ex: "  0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 12345 1 ..."
+            (sl, local address, remote address, state, queues, timer, retransmits, uid, timeout, inode)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.LinuxPlatformTools.TryParseEndPoint(System.String,System.Boolean,System.Net.IPAddress@,System.Int32@)">
+            <summary>
+            Parse "0100007F:1F90" (IPv4) or "00000000000000000000000001000000:1F90" (IPv6): the address is written as 32 bit words in host byte order (little endian), the port in hex
+            </summary>
+        </member>
+        <member name="M:SysWeaver.LinuxPlatformTools.GetSocketOwners">
+            <summary>
+            Map socket inodes to the process that has them open (from the "socket:[inode]" links in /proc/[pid]/fd)
+            </summary>
+            <returns>The owners, null if /proc can't be read</returns>
         </member>
     </members>
 </doc>

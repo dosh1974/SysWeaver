@@ -65,6 +65,9 @@ namespace SysWeaver.MicroService
         /// <returns>1 if ok, 0 if wrong (or expired), -2 if too many wrong codes were tried for the user id (wait and try again)</returns>
         /// <exception cref="HttpResponseException">400: no user id</exception>
         [WebApi]
+        //  Account codes can be tried from any browser: also limited per client address (a campaign over many accounts, each within its own limit)
+        [WebApiServiceRateLimit(100, 1, 200, 5)]
+        [WebApiIpRateLimit(20, 60, 10, 10)]
         public async Task<int> ValidateResetCode(ResetCodeRequest request, HttpServerRequest context)
         {
             var s = context.Session;
@@ -171,6 +174,7 @@ namespace SysWeaver.MicroService
         /// <returns>The user name of the deleted user or null if it fails</returns>
         [WebApi]
         [WebApiAudit(AuditGroup)]
+        [WebApiAuditFilterParams(nameof(AuditInputFilter_Token))]
         public async Task<String> DeleteUser(String token, HttpServerRequest context)
         {
             var dataD = await GetAction<long>(token, DbAction.DeleteUser, context).ConfigureAwait(false);
@@ -224,6 +228,7 @@ namespace SysWeaver.MicroService
         /// <returns>Response</returns>
         [WebApi]
         [WebApiAudit(AuditGroup)]
+        [WebApiAuditFilterParams(nameof(AuditInputFilter_AddUser))]
         public async Task<UserLoginResponse> AddUser(AddUserRequest r, HttpServerRequest context)
         {
             var auth = await CreateUser(r, context, true).ConfigureAwait(false);
@@ -248,6 +253,7 @@ namespace SysWeaver.MicroService
         [WebApi]
         [WebApiAuth]
         [WebApiAudit(AuditGroup)]
+        [WebApiAuditFilterParams(nameof(AuditInputFilter_SetPassword))]
         public async Task<bool> SetPassword(SetPasswordRequest request, HttpServerRequest context)
         {
             var user = ValidatePasswordRequestData(request, context);
@@ -265,7 +271,9 @@ namespace SysWeaver.MicroService
             //  A password change revokes every outstanding link of the user whose meaning depends on the old state (see ActionTokenGroups)
             await RevokeOnEvent(c, id, AccountEvents.PasswordChanged).ConfigureAwait(false);
             tr.Commit();
-            Manager.AddMessage(MessageLevels.Info, $"User #{id} changed their password");
+            //  The other sessions of the user signed in with the old password (or may be an attacker's): signed out, this one stays
+            var n = SignOutUser(context, id, "Your password was changed: sign in again", true);
+            Manager.AddMessage(MessageLevels.Info, $"User #{id} changed their password, {n} other session(s) signed out");
             return true;
         }
 
@@ -603,6 +611,7 @@ namespace SysWeaver.MicroService
         /// <returns>True if password was changed</returns>
         [WebApi]
         [WebApiAudit(AuditGroup)]
+        [WebApiAuditFilterParams(nameof(AuditInputFilter_AddUser))]
         public async Task<UserLoginResponse> ResetPassword(AddUserRequest login, HttpServerRequest context)
         {
             var s = context?.Session;
@@ -664,6 +673,13 @@ namespace SysWeaver.MicroService
                 //  The password changed: the other (older) links of the user stop working (see ActionTokenGroups)
                 await RevokeOnEvent(c, id, AccountEvents.PasswordChanged).ConfigureAwait(false);
                 await tr.CommitAsync().ConfigureAwait(false);
+            }
+            //  A password reset (ex: the password leaked): every other session of the user is signed out (adding a first password changes no sign in)
+            if (actionType == DbAction.ResetPassword)
+            {
+                var n = SignOutUser(context, id, "Your password was reset: sign in again", true);
+                if (n > 0)
+                    how = String.Concat(how, ", ", n.ToString(System.Globalization.CultureInfo.InvariantCulture), " other session(s) signed out");
             }
             Manager.AddMessage(MessageLevels.Info, $"User #{id} {how}");
             var ret = new UserLoginResponse
@@ -818,6 +834,7 @@ namespace SysWeaver.MicroService
         /// <returns>True if successful</returns>
         [WebApi]
         [WebApiAudit(AuditGroup)]
+        [WebApiAuditFilterParams(nameof(AuditInputFilter_Token))]
         public async Task<bool> DeletePassword(String token, HttpServerRequest context)
         {
             var dataD = await GetAction<long>(token, DbAction.DeletePassword, context).ConfigureAwait(false);
@@ -1070,6 +1087,7 @@ namespace SysWeaver.MicroService
         /// <returns>True if successful</returns>
         [WebApi]
         [WebApiAudit(AuditGroup)]
+        [WebApiAuditFilterParams(nameof(AuditInputFilter_Token))]
         public async Task<bool> AddEmail(String token, HttpServerRequest context)
         {
             var dataD = await GetAction<InternalNewEmailData>(token, DbAction.AddEmail, context).ConfigureAwait(false);
@@ -1341,6 +1359,7 @@ namespace SysWeaver.MicroService
         /// <returns>True if successful</returns>
         [WebApi]
         [WebApiAudit(AuditGroup)]
+        [WebApiAuditFilterParams(nameof(AuditInputFilter_Token))]
         public async Task<bool> AddPhone(String token, HttpServerRequest context)
         {
             var dataD = await GetAction<InternalNewPhoneData>(token, DbAction.AddPhone, context).ConfigureAwait(false);

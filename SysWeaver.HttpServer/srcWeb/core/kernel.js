@@ -453,4 +453,46 @@
             });
         },
     };
+
+    /**
+     * Page entry point without inline script (blocked by the script policy): `<body data-sw-main="pageMain()">` (or the older onload=) is
+     * taken over (attribute and handler cleared), the function is called on the load event, once. Other onload texts are left to the browser.
+     */
+    if (!Sw.BodyOnLoadTaken && (document.readyState !== "complete")) {
+        Sw.BodyOnLoadTaken = true;
+        const take = () => {
+            const b = document.body;
+            //  data-sw-main="pageMain()": the same without any inline script (no console error under an enforced policy)
+            const a = b && (b.getAttribute("data-sw-main") || b.getAttribute("onload"));
+            if (!a)
+                return;
+            const m = /^\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\(\s*\)\s*;?\s*$/.exec(a);
+            if (!m)
+                return;
+            b.removeAttribute("onload");
+            //  (the parser registered the handler already: else it runs too, or is refused with a console error)
+            try {
+                b.onload = null;
+            }
+            catch {
+            }
+            window.addEventListener("load", () => {
+                //  "Sw.TextPage.Main()" is called as a method: this = Sw.TextPage (the object it is on), as the text says
+                let owner = window;
+                let f = window;
+                for (const p of m[1].split(".")) {
+                    owner = f;
+                    f = f == null ? null : f[p];
+                }
+                if (typeof f === "function")
+                    f.call(owner);
+                else
+                    console.warn("Sw: the page entry point " + m[1] + " is not a function");
+            }, { once: true });
+        };
+        if (document.body)
+            take();
+        else
+            document.addEventListener("DOMContentLoaded", take, { once: true });
+    }
 })();

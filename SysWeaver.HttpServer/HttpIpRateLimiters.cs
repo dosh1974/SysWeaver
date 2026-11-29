@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Net;
 using System.Threading;
 
@@ -39,7 +40,12 @@ namespace SysWeaver.Net
 
         sealed class Entry
         {
-            public Entry(HttpRateLimiter l) => Limiter = l;
+            //  (used now: a prune between the add and the first use must not remove it)
+            public Entry(HttpRateLimiter l)
+            {
+                Limiter = l;
+                LastUsed = Environment.TickCount64;
+            }
             public readonly HttpRateLimiter Limiter;
             public long LastUsed;
         }
@@ -75,17 +81,27 @@ namespace SysWeaver.Net
         /// <returns>The limiter</returns>
         public HttpRateLimiter Get(HttpServerRequest request)
         {
-            var key = GetKey(request?.GetIpAddress());
+            var key = request?.ClientKey ?? GetKey(null);
             var now = Environment.TickCount64;
             var l = Limiters;
             if (!l.TryGetValue(key, out var e))
             {
-                if (l.Count >= MaxAddresses)
+                //  (an approximate count: ConcurrentDictionary.Count takes every lock, and a new address is the normal case of a scan)
+                if (Volatile.Read(ref ApproxCount) >= MaxAddresses)
                     Prune(now);
-                e = l.GetOrAdd(key, _ => new Entry(new HttpRateLimiter(P)));
+                var n = new Entry(new HttpRateLimiter(P));
+                while (!l.TryGetValue(key, out e))
+                {
+                    if (l.TryAdd(key, n))
+                    {
+                        Interlocked.Increment(ref ApproxCount);
+                        e = n;
+                        break;
+                    }
+                }
             }
             Volatile.Write(ref e.LastUsed, now);
-            if (now >= Interlocked.Read(ref NextPrune))
+            if (now >= Volatile.Read(ref NextPrune))
             {
                 Interlocked.Exchange(ref NextPrune, now + IdleMs);
                 Prune(now);
@@ -98,6 +114,17 @@ namespace SysWeaver.Net
         /// </summary>
         public int Count => Limiters.Count;
 
+        /// <summary>
+        /// The number of addresses in <see cref="Limiters"/>, kept by the adds and removes (may be off briefly while they run)
+        /// </summary>
+        int ApproxCount;
+
+        void Remove(KeyValuePair<String, Entry> x)
+        {
+            if (Limiters.TryRemove(x))
+                Interlocked.Decrement(ref ApproxCount);
+        }
+
         void Prune(long now)
         {
             var l = Limiters;
@@ -106,15 +133,15 @@ namespace SysWeaver.Net
             {
                 var e = x.Value;
                 if ((Volatile.Read(ref e.LastUsed) < limit) && (e.Limiter.Waiting <= 0))
-                    l.TryRemove(x);
+                    Remove(x);
             }
-            if (l.Count < MaxAddresses)
+            if (Volatile.Read(ref ApproxCount) < MaxAddresses)
                 return;
             //  Still too many (a large distributed attack): drop the least recently used half
             var all = l.ToArray();
             Array.Sort(all, (a, b) => Volatile.Read(ref a.Value.LastUsed).CompareTo(Volatile.Read(ref b.Value.LastUsed)));
             for (int i = 0; i < all.Length / 2; ++i)
-                l.TryRemove(all[i]);
+                Remove(all[i]);
         }
     }
 }

@@ -11,7 +11,7 @@
 
 ## Purpose
 
-The build step `Compress.exe -Methods br .\srcWeb\*+ .\web` compresses everything in this folder (Brotli) into the generated `web/` folder, whose `*.br` files are embedded as resources. The embedded files are served at their relative path, so `explore/table.html` here becomes the URL `explore/table.html` on the server.
+The build step `Compress.exe -Methods br .\srcWeb\*+ .\web` compresses everything in this folder except the documentation (`.md`, Brotli) into the generated `web/` folder, whose `*.br` files are embedded as resources. The embedded files are served at their relative path, so `explore/table.html` here becomes the URL `explore/table.html` on the server.
 
 ## Contents
 

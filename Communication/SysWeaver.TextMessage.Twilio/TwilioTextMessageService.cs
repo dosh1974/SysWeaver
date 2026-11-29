@@ -576,11 +576,7 @@ namespace SysWeaver.TextMessage
 
         void AddRecord(TwilioTextMessage rec)
         {
-            lock (Messages)
-            {
-                Messages.AddFirst(rec);
-                Messages.Drain(Size);
-            }
+            Messages.AddFirstLocked(rec, Size);
         }
 
         void PublishIncoming(IncomingTextMessage m)
@@ -640,7 +636,7 @@ namespace SysWeaver.TextMessage
         [WebApiRequestCache(1)]
         [WebMenuTable(null, "TwilioMessages", "Twilio messages", "The list of Twilio messages")]
         public TableData MessageTable(TableDataRequest request)
-            => TableDataTools.Get(request, 2000, Messages, "Twilio messages");
+            => TableDataTools.Get(request, 2000, Messages.ToArrayLocked(), "Twilio messages");
 
         #endregion//Receiving
 

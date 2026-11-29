@@ -326,6 +326,24 @@ class AuditBrowser {
                 t.Reset,
             ],
         });
+        //  "Verify integrity": the keyed hash chain of the file audit storage (SimpleAuditService.VerifyAuditChain), when the server has it
+        Sw.Access.CanCall("../Api/Audit/VerifyAuditChain").then(ok => {
+            if (!ok)
+                return;
+            t.Page.Header.AddAction(new Sw.Button({
+                Text: _TF("Verify integrity", "Text of a button of the audit browser that checks that no audit record was changed or removed"),
+                Title: _TF("Check that no audited call was changed, removed or added in the audit files (keyed hash chain)", "Tool tip of the verify integrity button of the audit browser"),
+                Icon: "check",
+                OnClick: async () => {
+                    const r = await Sw.Net.Send("../Api/Audit/VerifyAuditChain", null);
+                    if (r && r.Ok)
+                        Sw.Info(_T("Audit integrity verified: {0} records, nothing changed or missing", Sw.Format.Number(r.Records), "Toast after a successful audit integrity check. {0} is the number of checked records"));
+                    else
+                        await Sw.Dialog.Alert(_TF("The audit files were changed", "Title of the dialog shown when the audit integrity check failed"),
+                            (r && r.Problems ? r.Problems.join("\n") : "") || _TF("The check failed.", "Text of the dialog when the audit integrity check gave no details"));
+                },
+            }));
+        }, () => { });
         t.BuildBar();
         t.Chips = Sw.el("div.ab-chips", { attrs: { role: "group", "aria-label": _TF("Active filters", "Accessible name of the list of active filters in the audit browser") } });
         t.BuildChart();
@@ -701,7 +719,7 @@ class AuditBrowser {
                 t.FacetOpen = t.FacetOpen || Object.fromEntries(AuditBrowser.FacetFields.map((f, n) => [f, n < 5]));
                 t.FacetOpen[field] = d.open;
                 if (d.open && !t.Facets[field])
-                    t.RefreshFacets();
+                    t.LoadFacets();
             });
             e.append(d);
         });
@@ -813,6 +831,19 @@ class AuditBrowser {
     }
 
     /**
+     * Load the open value lists for an action of the user (opening a list, the value dialog): a failure is reported like a failed search.
+     * @returns {Promise<void>}
+     */
+    LoadFacets() {
+        const t = this;
+        const gen = t.Gen;
+        return t.RefreshFacets(gen).catch(e => {
+            if (gen === t.Gen)
+                Sw.Fail(_TF("Failed to search the audit:", "Error message of the audit browser, followed by the reason") + "\n" + (e.message || e));
+        });
+    }
+
+    /**
      * Load the open value lists.
      * @param {number} [gen] - The request, default the current.
      * @returns {Promise<void>}
@@ -912,7 +943,7 @@ class AuditBrowser {
                         : _TF("Show more", "Text of a button that shows more values in a list"),
                     Kind: "ghost", Small: true, OnClick: () => {
                         t.ShowMore[field] = !t.ShowMore[field];
-                        return t.RefreshFacets();
+                        return t.LoadFacets();
                     },
                 }).E));
             if (!rows.length && f)
@@ -1111,7 +1142,7 @@ class AuditBrowser {
             Buttons: [{ Text: _TF("Close", "Text of a button that closes a dialog"), Dismiss: true }],
         });
         t.ShowFacets();
-        t.RefreshFacets();
+        t.LoadFacets();
         await p;
     }
 

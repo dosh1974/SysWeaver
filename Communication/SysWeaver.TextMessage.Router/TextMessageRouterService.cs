@@ -236,6 +236,16 @@ namespace SysWeaver.TextMessage
             }
         }
 
+        /// <summary>
+        /// After a null answer of a poll (the call should block until there is data): a null that came back within a second is waited for
+        /// (<see cref="PollRetryDelay"/>), so a provider that answers null at once isn't called in a tight loop. A null after a long wait is polled again at once.
+        /// </summary>
+        async Task NullAnswerDelay(long started, CancellationToken cancel)
+        {
+            if ((Environment.TickCount64 - started) < 1000)
+                await Task.Delay(PollRetryDelay, cancel).ContinueWith(_ => { }).ConfigureAwait(false);
+        }
+
         async Task PollIncoming(Route r, ITextMessageReceiverService receiver, CancellationToken cancel)
         {
             String lastId = null;
@@ -243,9 +253,13 @@ namespace SysWeaver.TextMessage
             {
                 try
                 {
+                    var started = Environment.TickCount64;
                     var res = await receiver.GetIncoming(new GetIncomingTextMessageRequest { LastId = lastId }).ConfigureAwait(false);
                     if (res == null)
+                    {
+                        await NullAnswerDelay(started, cancel).ConfigureAwait(false);
                         continue;
+                    }
                     foreach (var m in res)
                     {
                         lastId = m.Id;
@@ -269,9 +283,13 @@ namespace SysWeaver.TextMessage
             {
                 try
                 {
+                    var started = Environment.TickCount64;
                     var res = await service.GetStatusUpdates(new GetTextMessageStatusRequest { LastId = lastId }).ConfigureAwait(false);
                     if (res == null)
+                    {
+                        await NullAnswerDelay(started, cancel).ConfigureAwait(false);
                         continue;
+                    }
                     foreach (var u in res)
                     {
                         lastId = u.Id;

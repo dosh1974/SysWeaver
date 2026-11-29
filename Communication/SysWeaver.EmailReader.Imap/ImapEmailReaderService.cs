@@ -378,11 +378,7 @@ namespace SysWeaver.EmailReader
 
         void AddRecord(ImapEmail rec)
         {
-            lock (Messages)
-            {
-                Messages.AddFirst(rec);
-                Messages.Drain(Size);
-            }
+            Messages.AddFirstLocked(rec, Size);
         }
 
         /// <summary>
@@ -405,7 +401,7 @@ namespace SysWeaver.EmailReader
         [WebApiRequestCache(1)]
         [WebMenuTable(null, "ImapEmails", "IMAP emails", "The list of emails received using IMAP")]
         public TableData MessageTable(TableDataRequest request)
-            => TableDataTools.Get(request, 2000, Messages, "IMAP emails");
+            => TableDataTools.Get(request, 2000, Messages.ToArrayLocked(), "IMAP emails");
 
         #endregion//Receiving
 

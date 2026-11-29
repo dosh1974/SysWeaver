@@ -1005,12 +1005,6 @@ namespace SysWeaver.Data
         }
 
         /// <summary>
-        /// Apply the filters and then the sort order of a request (lazily), see <see cref="Filter"/> and <see cref="Sort"/>.
-        /// </summary>
-        /// <param name="request">The request, may not be null.</param>
-        /// <param name="data">The source data.</param>
-        /// <returns>The resulting sequence, null if <paramref name="data"/> is null.</returns>
-        /// <summary>
         /// Apply the column filters (<see cref="TableDataSortAndFilterRequest.Filters"/>) and the free text search
         /// (<see cref="TableDataRequest.SearchText"/>) of a request, without sorting or paging.
         /// The surviving sequence contains the same instances as the source (useful to keep the original objects).
@@ -1026,13 +1020,10 @@ namespace SysWeaver.Data
             var st = request.SearchText?.Trim();
             if (!String.IsNullOrEmpty(st))
             {
-                var gt = GetTexts;
-                if (gt != null)
-                {
-                    var ranker = TableDataTools.DefaultSearch.CreateRanker(st);
-                    var sw = SearchWeights;
-                    data = data.Where(x => ranker.Rank(sw, gt(x)) > 0.0);
-                }
+                //  The same matching as a table request (every word must be found, see TextSearch)
+                var rank = CreateRank(st, null);
+                if (rank != null)
+                    data = data.Where(x => rank(x) > 0.0);
             }
             return data;
         }
@@ -1045,67 +1036,7 @@ namespace SysWeaver.Data
         /// <param name="data">The source data.</param>
         /// <returns>The resulting sequence, null if <paramref name="data"/> is null.</returns>
         public static IEnumerable<T> SortAndFilter(TableDataOrderRequest request, IEnumerable<T> data)
-        {
-            if (data == null)
-                return null;
-            //  Filter
-            var nameToCol = NameToColumnIndex;
-            var fs = request.Filters;
-            if (fs != null)
-            {
-                var fl = fs.Length;
-                if (fl > 0)
-                {
-                    var filters = Filters;
-                    for (int i = 0; i < fl; ++i)
-                    {
-                        var f = fs[i];
-                        var filterVal = f.Value;
-                        if (filterVal == null)
-                            continue;
-                        if (!nameToCol.TryGetValue(f.ColName ?? "", out var colIndex))
-                            continue;
-                        var colFilters = filters[colIndex];
-                        if ((uint)f.Op >= (uint)(colFilters.Length >> 2))
-                            continue;
-                        var findex = ((int)f.Op) << 2;
-                        if (f.Invert)
-                            findex |= 1;
-                        if (f.CaseSensitive)
-                            findex |= 2;
-                        var filter = colFilters[findex];
-                        data = filter(data, filterVal);
-                    }
-                }
-            }
-            //  Sorting (no order: the default order of the row type, if any)
-            var o = request.Order;
-            if ((o == null) || (o.Length == 0))
-                o = DefaultOrder;
-            if (o != null)
-            {
-                bool first = true;
-                foreach (var x in o)
-                {
-                    var t = x?.Trim();
-                    if (String.IsNullOrEmpty(t))
-                        continue;
-                    var desc = t[0] == '-';
-                    if (desc)
-                        t = t.Substring(1);
-                    if (!nameToCol.TryGetValue(t ?? "", out var colIndex))
-                        continue;
-                    var ss = first ? (desc ? SortDesc : SortFn) : (desc ? ThenByDesc : ThenBy);
-                    var s = ss[colIndex];
-                    if (s != null)
-                    {
-                        data = s(data);
-                        first = false;
-                    }
-                }
-            }
-            return data;
-        }
+            => Sort(request.Order, Filter(request.Filters, data));
 
         /// <summary>
         /// Apply filters, sorting, skip (<see cref="TableDataOrderRequest.Row"/>) and take (<see cref="TableDataOrderRequest.MaxRowCount"/> + <see cref="TableDataOrderRequest.LookAheadCount"/>, capped by <paramref name="maxAllowedRows"/>).
@@ -1352,15 +1283,29 @@ namespace SysWeaver.Data
         /// <returns>The matching rows by descending rank, the input if the type has no searchable members.</returns>
         static IEnumerable<T> TextSearch(IEnumerable<T> data, String st, ITextSearch search)
         {
+            var rank = CreateRank(st, search);
+            if (rank == null)
+                return data;
+            return data.Select(x => ValueTuple.Create(rank(x), x)).Where(x => x.Item1 > 0.0).OrderByDescending(x => x.Item1).Select(x => x.Item2);
+        }
+
+        /// <summary>
+        /// The rank function of a search text: the rank of the whole text, 0 when any of its words (more than one) isn't found
+        /// </summary>
+        /// <param name="st">The trimmed, non empty search text.</param>
+        /// <param name="search">The text search, null for <see cref="TableDataTools.DefaultSearch"/>.</param>
+        /// <returns>The rank of a row (0 for no match), null if the type has no searchable members.</returns>
+        static Func<T, double> CreateRank(String st, ITextSearch search)
+        {
             var gt = GetTexts;
             if (gt == null)
-                return data;
+                return null;
             var s = search ?? TableDataTools.DefaultSearch;
             var ranker = s.CreateRanker(st);
             var sw = SearchWeights;
             var words = st.ExtractWordsAndNumbers().Select(x => x.FastToLower()).Distinct(StringComparer.Ordinal).ToArray();
             var each = words.Length > 1 ? words.Select(s.CreateRanker).ToArray() : null;
-            return data.Select(x =>
+            return x =>
             {
                 var texts = gt(x);
                 var r = ranker.Rank(sw, texts);
@@ -1374,8 +1319,8 @@ namespace SysWeaver.Data
                         break;
                     }
                 }
-                return ValueTuple.Create(r, x);
-            }).Where(x => x.Item1 > 0.0).OrderByDescending(x => x.Item1).Select(x => x.Item2);
+                return r;
+            };
         }
 
         /// <summary>

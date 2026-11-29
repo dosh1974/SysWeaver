@@ -55,7 +55,25 @@ namespace SysWeaver.MicroService
         public int ShortCodeDigits = 6;
 
         /// <summary>
+        /// [1, 720] How many hours the undo link of the notice to the old e-mail address works after an e-mail address change (values outside the range are clamped).
+        /// A trade off: the owner of a taken account must notice the change in time, but whoever controls the old mailbox later (a recycled address, a former employer)
+        /// can take the account back with the link while it works. The owner can end the links sooner (KeepEmailChange) from a device the account used long before the
+        /// change (see <see cref="KeepEmailDeviceDays"/>), or by signing in with a passkey that existed before the change (passkeys are optional).
+        /// Defaults to 72 (3 days). The default notice (srcData/ChangedEmailMail.html) says "3 days": a deployment that changes this also changes the text of its template.
+        /// </summary>
+        public int UndoEmailHours = 72;
+
+        /// <summary>
+        /// [0, 365] The owner may end the undo links of an e-mail address change ("Keep the change", KeepEmailChange) without a passkey, from a device (the device
+        /// cookie, remembered by the recent devices of the auth manager) whose first sign in to the account was at least this many days before the change: whoever
+        /// only knows the password (and changed the address) signs in from a new device, and would have to keep the account this long, unnoticed, before the change.
+        /// 0 turns it off (then only a passkey that existed before the change ends the links). Defaults to 14.
+        /// </summary>
+        public int KeepEmailDeviceDays = 14;
+
+        /// <summary>
         /// The wrong short code tries allowed per account, from all browsers together (every limit must allow a try; a right code is never counted).
+        /// The codes without an account (sign up and invitation codes) count the same way per e-mail address or phone number.
         /// Kept in memory only (a restart forgets them). Null or empty for no limit per account (each code still allows 10 tries).
         /// Default: 3 per 5 minutes and 50 per day
         /// </summary>
@@ -63,6 +81,19 @@ namespace SysWeaver.MicroService
         [
             new RateLimiterParams { Count = 3, Duration = 5 * 60 },
             new RateLimiterParams { Count = 50, Duration = 24 * 60 * 60 },
+        ];
+
+        /// <summary>
+        /// The sign up messages sent per e-mail address or phone number, from all browsers together (every limit must allow a message). Above them a sign up answers
+        /// the same, but nothing is sent (no account enumeration). Limits how often someone can mail an address through the sign up page, and how many sign up
+        /// codes one address gets. The wrong tries of sign up and invitation codes also count per address with <see cref="CodeTriesPerUser"/>.
+        /// Kept in memory only. Null or empty for no limit per address.
+        /// Default: 3 per hour and 10 per day
+        /// </summary>
+        public RateLimiterParams[] SignUpsPerTarget =
+        [
+            new RateLimiterParams { Count = 3, Duration = 60 * 60 },
+            new RateLimiterParams { Count = 10, Duration = 24 * 60 * 60 },
         ];
 
         /// <summary>

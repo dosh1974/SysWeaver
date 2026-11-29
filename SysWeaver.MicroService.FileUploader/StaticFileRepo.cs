@@ -561,7 +561,7 @@ namespace SysWeaver.MicroService
             if (resS != FileUploadStatus.None)
                 return new FileUploadResult(resS);
             //  Ensure that only one instance of the same file can be uploaded at once
-            if (!SystemLock.TryGet("SysWeaver.MediaUpload." + fileName.ToLower(), out var ldisp))
+            if (!SystemLock.TryGet("SysWeaver.MediaUpload." + fileName.ToLowerInvariant(), out var ldisp))
                 return FileRepoTools.OperationInProgress;
             using var __y = ldisp;
             ICompDecoder decompress = null;

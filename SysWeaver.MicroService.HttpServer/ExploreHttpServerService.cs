@@ -190,6 +190,8 @@ namespace SysWeaver.MicroService
                 if (fn != null)
                     opt.Filename = PathExt.SafeFilename(fn);
             }
+            //  (the table came from the client as json: plain values, see TableDataExporterTools.UnwrapJsonValues)
+            TableDataExporterTools.UnwrapJsonValues(export.Data);
             return exporter.Export(export.Data, request, opt);
         }
 
@@ -284,6 +286,8 @@ namespace SysWeaver.MicroService
             var input = ser.Serialize(r);
             var output = await ep.InvokeAsync(request, input).ConfigureAwait(false);
             TableData tableData = GetTableCreator(ep.MethodInfo.ReturnType)(ser, output);
+            //  (a serializer round trip: plain values, see TableDataExporterTools.UnwrapJsonValues)
+            TableDataExporterTools.UnwrapJsonValues(tableData);
             return await exporter.Export(tableData, request, export.Options).ConfigureAwait(false);
         }
 
@@ -313,6 +317,7 @@ namespace SysWeaver.MicroService
             return request.Server.StartJob(request, JobTitle(export.Title, opt), async ctx =>
             {
                 //  The detached copy of the request (the original one ends when this api answered)
+                TableDataExporterTools.UnwrapJsonValues(data);
                 return await exporter.Export(data, ctx.Request, opt).ConfigureAwait(false);
             }, export.Key, "export");
         }
@@ -360,6 +365,8 @@ namespace SysWeaver.MicroService
                 var output = await ep.InvokeAsync(r, input).ConfigureAwait(false);
                 ctx.Cancel.ThrowIfCancellationRequested();
                 TableData tableData = GetTableCreator(ep.MethodInfo.ReturnType)(ser, output);
+                //  (a serializer round trip: plain values, see TableDataExporterTools.UnwrapJsonValues)
+                TableDataExporterTools.UnwrapJsonValues(tableData);
                 ctx.Report(0.5, "Making the file");
                 return await exporter.Export(tableData, r, opt).ConfigureAwait(false);
             }, export.Key, "export");

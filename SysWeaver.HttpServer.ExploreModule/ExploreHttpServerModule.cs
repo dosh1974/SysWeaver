@@ -78,6 +78,19 @@ namespace SysWeaver.Net.ExploreModule
         readonly IconHttpServerModule Icons;
 
 
+        /// <summary>
+        /// Make json text safe to put inside an html script element: '&lt;', '&gt;' and '&amp;' become their json unicode escapes (backslash u003C,
+        /// u003E and u0026; they only occur inside json strings, where the escapes are the same characters), so no value can end the script
+        /// ("&lt;/script&gt;") or start a comment
+        /// </summary>
+        /// <param name="json">The json</param>
+        /// <returns>The same json, script safe</returns>
+        internal static String ScriptSafeJson(String json)
+        {
+            if (json.AsSpan().IndexOfAny('<', '>', '&') < 0)
+                return json;
+            return json.Replace("<", "\\u003C", StringComparison.Ordinal).Replace(">", "\\u003E", StringComparison.Ordinal).Replace("&", "\\u0026", StringComparison.Ordinal);
+        }
 
         #region IHttpServerModule
 
@@ -151,11 +164,14 @@ namespace SysWeaver.Net.ExploreModule
                     LocalUrl = l,
                     BaseUrl = baseUrl,
                 };
-                var s = ToJson.ToString(data);
+                //  The json goes into an inline script: '<', '>' and '&' are escaped (the json serializer leaves them, and the url, the folder and the
+                //  file names are in it: a "</script>" in any of them ended the script and ran the rest as html). The same values for the page.
+                var s = ScriptSafeJson(ToJson.ToString(data));
                 request.SetResMime(Mimes.HtmlText);
                 var bn = basePath + Name + "/" + Name;
                 Dictionary<String, String> vars = new Dictionary<String, String>(StringComparer.Ordinal)
             {
+                { "BASE", basePath },
                 { "FOLDERICON", basePath + FolderIcon },
                 { "STYLECSSFILE", basePath + "common/theme.css" },
                 { "CSSFILE", bn + ".css" },

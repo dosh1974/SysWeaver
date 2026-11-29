@@ -261,6 +261,34 @@ namespace SysWeaver.Db
         const int MaxSearchWords = 8;
 
         /// <summary>
+        /// The parameter names of the search words ("SwSearch0".."SwSearchN"), made once
+        /// </summary>
+        static readonly String[] SearchParamNames = Enumerable.Range(0, MaxSearchWords).Select(w => "SwSearch" + w).ToArray();
+
+        /// <summary>
+        /// The rank weights of the first columns as SQL text (0.95 per preceding column, 4 decimals), made once
+        /// </summary>
+        static readonly String[] SearchWeights = MakeSearchWeights(32);
+
+        static String[] MakeSearchWeights(int count)
+        {
+            var r = new String[count];
+            double weight = 1.0;
+            for (int c = 0; c < count; ++c)
+            {
+                r[c] = (Math.Round(weight * 10000.0) / 10000.0).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                weight *= 0.95;
+            }
+            return r;
+        }
+
+        static String SearchWeight(int column)
+        {
+            var w = SearchWeights;
+            return column < w.Length ? w[column] : MakeSearchWeights(column + 1)[column];
+        }
+
+        /// <summary>
         /// the plain text search of a <see cref="TableDataRequest.SearchText"/> when the row type has no matching full text index
         /// (before, the search text was silently ignored, ex: the Users table of the UserManager).
         /// The same semantics as the in-memory tables (<see cref="TableDataTools.Get{T}(TableDataRequest, IEnumerable{T}, string, long)"/>, SimpleTextSearch):
@@ -291,7 +319,7 @@ namespace SysWeaver.Db
             var rank = new StringBuilder("(");
             for (int w = 0; w < wl; ++w)
             {
-                var pn = "SwSearch" + w;
+                var pn = SearchParamNames[w];
                 dp.Add(new SimpleStack.Orm.Expressions.Statements.StatementParameter(pn, typeof(String), String.Concat("%", words[w], "%")));
                 if (w > 0)
                 {
@@ -300,15 +328,13 @@ namespace SysWeaver.Db
                     rank.Append(" + ");
                 }
                 rank.Append("(CASE");
-                double weight = 1.0;
                 for (int c = 0; c < cl; ++c)
                 {
                     if (c > 0)
                         where.Append(" OR ");
                     where.Append(lowerCols[c]).Append(" LIKE @").Append(pn);
                     rank.Append(" WHEN ").Append(lowerCols[c]).Append(" LIKE @").Append(pn).Append(" THEN ")
-                        .Append((Math.Round(weight * 10000.0) / 10000.0).ToString(System.Globalization.CultureInfo.InvariantCulture));
-                    weight *= 0.95;
+                        .Append(SearchWeight(c));
                 }
                 rank.Append(" ELSE 0 END)");
             }

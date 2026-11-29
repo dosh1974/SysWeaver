@@ -61,7 +61,7 @@ namespace SysWeaver
             }
 
             var endsWithWildcardDot = endWeight > 0;
-            var endsWithDotWildcardDot = endsWithWildcardDot && normalized.EndsWith(".");
+            var endsWithDotWildcardDot = endsWithWildcardDot && normalized.EndsWith(".", StringComparison.Ordinal);
             if (endsWithDotWildcardDot)
                 normalized = normalized.Substring(0, normalized.Length - 1);
 

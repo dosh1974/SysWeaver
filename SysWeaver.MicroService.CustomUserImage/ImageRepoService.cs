@@ -28,7 +28,7 @@ namespace SysWeaver.MicroService
                     var name = x.Name;
                     if (String.IsNullOrEmpty(name))
                         throw new Exception("Name can't be empty!");
-                    if (name.IndexOf("{0}") < 0)
+                    if (name.IndexOf("{0}", StringComparison.Ordinal) < 0)
                         throw new Exception("Name must contain a \"{0}\" variable, not found in \"" + name + "\"!");
                     if (name.FastEquals("{0}"))
                         throw new Exception("Name may not be the same as the original (\"{0}\")!");
@@ -82,6 +82,11 @@ namespace SysWeaver.MicroService
         }
 
         /// <summary>
+        /// The most pixels of an uploaded source image (100 megapixels: above any phone or camera photo; a 32 bit image of that size is 400 MB decoded)
+        /// </summary>
+        internal const ulong MaxSourcePixels = 100_000_000;
+
+        /// <summary>
         /// Decode an uploaded source image, the data is only decoded once (the format is read from the decoded image).
         /// Data that fails to decode is pinged (<see cref="MagickImageInfo"/>), so the results are the same as testing the format of the image info before decoding:
         /// an unsupported format is refused (ex: a truncated gif), else the exception of the decode (or the ping) is thrown.
@@ -90,6 +95,19 @@ namespace SysWeaver.MicroService
         /// <returns>The decoded image, null if the data isn't in a supported format (<see cref="IsSupportedSourceFormat(MagickFormat)"/>)</returns>
         internal static MagickImage ReadSupportedSource(ReadOnlyMemory<Byte> data)
         {
+            //  The size the image says it has, before it's decoded: a small file can declare a huge image (a 10 MB png of 30000 x 30000 pixels is
+            //  3.6 GB decoded, and it's cloned per thumbnail size). Only the header is read here.
+            MagickImageInfo info = null;
+            try
+            {
+                info = new MagickImageInfo(data.Span);
+            }
+            catch
+            {
+            }
+            if ((info != null) && ((ulong)info.Width * info.Height > MaxSourcePixels))
+                throw new ArgumentException(String.Concat("The image is too large (", info.Width.ToString(System.Globalization.CultureInfo.InvariantCulture), " x ",
+                    info.Height.ToString(System.Globalization.CultureInfo.InvariantCulture), " pixels, at most ", (MaxSourcePixels / 1000000).ToString(System.Globalization.CultureInfo.InvariantCulture), " megapixels)"));
             MagickImage img;
             try
             {

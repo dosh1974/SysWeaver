@@ -377,9 +377,13 @@ namespace SysWeaver.MicroService
             {
                 return null;
             }
+            //  Only a plain file name of the service folder (the url segment isn't decoded, but a raw '\' in it would be a folder separator on Windows)
+            var name = lurl[3];
+            if (!IsPlainFileName(name))
+                return null;
             var folder = info.Syncher.DiscFolder;
             folder = Path.GetDirectoryName(folder);
-            var file = new FileInfo(Path.Combine(folder, lurl[3]));
+            var file = new FileInfo(Path.Combine(folder, name));
             if (!file.Exists)
                 return null;
             var ext = file.Extension.FastToLower();
@@ -2077,6 +2081,7 @@ namespace SysWeaver.MicroService
         /// </summary>
         /// <returns>One entry per chunk storage folder, with the total first</returns>
         [WebApi]
+        [WebApiAuth(Roles.Debug)]     //  (the same as its table, StorageStatsTable: it was public and showed the storage folders)
         [WebApiClientCache(15)]
         [WebApiRequestCache(14)]
         public async Task<SmChunkFolderStats[]> GetStorageStats()

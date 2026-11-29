@@ -52,6 +52,7 @@ flowchart LR
 ## Limitations and considerations
 
 - Editing quality depends on the XML documentation and edit attributes on the types.
+- `GetTypeInfo` / `GetDefaultInstance` are anonymous and a name that isn't cached resolves a client supplied type name, so uncached lookups are rate limited: 40 per 10 seconds per client address (the address the server resolves: forwarded addresses only from trusted proxies, IPv6 by /64) and 200 per 10 seconds server wide, over the limit is 429. Answers served from the caches are not counted; unknown or disallowed names are not cached by `GetTypeInfo`.
 - Only public types accepted by the data-type rules of `TypeFinder` are described; sessions with the debug role get additional details.
 
 ## Folder layout

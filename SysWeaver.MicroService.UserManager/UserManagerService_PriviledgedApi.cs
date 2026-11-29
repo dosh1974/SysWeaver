@@ -195,6 +195,7 @@ namespace SysWeaver.MicroService
         [WebApi]
         [WebApiAuth(UserManagerRoles.PasswordReset)]
         [WebApiAudit(AuditGroup)]
+        [WebApiAuditFilterParams(nameof(AuditInputFilter_Token))]
         public Task<ForcePasswordResetResult> RowForcePasswordReset(String token, HttpServerRequest context)
         {
             var id = UserRowTokenId(token);
@@ -235,20 +236,7 @@ namespace SysWeaver.MicroService
                 await tr.CommitAsync().ConfigureAwait(false);
             }
             //  The sessions that were signed in (with the old password, or any other way) are signed out, except the caller's own
-            var server = context?.Server;
-            if (server != null)
-            {
-                List<HttpSession> sessions = new List<HttpSession>();
-                server.EnumUserSessions(MakeGuid(userId), s => sessions.Add(s));
-                var own = context.Session;
-                foreach (var s in sessions)
-                {
-                    if (s == own)
-                        continue;
-                    if (server.CloseSession(s, "An administrator asked you to choose a new password"))
-                        ++res.SignedOut;
-                }
-            }
+            res.SignedOut = SignOutUser(context, userId, "An administrator asked you to choose a new password", true);
             var by = LogActor(context);
             Manager.AddMessage(MessageLevels.Info, $"User #{user.Id} must choose a new password (forced by \"{by}\"), {res.SignedOut} session(s) signed out");
             return res;
@@ -266,7 +254,7 @@ namespace SysWeaver.MicroService
         static String RowMac(String text)
         {
             var h = System.Security.Cryptography.HMACSHA256.HashData(RowTokenKey, System.Text.Encoding.UTF8.GetBytes(text ?? ""));
-            return Convert.ToBase64String(h, 0, 16).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+            return System.Buffers.Text.Base64Url.EncodeToString(h.AsSpan(0, 16));
         }
 
         /// <summary>
@@ -413,6 +401,7 @@ namespace SysWeaver.MicroService
         [WebApi]
         [WebApiAuth(UserManagerRoles.InviteUser)]
         [WebApiAudit(AuditGroup)]
+        [WebApiAuditFilterParams(nameof(AuditInputFilter_Token))]
         public async Task<bool> CancelInvitation(String token, HttpServerRequest context)
         {
             if (String.IsNullOrEmpty(token) || (token.Length > 64))

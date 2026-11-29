@@ -28,7 +28,7 @@ namespace SysWeaver.AI
     /// except "tools/call" requests from clients that accepts server sent events (see McpParams.StreamToolCalls), they get an event stream with keep alives while the tool runs.
     /// The service is stateless (no Mcp-Session-Id) and doesn't offer a server initiated event stream (GET returns 405).
     /// Clients authenticates using an API key: "Authorization: Bearer &lt;key&gt;" or "x-api-key: &lt;key&gt;".
-    /// Temporary MCP servers (see <see cref="CreateTempServer"/>) are served at "mcp_{guid}", the service is the authorizer of their API keys.
+    /// Temporary MCP servers (see <see cref="CreateTempServer(object[], string, IReadOnlySet{string}, string, HttpSession)"/>) are served at "mcp_{guid}", the service is the authorizer of their API keys.
     /// </summary>
     [WebMenuEmbedded(null, "Admin/McpDebug", "MCP debug", "mcp_tools/index.html", "Let an AI agent analyze this service using a temporary MCP end point", "IconTable", 0, Roles.Admin)]
     public sealed partial class McpService : AuthorizerBase, IMcpService, IHttpServerModule, IPerfMonitored, IDisposable
@@ -52,7 +52,7 @@ namespace SysWeaver.AI
         /// <param name="sm">Optional service manager</param>
         /// <param name="p">The parameters</param>
         /// <param name="msg">Optional message host</param>
-        /// <param name="isTemp">True for a temporary server (see <see cref="CreateTempServer"/>), it's served by the service that created it</param>
+        /// <param name="isTemp">True for a temporary server (see <see cref="CreateTempServer(object[], string, IReadOnlySet{string}, string, HttpSession)"/>), it's served by the service that created it</param>
         /// <param name="defaultToolAuth">The auth of tools that doesn't specify any auth, null to use McpParams.Auth</param>
         McpService(ServiceManager sm, McpParams p, IMessageHost msg, bool isTemp, String defaultToolAuth)
         {
@@ -89,6 +89,8 @@ namespace SysWeaver.AI
             RequiresAuth = auth != null;
             DefaultToolAuth = defaultToolAuth ?? p.Auth;
             UnauthorizedHandler = new McpRequestHandler("Unauthorized", null, Unauthorized);
+            ConnectIndexUrl = url + IndexSuffix;
+            ConnectHandler = new McpRequestHandler("Connect", null, Connect);
             PostHandler = new McpRequestHandler(nameof(Post), auth, Post);
             MethodNotAllowedHandler = new McpRequestHandler("MethodNotAllowed", auth, MethodNotAllowed);
             AddTools(this);
@@ -183,12 +185,12 @@ namespace SysWeaver.AI
         readonly McpParams Params;
 
         /// <summary>
-        /// True for a temporary server (see <see cref="CreateTempServer"/>)
+        /// True for a temporary server (see <see cref="CreateTempServer(object[], string, IReadOnlySet{string}, string, HttpSession)"/>)
         /// </summary>
         readonly bool IsTemp;
 
         /// <summary>
-        /// A temporary server bound to a session (see <see cref="CreateTempServer"/>): the session that tools are run as, null to run them as the session of the MCP request
+        /// A temporary server bound to a session (see <see cref="CreateTempServer(object[], string, IReadOnlySet{string}, string, HttpSession)"/>): the session that tools are run as, null to run them as the session of the MCP request
         /// </summary>
         HttpSession RunAsSession;
 
@@ -1100,6 +1102,29 @@ namespace SysWeaver.AI
 
         const String IndexSuffix = "/index.html";
 
+        /// <summary>
+        /// The embedded connect page (srcWeb/mcp_connect): the url of an end point and the headers of a pasted API key, ready to copy.
+        /// "{Url}/index.html" and a browser GET of the end point redirect to it, with the end point as "?url={Url}".
+        /// </summary>
+        const String ConnectPage = "mcp_connect/index.html";
+
+        /// <summary>"{Url}/index.html", redirects to the connect page</summary>
+        readonly String ConnectIndexUrl;
+
+        readonly IHttpRequestHandler ConnectHandler;
+
+        /// <summary>A browser navigation (Accept: text/html), not an MCP client</summary>
+        static bool AcceptsHtml(HttpServerRequest r)
+            => r.GetReqHeader("Accept")?.Contains("text/html", StringComparison.OrdinalIgnoreCase) ?? false;
+
+        /// <summary>Redirect to the connect page of this end point</summary>
+        Task<HttpRequestData> Connect(HttpServerRequest r)
+        {
+            r.SetResStatusCode(302);
+            r.SetResHeader("Location", String.Concat(r.Prefix, ConnectPage, "?url=", Uri.EscapeDataString(Url)));
+            return Task.FromResult(new HttpRequestData(ReadOnlyMemory<Byte>.Empty, true));
+        }
+
         /// <inheritdoc />
         public IHttpRequestHandler Handler(HttpServerRequest context)
         {
@@ -1125,6 +1150,14 @@ namespace SysWeaver.AI
             //  Same for proxied data
             if (url.StartsWith(DataPrefix, StringComparison.Ordinal))
                 return TryGetData(context, out var _) ? DataHandler : null;
+            //  "{Url}/index.html", or a browser that opens the end point: the connect page (MCP clients POST, or GET with "Accept: text/event-stream")
+            if (context.HttpMethod == HttpServerMethods.GET)
+            {
+                if ((!context.DidIndex) && url.Equals(ConnectIndexUrl, StringComparison.Ordinal))
+                    return ConnectHandler;
+                if (url.TrimEnd('/').Equals(Url, StringComparison.Ordinal) && AcceptsHtml(context))
+                    return ConnectHandler;
+            }
             if (!url.TrimEnd('/').Equals(Url, StringComparison.Ordinal))
                 return null;
             //  Without credentials the server would redirect to the login page, MCP clients expects a 401
@@ -1252,9 +1285,12 @@ namespace SysWeaver.AI
             using (doc)
             {
                 var root = doc.RootElement;
-                //  Batches were removed in protocol version 2025-06-18, but are still accepted
+                //  Batches were removed in protocol version 2025-06-18, but are still accepted (at most MaxBatch messages: a 4 MB body holds tens of
+                //  thousands of tool calls, each runs and its response is kept until the end)
                 if (root.ValueKind == JsonValueKind.Array)
                 {
+                    if (root.GetArrayLength() > MaxBatch)
+                        return JsonResponse(r, 400, Json(w => WriteError(w, default, -32600, "A batch may have at most " + MaxBatch + " messages")));
                     var responses = new List<Byte[]>();
                     foreach (var m in root.EnumerateArray())
                     {
@@ -1539,6 +1575,14 @@ namespace SysWeaver.AI
                     LogCall(r, name, args, gone, true, TimeSpan.Zero, null, null);
                     throw new RpcException(ErrInvalidRequest, gone);
                 }
+                //  The key of the temporary server replaces the auth of the tools: the session it runs as must still have the tool's own roles
+                //  (a user whose roles were taken away, or held back by PassKeyRoles, can't keep using a tool through the key)
+                if (entry.IsAuthOverridden && !runAsSession.IsValid(entry.Tool.Auth))
+                {
+                    var denied = "Unknown tool " + name.ToQuoted();
+                    LogCall(r, name, args, denied + " (the session of this MCP server no longer has the roles of the tool)", true, TimeSpan.Zero, null, null);
+                    throw new RpcException(ErrInvalidParams, denied);
+                }
                 runAs = ManualHttpServerRequest.Detacher(r, runAsSession)();
             }
             using var runAsDispose = runAs;
@@ -1707,6 +1751,11 @@ namespace SysWeaver.AI
                 result(w);
                 w.WriteEndObject();
             });
+
+        /// <summary>
+        /// The most messages of a JSON-RPC batch (batches were removed in protocol 2025-06-18; clients that still batch send a few)
+        /// </summary>
+        public const int MaxBatch = 32;
 
         static void WriteError(Utf8JsonWriter w, JsonElement id, int code, String message)
         {

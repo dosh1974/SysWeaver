@@ -21,7 +21,7 @@ namespace SysWeaver.MicroService
     /// Every segment is stored in one of the folders, selected using the file name (<see cref="Folders.SelectFolder(IReadOnlyList{string}, string)"/>).
     /// The completion of a call is written to the segment that the call began in, so a segment can be read and deleted without any other segments.
     /// </summary>
-    sealed class SimpleAuditStorage
+    sealed partial class SimpleAuditStorage
     {
 
         /// <summary>
@@ -68,6 +68,18 @@ namespace SysWeaver.MicroService
             public String Lang;
             public String Tz;
             public String Agent;
+            /// <summary>
+            /// The place of the record in the hash chain (every written record, 1, 2, 3 ...), null for a record written before the chain existed
+            /// </summary>
+            public long? Seq;
+            /// <summary>
+            /// The hash of the previous record of the chain (<see cref="H"/>), null for the first
+            /// </summary>
+            public String P;
+            /// <summary>
+            /// The keyed hash of this record (the line without this member), always the last member of the line (see <see cref="ChainLine"/>)
+            /// </summary>
+            public String H;
         }
 
         sealed class Segment
@@ -153,6 +165,7 @@ namespace SysWeaver.MicroService
                     });
                 }
             }
+            LoadChain();
         }
 
         readonly IMessageHost Msg;
@@ -227,6 +240,20 @@ namespace SysWeaver.MicroService
         {
             lock (WriteLock)
             {
+                try
+                {
+                    InternalWrite(calls);
+                }
+                finally
+                {
+                    SaveChainState();
+                }
+            }
+        }
+
+        void InternalWrite(IReadOnlyList<Record> calls)
+        {
+            {
                 //  Ended calls, written to the segment that they began in
                 foreach (var g in calls.Where(x => x.T == "e").GroupBy(x => InProgress.TryGetValue(x.Id.Value, out var s) ? s : null))
                 {
@@ -234,6 +261,7 @@ namespace SysWeaver.MicroService
                     if (g.Key == null)
                         continue;
                     var t = new StringBuilder();
+                    var chain = (ChainSeq, ChainHash);
                     foreach (var x in g)
                         Add(t, x);
                     //  A file that can't be written (ex: the disc is gone) may not stop new calls from being written
@@ -252,6 +280,8 @@ namespace SysWeaver.MicroService
                                 continue;
                             }
                             Msg?.AddMessage("[SimpleAudit] Failed to write the result of " + g.Count() + " calls to " + g.Key.Filename.ToQuoted(), ex);
+                            //  Not written: not in the chain
+                            (ChainSeq, ChainHash) = chain;
                             break;
                         }
                     }
@@ -309,6 +339,21 @@ namespace SysWeaver.MicroService
 
         void WriteCalls(Segment s, Record[] calls)
         {
+            var chain = (ChainSeq, ChainHash);
+            try
+            {
+                InternalWriteCalls(s, calls);
+            }
+            catch
+            {
+                //  Not written: not in the chain (the next try starts from the same place)
+                (ChainSeq, ChainHash) = chain;
+                throw;
+            }
+        }
+
+        void InternalWriteCalls(Segment s, Record[] calls)
+        {
             var t = new StringBuilder();
             var clients = new HashSet<long>();
             foreach (var x in calls)
@@ -349,8 +394,8 @@ namespace SysWeaver.MicroService
                     InProgress[x.Id.Value] = s;
         }
 
-        static void Add(StringBuilder t, Record r)
-            => t.Append(JsonSerializer.Serialize(r, Options)).Append('\n');
+        void Add(StringBuilder t, Record r)
+            => t.Append(ChainLine(r)).Append('\n');
 
         void Append(Segment s, StringBuilder text)
         {
@@ -547,6 +592,8 @@ namespace SysWeaver.MicroService
                 int count = 0;
                 foreach (var s in old)
                 {
+                    //  The records of a pruned segment leave the chain on purpose: remember their places, so a verification doesn't call them missing
+                    var seqs = ReadChainLinks(s.Filename).Select(x => x.Seq).ToArray();
                     var ex = PathExt.TryDeleteFile(s.Filename);
                     if (ex != null)
                     {
@@ -557,8 +604,11 @@ namespace SysWeaver.MicroService
                         Segments.Remove(s);
                     foreach (var id in InProgress.Where(x => x.Value == s).Select(x => x.Key).ToArray())
                         InProgress.Remove(id);
+                    AddPruned(seqs);
                     ++count;
                 }
+                if (count > 0)
+                    SaveChainState();
                 return count;
             }
         }

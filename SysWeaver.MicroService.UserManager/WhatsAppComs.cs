@@ -50,6 +50,7 @@ namespace SysWeaver.MicroService
             m[(int)UserManagerComOps.ChangePhone] = new(p.ChangeWhatsApp ?? "data.ChangePhoneWhatsApp.md");
             m[(int)UserManagerComOps.DeletedPhone] = new(p.DeletedWhatsApp ?? "data.DeletedPhoneWhatsApp.md");
             m[(int)UserManagerComOps.ForcedResetPassword] = new(p.ForcedResetPassword ?? "data.ForcedResetPasswordWhatsApp.md");
+            m[(int)UserManagerComOps.AccountExists] = new(p.AccountExists ?? "data.AccountExistsWhatsApp.md");
 
 
             Footer = new(p.Footer ?? "data.FooterText.txt");
@@ -84,6 +85,9 @@ namespace SysWeaver.MicroService
             //  Localized message folders without the forced reset template use the reset template (as SmsComs)
             if ((m == null) && haveLang && (ops == UserManagerComOps.ForcedResetPassword))
                 m = messages.GetWhatsApp(nameof(UserManagerComOps.ResetPassword));
+            //  Localized message folders without the account exists notice use the built in template
+            if ((m == null) && haveLang && (ops == UserManagerComOps.AccountExists))
+                m = Messages[(int)ops];
             if (m == null)
                 throw new Exception("Undefined text message " + ops);
             PhonePrefix.GetValidatedPhoneNumber(out var name, out var isoCountry, out var pre, out var num, target);

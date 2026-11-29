@@ -137,6 +137,33 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
+        /// The prompt text of an image prompt for models without negative prompts (the things to avoid appended, see <see cref="CombinePrompt"/>)
+        /// </summary>
+        /// <param name="prompt">The prompt</param>
+        /// <returns>The text</returns>
+        /// <exception cref="ArgumentException">No prompt text</exception>
+        public static String GetPromptText(TextToImagePrompt prompt)
+        {
+            if (String.IsNullOrWhiteSpace(prompt?.Prompt))
+                throw new ArgumentException("A prompt is required!", nameof(prompt));
+            return CombinePrompt(prompt.Prompt, prompt.NegativePrompt);
+        }
+
+        /// <summary>
+        /// A generated png image as a file: the generation info (model and size) and the prompt in the png, named after the model (<see cref="GetImageName"/>)
+        /// </summary>
+        /// <param name="png">The png data</param>
+        /// <param name="model">The model</param>
+        /// <param name="info">The size info, ex: "1024x1024 transparent"</param>
+        /// <param name="prompt">The prompt</param>
+        /// <returns>The file</returns>
+        public static MemoryFile ToGeneratedPng(ReadOnlyMemory<Byte> png, String model, String info, TextToImagePrompt prompt)
+        {
+            png = AddPngInfo(png, String.IsNullOrEmpty(info) ? model : String.Concat(model, " ", info), prompt.Prompt, null, null);
+            return new MemoryFile(GetImageName(model), MimeTypeMap.Png, png.ToArray());
+        }
+
+        /// <summary>
         /// Combine a prompt and a negative prompt, for models that doesn't support negative prompts
         /// </summary>
         /// <param name="prompt">The prompt</param>
@@ -170,7 +197,12 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
-        /// Load an image from an url
+        /// The largest image <see cref="LoadImage"/> reads from the internet (50 MB)
+        /// </summary>
+        public const long MaxWebImageBytes = 50L << 20;
+
+        /// <summary>
+        /// Load an image from an url (an http(s) url is read with <see cref="WebTools.PublicHttpClient"/>: public internet addresses only)
         /// </summary>
         /// <param name="s">The url to the image, can be:
         /// - A data uri, "data:image/png;base64,xxxxx".
@@ -181,13 +213,15 @@ namespace SysWeaver.AI
         /// <returns>The image file</returns>
         public static async Task<MemoryFile> LoadImage(String s, HttpServerRequest request)
         {
+            ArgumentNullException.ThrowIfNull(s);
             if (s.FastStartsWith("data:"))
                 return MemoryFile.FromDataUri(s);
             var fns = s.SplitLast('/');
             var ext = fns.SplitLast('.');
             if (s.FastStartsWith("http://") || s.FastStartsWith("https://"))
             {
-                var data = await WebTools.HttpClient.GetByteArrayAsync(s).ConfigureAwait(false);
+                //  The url may come from a user or an AI model: public internet addresses only (no server, LAN or cloud metadata), at most 50 MB
+                var data = await WebTools.GetPublicBytesAsync(s, MaxWebImageBytes).ConfigureAwait(false);
                 var mime = MimeTypeMap.TryGetExtensions(ext, out var xx) ? xx.FirstOrDefault() : null;
                 return new MemoryFile(fns, mime ?? MimeTypeMap.Data, data);
             }

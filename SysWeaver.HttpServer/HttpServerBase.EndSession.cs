@@ -23,7 +23,7 @@ namespace SysWeaver.Net
         static String SessionEndToken(HttpSession session)
         {
             var h = HMACSHA256.HashData(SessionEndKey, Encoding.UTF8.GetBytes(session.TokenHash ?? ""));
-            return Convert.ToBase64String(h, 0, 16).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+            return System.Buffers.Text.Base64Url.EncodeToString(h.AsSpan(0, 16));
         }
 
         /// <summary>

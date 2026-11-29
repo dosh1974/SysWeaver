@@ -128,7 +128,8 @@ namespace SysWeaver.MicroService
                     return null;
                 filename = pre + filename;
             }
-            var url = pre + "mediaView/MediaPreview.html?pos=" + pos.ToString(CultureInfo.InvariantCulture) + "&type=" + type + "&link=" + filename;
+            //  The link is a query value (escaped like the web callers do with encodeURIComponent): a source url with its own '?', '&' or '#' was cut
+            var url = pre + "mediaView/MediaPreview.html?pos=" + pos.ToString(CultureInfo.InvariantCulture) + "&type=" + type + "&link=" + Uri.EscapeDataString(filename);
             if (fill)
                 url += "&fill";
             ScreenshotImageResponse data;
@@ -176,7 +177,7 @@ namespace SysWeaver.MicroService
                     ImageTools.FillInto(image, width, height);
                 else
                     ImageTools.FitInto(image, width, height);
-                using var ms = new MemoryStream(width * height * 3);
+                using var ms = new MemoryStream((int)Math.Min((long)width * height * 3, 16L << 20));     //  (a start capacity: the product overflowed for huge sizes)
                 image.Write(ms, ImageMagick.MagickFormat.Png);
                 png = ms.ToArray();
             }

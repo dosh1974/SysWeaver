@@ -6,7 +6,7 @@
  * ForgotPassword -> forgotPasswordMain, ResetPassword -> resetPasswordMain, AddPassword -> addPasswordMain,
  * DeletePassword -> deletePasswordMain, AddEmail / ChangeEmail / DeleteEmail -> addEmailMain / changeEmailMain /
  * deleteEmailMain, AddPhone / ChangePhone / DeletePhone -> addPhoneMain / changePhoneMain / deletePhoneMain,
- * DeleteAccount -> deleteAccountMain, UndoEmail -> undoEmailMain, InviteUser -> inviteUserMain.
+ * DeleteAccount -> deleteAccountMain, UndoEmail -> undoEmailMain, KeepEmail -> keepEmailMain, InviteUser -> inviteUserMain.
  *
  * Page kinds:
  *  - Request mode (no query): the page sends a message (e-mail / text) and shows the short code step
@@ -1058,6 +1058,44 @@
         });
     }
 
+    /**
+     * KeepEmail.html: "It was me" - the owner ends the undo links of their e-mail address changes, so whoever controls an old address
+     * (a recycled mailbox, a former employer) can't take the account back. Whoever changed the address knows the password, so only a
+     * device that signed in to the account well before the change may (KeepEmailDeviceDays, default 14 days), or a session that signed
+     * in with a passkey from before the change (passkeys are optional); else the page says how, or that the link simply expires.
+     * @returns {Promise<void>}
+     */
+    async function keepEmailMain() {
+        await accountPage("IconAuthChangeEmail", _TF("Confirm that you changed your email address, so the undo link sent to your old address stops working.", "One line description of the keep email change page"), async page => {
+            const status = new U.Status(page);
+            const state = await UM.GetEmailUndoState();
+            if (!state || !state.Live) {
+                status.Set(_TF("There is no email address change that can still be undone.", "Message on the keep email change page when no undo link works"), "info");
+                return;
+            }
+            if (!state.CanEnd) {
+                status.Set(_TF("To confirm the change, open this page on a computer or phone that you used to sign in well before the email address was changed (or sign in with a passkey that you had before the change). A password alone is not enough, because whoever changed the address may know it. Otherwise the undo link stops working by itself.", "Message on the keep email change page when this device is too new to the account and the session did not sign in with a passkey that is older than the change"), "warning");
+                return;
+            }
+            const button = U.Button(U.Buttons(page), {
+                Text: _TF("Keep the change", "Text on a button that ends the undo link sent to the old email address after an email address change"),
+                Title: _TF("The undo link sent to your old email address stops working. Do this if you no longer control that mailbox.", "Tool tip of the button that ends the undo link sent to the old email address"),
+                Icon: "IconAuthChangeEmail", Submit: true,
+            }, page);
+            const failed = _TF("Failed to keep the email address change.", "Error message displayed when the undo link of an email address change could not be ended");
+            page.OnSubmit = () => submit({
+                Status: status, Failed: failed,
+                Run: async () => {
+                    status.Set(_TF("Confirming the change ..", "Text displayed while the undo link of an email address change is being ended"), "info");
+                    await UM.KeepEmailChange();
+                    status.Set(_TF("Done: the undo link sent to your old email address no longer works.", "Message displayed when the undo link of an email address change was ended"), "ok");
+                    button.SetDisabled(true, waitReason());
+                    return true;
+                },
+            });
+        });
+    }
+
     // ------------------------------------------------------------------ sign up / forgot password
 
     /**
@@ -1491,7 +1529,7 @@
     const pages = {
         signUpMain, choosePasswordMain, setPasswordMain, forgotPasswordMain, resetPasswordMain, addPasswordMain,
         deletePasswordMain, addEmailMain, changeEmailMain, deleteEmailMain, addPhoneMain, changePhoneMain, deletePhoneMain,
-        deleteAccountMain, undoEmailMain, inviteUserMain,
+        deleteAccountMain, undoEmailMain, keepEmailMain, inviteUserMain,
     };
     Sw.UserManagerUi = pages;
     Object.keys(pages).forEach(k => window[k] = pages[k]);

@@ -26,7 +26,7 @@ namespace SysWeaver.ReverseProxy
                 if (baseUrl.Length > 0)
                     baseUrl += '/';
                 BaseUrl = baseUrl;
-                IsInternal = baseUrl.IndexOf("://") < 0;
+                IsInternal = baseUrl.IndexOf("://", StringComparison.Ordinal) < 0;
             }
         }
 

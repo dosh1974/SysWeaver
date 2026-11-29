@@ -198,7 +198,8 @@ namespace SysWeaver.MicroService
                     throw new Exception("Unsupported compression method");
             }
             var data = context.InputStream;
-            var dest = Path.Combine(sync.DestPath, file.Name);
+            if (!PathExt.TryCombineRelative(out var dest, sync.DestPath, file.Name))
+                throw new Exception("Invalid file name!");
             Interlocked.Increment(ref sync.FileInProgess);
             try
             {
@@ -275,7 +276,8 @@ namespace SysWeaver.MicroService
                 throw new Exception("Invalid filename!");
             if (Interlocked.CompareExchange(ref file.InProgress, 1, 0) != 0)
                 throw new Exception("File is already being uploaded!");
-            var dest = Path.Combine(sync.DestPath, file.Name);
+            if (!PathExt.TryCombineRelative(out var dest, sync.DestPath, file.Name))
+                throw new Exception("Invalid file name!");
             Interlocked.Increment(ref sync.FileInProgess);
             try
             {
@@ -394,7 +396,8 @@ namespace SysWeaver.MicroService
                     var hashData = file.CdcChunks;
                     if (hashData.IsEmpty)
                         return null;
-                    var dest = Path.Combine(sync.DestPath, file.Name);
+                    if (!PathExt.TryCombineRelative(out var dest, sync.DestPath, file.Name))
+                        throw new Exception("Invalid file name!");
                     try
                     {
                         var ex = await PathExt.EnsureCanWriteFileAsync(dest).ConfigureAwait(false);
@@ -881,8 +884,8 @@ namespace SysWeaver.MicroService
                 await r.Files.ProcessAsyncValue(async x =>
                 {
                     var name = x.Name;
-                    var fullPath = Path.GetFullPath(Path.Combine(dest, name));
-                    if (!fullPath.FastStartsWith(dest))
+                    //  A name from the peer: inside the destination only ("../Photos2/x" passed a plain prefix test against "D:\Sync\Photos")
+                    if (!PathExt.TryCombineRelative(out var fullPath, dest, name))
                         throw new Exception("Invalid file name!");
                     all.TryAdd(name, 0);
                     var hash = await FileHash.GetHashAsync(fullPath).ConfigureAwait(false);

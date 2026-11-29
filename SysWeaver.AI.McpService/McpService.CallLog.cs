@@ -190,6 +190,7 @@ namespace SysWeaver.AI
         {
             if (text == null)
                 return null;
+            text = RedactSecrets(text);
             var isCut = text.Length > max;
             text = text.LimitLength(max, "");
             var t = text.AsSpan().TrimStart();
@@ -213,6 +214,61 @@ namespace SysWeaver.AI
                 }
             }
             return JsonSerializer.Serialize(text);
+        }
+
+        /// <summary>
+        /// Json members whose name says they hold a secret (password, passphrase, pwd, secret, token, api key, private key, credential, proof, hash, otp, pin, code, authorization, cookie)
+        /// </summary>
+        static readonly System.Text.RegularExpressions.Regex SecretName = new(
+            "pass(word|phrase)?|pwd|secret|token|api_?key|apikey|private_?key|credential|proof|hash|otp|^pin$|^code$|authorization|cookie",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        /// <summary>
+        /// The text with the values of secret members of a json object or array replaced by "***" (any depth). Text that isn't json is kept as is.
+        /// The call log never holds passwords, tokens or keys that a client or a model passed to a tool (or that a tool returned).
+        /// </summary>
+        /// <param name="text">The text</param>
+        /// <returns>The redacted text</returns>
+        internal static String RedactSecrets(String text)
+        {
+            var t = text.AsSpan().TrimStart();
+            if ((t.Length == 0) || ((t[0] != '{') && (t[0] != '[')))
+                return text;
+            System.Text.Json.Nodes.JsonNode n;
+            try
+            {
+                n = System.Text.Json.Nodes.JsonNode.Parse(text);
+            }
+            catch (JsonException)
+            {
+                return text;
+            }
+            bool changed = false;
+            void Walk(System.Text.Json.Nodes.JsonNode x)
+            {
+                if (x is System.Text.Json.Nodes.JsonObject o)
+                {
+                    foreach (var k in o.Select(p => p.Key).ToArray())
+                    {
+                        var v = o[k];
+                        if ((v != null) && SecretName.IsMatch(k) && (v is not System.Text.Json.Nodes.JsonObject) && (v is not System.Text.Json.Nodes.JsonArray))
+                        {
+                            o[k] = "***";
+                            changed = true;
+                        }
+                        else if (v != null)
+                            Walk(v);
+                    }
+                }
+                else if (x is System.Text.Json.Nodes.JsonArray a)
+                {
+                    foreach (var v in a)
+                        if (v != null)
+                            Walk(v);
+                }
+            }
+            Walk(n);
+            return changed ? n.ToJsonString() : text;
         }
 
         static String GetAttachments(IReadOnlyList<McpToolFile> files, IReadOnlyList<String> links)

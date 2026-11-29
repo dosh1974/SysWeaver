@@ -36,6 +36,7 @@ Extract video information (size, fps, duration) and decode frames for thumbnails
 - Linux libraries must be named by their SONAME (`libavcodec.so.63`); they are glibc builds (glibc 2.28 or later)
 - Alpine and other musl based distributions are not supported, nor is Windows arm64
 - `VideoInfo` calls are serialized by a global lock
+- Local files are opened with ffmpeg's `protocol_whitelist` set to `file` and a `format_whitelist` of common containers, so a playlist (hls, concat, ...) renamed to a video extension can't make ffmpeg open other files or urls. Urls (trusted callers only: untrusted web video urls are refused) use ffmpeg's defaults
 - FFmpeg licensing obligations apply to redistributed binaries
 
 ## Folder layout

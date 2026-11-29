@@ -423,7 +423,7 @@ namespace SysWeaver.Data
             var t = new Dictionary<Type, MethodInfo>();
             foreach (var x in typeof(StringConverter).GetMethods(BindingFlags.Static | BindingFlags.Public))
             {
-                if (!x.Name.StartsWith("To"))
+                if (!x.Name.StartsWith("To", StringComparison.Ordinal))
                     continue;
                 if (x.IsGenericMethod)
                     continue;

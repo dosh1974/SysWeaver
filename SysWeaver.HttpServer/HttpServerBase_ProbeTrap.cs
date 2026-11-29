@@ -65,7 +65,7 @@ namespace SysWeaver.Net
             public BanEntry(String key, String ip, long startTicks, long untilTicks, String url, String userAgent, String session)
             {
                 Key = key;
-                LiftToken = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+                LiftToken = System.Buffers.Text.Base64Url.EncodeToString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
                 FirstTicks = startTicks;
                 StartTicks = startTicks;
                 UntilTicks = untilTicks;
@@ -483,7 +483,7 @@ namespace SysWeaver.Net
             {
                 if (Volatile.Read(ref BanCount) <= 0)
                     return false;
-                var key = HttpIpRateLimiters.GetKey(req.GetIpAddress());
+                var key = req.ClientKey;
                 if (!Bans.TryGetValue(key, out var e))
                     return false;
                 if (e.UntilTicks > DateTime.UtcNow.Ticks)

@@ -79,27 +79,15 @@ namespace SysWeaver.Excel
 
 
         /// <summary>
-        /// Format a string using <see cref="String.Format(String, Object[])"/>, but first replace the escaped "{^" and "{_" with "{"
-        /// (the case of the web client isn't applied), and "{#n}" (digits only, as in the web client) with the digits of argument n
+        /// Format a column text format as the web client does (<see cref="TableDataTextFormat.Format"/>: "{n}", "{_n}" lower case, "{^n}" upper case,
+        /// "{$n}", "{#n}" digits only; never throws). Before 2026-11-28 the case modifiers were ignored and the rest went through String.Format
+        /// (a brace or a missing argument threw).
         /// </summary>
         /// <param name="fmt">The format string</param>
         /// <param name="ps">The format arguments</param>
         /// <returns>The formatted string</returns>
         public static String Format(String fmt, params Object[] ps)
-        {
-            fmt = fmt.Replace("{^", "{");
-            fmt = fmt.Replace("{_", "{");
-            if (fmt.Contains("{#", StringComparison.Ordinal))
-                fmt = DigitsPlaceholders.Replace(fmt, m =>
-                {
-                    var i = Int32.Parse(m.Groups[1].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture);
-                    var v = (i < (ps?.Length ?? 0)) ? Convert.ToString(ps[i], CultureInfo.InvariantCulture) : null;
-                    return v == null ? m.Value : new String(v.Where(Char.IsAsciiDigit).ToArray());
-                });
-            return String.Format(fmt, ps);
-        }
-
-        static readonly System.Text.RegularExpressions.Regex DigitsPlaceholders = new(@"\{#(\d+)\}", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+            => TableDataTextFormat.Format(fmt, ps);
 
         /// <summary>
         /// Escape text so that it is shown literally in an Excel number format (a backslash is placed in front of every character)
@@ -132,23 +120,30 @@ namespace SysWeaver.Excel
 
         static readonly FormatCellDelegate PerRowFormatter = (cell, value, next) =>
         {
+            //  The same contract as the web client (ui/cells.js PerRowFormat): "TypeName|Format|NextValue", the format and next value are optional
+            //  (Stats writes "TypeName|Format"). The type was looked up from "|Format..." (never a type), a third part was parsed as part of the
+            //  format (an exception), and the formatter got the whole text as its next value.
             var valType = value?.GetType();
             var data = next as String;
+            Object nextValue = null;
             if (data != null)
             {
                 var si = data.IndexOf('|');
                 if (si < 0)
                 {
-                    valType = valType ?? TypeFinder.Get(data);
+                    valType = valType ?? TypeFinder.GetForData(data);
                     data = null;
                 }else
                 {
-                    valType = valType ?? TypeFinder.Get(data.Substring(si));
-                    data = data.Substring(si + 1);
+                    valType = valType ?? TypeFinder.GetForData(data.Substring(0, si));     //  (the data type policy: the name is cell data)
+                    var si2 = data.IndexOf('|', si + 1);
+                    if (si2 >= 0)
+                        nextValue = data.Substring(si2 + 1);
+                    data = si2 < 0 ? data.Substring(si + 1) : data.Substring(si + 1, si2 - si - 1);
                 }
             }
-            var fmt = GetCellFormatter(valType, data) ?? DefaultFormatter;
-            fmt(cell, value, next);
+            var fmt = GetCellFormatter(valType, String.IsNullOrEmpty(data) ? null : data) ?? DefaultFormatter;
+            fmt(cell, value, nextValue);
         };
 
         /// <summary>

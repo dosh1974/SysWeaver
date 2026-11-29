@@ -13,13 +13,13 @@
 
 Client of the upload protocol of [`FileUploaderService`](../../FileUploaderService.cs): for each file it computes an MD5 hash, asks `upload/CheckStatus` whether the file is accepted, already uploaded or refused, then posts only the files that need uploading to `upload/Upload?repo=...`, raw-deflate compressed when that helps. It also turns any element into an upload target (click / keyboard picker and drag and drop).
 
-API: `Sw.Upload` (needs the Sw core; the visual helpers use the Sw ui library when present). The legacy global functions are thin wrappers for existing callers.
+API: `Sw.Upload` (needs the Sw core; the visual helpers use the Sw ui library when present). The global functions (see Global functions) are thin wrappers of it.
 
 ## Contents
 
 | Item | Description |
 |---|---|
-| [`fileUploader.js`](fileUploader.js) | `Sw.Upload` (`Status`, `StatusText`, `Ensure`, `Files`, `Pick`, `Target`, `ForElement`, `Handlers`, `DefaultApiBase`) and the legacy globals `UploadStatus`, `fileUploaderStatusText`, `fileUploader`, `fileUploaderElement`, `fileUploaderDrop`, `fileUploaderDrag`, `fileUploaderDragEnter`, `fileUploaderDragLeave`, `selectFiles`, `fileUploaderClick`, `fileUploaderSetup`, `fileUploaderInit` |
+| [`fileUploader.js`](fileUploader.js) | `Sw.Upload` (`Status`, `StatusText`, `Ensure`, `Files`, `Pick`, `Target`, `ForElement`, `Handlers`, `DefaultApiBase`) and the global functions `UploadStatus`, `fileUploaderStatusText`, `fileUploader`, `fileUploaderElement`, `fileUploaderDrop`, `fileUploaderDrag`, `fileUploaderDragEnter`, `fileUploaderDragLeave`, `selectFiles`, `fileUploaderClick`, `fileUploaderSetup`, `fileUploaderInit` |
 
 ## Relationships
 
@@ -31,7 +31,7 @@ API: `Sw.Upload` (needs the Sw core; the visual helpers use the Sw ui library wh
 ## Behavior
 
 ### Loading
-Classic script without side effects at load. Load it after the core (`sw/core.js`, or the legacy `common/common.js` which contains the core): statically (`<script defer src="../common/fileUploader.js">`) or with `Sw.Net.IncludeJs(null, "fileUploader.js")`. `md5.js` doesn't have to be loaded by the page (`Sw.Upload.Ensure()` / the first upload load it); pages that load `md5.js` / `UZIP.js` statically keep working.
+Classic script without side effects at load. Load it after the core (`sw/core.js`, or the bundle `common/common.js` which contains the core): statically (`<script defer src="../common/fileUploader.js">`) or with `Sw.Net.IncludeJs(null, "fileUploader.js")`. `md5.js` doesn't have to be loaded by the page (`Sw.Upload.Ensure()` / the first upload load it); pages that load `md5.js` / `UZIP.js` statically also work.
 
 ### Upload (`Sw.Upload.Files(repo, files, {ApiBase, OnProgress})`)
 1. Every file is read fully and hashed with `YaMD5.hashByteArray` -> `FileUploadInfo {Name, Length, Hash, LastModified}`.
@@ -49,7 +49,7 @@ Options `Repo`, `Multiple`, `ApiBase`, `Accept`, `Title`, `OnStart(el, files, re
 - While uploading: class `Uploading`, `aria-busy="true"`, a temporary title, `IsUploading` blocks new clicks and drops.
 - Returns `{Remove()}`; calling it again for the same element only updates the options.
 
-### Legacy globals
+### Global functions
 `fileUploaderSetup(el, repo, onstart, onresults, apiBase, allowMultiple)` = `Sw.Upload.Target`; `fileUploaderInit(tag = "sysweaver-drop")` sets up all such elements; `fileUploader(repo, files, apiBase)` = `Sw.Upload.Files`; `selectFiles(multiple)` = `Sw.Upload.Pick`; `fileUploaderElement`, `fileUploaderClick`, `fileUploaderDrop`, `fileUploaderDrag`, `fileUploaderDragEnter`, `fileUploaderDragLeave` = the handlers; `UploadStatus` and `fileUploaderStatusText(code)` = `Sw.Upload.Status` / `StatusText` (unknown codes: "Unknown upload status [n]").
 
 ## JavaScript reference
@@ -66,7 +66,7 @@ Options `Repo`, `Multiple`, `ApiBase`, `Accept`, `Title`, `OnStart(el, files, re
 | `Sw.Upload.Handlers` | frozen object | `Click`, `Drop`, `DragOver`, `DragEnter`, `DragLeave` event handlers. |
 | `Sw.Upload.DefaultApiBase` | string | `"../upload/"`. |
 | private: `isMultiple`, `deflate`, `isCompressible`, `uploadOne`, `dropFiles`, `hasFiles` | functions | Helpers of the above. |
-| legacy globals | functions | See Legacy globals. |
+| global functions | functions | See Global functions. |
 
 ## Not allowed (403)
 

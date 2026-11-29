@@ -64,10 +64,83 @@ namespace SysWeaver.Net
         public String FrameAncestors = "'self'";
 
         /// <summary>
+        /// If true (the default) every response has "X-Content-Type-Options: nosniff": browsers never guess another content type than the one sent
+        /// (an uploaded text file can't run as a script, a json answer can't be read as html).
+        /// </summary>
+        public bool NoSniff = true;
+
+        /// <summary>
+        /// The Referrer-Policy header of every response, null or empty sends none (the browser's default).
+        /// Default "strict-origin-when-cross-origin": other sites only see the origin of a page that links to them, never its path or query
+        /// (where tokens of links may be), and nothing is sent from https to http.
+        /// </summary>
+        public String ReferrerPolicy = "strict-origin-when-cross-origin";
+
+        /// <summary>
+        /// The Cross-Origin-Opener-Policy header of every response, null or empty sends none.
+        /// Default "same-origin-allow-popups": a page of another site that opened this one (or that this one navigated to) gets no handle to its window,
+        /// while popups this site opens (ex: the sign in window of an external authorizer) still work.
+        /// </summary>
+        public String CrossOriginOpenerPolicy = "same-origin-allow-popups";
+
+        /// <summary>
+        /// The Permissions-Policy header of every response, null or empty (the default) sends none.
+        /// Ex: "camera=(), microphone=(), geolocation=(), payment=()" turns these browser features off for the site and every frame in it;
+        /// leave out the features the site uses (ex: "camera=(self)" for a page that takes pictures).
+        /// </summary>
+        public String PermissionsPolicy;
+
+        /// <summary>
+        /// The Strict-Transport-Security (HSTS) header, sent with https responses only, and only when the host is a domain name (not an ip address,
+        /// "localhost", a ".local", ".localhost", ".lan", ".internal" or ".home.arpa" name or a name without a dot), so a LAN or test server with its own certificate is never locked to it.
+        /// After one https visit the browser only uses https for the host (an active attacker can't strip https), until the max-age has passed.
+        /// Default "max-age=15552000" (180 days). Add "; includeSubDomains" when every sub domain is https. Null or empty sends none.
+        /// </summary>
+        public String StrictTransportSecurity = "max-age=15552000";
+
+        /// <summary>
+        /// The script policy (Content-Security-Policy directives about scripts) of every response, null or empty for none.
+        /// Default: "script-src 'self' 'wasm-unsafe-eval' 'report-sample'; object-src 'none'; base-uri 'self'" ('report-sample' makes the reports show the start of a blocked inline script). Scripts only from this site (no inline scripts, no eval, no
+        /// script urls, no plugins, no base url changes), so a script injected into a page (cross site scripting) doesn't run.
+        /// The pages' entry point (`&lt;body data-sw-main="xMain()"&gt;`, or the older `onload="xMain()"`) keeps working: sw/core.js calls the function itself.
+        /// Only reported unless <see cref="ScriptPolicyEnforced"/> (the browsers send what it would block to "csp-report", the server logs each kind once).
+        /// </summary>
+        public String ScriptPolicy = "script-src 'self' 'wasm-unsafe-eval' 'report-sample'; object-src 'none'; base-uri 'self'";
+
+        /// <summary>
+        /// Extra script sources added to the script-src directive of <see cref="ScriptPolicy"/>, ex: "https://maps.googleapis.com" for a page that loads a script
+        /// from another site, or "'unsafe-eval'" for pages that need eval. Null (the default) for none.
+        /// </summary>
+        public String[] ScriptSources;
+
+        /// <summary>
+        /// If true the browsers enforce <see cref="ScriptPolicy"/> (Content-Security-Policy), if false (the default) they only report what it would block
+        /// (Content-Security-Policy-Report-Only, see the "script policy would block" warnings in the log). Turn it on when the log shows no such warnings
+        /// for the pages of the site.
+        /// </summary>
+        public bool ScriptPolicyEnforced;
+
+        /// <summary>
         /// Number of minutes to keep the session alive after some form of interaction (at least 1).
         /// Sessions with 3 or fewer requests that have no strongly authenticated user expire after 30 seconds of inactivity.
         /// </summary>
         public int SessionExtendLifetime = 15;
+
+        /// <summary>
+        /// The longest time (hours) a sign in lasts, also for a session that is used all the time (it stays signed in by <see cref="SessionExtendLifetime"/>
+        /// while it's used): after it the user is signed out and signs in again (the page says "Your sign in has expired"). Limits how long a stolen
+        /// session (or a forgotten shared computer) can be used. 0 (the default) for no limit; ex: 168 (a week) for a site with sensitive data.
+        /// Doesn't apply to API keys and header auth (they are checked on every request).
+        /// </summary>
+        public int MaxSignInHours;
+
+        /// <summary>
+        /// Roles (tokens, ex: "admin", "debug", "ops", "usermanagement") that a session only gets when the user signed in with a passkey: a sign in with a password
+        /// (or a link, a code, a one time token) gives the session the other roles of the user, these are held back (`HttpSession.WithheldTokens`, shown on the
+        /// profile page with how to get them: add a passkey, then sign in with it). A stolen or phished password then never reaches the powerful pages.
+        /// Null or empty (the default) holds back nothing. Needs the passkey service (SysWeaver.MicroService.PassKey). API keys and header auth are not affected.
+        /// </summary>
+        public String[] PassKeyRoles;
 
         /// <summary>
         /// If non-null, the page (relative to the site root) to redirect to when a protected resource is requested without any auth.

@@ -85,18 +85,10 @@ namespace SysWeaver.AI
             return ToImageFile(ToPng(img.Data, img.MimeType), model, aspect, size, prompt);
         }
 
-        static String GetPromptText(TextToImagePrompt prompt)
-        {
-            if (String.IsNullOrWhiteSpace(prompt.Prompt))
-                throw new ArgumentException("A prompt is required!", nameof(prompt));
-            return AiImageTools.CombinePrompt(prompt.Prompt, prompt.NegativePrompt);
-        }
+        static String GetPromptText(TextToImagePrompt prompt) => AiImageTools.GetPromptText(prompt);
 
         static MemoryFile ToImageFile(ReadOnlyMemory<Byte> png, String model, String aspect, String size, TextToImagePrompt prompt)
-        {
-            png = AiImageTools.AddPngInfo(png, String.Concat(model, ' ', aspect, size == null ? "" : " " + size), prompt.Prompt, null, null);
-            return new MemoryFile(AiImageTools.GetImageName(model), MimeTypeMap.Png, png.ToArray());
-        }
+            => AiImageTools.ToGeneratedPng(png, model, size == null ? aspect : String.Concat(aspect, " ", size), prompt);
 
         /// <summary>
         /// The aspect ratios supported by the Gemini image models

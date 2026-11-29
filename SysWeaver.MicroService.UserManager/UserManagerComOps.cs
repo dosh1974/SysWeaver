@@ -72,6 +72,12 @@
         /// Localized message folders (<see cref="UserManagerParams.LocalizedMessages"/>) that have no such template use the built in (English) template.
         /// </summary>
         ChangedEmail,
+        /// <summary>
+        /// The notice sent instead of <see cref="SignUp"/> when the address (or phone number) given on the sign up page already belongs to an account: sign up gives
+        /// the same answer for an existing account as for a new one (no account enumeration), the owner learns that they have an account and how to sign in.
+        /// Localized message folders (<see cref="UserManagerParams.LocalizedMessages"/>) that have no such template use the built in (English) template.
+        /// </summary>
+        AccountExists,
         // ---- MUST BE LAST --------------------
         /// <summary>
         /// The number of messages (not a message)

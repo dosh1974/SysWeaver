@@ -37,5 +37,12 @@ namespace SysWeaver.MicroService
         /// </summary>
         public bool PerMon = true;
 
+        /// <summary>
+        /// If false (the default) "thumbnail/[name].png?[source url]" only reads urls whose host is a public internet address: never the server itself, the LAN
+        /// or a cloud metadata service (anyone can ask for a thumbnail, so the server must not be made to fetch internal addresses for them).
+        /// Set it to true on a LAN site that makes thumbnails of LAN resources.
+        /// </summary>
+        public bool AllowPrivateUrls;
+
     }
 }

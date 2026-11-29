@@ -2,7 +2,7 @@
 
 [⬆ _docs](README.md)
 
-> An overview of the JavaScript, HTML and CSS shipped with SysWeaver: the `Sw` library (UI-less core, UI components, app shell), how it is bundled and served, the page format, how pages talk to the server and to each other, the compatibility layer that keeps old pages working, and the rules the server imposes on web files.
+> An overview of the JavaScript, HTML and CSS shipped with SysWeaver: the `Sw` library (UI-less core, UI components, app shell), how it is bundled and served, the page format, how pages talk to the server and to each other, the bundles that provide the global names, and the rules the server imposes on web files.
 
 | | |
 |---|---|
@@ -18,8 +18,8 @@ The detailed references are the folder READMEs:
 | [`core/README.md`](../SysWeaver.HttpServer/srcWeb/core/README.md) | The UI-less core `Sw.*` API (requests, session messages, InterOp, theme, layout, page protocol, formatting) and its wire contract |
 | [`ui/README.md`](../SysWeaver.HttpServer/srcWeb/ui/README.md) | The UI library: every component, helper, token and icon class |
 | [`shell/README.md`](../SysWeaver.HttpServer/srcWeb/shell/README.md) | The app shell (`index.html`): menus, content frame, history, keyboard |
-| [`srcWeb/README.md`](../SysWeaver.HttpServer/srcWeb/README.md) | The folder layout, `index.html`, the bundles and the migrated page format |
-| [SwWeb](https://github.com/dosh1974/SysWeaver.Tools/blob/main/SwWeb/README.md) | The build / lint / migration tool (`bundle`, `check`, `migrate`) |
+| [`srcWeb/README.md`](../SysWeaver.HttpServer/srcWeb/README.md) | The folder layout, `index.html`, the bundles and the page format |
+| [SwWeb](https://github.com/dosh1974/SysWeaver.Tools/blob/main/SwWeb/README.md) | The build and lint tool (`bundle`, `check`) |
 | [`UX_Guide.md`](UX_Guide.md) | The UX rules every page follows (`UX-<area>-<n>`) and what the framework does for each ("Framework support") |
 | Each `srcWeb/<folder>/README.md` | Per feature folder: behavior, endpoints, url parameters, storage keys, JavaScript and CSS reference |
 
@@ -38,7 +38,7 @@ The detailed references are the folder READMEs:
 - [Theming and layout](#theming-and-layout)
 - [Feature libraries](#feature-libraries)
 - [Translation](#translation)
-- [Legacy pages and the compatibility layer](#legacy-pages-and-the-compatibility-layer)
+- [Global-name bundles](#global-name-bundles)
 - [Client state and storage keys](#client-state-and-storage-keys)
 - [Contracts mirrored between C# and JS](#contracts-mirrored-between-c-and-js)
 
@@ -53,8 +53,8 @@ One namespace, `Sw`, in three layers. Each layer is a set of small source module
 | **shell** | [`shell/`](../SysWeaver.HttpServer/srcWeb/shell/README.md) | `sw/shell.js`, `sw/shell.css` | `Sw.Shell`: the root page with header, main menu, content frame, history, the global `appMain` |
 
 - A page (or another project) can use the **core alone** and still get server push messages, InterOp, themes, layout classes and requests. The UI adds the visible parts (loader, error toasts, server block) through core events and hooks.
-- A page that renders **its own UI** and only needs the messaging (server events, session keep-alive, InterOp, server time, layout classes, the legacy `SessionManager` / `SysWeaverInit` names) loads the small bundle `sw/session.js` (no theme, no components); `sw/theme.js` adds the theme, `sw/net.js` the requests. The bundles share their source files and each source runs once per page. See [WebMessaging.md](WebMessaging.md).
-- The core is **wire compatible** with the legacy `common.js`: legacy and new pages in the same browser share one session master, exchange InterOp messages and use the same storage keys.
+- A page that renders **its own UI** and only needs the messaging (server events, session keep-alive, InterOp, server time, layout classes, the global `SessionManager` / `SysWeaverInit` names) loads the small bundle `sw/session.js` (no theme, no components); `sw/theme.js` adds the theme, `sw/net.js` the requests. The bundles share their source files and each source runs once per page. See [WebMessaging.md](WebMessaging.md).
+- Pages on `sw/core.js` and pages on the `common/common.js` bundle (built from the same core) share one session master in the same browser, exchange InterOp messages and use the same storage keys.
 - **Vanilla JavaScript**, classic scripts (no ES modules, no frameworks, no external resources), each file an IIFE with `"use strict"`, JSDoc on every file, class and member. Touch, mouse and keyboard everywhere; desktop, phone portrait and phone landscape; every theme.
 - **Conventions**: classes take one options object with PascalCase keys (`new Sw.Button({ Text, Icon, OnClick })`), the root element is `.E`, values use `Get()` / `Set(value, silent)`, callbacks `OnInput` / `OnChange`. Public members are PascalCase; see "API conventions" in the [core](../SysWeaver.HttpServer/srcWeb/core/README.md#api-conventions) and [ui](../SysWeaver.HttpServer/srcWeb/ui/README.md#api-conventions) READMEs.
 
@@ -74,7 +74,7 @@ pages
 
 ## Bundles and build rules
 
-- **Bundles are generated and committed.** `SwWeb bundle <srcWeb>` concatenates the sources listed in [`sw/bundles.json`](../SysWeaver.HttpServer/srcWeb/sw/bundles.json) into `sw/core.js`, `sw/ui.js`, `sw/ui.css`, `sw/shell.js`, `sw/shell.css`, the core subsets `sw/session.js`, `sw/theme.js` and `sw/net.js`, the migration helpers `sw/compat.js` / `sw/compat.css` and the legacy bundles `common/common.js`, `app/application.js`, `app/application.css`. Each output starts with a "GENERATED by SwWeb bundle ... do not edit" header. Edit the sources, then run the tool again (`bundle --check` verifies that the bundles are current).
+- **Bundles are generated and committed.** `SwWeb bundle <srcWeb>` concatenates the sources listed in [`sw/bundles.json`](../SysWeaver.HttpServer/srcWeb/sw/bundles.json) into `sw/core.js`, `sw/ui.js`, `sw/ui.css`, `sw/shell.js`, `sw/shell.css`, the core subsets `sw/session.js`, `sw/theme.js` and `sw/net.js`, and the global-name bundles `sw/compat.js` / `sw/compat.css`, `common/common.js`, `app/application.js`, `app/application.css` (see [Global-name bundles](#global-name-bundles)). Each output starts with a "GENERATED by SwWeb bundle ... do not edit" header. Edit the sources, then run the tool again (`bundle --check` verifies that the bundles are current).
 - **Packaging.** At build time an `Exec` step of each project runs `Compress.exe`, which minifies and Brotli-compresses `srcWeb/` into `web/`, and `web\**\*.br` is embedded in the assembly. Files are served at their path relative to `srcWeb/`, from the server root (`srcWeb/sw/core.js` is `/sw/core.js`, `srcWeb/app/Home.html` is `/app/Home.html`).
 - **Which sub-folders are embedded is decided by that `Exec` line**, per project:
   - `Compress.exe -Methods br .\srcWeb\*+ .\web`: the trailing `+` makes it **recursive**, every folder under `srcWeb/` is embedded. This is the line of the [QuickStart](WebQuickStart.md#1-embed-a-web-folder-in-your-project) and of SysWeaver.HttpServer, HttpServer.ExploreModule, Auth.Core, AI.McpService, MicroService.Media, FileUploader, UserManager, MicroServices.Log, and FakeEmailService / FakeTextService.
@@ -110,7 +110,7 @@ Sw.Page.Main(async () => {
 }, { Loading: true });
 ```
 
-(`<body onload="pageMain()">` works too; never call `Sw.Page.Main` from an inline `<script>`: it runs before the deferred bundles.) Every page builds the Design v2 page anatomy (`Sw.PageLayout` and the parts in [ui/README "Page anatomy"](../SysWeaver.HttpServer/srcWeb/ui/README.md#page-anatomy-pagejs-pagecss-design-v2)) and uses the role tokens in its css. Pages live one folder below the root so `../sw/`, `../common/` and `../Api/` resolve (see [where pages live](#bundles-and-build-rules)), build their DOM in JavaScript, and use `Sw.Page.Navigate(url, target)` for navigation. Feature libraries are loaded by tag or on demand (`Sw.Net.IncludeJs`). New-format pages never use legacy globals, except the permanent ones: `_T`, `_TF`, `_TH`, `_TFH`, `setTheme`, `resetTheme`, `toggleTheme`, `Build` (explore listing) and `appMain` (index.html).
+(`<body data-sw-main="pageMain()">` works too: sw/core.js calls the function on the load event; prefer it to `onload="pageMain()"`, which is inline script (an enforced script policy, `HttpServerBaseParams.ScriptPolicyEnforced`, makes the browser log an error for it, sw/core.js still runs the function once). Never put script in the page itself (an inline `<script>`, an `on...` attribute, a `javascript:` url): the server's script policy only allows script files of the site; and never call `Sw.Page.Main` from an inline `<script>`: it runs before the deferred bundles.) Every page builds the Design v2 page anatomy (`Sw.PageLayout` and the parts in [ui/README "Page anatomy"](../SysWeaver.HttpServer/srcWeb/ui/README.md#page-anatomy-pagejs-pagecss-design-v2)) and uses the role tokens in its css. Pages live one folder below the root so `../sw/`, `../common/` and `../Api/` resolve (see [where pages live](#bundles-and-build-rules)), build their DOM in JavaScript, and use `Sw.Page.Navigate(url, target)` for navigation. Feature libraries are loaded by tag or on demand (`Sw.Net.IncludeJs`). Sw pages (`sw/core.js` + `sw/ui.js`) use the `Sw.*` API and no other globals except `_T`, `_TF`, `_TH`, `_TFH`, `setTheme`, `resetTheme`, `toggleTheme`, `Build` (explore listing) and `appMain` (index.html).
 
 ## Page life cycle
 
@@ -140,7 +140,7 @@ The `Default` menu is one tree. Item ids are paths (`"Monitoring/{0}"`), folders
 | 900 | Development (`Debug`) | Explore, APIs, Data tables, Data table references, Template variables, Icons, App theme, File upload test, Chat test, Fake email inbox, Media demos | Dev, Debug |
 | 1000 | Data (`Data`), always last | Countries, Currencies, Languages, Phone number prefixes, Exchange rates, MIME mapping / types, Translation, AI models, Compression formats, Serializers | anyone allowed by the api |
 
-- The Development folder keeps the id `Debug`, so items of other services that still use `"Debug/..."` land there; `HttpServerBase.MenuPath` (`"Debug/Http Server/{0}"`, shown as Development / Web server) and `"Debug/Data"` (Static data) are kept for them. New items should use the folders above.
+- The Development folder has the id `Debug`, so items with ids under `"Debug/..."` land there, among them `HttpServerBase.MenuPath` (`"Debug/Http Server/{0}"`, shown as Development / Web server) and `"Debug/Data"` (Static data). Put items in the folders above.
 - Names are plain words, consistent everywhere (the same page has the same name in the menu, in links and in the table title, ex: "Process information"), no jargon or abbreviations ("APIs", not "Api's"), and unique (two items never share a name, also across folders: "OpenAI LLM models" / "OpenAI image models").
 - The shell starts the `Debug` (Development) and `Data` folders collapsed (`Params.CollapsedMenus`).
 
@@ -185,7 +185,7 @@ For architects and operators: what a deployed app serves, how to work on the pag
   - the session cookie `SysWeaver.Session.<AppName>` (http-only; the client never sends tokens) and `SysWeaver.DeviceId`; unauthenticated api calls get a 401 with `X-Login-Url: <sign in page>`, other requests a 302 to `auth/Login.html`;
   - `app/app.js` / `app/app.css` (served empty unless the application supplies them) and the generated icons (`icon.svg`, `favicon.ico`, `logo.svg` ...);
   - optional services are optional on the client too: pages ask the server before they load or show an optional feature (`Api/HaveService "<service type>"`, once per page: the sign in page loads the passkey plug-in only when `SysWeaver.MicroService.PassKeyService` runs, tables show language / country values as plain text without `IsoDataService`), so an app without them gets no 404s and works without the feature;
-  - `Sw.Access` asks the server which apis the session may call and which role they need (`Api/auth/CanCall`, open to everyone; on servers without it: `Api/debug/GetApiInfo`, which is restricted to Dev / Debug); when the role can't be read the pages still work and only become less specific (actions are disabled after their first refusal, the not-allowed state says "your role" instead of naming it; see `core/README.md`, "Dependency on GetApiInfo");
+  - `Sw.Access` asks the server which apis the session may call and which role they need (`Api/auth/CanCall`, open to everyone); when the role can't be read the pages still work and only become less specific (actions are disabled after their first refusal, the not-allowed state says "your role" instead of naming it; see `core/README.md`, "Dependency on GetApiInfo");
   - the site may run below a path (reverse proxy): pages use relative urls only (`SwWeb check` warns about `/...` urls), and the core derives the site root from the location of `sw/core.js` (`Sw.Url.Root`).
 
 ## Working offline
@@ -209,13 +209,13 @@ For architects and operators: what a deployed app serves, how to work on the pag
 
 ## Push messages and the session manager
 
-- **One master window per browser origin** (Web Lock `SysWeaver.SessionManager` plus a Ping / Pong); it long-polls `Api/application/GetMessages {Cc, MessageTypes}` and rebroadcasts each message over InterOp. When the master closes it hands over (`MasterClosed {Cc, ServerEvents}`). When the master dies without a handover (crashed / killed tab), the new master asks every window for its subscriptions (`SessionManager.GetEvents`, answered with `SessionManager.OwnedEvents {To, Events}`), so no window loses its messages. Legacy (`common.js`) and new windows share the same master.
+- **One master window per browser origin** (Web Lock `SysWeaver.SessionManager` plus a Ping / Pong); it long-polls `Api/application/GetMessages {Cc, MessageTypes}` and rebroadcasts each message over InterOp. When the master closes it hands over (`MasterClosed {Cc, ServerEvents}`). When the master dies without a handover (crashed / killed tab), the new master asks every window for its subscriptions (`SessionManager.GetEvents`, answered with `SessionManager.OwnedEvents {To, Events}`), so no window loses its messages. Windows on the `common/common.js` bundle share the same master.
 - **Frames** get server messages through their top window's session manager. A same origin host page that does NOT load the SysWeaver core (ex: a plain test page embedding `chat/chat.html`) has none: add `top=true` to the frame url (`chat.html?...&top=true`) and the frame acts as a top window (`Sw.Page.IsTop`, it takes part in the master election and gets the top window reactions: reloads on login / logout / new server instance). Hosts that load `sw/core.js` don't need it.
 - **Subscriptions** are reference counted: `Sw.Session.Subscribe(type, fn)` / `Unsubscribe`. Types are lower case; the server drops messages of types nobody subscribed to. Example: chat uses `chat.{post|replace|remove|clear}.<provider>.<chatId>`.
 - **Server side**: `request.Session.PushMessage(...)`, `request.Server.PushMessageUser(...)`, `PushMessageAllUsers(...)`, `PushMessageAllSessions(new PushMessage("my.type"))`.
 - **Forced types** reach every session: `user.login`, `user.logout`, `server.*`, `reload`, `refresh`, `filereload`. Default reactions in the core (top windows): reload on a new server instance (a window that knows no instance yet, ex: a new tab, does not reload; it learns the instance from the master), on `reload` / `refresh` / `user.login` / `user.logout` (unless `Sw.Session.IgnoreUserChanges()`; auth pages opt out), cache flush and `src` / `href` refresh on `filereload`. The ui shows the full page block overlay (`Sw.ServerBlock`) on `server.pause` / `restart` / `shutdown` / `error`.
 - `Sw.Session.ServerTime()` is the latency corrected server time.
-- The full description (requests, election, reactions, theme hand-shake, classes, legacy names): [WebMessaging.md](WebMessaging.md).
+- The full description (requests, election, reactions, theme hand-shake, classes, global names): [WebMessaging.md](WebMessaging.md).
 
 ## Window, frame and tab messaging
 
@@ -236,7 +236,7 @@ For architects and operators: what a deployed app serves, how to work on the pag
 
 | Library | Entry | Notes |
 |---|---|---|
-| Data table | `Sw.Table.Create({ Url, Element })` (`explore/table.js`), or the page `explore/table.html?q=<api>` | Legacy `Table.addTable(...)` kept. See [explore](../SysWeaver.HttpServer.ExploreModule/srcWeb/explore/README.md) |
+| Data table | `Sw.Table.Create({ Url, Element })` (`explore/table.js`), or the page `explore/table.html?q=<api>` | The global `Table.addTable(...)` is an alias. See [explore](../SysWeaver.HttpServer.ExploreModule/srcWeb/explore/README.md) |
 | Object editor | `Sw.Edit` (`edit/Edit.js`) | Driven by `edit/GetTypeInfo` and `GetDefaultInstance`; type handlers per .NET type, plug-ins from C# `[EditType]`. See [edit](../SysWeaver.MicroService.Edit/srcWeb/edit/README.md) |
 | Text editor | `edit/text.html?r=&u=&d=...` | Ace and Prettier (vendored) |
 | Chart | `chart/chart.html?q=<url>&...` | Chart.js config plus `ChartJsConfig`; polls and merges. See [chart](../SysWeaver.MicroService.ChartJs/srcWeb/chart/README.md) |
@@ -256,18 +256,18 @@ The global functions **`_T`, `_TF`, `_TH`, `_TFH`** keep exactly these names and
 
 `SwWeb check` enforces all of this.
 
-## Legacy pages and the compatibility layer
+## Global-name bundles
 
-Legacy format pages, other projects and the srcData templates are served through generated compatibility bundles:
+Pages on the global names, other projects and the srcData templates load generated bundles that put those names on top of `Sw`:
 
-| Legacy include | Served as | Contents |
+| Include | Served as | Contents |
 |---|---|---|
-| `common/common.js` | GENERATED: core + ui + `ui/compat_common.js` | Every legacy common.js global (`sendRequest`, `getRequest`, `Fail`, `Info`, `ValueFormat`, `ColorIcon`, `AddLoading`, `PageLoaded`, `InterOp`, `SessionManager`, `includeJs`, `Open` ...) mapped onto `Sw` |
+| `common/common.js` | GENERATED: core + ui + `ui/compat_common.js` | The global names (`sendRequest`, `getRequest`, `Fail`, `Info`, `ValueFormat`, `ColorIcon`, `AddLoading`, `PageLoaded`, `InterOp`, `SessionManager`, `includeJs`, `Open` ...) mapped onto `Sw` |
 | `app/application.js` / `.css` | GENERATED: shell + `shell/compat_application.js` | `PopUp`, `Confirm`, `PopUpMenu`, `PopUpSelection`, `PopUpEdit`, `WebMenu`, `MainMenu`, `App`, `AppParams` ... |
-| `explore/table.js`, `edit/Edit.js`, `auth/*.js` ... | built on `Sw` | Legacy global names kept next to the `Sw.*` names |
+| `sw/compat.js` / `.css` | GENERATED: `core/legacy_session.js` + `ui/compat_common.js` + `shell/compat_application.js` | The same global names for a page that already loads `sw/core.js` + `sw/ui.js` (+ `sw/shell.js`), without loading core / ui again |
+| `explore/table.js`, `edit/Edit.js`, `auth/*.js` ... | built on `Sw` | Global names next to the `Sw.*` names |
 
-- **Migrating**: `SwWeb migrate <folder>` switches a folder to the new format (includes, token level renames of old globals to `Sw.*`, idempotent, reports what it can't rewrite). Pages that still use old names after the run also load `sw/compat.js` / `sw/compat.css` (the old globals on top of the already loaded core / ui) until `SwWeb check --strict` reports no `legacy-compat` warnings. See [WebQuickStart](WebQuickStart.md#7-migrate-an-old-page) and [SwWeb](https://github.com/dosh1974/SysWeaver.Tools/blob/main/SwWeb/README.md). The rule by rule porting guide (old UI and Design v2, with what `migrate` / `check --design` handle): [`PORTING.md`](../SysWeaver.HttpServer/srcWeb/PORTING.md).
-- The legacy to `Sw` name maps are in the core, ui and shell READMEs (LEGACY sections).
+- The global names and the `Sw` members they map to are listed in the core, ui and shell READMEs.
 
 ## Client state and storage keys
 
@@ -277,7 +277,7 @@ Legacy format pages, other projects and the srcData templates are served through
 | localStorage | `SysWeaver.Tabs.<key>` | common/tab.js |
 | localStorage | `SysWeaver.Pinned`, `SysWeaver.MenuCollapsed.<menu>.<id>`, `SysWeaver.PopUpRecent.<id>`, `SysWeaver.RecentPages` | shell / ui |
 | localStorage | `SysWeaver.Density`, `SysWeaver.Dialog.<Id>` (dialog position / size), `SysWeaver.Draft.<site>.<user>.<context>` (`Sw.Draft`) | ui / core |
-| localStorage | `SysWeaver.Table.<hash(url)>`, `ExploreSettings`, last argument per API | explore |
+| localStorage | `SysWeaver.Table.<hash(url)>`, `SysWeaver.Explore.View / .Preview / .Sort / .Cols / .FoldersFirst` (the file browser, `common/fileBrowser.js`; sessionStorage `SysWeaver.Explore.Find`), last argument per API | explore |
 | localStorage | `SysWeaver.Chat.*` (drafts, attachments, hidden senders, language, speech, input format, split size) | chat |
 | localStorage | `SysWeaver.PassKey.Hint` / `.Local` / `.UserOnDevice` | PassKey |
 | localStorage | `SysWeaver.Media.EffectDpiScale`, `SysWeaver.EffectInfo.<cache>.<hash>`, `QuizzWeaver.Media*` | media |

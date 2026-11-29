@@ -502,7 +502,7 @@ namespace SysWeaver.AI
                 case "tool_use":
                     return null;
                 case "max_tokens":
-                    return "Error: Incomplete model output due to MaxTokens parameter or token limit exceeded.";
+                    return AiStopTexts.MaxTokens;
                 case "model_context_window_exceeded":
                     return "Error: Incomplete model output, the context window of the model is exceeded.";
                 case "refusal":

@@ -443,11 +443,12 @@ namespace SysWeaver
         /// </summary>
         public void Dispose() 
         {
-            var tc = Stopwatch.GetTimestamp();
-            var took = tc - Tc;
+            //  A default measurement (monitoring off) ends without reading the clock
             var e = E;
             if (e == null)
                 return;
+            var tc = Stopwatch.GetTimestamp();
+            var took = tc - Tc;
             Interlocked.Decrement(ref e.InProgress);
             Interlocked.Add(ref e.Total, took);
             Interlocked.Increment(ref e.Count);

@@ -46,8 +46,8 @@ namespace SysWeaver.MicroService
                     var url = ep.Url;
                     if (all.ContainsKey(url))
                         throw new Exception("Can't add the url \"" + url + "\" more than once!");
-                    var isPng = url.EndsWith(".png");
-                    if ((!isPng) && (!url.EndsWith(".svg")))
+                    var isPng = url.EndsWith(".png", StringComparison.Ordinal);
+                    if ((!isPng) && (!url.EndsWith(".svg", StringComparison.Ordinal)))
                         throw new Exception("Url's must end with .png, found \"" + url + "\"!");
                     var w = new QrEndPoint(ep, isPng, PerfMon);
                     all.Add(url, w);

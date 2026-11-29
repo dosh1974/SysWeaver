@@ -34,6 +34,14 @@ namespace SysWeaver.MicroService
         /// </summary>
         public bool TransparentUserImage;
 
+        /// <summary>
+        /// If true, visitors that aren't signed in get the user images of other users (auth/UserImages/[Guid]/[Size]), ex: for public pages that show authors.
+        /// If false (the default) they get the same image for every guid, so the image url tells nothing (which accounts exist, their initials or photos)
+        /// to someone that isn't signed in. Signed in users always get the images; an unknown guid gets a generated image with made up initials, so it
+        /// looks like an account without an image.
+        /// </summary>
+        public bool PublicUserImages;
+
     }
 
 

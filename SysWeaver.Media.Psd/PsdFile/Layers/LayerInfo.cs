@@ -58,7 +58,7 @@ namespace PhotoshopFile
           break;
         case "lsct":
         case "lsdk":
-          result = new LayerSectionInfo(reader, key, (int)length);
+          result = new LayerSectionInfo(reader, key, checked((int)length));     //  (a length above 2 GB from the file is refused, not wrapped)
           break;
         case "luni":
           result = new LayerUnicodeName(reader);

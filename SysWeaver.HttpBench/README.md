@@ -67,7 +67,7 @@ Only public end points (no sign in needed; `serverTime`, the shell's clock sync,
 | Pages and scripts | `index.html`, `app/Home.html`, `sw/core.js`, `sw/ui.js`, `sw/ui.css`, `common/theme.css`, `explore/table.js`, `chart/chart.js`, `edit/Edit.js`, `brand/fonts.css`, `app/manifest.json` (embedded, pre-compressed and templated files) |
 | Icons and branding | `favicon.ico`, `icon.svg`, `logo.svg`, `banner.svg`, `icon-192.png`, `logo.png`, `icons/chart.svg`, `icons/api.svg` (generated app images, icon module) |
 | Application and session | `serverTime`, `Api/application/GetMenu`, `GetLanguage`, `GetSupportedLanguages`, `GetLocalizedLanguages`, `Api/auth/GetUser`, `Api/auth/CanCall` (POST, 20 urls), `Api/HaveService`, `Api/GetTableExporters`, `Api/jobs/GetJobs` |
-| Auth and validation | `Api/auth/GetPasswordPolicy`, `ValidateEmailAddress`, `ValidatePhoneNumber`, `GetPhoneNumberInfo`, `GetPhonePrefixInfo` (POSTed json) |
+| Auth and validation | `Api/auth/GetCommonPasswordPolicy`, `ValidateEmailAddress`, `ValidatePhoneNumber`, `GetPhoneNumberInfo`, `GetPhonePrefixInfo` (POSTed json) |
 | Types and tables | `edit/GetTypeInfo` (POST), `edit/GetDefaultInstance`, `edit/GetTypeInfoTable` (POST, sorted and paged table data), `Api/GetExtensionViewer`, `Api/TableChartAvailable` |
 | Explore and media | `explore`, `Api/explore`, `icons/explore` (listings built per request; public when the explore service has `"Auth": null`, as in SwServerManager), `mediaView/Api/GetBackgroundEffects`, `GetImageEffects`, `GetCollageEffects` |
 | Error cases (off by default) | `invalid_url` (404 from the end of the http module chain), `Api/invalid_url` (404 from the api module): counted as errors, to measure how fast refusals are |

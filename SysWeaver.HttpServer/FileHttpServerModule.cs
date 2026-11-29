@@ -132,6 +132,7 @@ namespace SysWeaver.Net
                 foreach (var y in x.Value.DiscFolders)
                     discToWeb.TryAdd(y.Path + Path.DirectorySeparatorChar, x.Value.Url);
             HavePreCompressed = ordered.Any(x => x.Value.DiscFolders.Any(y => y.AssumePreCompressed));
+            DeepestDiscFolders = ordered.SelectMany(x => x.Value.DiscFolders).OrderByDescending(x => x.Path.Length).ToArray();
             OrderedFolders = ordered;
             DiscToWeb = discToWeb;
             DiscToWebPrefix = StringTree.Build(discToWeb.Keys);
@@ -502,7 +503,9 @@ namespace SysWeaver.Net
                             continue;
                         //  GetMimeType lower cases the extension (on the stack), the extension of the requested file (not of a pre-compressed variant)
                         mime = MimeTypeMap.GetMimeType(GetExtension(absPath));
-                        discFolder = df;
+                        //  The deepest disc folder that holds the file decides (its auth, caching ...): a protected folder inside the disc folder of a public
+                        //  one is still protected when the file is asked for through the public web folder (on Windows also in another letter case)
+                        discFolder = GoverningFolder(absPath, df);
                         return fi;
                     }
                 }
@@ -589,6 +592,36 @@ namespace SysWeaver.Net
         
 
         KeyValuePair<String, WebFolder>[] OrderedFolders;
+
+        /// <summary>
+        /// Every disc folder, the longest path first (see <see cref="GoverningFolder"/>)
+        /// </summary>
+        DiscFolder[] DeepestDiscFolders;
+
+        /// <summary>
+        /// The disc folder whose options apply to a file: the deepest disc folder that holds it (compared as the file system does: case insensitive
+        /// on Windows), at least the folder it was found in. A file is governed by the same folder whatever web folder (or letter case) it was asked for with.
+        /// </summary>
+        /// <param name="fullPath">The full path of the file</param>
+        /// <param name="foundIn">The disc folder the file was found in</param>
+        /// <returns>The disc folder</returns>
+        internal DiscFolder GoverningFolder(String fullPath, DiscFolder foundIn)
+        {
+            var all = DeepestDiscFolders;
+            if (all == null)
+                return foundIn;
+            var minLen = foundIn.Path.Length;
+            foreach (var x in all)
+            {
+                var p = x.Path;
+                var l = p.Length;
+                if (l <= minLen)
+                    break;
+                if ((fullPath.Length > l) && (fullPath[l] == Path.DirectorySeparatorChar) && fullPath.StartsWith(p, PathComparison))
+                    return x;
+            }
+            return foundIn;
+        }
 
 
         /// <summary>

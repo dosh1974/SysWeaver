@@ -20,7 +20,7 @@
     <link rel="stylesheet" href="sw/shell.css">
     <link rel="stylesheet" href="app/app.css">
 </head>
-<body onload="appMain()" data-appversion="${@EnvInfo.AppVersion}">
+<body data-sw-main="appMain()" data-appversion="${@EnvInfo.AppVersion}">
     <!-- The shell's frame from the first paint (cold start: the scripts and the menus load meanwhile): the sidebar (or rail), the top
          bar and a few skeleton lines, in the shell's geometry and colour tokens; hidden as soon as the shell shows its content
          (app-content), so nothing moves when the real shell takes over. The frame's parts stay hidden until the script below has chosen the
@@ -54,16 +54,6 @@
         <div class="sw-boot-top"></div>
         <div class="sw-boot-main"><span></span><span></span><span></span><span></span></div>
     </div>
-    <script>
-        //  (the sidebar as the shell will show it: the stored pinned choice, else unpinned like the original shell, Params.AutoPinWidth 0)
-        try {
-            const v = localStorage.getItem("SysWeaver.Pinned");
-            const pinned = v === "true";
-            document.querySelector(".sw-boot").dataset.menu = pinned ? "pinned" : "rail";
-        }
-        catch {
-            document.querySelector(".sw-boot").dataset.menu = "rail";
-        }
-    </script>
+    <script src="boot.js"></script>
 </body>
 </html>

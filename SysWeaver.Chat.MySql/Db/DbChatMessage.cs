@@ -63,6 +63,16 @@ namespace SysWeaver.Chat.MySql
         [Default("en")]
         public String Lang { get; set; }
 
+        /// <summary>
+        /// The guid of the signed in user who posted this message, null for an anonymous user, the server, or a message from before 2026-11-28
+        /// (the column was added then: existing room tables get it when they are validated). Used to let users remove their own messages
+        /// (<see cref="ChatSessionParams.RemoveOwn"/>); for older messages the guid is read from <see cref="FromImage"/> (the user image url holds it).
+        /// </summary>
+        [StringLength(AuhorizationLimits.MaxGuidLength)]
+        [Ascii]
+        [Index]
+        public String UserGuid { get; set; }
+
 
 
     }

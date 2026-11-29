@@ -14,7 +14,7 @@
 | File | Use |
 |---|---|
 | `fonts.css` | GENERATED: `@font-face` rules for Barlow (400 Regular, 500..900 Medium) and Saira Semi Condensed (SemiBold), the font files as base64 data urls. Imported by `common/theme.css` |
-| `fonts/*.ttf` | The font sources of `fonts.css` (desktop TTFs; no woff2 was available offline) |
+| `fonts/*.ttf` | The font sources of `fonts.css` (desktop TTFs) |
 | `fonts/OFL-Barlow.txt`, `fonts/OFL-SairaSemiCondensed.txt` | SIL Open Font License 1.1 of the two families (keep them with the fonts) |
 
 There are no logo or icon files here, on purpose: SysWeaver marks are not shipped, so an app is never branded as SysWeaver. Every app's `icon.svg` (square), `logo.svg` (4:3, 512x384), `banner.svg` (9:2, the icon in its left square), `favicon.ico`, `apple-touch-icon.png`, `icon-180.png`, `icon-192.png`, `icon-512.png`, `logo.png` and `banner.png` are generated per app by the server (`HttpServerBase_Favicon.cs`) from the app name / `AppSeed` in the application colours (`HashColors.AppColors`), unless the app's own srcWeb serves a file of that name. The pages use them through `--sw-brand-icon`, `--sw-brand-small`, `--sw-brand-logo`, `--sw-brand-stacked` and `--sw-brand-banner` (ui/tokens.css).

@@ -329,7 +329,7 @@ namespace SysWeaver.MicroService
 
         static readonly IReadOnlySet<String> RetryOn = ReadOnlyData.Set(
             [
-                "Error: Incomplete model output due to MaxTokens parameter or token limit exceeded.",
+                AiStopTexts.MaxTokens,
             ]);
 
 

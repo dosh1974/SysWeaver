@@ -270,6 +270,58 @@
      */
     const IsScram = sp => !!sp && sp.length >= 6 && sp[2] === "s1";
 
+    /** The local storage key of "this site only uses SCRAM" (the time it expires, ms), see CheckProofKind. */
+    const ScramOnlyKey = "Sw.Auth.ScramOnlyUntil";
+
+    /** How long a browser remembers that the site only uses SCRAM (ms): 30 days, renewed at every sign in. */
+    const ScramOnlyMs = 30 * 24 * 60 * 60 * 1000;
+
+    /** True when this page already asked LegacyLogins after a SCRAM answer. */
+    let scramOnlyChecked = false;
+
+    /**
+     * Refuse a GetUserSalt answer without SCRAM unless some users of the site sign in with the legacy proof (auth/LegacyLogins), and the
+     * browser hasn't learned in the last 30 days that the site only uses SCRAM (remembered like HSTS, see ScramOnlyKey). An active man in
+     * the middle on plain http that strips the SCRAM fields would otherwise get a legacy proof, which is cheap to crack. After a SCRAM answer
+     * the page asks once if the site only uses SCRAM, and remembers it.
+     * @param {string[]} sp The GetUserSalt answer.
+     * @returns {Promise<void>}
+     * @throws {Error} The answer has no SCRAM and the legacy proof isn't allowed: nothing is computed from the password.
+     */
+    async function CheckProofKind(sp) {
+        const remember = () => {
+            try {
+                localStorage.setItem(ScramOnlyKey, String(Date.now() + ScramOnlyMs));
+            }
+            catch {
+            }
+        };
+        const legacyLogins = async () => {
+            try {
+                return !!(await Sw.Net.Get(api() + "LegacyLogins", { Reload: true, NoNavigate: true }));
+            }
+            catch {
+                return null;
+            }
+        };
+        if (IsScram(sp)) {
+            if (!scramOnlyChecked) {
+                scramOnlyChecked = true;
+                legacyLogins().then(l => { if (l === false) remember(); });
+            }
+            return;
+        }
+        let until = 0;
+        try {
+            until = +(localStorage.getItem(ScramOnlyKey) || 0);
+        }
+        catch {
+        }
+        //  (an unknown answer counts as "no": the page never falls back to the legacy proof by itself)
+        if ((until > Date.now()) || ((await legacyLogins()) !== true))
+            throw new Error(_TF("The answer of the server was not secure, so your password was not used. Try again on a trusted network, or contact the support of this site.", "Error message when the sign in page refused an unsafe sign in answer of the server (maybe someone on the network changed it): the password was not used"));
+    }
+
     /**
      * Build the SCRAM proof.
      * @param {string} user The user id (exactly as sent to GetUserSalt).
@@ -303,6 +355,7 @@
         const sp = await SaltPad(user);
         if (!sp)
             throw new Error(_TF("Failed to get the user salt", "An error message when the server didn't return a password salt"));
+        await CheckProofKind(sp);
         const hash = await PasswordHash(Trim(password), sp[0]);
         if (IsScram(sp)) {
             const p = await ScramProof(user, hash, sp);
@@ -361,6 +414,7 @@
         }
         if (!sp)
             throw new Error(_TF("The sign in service isn't available, try again later.", "An error message explaining that the password sign in can't be used right now (the server didn't answer the sign in request)"));
+        await CheckProofKind(sp);
         const hash = await PasswordHash(password, sp[0]);
         const result = await Sw.Net.Send(api() + "Login", IsScram(sp) ? await ScramProof(user, hash, sp) : {
             OneTimePad: sp[1],
@@ -1070,6 +1124,7 @@
         SaltPad,
         Proof,
         IsScram,
+        CheckProofKind,
         ScramProof,
         /** PBKDF2-HMAC-SHA256, 32 bytes (crypto.subtle, pure JS fallback): (pwdBytes, saltBytes, iterations) => Promise<Uint8Array>. */
         Pbkdf2: pbkdf2,

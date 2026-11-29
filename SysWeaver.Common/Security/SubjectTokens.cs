@@ -80,7 +80,7 @@ namespace SysWeaver.Security
         /// </summary>
         /// <returns>The token</returns>
         public static String Random()
-            => Convert.ToBase64String(RandomNumberGenerator.GetBytes(16)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+            => System.Buffers.Text.Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(16));
     }
 
 

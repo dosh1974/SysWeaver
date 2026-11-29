@@ -203,11 +203,11 @@ The HTTP server embeds a single-page application shell. Services extend it decla
 Pages are built on `Sw`, a dependency free vanilla JavaScript library in three layers: a UI-less core (requests, server push messages, cross window messaging, themes), UI components and the app shell. Developer entry points:
 
 - [Web client overview](_docs/Web.md): architecture, page format, server contract, build and translation rules
-- [Your first page in 5 minutes](_docs/WebQuickStart.md): a page, its API call, a table, the menu attribute, testing, migrating old pages
+- [Your first page in 5 minutes](_docs/WebQuickStart.md): a page, its API call, a table, the menu attribute, roles, testing
 - [Branding a deployed app](_docs/WebBranding.md): name, logo and icons, colors and own themes, page styles, without forking the framework
 - [Sw UI library (ui/README)](SysWeaver.HttpServer/srcWeb/ui/README.md) and the [core API (core/README)](SysWeaver.HttpServer/srcWeb/core/README.md)
 - [Component gallery (ui/gallery.html)](SysWeaver.HttpServer/srcWeb/ui/gallery.html): every component in every state, with its API name and a code snippet; served at `/ui/gallery.html`
-- [SwWeb tool](https://github.com/dosh1974/SysWeaver.Tools/blob/main/SwWeb/README.md): builds the bundles, checks web files against the server rules, migrates old pages
+- [SwWeb tool](https://github.com/dosh1974/SysWeaver.Tools/blob/main/SwWeb/README.md): builds the bundles, checks web files against the server rules
 
 **App icon, logo and banner.** Every server serves three source images in the site root. If no module, and no folder on disc, serves them, the server generates them from the app's display name, description and colors:
 

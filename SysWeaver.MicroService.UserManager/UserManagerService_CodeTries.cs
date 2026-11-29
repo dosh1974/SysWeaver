@@ -119,15 +119,38 @@ namespace SysWeaver.MicroService
         const int MaxUnknownCodeGuards = 100000;
 
         /// <summary>
+        /// The guards per address of the codes without an account (sign up and invitation codes, the key is the subject, see <see cref="TargetSubject"/>)
+        /// </summary>
+        readonly ConcurrentDictionary<String, CodeTryGuard> CodeTryTargets = new ConcurrentDictionary<String, CodeTryGuard>(StringComparer.Ordinal);
+
+        /// <summary>
+        /// Check a short code try of a code without an account against the limits of its address (<see cref="CodeTryLimits"/>, from all sessions together):
+        /// someone that signs up with another person's address can't get 10 new tries with every new sign up.
+        /// </summary>
+        /// <param name="target">The subject of the code (ex: "signup:x@example.com")</param>
+        /// <param name="right">True if the code is right</param>
+        /// <returns>1 right, 0 wrong (counted), -2 too many wrong tries</returns>
+        int TryTargetCode(String target, bool right)
+        {
+            if (CodeTryTargets.TryGetValue(target, out var g))
+                return g.Try(right);
+            //  A flood of made up addresses can't fill the memory (forgotten when idle, see PruneCodes); a right code needs no guard
+            if (right || (CodeTryTargets.Count >= MaxUnknownCodeGuards))
+                return right ? 1 : 0;
+            return CodeTryTargets.GetOrAdd(target, _ => new CodeTryGuard(CodeTryLimits)).Try(false);
+        }
+
+        /// <summary>
         /// Check a try of the short code in a session (<see cref="ValidateShortCode"/>, <see cref="GetAction"/>): each code allows 10 tries,
-        /// and the code of a known account also counts against its <see cref="CodeTryLimits"/>.
+        /// and its wrong tries also count against <see cref="CodeTryLimits"/>: per account for the code of a known account, per address (the e-mail address
+        /// or phone number) for a sign up or invitation code.
         /// A try is taken first (atomic: parallel requests can't get more wrong tries), and given back when the code is right
         /// (the pages after the code step use it again, a right code never uses up the tries).
         /// </summary>
         /// <param name="s">The session</param>
         /// <param name="d">The short code of the session</param>
         /// <param name="code">The cleaned up code (<see cref="CleanUpShortCode"/>)</param>
-        /// <returns>1 right, 0 wrong, -1 no longer works (removed from the session), -2 too many wrong tries for the account</returns>
+        /// <returns>1 right, 0 wrong, -1 no longer works (removed from the session), -2 too many wrong tries for the account or address</returns>
         int TrySessionCode(HttpSession s, ShortData d, String code)
         {
             if (DateTime.UtcNow >= d.Expiration)
@@ -146,6 +169,12 @@ namespace SysWeaver.MicroService
                 Interlocked.Increment(ref d.TriesLeft);
                 return -2;
             }
+            //  A code without an account (sign up, invitation): its wrong tries count per address, else every new sign up of the same address gives 10 more tries
+            if ((d.UserId == 0) && (d.Target != null) && (CodeTryLimits.Length > 0) && (TryTargetCode(d.Target, right) < 0))
+            {
+                Interlocked.Increment(ref d.TriesLeft);
+                return -2;
+            }
             if (!right)
                 return 0;
             Interlocked.Increment(ref d.TriesLeft);
@@ -153,6 +182,39 @@ namespace SysWeaver.MicroService
         }
 
         #endregion//Wrong short code tries per account
+
+        #region Sign up messages per address
+
+        /// <summary>
+        /// The sign up messages per address (<see cref="UserManagerParams.SignUpsPerTarget"/>), empty for no limit
+        /// </summary>
+        readonly RateLimiterParams[] SignUpTargetLimits;
+
+        /// <summary>
+        /// The sign up messages sent per address (the key is the subject, see <see cref="TargetSubject"/>)
+        /// </summary>
+        readonly ConcurrentDictionary<String, CodeTryGuard> SignUpTargets = new ConcurrentDictionary<String, CodeTryGuard>(StringComparer.Ordinal);
+
+        /// <summary>
+        /// Count a sign up message to an address (a new code, or the notice that the address has an account)
+        /// </summary>
+        /// <param name="target">The subject (ex: "signup:x@example.com")</param>
+        /// <returns>True if the message may be sent, false if too many were sent to the address (the sign up answers the same, nothing is sent)</returns>
+        bool TrySignUpTarget(String target)
+        {
+            if (SignUpTargetLimits.Length <= 0)
+                return true;
+            if (!SignUpTargets.TryGetValue(target, out var g))
+            {
+                if (SignUpTargets.Count >= MaxUnknownCodeGuards)
+                    return true;
+                g = SignUpTargets.GetOrAdd(target, _ => new CodeTryGuard(SignUpTargetLimits));
+            }
+            //  A "wrong" try counts, -2 when at the limit
+            return g.Try(false) == 0;
+        }
+
+        #endregion//Sign up messages per address
 
         #region Reset codes per account
 
@@ -266,6 +328,12 @@ namespace SysWeaver.MicroService
             foreach (var x in CodeTryUnknown)
                 if (x.Value.IsIdle)
                     CodeTryUnknown.TryRemove(x);
+            foreach (var x in CodeTryTargets)
+                if (x.Value.IsIdle)
+                    CodeTryTargets.TryRemove(x);
+            foreach (var x in SignUpTargets)
+                if (x.Value.IsIdle)
+                    SignUpTargets.TryRemove(x);
         }
 
         /// <summary>

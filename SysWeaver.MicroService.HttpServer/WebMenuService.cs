@@ -106,10 +106,10 @@ namespace SysWeaver.MicroService
                 switch (type)
                 {
                     case WebMenuItemTypes.Table:
-                        SetItem(api.Instance, attr.Menu, id, type, name, adata ?? api.Uri, title, attr.IconClass, aa, attr.Order, attr.NoUser, attr.Dynamic);
+                        SetItem(api.Instance, attr.Menu, id, type, name, adata ?? api.Uri, title, attr.IconClass, aa, attr.Order, attr.NoUser, attr.Dynamic, api);
                         break;
                     case WebMenuItemTypes.Chart:
-                        SetItem(api.Instance, attr.Menu, id, type, name, adata ?? api.Uri, title, attr.IconClass, aa, attr.Order, attr.NoUser, attr.Dynamic);
+                        SetItem(api.Instance, attr.Menu, id, type, name, adata ?? api.Uri, title, attr.IconClass, aa, attr.Order, attr.NoUser, attr.Dynamic, api);
                         break;
                     default:
                         throw new Exception("Can't add " + type + " types to API's");
@@ -125,6 +125,41 @@ namespace SysWeaver.MicroService
             var a = m.GetCustomAttributes(typeof(WebMenuAttribute), true);
             if (a.Length <= 0)
                 return;
+            RemoveOwner(api);
+        }
+
+        /// <summary>
+        /// Remove the items that an owner (a service instance or an api end point, see <see cref="SetItem"/>) declared, unless another owner
+        /// declared them too. Before 2026-11-28 the items of removed services stayed in the menus (linking to pages and apis that were gone).
+        /// Folders added for a missing parent stay, but are hidden when they have no children. A cached menu (GetMenu's request cache) can
+        /// still show the item for up to a minute.
+        /// </summary>
+        /// <param name="owner">The owner</param>
+        /// <returns>The number of items removed</returns>
+        public int RemoveOwner(Object owner)
+        {
+            if (owner == null)
+                return 0;
+            int n = 0;
+            foreach (var m in Menus.Values)
+            {
+                var items = m.Items;
+                foreach (var kv in items)
+                {
+                    var item = kv.Value;
+                    bool remove;
+                    lock (item)
+                    {
+                        var o = item.Owners;
+                        if (o.RemoveAll(x => ReferenceEquals(x, owner)) <= 0)
+                            continue;
+                        remove = o.Count <= 0;
+                    }
+                    if (remove && items.TryRemove(kv))
+                        ++n;
+                }
+            }
+            return n;
         }
 
         void TryAddInstance(Object inst, ServiceInfo info)
@@ -173,6 +208,7 @@ namespace SysWeaver.MicroService
 
         void TryRemoveInstance(Object inst, ServiceInfo info)
         {
+            RemoveOwner(inst);
         }
 
 
@@ -227,8 +263,9 @@ namespace SysWeaver.MicroService
         /// <param name="order">The sort order among the siblings (then by name)</param>
         /// <param name="noUserRequired">True to only show the item when there is no user</param>
         /// <param name="dynamic">Optional "[Type.]Method" returning Task&lt;bool&gt; that decides per request if the item is shown (and can change it), see DynSigs for the accepted signatures</param>
+        /// <param name="owner">What declared the item (removed with <see cref="RemoveOwner"/>), null for <paramref name="instance"/>; an item without an owner stays</param>
         /// <exception cref="Exception">The dynamic type or method isn't found</exception>
-        public void SetItem(Object instance, String menu, String id, WebMenuItemTypes? type, String name, String data, String title, String iconClass, String auth, float order, bool noUserRequired, String dynamic)
+        public void SetItem(Object instance, String menu, String id, WebMenuItemTypes? type, String name, String data, String title, String iconClass, String auth, float order, bool noUserRequired, String dynamic, Object owner = null)
         {
             menu = menu ?? DefaultMenu;
             var ms = Menus;
@@ -261,6 +298,9 @@ namespace SysWeaver.MicroService
                     item.Auth = auth;
                 item.Order = order;
                 item.NoUser = noUserRequired;
+                owner ??= instance;
+                if ((owner != null) && !item.Owners.Exists(x => ReferenceEquals(x, owner)))
+                    item.Owners.Add(owner);
                 if (dynamic != null)
                 {
                     var p = dynamic.Split('.');
@@ -395,7 +435,7 @@ namespace SysWeaver.MicroService
             var ritems = root.Item.Children;
             return new WebMenu
             {
-                RootUri = context.Prefix,
+                RootUri = context?.Prefix,
                 Items = ritems,
             };
         }
@@ -492,6 +532,12 @@ namespace SysWeaver.MicroService
             public bool NoUser;
 
             public Func<HttpServerRequest, WebMenuItem, Task<bool>> Dynamic;
+
+            /// <summary>
+            /// What declared the item (a service instance or an api end point, by reference; lock the item): the item is removed when
+            /// the last one is removed (<see cref="RemoveOwner"/>). Empty for folders added for a missing parent (they are hidden when empty).
+            /// </summary>
+            public readonly List<Object> Owners = new();
 
             public async Task<WebMenuItem> Get(String id, HttpServerRequest req)
             {

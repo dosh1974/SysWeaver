@@ -47,6 +47,18 @@ Through [SysWeaver.MicroService.NetHttpServer](../SysWeaver.MicroService.NetHttp
 - HTTPS certificate binding uses `netsh http` and is only implemented on Windows (elevated rights required); use [SysWeaver.AspHttpServer](../SysWeaver.AspHttpServer/README.md) for HTTPS on other platforms or for HTTP/2 and HTTP/3.
 - HttpListener on Windows requires administrator rights or URL reservations for non-localhost prefixes.
 - The default `ListenOn` is external HTTPS on port 443; configure prefixes explicitly.
+- Response headers and many connections: under load, requests to a HttpListener wait for whole timer ticks inside the server process, and far more
+  often once a response has headers of its own (such as the security headers of `HttpServerBaseParams`). Measured 2026-11-28 with a bare
+  HttpListener and a separate client process, 64 keep-alive connections:
+
+  | | No headers | Five security headers |
+  |---|---|---|
+  | Default timer (15.6 ms) | ~220 000 requests/s | ~22 000 requests/s, 17 % of the requests wait a tick |
+  | 1 ms timer | ~300 000 requests/s | ~112 000 requests/s, no wait over 10 ms |
+
+  The cpu time per request is the same, and with 1 to 8 connections there is no difference. So `HighTimerResolution` (default true, Windows) asks
+  for a 1 ms timer resolution while the server listens. It costs more timer interrupts (power); set it false on battery powered machines. Turning a
+  security header off (null / false) also helps. Kestrel ([SysWeaver.AspHttpServer](../SysWeaver.AspHttpServer/README.md)) is not affected.
 
 ## Relationships
 

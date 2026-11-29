@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="utf-8" />
@@ -9,6 +9,7 @@
     <script defer src="${@Base Url}sw/core.js"></script>
     <script defer src="${@Base Url}sw/ui.js"></script>
     <script defer src="${@Base Url}sw/shell.js"></script>
+    <script defer src="${@Base Url}userStorage/embed.js"></script>
     <link rel="icon" type="image/x-icon" href="${@Base Url}favicon.ico" sizes="any">
     <link rel="icon" type="image/svg+xml" href="${@Base Url}icon.svg">
     <link rel="apple-touch-icon" type="image/png" href="${@Base Url}apple-touch-icon.png">
@@ -53,40 +54,8 @@
             }
         }
     </style>
-    <script>
-        //  A settings button over the content when the page is shown at top level: full screen and the server's Theme menu
-        //  (the server menu items become Sw.Menu items with Sw.Shell.ToMenuItems from sw/shell.js)
-        async function usSettings() {
-            if (!Sw.Page.IsTop)
-                return;
-            const theme = (await Sw.Shell.GetMenu("Theme")).Items || [];
-            const b = new Sw.Button({
-                Icon: "IconSettings", Kind: "ghost", Title: _TF("Settings", "Tool tip of the settings button over a stored link (full screen, theme)"),
-                OnClick: () => Sw.Menu.Show(b.E, [
-                    Sw.FullScreen.IsFull()
-                        ? { Text: _TF("Exit full screen", "Menu item of a stored link page"), Icon: "IconFullScreenExit", OnClick: () => Sw.FullScreen.Exit() }
-                        : { Text: _TF("Enter full screen", "Menu item of a stored link page"), Icon: "IconFullScreenEnter", OnClick: () => Sw.FullScreen.Enter() },
-                    "-",
-                    ...Sw.Shell.ToMenuItems(theme, {}, { Sections: true }),
-                ], { Align: "end" }),
-            });
-            document.body.append(Sw.el("div.us-tools", null, b.E));
-        }
-
-        //  Called from <body onload>: the deferred bundles have run by then
-        function usMain() {
-            Sw.Page.Main(async () => {
-                const f = Sw.CreateImg();
-                f.className = "us-img";
-                f.alt = document.title;
-                document.body.append(f);
-                f.src = "${$Url Name}";
-                await usSettings();
-            });
-        }
-    </script>
 </head>
 <!-- SwWeb:no-page-header (a full window image viewer of a stored link) -->
-<body class="sw-root" onload="usMain()">
+<body class="sw-root" data-sw-main="usImgMain()" data-src="${@Url Name}">
 </body>
 </html>

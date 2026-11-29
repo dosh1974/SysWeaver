@@ -2,7 +2,7 @@
 
 [⬆ _docs](README.md)
 
-> A copy-paste guide: add a web page to a SysWeaver service, call your API from it, get it into the menu, test it, and migrate old pages. Read [Web.md](Web.md) for the architecture behind it.
+> A copy-paste guide: add a web page to a SysWeaver service, call your API from it, get it into the menu and test it. Read [Web.md](Web.md) for the architecture behind it.
 
 | | |
 |---|---|
@@ -19,7 +19,6 @@
 - [4. Put it in the menu](#4-put-it-in-the-menu)
 - [5. Who may use it (roles and "not allowed")](#5-who-may-use-it-roles-and-not-allowed)
 - [6. Test it](#6-test-it)
-- [7. Migrate an old page](#7-migrate-an-old-page)
 - [Rules that bite](#rules-that-bite)
 
 ## 0. What you need
@@ -87,7 +86,7 @@ Sw.Page.Main(async () => {
 
     //  Server push messages: one long poll (Api/application/GetMessages) per browser, shared by all tabs
     Sw.Session.Subscribe("hello.changed", msg => {
-        document.getElementById("last").textContent = _T("Changed at {0}", Sw.Session.ServerTime().toLocaleTimeString(), "Status line: when the server last reported a change");
+        document.getElementById("last").textContent = _T("Changed at {0}", Sw.Format.Time(Sw.Session.ServerTime()), "Status line: when the server last reported a change");
     });
 });
 ```
@@ -99,7 +98,7 @@ Sw.Page.Main(async () => {
 
 ## 2b. A page with its own UI: messaging only
 
-A page that renders everything itself (a WebGL editor, a console, a kiosk screen) and has its own look, but must still follow the SysWeaver server events (sign in / out, reload, server pause, its own push messages), keep the session alive and talk to the other tabs, loads the small messaging bundle `sw/session.js` instead of `sw/core.js`: no theme, no components, no framework css. It is what every old page got from `common/common.js` (`SessionManager.Create(); SysWeaverInit();`). Details: [WebMessaging.md](WebMessaging.md).
+A page that renders everything itself (a WebGL editor, a console, a kiosk screen) and has its own look, but must still follow the SysWeaver server events (sign in / out, reload, server pause, its own push messages), keep the session alive and talk to the other tabs, loads the small messaging bundle `sw/session.js` instead of `sw/core.js`: no theme, no components, no framework css. Details: [WebMessaging.md](WebMessaging.md).
 
 **Recipe 1: messaging only** (`srcWeb/hello/own.html`):
 
@@ -133,11 +132,11 @@ Sw.Session.Subscribe("hello.changed", msg => redraw(msg.Value));
 //  The layout classes are on html and body (SwMobile, SwNarrow, SwPortrait ...): use them in own.css
 ```
 
-- The legacy names work too: `SessionManager.AddMessageHandler(type, fn)`, `SysWeaverIgnoreUserChanges()`, `GetServerTime()`, `InterOp.Post(...)`, `PostTop(...)`.
+- The global names work too: `SessionManager.AddMessageHandler(type, fn)`, `SysWeaverIgnoreUserChanges()`, `GetServerTime()`, `InterOp.Post(...)`, `PostTop(...)`.
 - When the server is paused, restarts or the connection is lost ("Server communication lost.", after 3 failed polls: about 10-15 s), a small self-styled dialog blocks the page, and no key reaches your own listeners. It is movable and resizable, × / Escape hide it so the page can be read meanwhile, and it goes when the server is back; the page reloads by itself only when the server that answers is a new instance (a restart), never after a network drop. Draw your own: `Sw.Events.On("server.block", info => ...)` and `Sw.Events.On("server.unblock", ...)` (your handler replaces the overlay), or `<html data-sw-no-block>` for none; `Sw.Session.BlockOnLost = false` keeps the page usable while the connection is lost.
 - **Your own look**: such a page (`sw/session.js` without `sw/ui.css`) has no Sw components and no `--sw-*` tokens, so `SwWeb check --design` skips the Design v2 rules for it and its css. A page that loads the components but keeps its own look declares it: `<meta name="sw-own-look" content="why">` (or `data-sw-own-look` on html / body).
 - **Follow the SysWeaver theme choice with your own theming**: `Sw.Session.RequestedTheme` (a theme forced for this page: `?useTheme=`, a host frame's `theme.use`) or `Sw.Session.StoredTheme` (the user's choice), and `Sw.Events.On("theme.request", e => applyMyTheme(e.Theme || e.Stored))` when it changes.
-- **Sign in on such a page**: add `<script defer src="../sw/net.js"></script>` and `<script defer src="../auth/Auth.js"></script>` after `sw/session.js` (`Sw.Auth`, the legacy `loginRequest` / `logoutRequest`); `sw/net.js` also gives `Sw.Net.Send` for your own api calls.
+- **Sign in on such a page**: add `<script defer src="../sw/net.js"></script>` and `<script defer src="../auth/Auth.js"></script>` after `sw/session.js` (`Sw.Auth`, the global `loginRequest` / `logoutRequest`); `sw/net.js` also gives `Sw.Net.Send` for your own api calls.
 
 **Recipe 2: messaging + the SysWeaver theme** (the page uses the theme colours in its own css, `var(--ThemeBackground)` ...):
 
@@ -279,14 +278,14 @@ public sealed class GreetingService
   ```
 
 - **Test with a user of each role.** Sign in as a user without the role, open the page from the menu and directly: you should see the not-allowed state or disabled buttons, and no error toasts.
-- `Sw.Access` asks the server which apis the session may call and the role they need (`Api/auth/CanCall`, open to everyone). On servers without it only the api info is available (`Api/debug/GetApiInfo`, Dev / Debug only): there pages still work, a guarded button is disabled after its first refusal, and the texts say "your role" instead of the role name ([core README](../SysWeaver.HttpServer/srcWeb/core/README.md), "Dependency on GetApiInfo").
+- `Sw.Access` asks the server which apis the session may call and the role they need (`Api/auth/CanCall`, open to everyone).
 
 ## 6. Test it
 
 1. Build and run the service, open the site root, sign in, and pick **Tools > Hello**. Also open `/hello/hello.html` directly (pages work stand-alone too).
 2. Try the themes and densities: `?settheme=dark` (or the Theme menu: Light, Dark, Pro, Application, Hacker), `?density=compact` / `touch`, `?mobile=true` (phone layout on a desktop), and a phone or the browser device toolbar in portrait and landscape.
 3. Keyboard only: Tab / Shift+Tab, Enter / Space on buttons, Escape closes dialogs and menus.
-4. Lint the folder with the [SwWeb](https://github.com/dosh1974/SysWeaver.Tools/blob/main/SwWeb/README.md) tool; it knows the server rules (translation calls, template variables, file names, legacy names, missing includes, script order) and the Design v2 rules (tokens, flat surfaces, page header, `sw-root`):
+4. Lint the folder with the [SwWeb](https://github.com/dosh1974/SysWeaver.Tools/blob/main/SwWeb/README.md) tool; it knows the server rules (translation calls, template variables, file names, compatibility names, missing includes, script order) and the Design v2 rules (tokens, flat surfaces, page header, `sw-root`):
 
    ```text
    SwWeb check srcWeb --strict --design
@@ -295,22 +294,6 @@ public sealed class GreetingService
    Run it on the project or repository folder to check every `srcWeb` / `srcData` folder in it (build outputs such as `web/` are left out).
 
 5. Compare with the gallery (`/ui/gallery.html`) and `ui/design.html` when a component looks or behaves differently than expected.
-
-## 7. Migrate an old page
-
-Old pages (`common/common.js`, `app/application.js`) keep working: these files are generated compatibility bundles that define every old global on top of the new library. To move a folder to the new format and the Design v2 look:
-
-```text
-SwWeb migrate srcWeb --dry-run --level design --report port.md    (1. the worksheet: changes = automatic, warnings = manual)
-SwWeb migrate srcWeb --backup C:\temp\srcWeb.bak                   (2. the automatic part)
-SwWeb migrate srcWeb --level design                                (3. + the Design v2 rewrites)
-SwWeb check srcWeb --strict --design                               (4. fix the rest until 0 findings)
-```
-
-- `migrate` switches the includes (`common.js` → `sw/core.js` + `sw/ui.js`, `application.js` → + `sw/shell.js` when shell features are used), adds the includes of the libraries a page uses (`explore/table.js` + `table.css` for `Sw.Table` ...), renames old globals to `Sw.*` at the token level (never inside strings or comments; locals that shadow an old name are left alone), renames the old design tokens, and is safe to run twice. `--level design` also adds the viewport tag and `class="sw-root"` and drops invalid shadows.
-- The worksheet lists exactly what `check --strict --design` will report after the migration, with file and line (by rule at the top): names it can't rewrite (the page then also loads `sw/compat.js` / `sw/compat.css` so it keeps working), page css on bare elements, the page header, colours, shadows ... Rewrite those by hand (the warnings suggest the new call or token) until `check --strict --design` reports nothing, then remove the two compat includes.
-- The old to new name tables: [`core/README.md`](../SysWeaver.HttpServer/srcWeb/core/README.md), [`ui/README.md`](../SysWeaver.HttpServer/srcWeb/ui/README.md), [`shell/README.md`](../SysWeaver.HttpServer/srcWeb/shell/README.md).
-- The full porting guide, every rule with a before / after and what the tool does (tokens, flat surfaces, page anatomy, tables, editors, branding): [`PORTING.md`](../SysWeaver.HttpServer/srcWeb/PORTING.md).
 
 ## Rules that bite
 
@@ -329,9 +312,9 @@ The full list, with the reasons, is in [Web.md: Bundles and build rules](Web.md#
 | **Page css stays on your page**: no rules on bare `button`, `input`, `select`, `textarea`, table cells (`td`, `th` ...), `img` or `iframe` (scope them: `.my-page button`), no `font-size` / `zoom` on a bare `body`, and no `body { overflow: hidden }` (it clips the pager on phones). They also restyle the Sw components of the page | `element-css`, `body-overflow` (warnings) |
 | **The page has the parts it uses**: `<body class="sw-root">`, the includes of the libraries it calls (`Sw.Table` needs `../explore/table.js` + `../explore/table.css`, `Sw.Shell` `../sw/shell.js`, `Sw.Edit` `../edit/Edit.js`), and its code in a deferred file (an inline `<script>` calling `Sw.Page.Main` runs before the deferred bundles) | `design-sw-root` (design), `missing-include`, `script-order` |
 | **Token names exist**: a `var(--sw-...)` typo is dropped by css without a word (`--sw-accent` is `--sw-accent1`) | `unknown-token` (warning) |
-| **The page is on the framework**: it loads `sw/core.js`, `sw/ui.js`, `sw/ui.css` (a plain html / js page: [PORTING.md A0](../SysWeaver.HttpServer/srcWeb/PORTING.md#a0-a-page-that-does-not-use-the-framework)) | `no-framework` (error with `--strict`) |
+| **The page is on the framework**: it loads `sw/core.js`, `sw/ui.js`, `sw/ui.css` | `no-framework` (error with `--strict`) |
 | **Design v2**: role tokens instead of colours (`--sw-text`, `--sw-surface`, `--sw-border` ...), no shadows on permanent surfaces, no gradients, radius tokens, a page header (`Sw.PageLayout`) | `design-*`, `a11y-*` (`--design`, warnings) |
-| **UX guide** ([UX_Guide.md](UX_Guide.md)): act on `click`, hover rules in `@media (hover: hover)`, `aria-disabled` with a reason instead of `disabled` (`Sw.Button` `SetDisabled(true, reason)`), theme durations, labels, verb buttons, no native `confirm()` / `alert()`; call `Sw.Page.SetDirty` while a form has unsaved edits ([PORTING.md Part C](../SysWeaver.HttpServer/srcWeb/PORTING.md#part-c-ux-guide-rules)) | `ux-*` (`--design`, warnings) |
+| **UX guide** ([UX_Guide.md](UX_Guide.md)): act on `click`, hover rules in `@media (hover: hover)`, `aria-disabled` with a reason instead of `disabled` (`Sw.Button` `SetDisabled(true, reason)`), theme durations, labels, verb buttons, no native `confirm()` / `alert()`; call `Sw.Page.SetDirty` while a form has unsaved edits | `ux-*` (`--design`, warnings) |
 | `//DEBUG_BEGIN` ... `//DEBUG_END` lines are removed from release builds (keep them balanced) | `debug-markers` |
 | Balanced brackets in every script (a missing `)` or `}` breaks the whole file) | `syntax` |
 | `"use strict"` in every script; urls are case sensitive | not checked |

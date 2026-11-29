@@ -1,0 +1,2 @@
+﻿[Site]: someone tried to sign up with this number, but it already has an account. Sign in instead. Forgot your password? [Link]
+Not you? Ignore this, nothing was changed.[Footer]

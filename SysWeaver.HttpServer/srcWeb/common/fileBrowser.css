@@ -1,0 +1,773 @@
+/* common/fileBrowser.css - Sw.FileBrowser (common/fileBrowser.js): the file browser card of the explore listing and of the user's files.
+   Design v2 tokens only; the card itself is a Sw.Card (flush body). */
+
+.sw-fb .sw-card-body {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+/* ---------------------------------------------------------------- head: title or navigation bar, count */
+
+.sw-fb-head {
+    display: flex;
+    align-items: center;
+    gap: var(--sw-space-2);
+    min-height: calc(var(--sw-control-h-sm, 28px) + 2 * var(--sw-space-2));
+    padding: var(--sw-space-2) var(--sw-space-3);
+    border-bottom: 1px solid var(--sw-line);
+    min-width: 0;
+}
+
+.sw-fb-title {
+    margin: 0;
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: var(--sw-text-md);
+    font-weight: var(--sw-weight-medium);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sw-fb-head > :first-child {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.sw-fb-count {
+    flex: none;
+    font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------------- tool bar and selection bar */
+
+.sw-fb-toolbar,
+.sw-fb-selbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sw-space-2);
+    padding: var(--sw-space-2) var(--sw-space-3);
+    border-bottom: 1px solid var(--sw-line);
+    min-width: 0;
+}
+
+.sw-fb-toolbar .sw-fb-search {
+    flex: 0 1 18rem;
+    min-width: 10rem;
+}
+
+.sw-fb-filter {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sw-space-1);
+    min-width: 0;
+}
+
+.sw-fb-chips {
+    display: contents;
+}
+
+.sw-fb-grow {
+    flex: 1 1 auto;
+}
+
+.sw-fb-sortbtn {
+    min-width: 0;
+}
+
+.sw-fb-selbar {
+    min-height: calc(var(--sw-control-h-sm, 28px) + 2 * var(--sw-space-2));
+    background: var(--sw-surface-sunken);
+    font-size: var(--sw-text-sm);
+}
+
+.sw-fb-seltext {
+    color: var(--sw-text-2);
+    min-width: 0;
+}
+
+.sw-fb-selacts {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: var(--sw-space-2);
+}
+
+/* ---------------------------------------------------------------- the list and the preview */
+
+/* the list and the preview are the panes of a Sw.Split: the bar between them is the line and the grab handle (drag, arrows; remembered) */
+.sw-fb-main {
+    min-width: 0;
+}
+
+    .sw-fb-main > .sw-split {
+        align-items: stretch;
+    }
+
+    .sw-fb-main .sw-split-a > .sw-fb-scroll,
+    .sw-fb-main .sw-split-b > .sw-fb-preview {
+        flex: 1 1 auto;
+    }
+
+/* the list scrolls inside the card (the column heads stay), at most the window high, so the preview stays beside it */
+.sw-fb-scroll {
+    min-width: 0;
+    overflow: auto;
+    max-height: max(20rem, calc(100dvh - var(--sw-fb-top, 8rem)));
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+}
+
+.sw-fb-empty {
+    padding: var(--sw-space-6) var(--sw-space-3);
+}
+
+.sw-fb-list {
+    list-style: none;
+    margin: 0;
+    padding: var(--sw-space-1) 0;
+    outline: none;
+    min-width: var(--sw-fb-min, 0);
+}
+
+    .sw-fb-list:focus-visible:not([aria-activedescendant]) {
+        box-shadow: inset 0 0 0 2px var(--sw-focus);
+    }
+
+.sw-fb-row {
+    display: grid;
+    grid-template-columns: var(--sw-fb-cols);
+    align-items: center;
+    column-gap: var(--sw-space-3);
+    padding: 2px var(--sw-space-3);
+    min-height: var(--sw-row-h, 36px);
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+    border-left: 3px solid transparent;
+    transition: background-color var(--sw-dur-1) var(--sw-ease), border-color var(--sw-dur-1) var(--sw-ease);
+}
+
+@media (hover: hover) {
+    .sw-fb-row:hover {
+        background: var(--sw-hover);
+    }
+}
+
+.sw-fb-row.sw-fb-selected {
+    background: var(--sw-selected);
+}
+
+.sw-fb-row.sw-fb-active {
+    border-left-color: var(--sw-accent1);
+}
+
+.sw-fb-list:focus-visible .sw-fb-row.sw-fb-active {
+    outline: 2px solid var(--sw-focus);
+    outline-offset: -2px;
+}
+
+/* the check box (multi select lists): toggles the row, the touch way to select several */
+.sw-fb-check {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border: 1px solid var(--sw-border-input);
+    border-radius: var(--sw-radius-sm);
+    background: var(--sw-surface);
+    transition: background-color var(--sw-dur-1) var(--sw-ease), border-color var(--sw-dur-1) var(--sw-ease);
+}
+
+    .sw-fb-check svg {
+        width: 14px;
+        height: 14px;
+        opacity: 0;
+        transition: opacity var(--sw-dur-1) var(--sw-ease);
+    }
+
+@media (hover: hover) {
+    .sw-fb-check:hover {
+        border-color: var(--sw-accent1);
+    }
+}
+
+.sw-fb-selected .sw-fb-check {
+    background: var(--sw-accent1);
+    border-color: var(--sw-accent1);
+    color: var(--sw-on-accent);
+}
+
+    .sw-fb-selected .sw-fb-check svg {
+        opacity: 1;
+    }
+
+.sw-fb-ico {
+    display: inline-flex;
+    width: 24px;
+    height: 24px;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    color: var(--sw-text-2);
+}
+
+    .sw-fb-ico img,
+    .sw-fb-ico svg {
+        width: 24px;
+        height: 24px;
+        object-fit: contain;
+    }
+
+.sw-fb-namecell {
+    display: flex;
+    align-items: center;
+    gap: var(--sw-space-2);
+    min-width: 0;
+}
+
+.sw-fb-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+
+a.sw-fb-name {
+    color: inherit;
+    text-decoration: none;
+    border-radius: var(--sw-radius-sm);
+    transition: color var(--sw-dur-1) var(--sw-ease);
+}
+
+@media (hover: hover) {
+    a.sw-fb-name:hover {
+        color: var(--sw-accent1);
+        text-decoration: underline;
+    }
+}
+
+.sw-fb-flag {
+    display: inline-flex;
+    color: var(--sw-text-2);
+    flex: none;
+}
+
+    .sw-fb-flag svg {
+        width: 16px;
+        height: 16px;
+    }
+
+.sw-fb-meta,
+.sw-fb-c {
+    min-width: 0;
+    color: var(--sw-text-2);
+    font-size: var(--sw-text-sm);
+    font-variant-numeric: tabular-nums;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sw-fb-meta,
+.sw-fb-end {
+    text-align: end;
+    justify-self: end;
+}
+
+.sw-fb-c > div {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: var(--sw-space-1);
+    overflow: hidden;
+}
+
+.sw-fb-dim {
+    color: var(--sw-text-2);
+}
+
+.sw-fb-kebab {
+    justify-self: end;
+}
+
+/* details: the row menu stays in view when the columns scroll sideways (UX guide LST-2) */
+.sw-fb-view-details .sw-fb-kebab,
+.sw-fb-colhead .sw-fb-colsbtn {
+    position: sticky;
+    right: 0;
+    background: inherit;
+}
+
+/* (the rows of the details view are opaque, so the sticky menu takes the row's own hover / selected tone) */
+:where(.sw-fb-view-details) .sw-fb-row {
+    background-color: var(--sw-surface);
+}
+
+/* ---------------------------------------------------------------- details: the column heads */
+
+.sw-fb-colhead {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: grid;
+    grid-template-columns: var(--sw-fb-cols);
+    align-items: center;
+    column-gap: var(--sw-space-3);
+    min-width: var(--sw-fb-min, 0);
+    padding: 0 var(--sw-space-3);
+    border-bottom: 1px solid var(--sw-line);
+    border-left: 3px solid transparent;
+    background: var(--sw-surface);
+    font-size: var(--sw-text-sm);
+    color: var(--sw-text-2);
+}
+
+    .sw-fb-colhead[hidden] {
+        display: none;
+    }
+
+.sw-fb-h {
+    display: flex;
+    min-width: 0;
+}
+
+    .sw-fb-h.sw-fb-end {
+        justify-self: stretch;
+        justify-content: flex-end;
+    }
+
+.sw-fb-sort {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sw-space-1);
+    max-width: 100%;
+    min-height: 32px;
+    border: 0;
+    border-radius: var(--sw-radius-sm);
+    background: none;
+    color: inherit;
+    font: inherit;
+    padding: 0 var(--sw-space-1);
+    margin: 0 calc(-1 * var(--sw-space-1));
+    cursor: pointer;
+    transition: color var(--sw-dur-1) var(--sw-ease), background-color var(--sw-dur-1) var(--sw-ease);
+}
+
+    .sw-fb-sort span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .sw-fb-sort svg {
+        width: 14px;
+        height: 14px;
+        flex: none;
+        opacity: 0;
+        transition: opacity var(--sw-dur-1) var(--sw-ease);
+    }
+
+    .sw-fb-sort.sw-fb-sorted {
+        color: var(--sw-fg);
+        font-weight: var(--sw-weight-medium);
+    }
+
+        .sw-fb-sort.sw-fb-sorted svg {
+            opacity: 1;
+        }
+
+@media (hover: hover) {
+    .sw-fb-sort:hover {
+        color: var(--sw-fg);
+        background: var(--sw-hover);
+    }
+
+        .sw-fb-sort:hover svg {
+            opacity: 0.6;
+        }
+
+        .sw-fb-sort.sw-fb-sorted:hover svg {
+            opacity: 1;
+        }
+}
+
+.sw-fb-colsbtn {
+    justify-self: end;
+}
+
+/* ---------------------------------------------------------------- large icons: tiles in a grid */
+
+.sw-fb-view-icons {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+    gap: var(--sw-space-2);
+    padding: var(--sw-space-3);
+}
+
+    .sw-fb-view-icons .sw-fb-row {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        gap: var(--sw-space-1);
+        padding: var(--sw-space-2);
+        border: 1px solid transparent;
+        border-radius: var(--sw-radius-md);
+    }
+
+        .sw-fb-view-icons .sw-fb-row.sw-fb-active {
+            border-color: var(--sw-accent1);
+        }
+
+    .sw-fb-view-icons .sw-fb-check {
+        position: absolute;
+        top: var(--sw-space-3);
+        left: var(--sw-space-3);
+        z-index: 1;
+    }
+
+    .sw-fb-view-icons .sw-fb-kebab {
+        position: absolute;
+        top: var(--sw-space-2);
+        right: var(--sw-space-2);
+        z-index: 1;
+        background: var(--sw-surface);
+    }
+
+.sw-fb-pic {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    border-radius: var(--sw-radius-sm);
+    background: var(--sw-surface-sunken);
+    overflow: hidden;
+    color: var(--sw-text-2);
+}
+
+    .sw-fb-pic > svg,
+    .sw-fb-pic > .sw-fb-ico svg {
+        width: 48px;
+        height: 48px;
+    }
+
+    .sw-fb-pic .sw-fb-ico,
+    .sw-fb-pic .sw-fb-ico img {
+        width: 56px;
+        height: 56px;
+    }
+
+.sw-fb-thumb {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+}
+
+.sw-fb-bigicon {
+    width: 56px;
+    height: 56px;
+    object-fit: contain;
+}
+
+.sw-fb-bigname {
+    width: 100%;
+    text-align: center;
+    font-size: var(--sw-text-sm);
+    overflow: hidden;
+    min-height: calc(2 * 1.35em);
+    line-height: 1.35;
+}
+
+    .sw-fb-bigname .sw-fb-name {
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        white-space: normal;
+        word-break: break-word;
+    }
+
+/* ---------------------------------------------------------------- preview */
+
+.sw-fb-preview {
+    padding: var(--sw-space-3);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sw-space-3);
+    min-width: 0;
+    max-height: max(20rem, calc(100dvh - var(--sw-fb-top, 8rem)));
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+
+    .sw-fb-preview[hidden] {
+        display: none;
+    }
+
+.sw-fb-pv-head {
+    display: flex;
+    align-items: center;
+    gap: var(--sw-space-2);
+    min-width: 0;
+}
+
+.sw-fb-pv-title {
+    margin: 0;
+    font-size: var(--sw-text-md);
+    font-weight: var(--sw-weight-medium);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.sw-fb-pv-sub {
+    margin: 0;
+    font-size: var(--sw-text-sm);
+    color: var(--sw-text-2);
+    font-weight: var(--sw-weight-medium);
+}
+
+.sw-fb-pv-show {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 10rem;
+    max-height: 22rem;
+    border-radius: var(--sw-radius-sm);
+    background: var(--sw-surface-sunken);
+    overflow: hidden;
+}
+
+    .sw-fb-pv-show > .sw-state {
+        align-self: stretch;
+        width: 100%;
+    }
+
+.sw-fb-pv-img,
+.sw-fb-pv-media {
+    max-width: 100%;
+    max-height: 22rem;
+    object-fit: contain;
+}
+
+.sw-fb-pv-audio {
+    width: 100%;
+    margin: var(--sw-space-3);
+}
+
+.sw-fb-pv-frame {
+    width: 100%;
+    height: 22rem;
+    border: 0;
+    background: var(--sw-surface);
+}
+
+.sw-fb-pv-text {
+    margin: 0;
+    width: 100%;
+    max-height: 22rem;
+    overflow: auto;
+    padding: var(--sw-space-2);
+    font-family: var(--sw-font-mono, monospace);
+    font-size: var(--sw-text-xs);
+    white-space: pre-wrap;
+    word-break: break-word;
+    align-self: stretch;
+}
+
+.sw-fb-pv-none {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--sw-space-2);
+    color: var(--sw-text-2);
+    text-align: center;
+    padding: var(--sw-space-4);
+}
+
+    .sw-fb-pv-none p {
+        margin: 0;
+        font-size: var(--sw-text-sm);
+    }
+
+    .sw-fb-pv-none img,
+    .sw-fb-pv-none svg {
+        width: 56px;
+        height: 56px;
+        object-fit: contain;
+    }
+
+.sw-fb-pv-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sw-space-2);
+}
+
+.sw-fb-pv-note {
+    display: flex;
+    gap: var(--sw-space-2);
+    align-items: flex-start;
+    margin: 0;
+    padding: var(--sw-space-2);
+    border-radius: var(--sw-radius-sm);
+    background: var(--sw-warning-soft);
+    font-size: var(--sw-text-sm);
+}
+
+    .sw-fb-pv-note svg {
+        width: 16px;
+        height: 16px;
+        flex: none;
+        margin-top: 2px;
+    }
+
+.sw-fb-pv-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sw-space-1);
+    font-size: var(--sw-text-sm);
+}
+
+    .sw-fb-pv-list li {
+        display: flex;
+        align-items: center;
+        gap: var(--sw-space-2);
+        min-width: 0;
+        min-height: 24px;
+    }
+
+        .sw-fb-pv-list li > span,
+        .sw-fb-pv-list li > a {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            min-width: 0;
+        }
+
+    .sw-fb-pv-list img,
+    .sw-fb-pv-list svg {
+        width: 18px;
+        height: 18px;
+        flex: none;
+        object-fit: contain;
+    }
+
+.sw-fb-pv-many {
+    margin: 0;
+    color: var(--sw-text-2);
+}
+
+.sw-fb-preview .sw-facts .sw-fact {
+    flex-basis: 100%;
+}
+
+/* the wide dialog has room for several facts per row (the long ones, an address, a location, take a row of their own) */
+.sw-fb-pvbody .sw-facts .sw-fact {
+    flex: 1 1 12rem;
+}
+
+/* the preview dialog: the shown file takes the room the dialog has (it follows the dialog when it is resized, in both directions);
+   the buttons and the facts keep their size under it, and the body scrolls when the dialog is too small for them */
+.sw-fb-pvdialog .sw-dialog-body {
+    display: flex;
+    flex-direction: column;
+}
+
+.sw-fb-pvbody {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sw-space-3);
+    flex: 1 1 auto;
+    min-width: 0;
+    /* (may get smaller than its content: the shown file gives the room first, down to its minimum; then the body scrolls) */
+    min-height: 0;
+}
+
+    /* opens about half the window high, then grows and shrinks with the dialog (down to 10rem: then the body scrolls) */
+    .sw-fb-pvbody > .sw-fb-pv-show,
+    .sw-fb-pvbody > .ex-pv-folder {
+        position: relative;
+        flex: 1 1 min(50vh, 30rem);
+        min-height: 10rem;
+        max-height: none;
+    }
+
+    .sw-fb-pvbody > .ex-pv-folder {
+        overflow: auto;
+    }
+
+    /* the file is drawn inside the box, as large as fits, kept in its proportions */
+    .sw-fb-pvbody .sw-fb-pv-img,
+    .sw-fb-pvbody .sw-fb-pv-media {
+        position: absolute;
+        inset: 0;
+        margin: auto;
+        max-width: 100%;
+        max-height: 100%;
+    }
+
+    .sw-fb-pvbody .sw-fb-pv-text {
+        position: absolute;
+        inset: 0;
+        max-height: none;
+    }
+
+    .sw-fb-pvbody .sw-fb-pv-frame {
+        position: absolute;
+        inset: 0;
+        height: 100%;
+    }
+
+    .sw-fb-pvbody > .sw-fb-pv-actions,
+    .sw-fb-pvbody > .sw-facts,
+    .sw-fb-pvbody > .sw-fb-pv-note {
+        flex: none;
+    }
+
+/* ---------------------------------------------------------------- narrow cards (the preview is a dialog) and phones */
+
+.sw-fb-narrow .sw-fb-toolbar .sw-fb-search {
+    flex: 1 1 100%;
+    order: -1;
+}
+
+.sw-fb-narrow .sw-fb-view-icons {
+    grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr));
+    padding: var(--sw-space-2);
+}
+
+@media (pointer: coarse) {
+    .sw-fb-row {
+        min-height: 44px;
+    }
+
+    .sw-fb-sort {
+        min-height: 44px;
+    }
+
+    .sw-fb-check {
+        width: 22px;
+        height: 22px;
+    }
+}
+
+/* phones: the page scrolls, not the list (no scroller in a scroller) */
+@media (max-width: 759px), (max-height: 500px) {
+    .sw-fb-scroll,
+    .sw-fb-preview {
+        max-height: none;
+        overflow-y: visible;
+    }
+
+    .sw-fb-scroll {
+        overflow-x: auto;
+    }
+}

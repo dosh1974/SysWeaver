@@ -429,11 +429,7 @@ namespace SysWeaver.TextMessage
 
         void AddRecord(AmazonTextMessage rec)
         {
-            lock (Messages)
-            {
-                Messages.AddFirst(rec);
-                Messages.Drain(Size);
-            }
+            Messages.AddFirstLocked(rec, Size);
         }
 
         void PublishIncoming(IncomingTextMessage m)
@@ -493,7 +489,7 @@ namespace SysWeaver.TextMessage
         [WebApiRequestCache(1)]
         [WebMenuTable(null, "AwsMessages", "AWS text messages", "The list of AWS SMS messages")]
         public TableData MessageTable(TableDataRequest request)
-            => TableDataTools.Get(request, 2000, Messages, "AWS SMS messages");
+            => TableDataTools.Get(request, 2000, Messages.ToArrayLocked(), "AWS SMS messages");
 
         #endregion//Receiving
 

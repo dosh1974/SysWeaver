@@ -130,17 +130,72 @@ namespace SysWeaver.MicroService
         /// </summary>
         /// <param name="typeName">Name of the type to get an instance from</param>
         /// <returns>An instance or null if it failed</returns>
+        /// <param name="request">Automatically populated by the request handler, don't use (the client address of the per address limit of <see cref="MissLimitPerAddressCount"/>)</param>
         [WebApi]
         [WebApiClientCacheStatic]
-        [WebApiRequestCacheStatic]
-        public Object GetDefaultInstance(String typeName)
+        [WebApiRequestCacheStatic(WebApiCaches.Globally)]
+        public Object GetDefaultInstance(String typeName, HttpServerRequest request)
         {
             if (String.IsNullOrEmpty(typeName))
                 return null;
+            //  (the request cache answers repeated names without calling this: only new names count)
+            CheckMissLimit(request);
             var type = FindType(typeName);
             if (type == null)
                 return null;
             return ApplyEditDefaults(TryCreate(type));
+        }
+
+        /// <summary>
+        /// The server wide limit of the type lookups that do real work (<see cref="MissLimitCount"/> per <see cref="MissLimitSeconds"/> seconds):
+        /// a type name that isn't cached (<see cref="GetTypeInfo(string, HttpServerRequest)"/>) or a default instance that the request cache doesn't
+        /// hold yet (<see cref="GetDefaultInstance"/>). These apis are anonymous (the editor of any page uses them) and a lookup resolves a client
+        /// supplied name (reflection, a constructor call); the editor asks for a few types, served from the caches after the first call, so
+        /// only a client cycling through names reaches the limit (and gets 429). Added 2026-11-28 instead of a rate limit on every call.
+        /// </summary>
+        readonly RateLimiter MissLimiter = new RateLimiter(MissLimitCount, TimeSpan.FromSeconds(MissLimitSeconds));
+
+        /// <summary>
+        /// The number of type lookups that aren't cached allowed per <see cref="MissLimitSeconds"/> (server wide)
+        /// </summary>
+        public const int MissLimitCount = 200;
+
+        /// <summary>
+        /// The time window of <see cref="MissLimitCount"/> in seconds
+        /// </summary>
+        public const int MissLimitSeconds = 10;
+
+        /// <summary>
+        /// The number of type lookups that aren't cached allowed per <see cref="MissLimitPerAddressSeconds"/> from one client address
+        /// (the address the server resolves: forwarded addresses only from trusted proxies, IPv6 grouped by /64). Checked before the server wide
+        /// <see cref="MissLimitCount"/>, so one client cycling names is refused without using up the server wide budget of everyone else.
+        /// </summary>
+        public const int MissLimitPerAddressCount = 40;
+
+        /// <summary>
+        /// The time window of <see cref="MissLimitPerAddressCount"/> in seconds
+        /// </summary>
+        public const int MissLimitPerAddressSeconds = 10;
+
+        /// <summary>
+        /// The per client address limiters of the uncached lookups (no queuing or delay: over the limit is refused with 429)
+        /// </summary>
+        readonly HttpIpRateLimiters AddressMissLimiters = new HttpIpRateLimiters(new HttpRateLimiterParams
+        {
+            Count = MissLimitPerAddressCount,
+            Duration = MissLimitPerAddressSeconds,
+            MaxDelay = 0,
+            MaxQueue = 0,
+        });
+
+        void CheckMissLimit(HttpServerRequest request)
+        {
+            //  The per address limit first (a refused call doesn't use up the server wide budget)
+            if (request != null)
+                if (AddressMissLimiters.Get(request).IsOverLimit(out var _))
+                    throw new HttpResponseException(429);
+            if (MissLimiter.IsOverLimit(out var _))
+                throw new HttpResponseException(429);
         }
 
         /// <summary>
@@ -295,18 +350,14 @@ namespace SysWeaver.MicroService
             var cache = haveDebug ? TypeInfoCacheDebug : TypeInfoCache;
             if (cache.TryGetValue(key, out var v))
                 return v;
+            CheckMissLimit(request);
             var type = FindType(typeName);
+            //  An unknown or not allowed name isn't cached: the names come from the client (a cache of every name ever asked for grows
+            //  without bound), and the miss limit already bounds the cost of asking again
             if (type == null)
-            {
-                cache.TryAdd(key, null);
                 return null;
-
-            }
             if (!type.IsPublic)
-            {
-                cache.TryAdd(key, null);
                 return null;
-            }
             v = GetTypeInfo(type, typeName, haveDebug, GetInfo(type));
 //            v = await Translate(v, request.Translator, lang).ConfigureAwait(false);
             cache.TryAdd(key, v);

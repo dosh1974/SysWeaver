@@ -30,4 +30,4 @@ The `EmbedLocal` target of [`SysWeaver.MicroService.Edit.csproj`](../SysWeaver.M
 ## Relationships
 
 - **Part of:** [SysWeaver.MicroService.Edit](../README.md)
-- **Uses:** `common/` and `app/` scripts and styles from [SysWeaver.HttpServer](../../SysWeaver.HttpServer/README.md)
+- **Uses:** `sw/core.js`, `sw/ui.js`, `sw/ui.css`, `common/theme.css` and `app/manifest.json` from [SysWeaver.HttpServer](../../SysWeaver.HttpServer/README.md)

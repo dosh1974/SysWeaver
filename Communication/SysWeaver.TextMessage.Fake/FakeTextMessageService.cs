@@ -93,11 +93,7 @@ namespace SysWeaver.TextMessage
 
         void Add(AnyTextMessage m)
         {
-            lock (Messages)
-            {
-                Messages.AddFirst(m);
-                Messages.Drain(Size);
-            }
+            Messages.AddFirstLocked(m, Size);
         }
 
         /// <summary>
@@ -267,7 +263,7 @@ namespace SysWeaver.TextMessage
         [WebApiRequestCache(1)]
         [WebMenuTable(null, "Messages", "Messages", "The list of messages")]
         public TableData MessageTable(TableDataRequest request)
-            => TableDataTools.Get(request, 2000, Messages, "Text messages");
+            => TableDataTools.Get(request, 2000, Messages.ToArrayLocked(), "Text messages");
 
 
         readonly LinkedList<AnyTextMessage> Messages = new ();

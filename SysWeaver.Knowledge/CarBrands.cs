@@ -96,7 +96,7 @@ namespace SysWeaver.Knowledge
                 if (end > 0)
                     from += ", manufactured up until " + end;
             }
-            if (from.StartsWith(","))
+            if (from.StartsWith(",", StringComparison.Ordinal))
                 from = from.Substring(1);
 
             var prefix = "The car brand ";

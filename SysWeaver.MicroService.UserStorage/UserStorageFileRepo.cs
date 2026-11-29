@@ -146,6 +146,29 @@ namespace SysWeaver.MicroService
             return false;
         }
 
+        /// <summary>
+        /// True if a compressed file decompresses to at most a number of bytes (the output is counted and dropped; it stops at the limit)
+        /// </summary>
+        static async Task<bool> DecompressesWithin(String file, ICompDecoder decoder, long maxLength)
+        {
+            var ls = new MaxLengthWriteStream(Stream.Null, maxLength);
+            try
+            {
+                using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
+                await decoder.DecompressAsync(fs, ls).ConfigureAwait(false);
+                return !ls.Exceeded;
+            }
+            catch when (ls.Exceeded)
+            {
+                return false;
+            }
+            catch
+            {
+                //  (not valid compressed data: it can't be read either)
+                return false;
+            }
+        }
+
         public async Task<FileUploadResult> Upload(Stream s, FileUploadInfo file, HttpServerRequest r, ICompDecoder decoder)
         {
             var storage = await GetMaxSize(r.Session.Auth.Guid).ConfigureAwait(false);
@@ -167,6 +190,13 @@ namespace SysWeaver.MicroService
                 {
                     written = String.Join('.', filename, decoder.FileExtensions.FirstOrDefault());
                     ok = await WriteToFile(s, written, null, length).ConfigureAwait(false);
+                    //  The stored file is decompressed on every read: it must not be larger than the announced (accepted) length when decompressed
+                    //  (a few KB of brotli can expand to GBs). Checked once here, without keeping the output.
+                    if (ok && !await DecompressesWithin(written, decoder, length).ConfigureAwait(false))
+                    {
+                        await PathExt.TryDeleteFileAsync(written).ConfigureAwait(false);
+                        ok = false;
+                    }
                 }
                 else
                     ok = await WriteToFile(s, filename, decoder, length).ConfigureAwait(false);
@@ -177,6 +207,8 @@ namespace SysWeaver.MicroService
                 return FileRepoTools.RefuseSize;
             //  Remove the file of the same name in the other encodings (the plain file is found first, a compressed one when there is no plain file)
             await DeleteOtherEncodings(filename, written).ConfigureAwait(false);
+            //  The cached file lists of the session are stale now
+            r.Session.InvalidateCache();
             return new FileUploadResult(FileUploadStatus.None, url);
         }
 

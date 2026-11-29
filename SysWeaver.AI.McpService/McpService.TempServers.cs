@@ -14,7 +14,7 @@ using SysWeaver.Net;
 namespace SysWeaver.AI
 {
     /// <summary>
-    /// A temporary MCP server that was created (see <see cref="McpService.CreateTempServer"/>)
+    /// A temporary MCP server that was created (see <see cref="McpService.CreateTempServer(object[], string, IReadOnlySet{string}, string, HttpSession)"/>)
     /// </summary>
     public sealed class McpTempServerInfo
     {
@@ -317,26 +317,49 @@ namespace SysWeaver.AI
             => CreateTempServerFrom(instancesOrTypeNames.Nullable().Select(x => new TempServerSource(x, null, null)), userGuid, onlyForAuths, instructions, null, session);
 
         /// <summary>
+        /// Create a temporary MCP server (see <see cref="CreateTempServer(object[], string, IReadOnlySet{string}, string, HttpSession)"/>) that exposes the [WebApi] methods
+        /// and / or the AI tools (methods with an AiToolAttribute or AiUseAttribute) of some instances
+        /// </summary>
+        /// <param name="instancesOrTypeNames">The instances (or type names of registered instances) to expose</param>
+        /// <param name="webApis">Expose all [WebApi] methods of the instances</param>
+        /// <param name="aiTools">Expose all AI tools of the instances</param>
+        /// <param name="userGuid">The guid of the user that creates the server (only that user can remove it)</param>
+        /// <param name="onlyForAuths">Optional set of auth tokens, if non null only methods that requires one of the tokens are exposed</param>
+        /// <param name="instructions">Optional instructions reported to MCP clients, null to use McpParams.Instructions</param>
+        /// <param name="session">Optional session to bind the server to (see <see cref="CreateTempServer(object[], string, IReadOnlySet{string}, string, HttpSession)"/>)</param>
+        /// <returns>The guid, API key and url of the server</returns>
+        public McpTempServerInfo CreateTempServer(Object[] instancesOrTypeNames, bool webApis, bool aiTools, String userGuid, IReadOnlySet<String> onlyForAuths = null, String instructions = null, HttpSession session = null)
+        {
+            var none = new HashSet<String>(StringComparer.Ordinal);
+            return CreateTempServerFrom(instancesOrTypeNames.Nullable().Select(x => new TempServerSource(x, webApis ? null : none, null, aiTools)), userGuid, onlyForAuths, instructions, null, session);
+        }
+
+        /// <summary>
         /// What to expose from an instance on a temporary server
         /// </summary>
         sealed class TempServerSource
         {
             /// <param name="instanceOrTypeName">The instance, or the name of the type of a registered instance</param>
             /// <param name="webApis">The names of the [WebApi] methods to expose, null for all</param>
-            /// <param name="aiTools">The names of the AI tool methods to expose, null for none</param>
-            public TempServerSource(Object instanceOrTypeName, IReadOnlySet<String> webApis, IReadOnlySet<String> aiTools)
+            /// <param name="aiTools">The names of the AI tool methods to expose, null for none (unless allAiTools)</param>
+            /// <param name="allAiTools">Expose all AI tool methods (aiTools is ignored)</param>
+            public TempServerSource(Object instanceOrTypeName, IReadOnlySet<String> webApis, IReadOnlySet<String> aiTools, bool allAiTools = false)
             {
                 InstanceOrTypeName = instanceOrTypeName;
                 WebApis = webApis;
                 AiTools = aiTools;
+                AllAiTools = allAiTools;
             }
 
             public readonly Object InstanceOrTypeName;
             public readonly IReadOnlySet<String> WebApis;
             public readonly IReadOnlySet<String> AiTools;
+            public readonly bool AllAiTools;
+
+            public bool HasAiTools => AllAiTools || ((AiTools?.Count ?? 0) > 0);
 
             public bool IncludeWebApi(MethodInfo m) => WebApis?.Contains(m.Name) ?? true;
-            public bool IncludeAiTool(MethodInfo m) => AiTools?.Contains(m.Name) ?? false;
+            public bool IncludeAiTool(MethodInfo m) => AllAiTools || (AiTools?.Contains(m.Name) ?? false);
         }
 
         /// <summary>
@@ -405,7 +428,7 @@ namespace SysWeaver.AI
                 if (instance == null)
                     continue;
                 var n = ((source.WebApis == null) || (source.WebApis.Count > 0)) ? service.AddWebApiTools(instance, true, onlyForAuths, token, source.IncludeWebApi) : 0;
-                var a = (source.AiTools?.Count ?? 0) > 0 ? service.AddAiTools(instance, onlyForAuths, token, source.IncludeAiTool) : 0;
+                var a = source.HasAiTools ? service.AddAiTools(instance, onlyForAuths, token, source.IncludeAiTool) : 0;
                 var desc = String.Concat(instance.GetType().FullName, " (", n, n == 1 ? " API" : " API's");
                 if (a > 0)
                     desc = String.Concat(desc, ", ", a, a == 1 ? " AI tool" : " AI tools");

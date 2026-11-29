@@ -84,11 +84,13 @@ namespace SysWeaver.OsServices
                             err.AppendLine(e.Data);
                 };
                 p.Start();
+                //  The output is read before the input is written: a child that writes more than the pipe buffer before it has read all of its input
+                //  would block, and so would the write (the timeout only applies to the wait below)
+                p.BeginErrorReadLine();
+                var o = p.StandardOutput.ReadToEndAsync();
                 if (input != null)
                     p.StandardInput.Write(input);
                 p.StandardInput.Close();
-                p.BeginErrorReadLine();
-                var o = p.StandardOutput.ReadToEndAsync();
                 if (!p.WaitForExit(Timeout))
                 {
                     try

@@ -42,6 +42,11 @@ namespace SysWeaver.MicroService
         public String ForcedResetPassword;
 
         /// <summary>
+        /// An optional template to use for the notice sent when someone signs up with the phone number of an existing account (if this is an existing file, content is read from that).
+        /// </summary>
+        public String AccountExists;
+
+        /// <summary>
         /// An optional template to use for add password texts (if this is an existing file, content is read from that).
         /// </summary>
         public String AddPassword;

@@ -29,7 +29,7 @@ Served under `auth/` together with the files of [SysWeaver.MicroService.Auth](..
 
 - **Part of:** [srcWeb](../README.md) of [SysWeaver.MicroService.PassKey](../../README.md)
 - **Talks to:** `PassKeyService` (`Api/auth/passkey/*`), `Api/auth/GetUser`, the QR image `Api/auth/passkey/GetQR.svg`
-- **Uses:** [`../icons/`](../icons/README.md) (passkey icons, classes in `Passkey.css`; `sw/ui.css` keeps a copy for compatibility), `Auth.js` / `AuthUi.js` / `Auth.css` of SysWeaver.MicroService.Auth, `sw/core.js`, `sw/ui.js` of SysWeaver.HttpServer
+- **Uses:** [`../icons/`](../icons/README.md) (passkey icons, classes in `Passkey.css`; `sw/ui.css` defines them too), `Auth.js` / `AuthUi.js` / `Auth.css` of SysWeaver.MicroService.Auth, `sw/core.js`, `sw/ui.js` of SysWeaver.HttpServer
 - **Used by:** `Login.html` (MicroService.Auth), `ChoosePassword.html`, `ResetPassword.html` (MicroService.UserManager)
 
 ## Behavior
@@ -74,4 +74,4 @@ Globals `usePassKeyMain`, `addPassKeyMain`, `addPassKeyOtherMain`, `myPassKeysMa
 | `.auth-item-value` | The live times in the list (plain text instead of the table cell look). |
 | `.IconAddPasskey`, `.IconUsePasskey`, `.IconPasskeyKey`, `.IconPasskeyRename` | The passkey icon classes (mask images `../icons/passkey_*.svg` of this module). |
 
-The layout, list, dialog and button styles are in `Auth.css`. `IconAddPasskeyOther` (qr_code.svg of the icon module) stays in `sw/ui.css`; `sw/ui.css` also defines the four passkey classes (compatibility). The PassKey menu items use the svg urls (`icons/passkey_add.svg`, `icons/passkey_use.svg`) so the shell needs no passkey class.
+The layout, list, dialog and button styles are in `Auth.css`. `IconAddPasskeyOther` (qr_code.svg of the icon module) stays in `sw/ui.css`; `sw/ui.css` also defines the four passkey classes, so pages without `Passkey.css` can use them. The PassKey menu items use the svg urls (`icons/passkey_add.svg`, `icons/passkey_use.svg`) so the shell needs no passkey class.

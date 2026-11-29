@@ -3536,7 +3536,7 @@ window.Sw.Sources["shell/shell.js"] = "app/application.js";
             const jobs = A.List();
             const ae = document.activeElement;
             const keepFocus = ae && listE.contains(ae) && ae !== listE ? (ae.dataset.swAct || (ae.dataset.swJob ? "job:" + ae.dataset.swJob : null)) : null;
-            const fmtTime = d => d.toLocaleTimeString(Sw.Format.Locale(), { hour: "2-digit", minute: "2-digit" });
+            const fmtTime = d => Sw.Format.Time(d, false);
             const btn = (key, j, o) => {
                 const b = new Sw.Button(Object.assign({ Small: true }, o));
                 b.E.dataset.swAct = key + ":" + j.Id;

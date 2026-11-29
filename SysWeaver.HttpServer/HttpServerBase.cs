@@ -146,6 +146,9 @@ namespace SysWeaver.Net
             var mx = Math.Max(1, p.SessionExtendLifetime);
             SessionExtendLifetime = TimeSpan.TicksPerMinute * mx;
             SessionCookieLifetime = TimeSpan.TicksPerMinute * Math.Max(mx * 10 + 30, p.SessionCookieLifetime);
+            MaxSignInTicks = p.MaxSignInHours > 0 ? TimeSpan.TicksPerHour * p.MaxSignInHours : 0;
+            var pkr = p.PassKeyRoles?.Select(x => x?.Trim().ToLowerInvariant()).Where(x => !String.IsNullOrEmpty(x)).ToHashSet(StringComparer.Ordinal);
+            PassKeyRoles = (pkr?.Count ?? 0) > 0 ? pkr.Freeze() : null;
 
 
 
@@ -206,6 +209,7 @@ namespace SysWeaver.Net
             feps["auth/redirect"] = new(HandleAuthRedirect, HttpEndPointRateLimits.Create(p.AuthRedirectLimits, p.AuthRedirectIpLimits));
             feps["auth/logout_user"] = new(HandleLogoutUser);
             feps["serverTime"] = new(HandleServerTime);
+            feps[ScriptPolicyReportUrl] = new(HandleScriptPolicyReport);
 
 
 
@@ -311,6 +315,20 @@ namespace SysWeaver.Net
                 else if (frameAnc == "'none'")
                     FrameOptions = "DENY";
             }
+            //  The other security headers of every response
+            var sh = new List<KeyValuePair<String, String>>();
+            if (p.NoSniff)
+                sh.Add(new("X-Content-Type-Options", "nosniff"));
+            if (!String.IsNullOrWhiteSpace(p.ReferrerPolicy))
+                sh.Add(new("Referrer-Policy", p.ReferrerPolicy.Trim()));
+            if (!String.IsNullOrWhiteSpace(p.CrossOriginOpenerPolicy))
+                sh.Add(new("Cross-Origin-Opener-Policy", p.CrossOriginOpenerPolicy.Trim()));
+            if (!String.IsNullOrWhiteSpace(p.PermissionsPolicy))
+                sh.Add(new("Permissions-Policy", p.PermissionsPolicy.Trim()));
+            SecurityHeaders = sh.ToArray();
+            Hsts = String.IsNullOrWhiteSpace(p.StrictTransportSecurity) ? null : p.StrictTransportSecurity.Trim();
+            ScriptPolicy = BuildScriptPolicy(p.ScriptPolicy, p.ScriptSources);
+            ScriptPolicyEnforced = p.ScriptPolicyEnforced;
             PruneTask = new PeriodicTask(Prune, 3000);
             Jobs.OnChanged += OnJobChanged;
 
@@ -459,6 +477,11 @@ namespace SysWeaver.Net
         /// Use <see cref="RunOnLogin(HttpSession, HttpServerRequest)"/> to also rotate the session token (recommended, prevents session fixation).</remarks>
         public async Task RunOnLogin(HttpSession session)
         {
+            session.SignedInTicks = DateTime.UtcNow.Ticks;
+            //  Privileged roles only after a passkey sign in (PassKeyRoles)
+            var pkRoles = PassKeyRoles;
+            if ((pkRoles != null) && (session.SignInPassKey == null))
+                session.WithholdTokens(pkRoles);
             session.PushMessage(MessageUserLogIn, true, false);
             session.DoNewLogin();
             var auth = session.Auth;
@@ -666,6 +689,47 @@ namespace SysWeaver.Net
                     onSession(x.Key);
             return true;
         }
+
+        /// <summary>
+        /// The active sessions that a user is signed in to (the sessions of a user that has none: empty).
+        /// </summary>
+        /// <param name="userGuid">The user guid</param>
+        /// <returns>The sessions (a copy), empty if none</returns>
+        public HttpSession[] GetUserSessions(String userGuid)
+        {
+            if ((userGuid == null) || !UserSessions.TryGetValue(userGuid, out var ud))
+                return [];
+            var l = new List<HttpSession>();
+            foreach (var x in ud.Sessions)
+                if (x.Value && Sessions.ContainsKey(x.Key.Token.AsMemory()))
+                    l.Add(x.Key);
+            return l.ToArray();
+        }
+
+        /// <summary>
+        /// Sign out (close) the sessions of a user, optionally keeping one (ex: the session of the request that asked for it) and only some (a filter).
+        /// </summary>
+        /// <param name="userGuid">The user guid</param>
+        /// <param name="reason">The logout reason pushed to each session ("user.logout")</param>
+        /// <param name="keep">A session to keep, null for none</param>
+        /// <param name="filter">Only sessions for which this returns true, null for all</param>
+        /// <returns>The number of sessions that were signed out</returns>
+        public int CloseUserSessions(String userGuid, String reason, HttpSession keep = null, Func<HttpSession, bool> filter = null)
+        {
+            int n = 0;
+            foreach (var s in GetUserSessions(userGuid))
+                if ((s != keep) && ((filter == null) || filter(s)) && CloseSession(s, reason))
+                    ++n;
+            return n;
+        }
+
+        /// <summary>
+        /// The id of a session that may be shown to its own user and used to end it (see <see cref="CloseSession(HttpSession, string)"/>): it can't be guessed
+        /// and reveals neither the session token nor the session id of the logs (a keyed hash per process, the same as the "End session" token of the active sessions table).
+        /// </summary>
+        /// <param name="session">The session</param>
+        /// <returns>The id</returns>
+        public static String GetSessionEndToken(HttpSession session) => SessionEndToken(session);
 
 
         readonly LowAllocConcurrentDictionary<String, UserData> UserSessions = new LowAllocConcurrentDictionary<string, UserData>();
@@ -1334,7 +1398,8 @@ namespace SysWeaver.Net
 
         ValueTask<IHttpRequestHandler> HandleEmpty(HttpServerRequest data, HttpSession session)
         {
-            data.SetResMime(MimeTypeMap.GetMimeType(data.LocalUrl).Item1 ?? MimeTypeMap.Data);
+            //  (the type of the extension: a stylesheet or a script must have its own type, browsers refuse others with "nosniff")
+            data.SetResMime(MimeTypeMap.GetMimeFromUrl(data.LocalUrl).Item1 ?? MimeTypeMap.Data);
             data.SetResStatusCode(200);
             data.SetResHeader("Cache-Control", "max-age=" + WebApiTools.CacheClientStatic);
             return HttpServerTools.AlreadyHandledValueTask;
@@ -1585,6 +1650,21 @@ namespace SysWeaver.Net
 
         }
 
+        /// <summary>
+        /// The text of a request that the server can't serve before it has a request object (the listener's own answers): the 404 text for an
+        /// unknown host prefix, else (503) "The service is temporarily paused", in the language of the Accept-Language header.
+        /// </summary>
+        /// <param name="acceptLanguage">The Accept-Language header, may be null</param>
+        /// <param name="paused">True for the paused text, false for the 404 text</param>
+        /// <returns>The text</returns>
+        protected async Task<String> GetListenerText(String acceptLanguage, bool paused)
+        {
+            var lang = await GetAcceptLanguage(acceptLanguage).ConfigureAwait(false);
+            return paused
+                ? await Translator.TranslateSafe("The service is temporarily paused", lang).ConfigureAwait(false)
+                : await Get404Text(lang).ConfigureAwait(false);
+        }
+
         async Task Set404(HttpServerRequest data)
         {
             //  A probe url gets the probe trap answer (and the address is banned), else the request is counted as a 404
@@ -1819,7 +1899,7 @@ namespace SysWeaver.Net
                     if (ad != null)
                     {
                         ad = GetToRoot(localUrl) + ad;
-                        if (!localUrl.EndsWith(".html"))
+                        if (!localUrl.EndsWith(".html", StringComparison.Ordinal))
                         {
                             var li = ad.LastIndexOf('?');
                             if (li >= 0)
@@ -2218,6 +2298,9 @@ namespace SysWeaver.Net
                 }
                 session.BannedUntil = null;
             }
+            //  A sign in older than MaxSignInHours ends (the request goes on as an anonymous one)
+            if (MaxSignInTicks > 0)
+                ExpireSignIn(session, DateTime.UtcNow.Ticks);
             rateLimiter = session.RateLimiter;
             if ((rateLimiter != null) && (await HandleLimit(data, rateLimiter).ConfigureAwait(false)))
                 return;
@@ -2230,13 +2313,18 @@ namespace SysWeaver.Net
             data.SetResStatusCode(200);
             //  Who may show the responses in a frame (clickjacking protection, see HttpServerBaseParams.FrameAncestors)
             var fa = FrameAncestorsCsp;
+            SetPolicyHeaders(data, fa);
             if (fa != null)
             {
-                data.SetResHeader("Content-Security-Policy", fa);
                 var xfo = FrameOptions;
                 if (xfo != null)
                     data.SetResHeader("X-Frame-Options", xfo);
             }
+            foreach (var h in SecurityHeaders)
+                data.SetResHeader(h.Key, h.Value);
+            var hsts = Hsts;
+            if ((hsts != null) && data.IsHttps && IsHstsHost(data.Prefix))
+                data.SetResHeader("Strict-Transport-Security", hsts);
             var localUrl = data.LocalUrl;
             if (ForcedEndPoints.TryGetValue(localUrl, out var fep))
             {
@@ -2480,7 +2568,7 @@ namespace SysWeaver.Net
                     }
                     if (useCached)
                     {
-                        Interlocked.Exchange(ref ce.LastUsed, nowT);
+                        Volatile.Write(ref ce.LastUsed, nowT);     //  (a time stamp for the eviction: no locked exchange needed)
                         using (TrackSendCached.Track())
                             await ce.SendCached(data, isHead).ConfigureAwait(false);
                         Interlocked.Increment(ref CacheHit);
@@ -2506,7 +2594,7 @@ namespace SysWeaver.Net
                     if (haveTemplate)
                         vars = GetVars(true, data);
                     //  The translations are cached per language, the variables inside of them are substituted per request
-                    langVars = SubstituteTranslationVars(await langTemplate.LangVars.GetOrUpdateAsync(lang, GetTranslationVars, langTemplate).ConfigureAwait(false), vars);
+                    langVars = SubstituteTranslationVars(await langTemplate.LangVars.GetOrUpdateAsync(lang, TranslationVarsFunc, langTemplate).ConfigureAwait(false), vars);
                 }
                 //  Set mime unless it's already set
                 var mime = data.GetResMime();
@@ -2615,7 +2703,7 @@ namespace SysWeaver.Net
                                     //  Translated texts may contain dynamic variables (ex: "Welcome ${#Session.NickName}" inserted as "${#Vr1}"), the output of such a template depends on the request too
                                     isDynamicTemplate = IsDynamic(cachedTemplate) || HaveDynamicTranslationVars(langTemplate);
                                     vars = vars ?? GetVars(isDynamicTemplate || isLanguageTemplate, data);
-                                    langVars = langVars ?? (langTemplate == null ? null : SubstituteTranslationVars(await langTemplate.LangVars.GetOrUpdateAsync(lang, GetTranslationVars, langTemplate).ConfigureAwait(false), vars));
+                                    langVars = langVars ?? (langTemplate == null ? null : SubstituteTranslationVars(await langTemplate.LangVars.GetOrUpdateAsync(lang, TranslationVarsFunc, langTemplate).ConfigureAwait(false), vars));
                                     dec = null;
                                     textTemplate.Set(cachedTemplate, isDynamicTemplate, etag, langTemplate, lang);
                                     i.ChangeMem(ApplyTemplate(cachedTemplate, vars, langVars));
@@ -2634,7 +2722,7 @@ namespace SysWeaver.Net
                             if (cachedTemplate.HaveVars)
                             {
                                 vars = vars ?? GetVars(isDynamicTemplate || isLanguageTemplate, data);
-                                langVars = langVars ?? (langTemplate == null ? null : SubstituteTranslationVars(await langTemplate.LangVars.GetOrUpdateAsync(lang, GetTranslationVars, langTemplate).ConfigureAwait(false), vars));
+                                langVars = langVars ?? (langTemplate == null ? null : SubstituteTranslationVars(await langTemplate.LangVars.GetOrUpdateAsync(lang, TranslationVarsFunc, langTemplate).ConfigureAwait(false), vars));
                                 dec = null;
                                 textTemplate.SetLangLm(etag, lang);
                                 i.ChangeMem(ApplyTemplate(cachedTemplate, vars, langVars));
@@ -3557,6 +3645,42 @@ namespace SysWeaver.Net
 
 
         readonly long SessionCookieLifetime;
+
+        /// <summary>
+        /// The longest time a sign in lasts in ticks, 0 for no limit (<see cref="HttpServerBaseParams.MaxSignInHours"/>)
+        /// </summary>
+        readonly long MaxSignInTicks;
+
+        /// <summary>
+        /// The roles a session only gets after a passkey sign in, null for none (<see cref="HttpServerBaseParams.PassKeyRoles"/>)
+        /// </summary>
+        readonly IReadOnlySet<String> PassKeyRoles;
+
+        /// <summary>
+        /// The reason pushed to a session whose sign in reached <see cref="HttpServerBaseParams.MaxSignInHours"/>
+        /// </summary>
+        public const String SignInExpiredReason = "Your sign in has expired: sign in again";
+
+        /// <summary>
+        /// Sign out a session whose sign in is older than <see cref="HttpServerBaseParams.MaxSignInHours"/> (API keys and header auth never expire here)
+        /// </summary>
+        /// <param name="session">The session of the request</param>
+        /// <param name="nowTicks">Now (UTC ticks)</param>
+        /// <returns>True if the session was signed out</returns>
+        internal bool ExpireSignIn(HttpSession session, long nowTicks)
+        {
+            var max = MaxSignInTicks;
+            if (max <= 0)
+                return false;
+            var a = session.Auth;
+            var at = session.SignedInTicks;
+            if ((a == null) || a.IsApiKey || (at == 0) || ((nowTicks - at) <= max))
+                return false;
+            RunOnLogout(session, SignInExpiredReason);
+            session.SetAuth(null);
+            session.InvalidateCache();
+            return true;
+        }
         readonly long SessionExtendLifetime;
 
 
@@ -3643,6 +3767,52 @@ namespace SysWeaver.Net
         /// </summary>
         readonly String FrameOptions;
 
+        /// <summary>
+        /// The security headers sent with every response (nosniff, Referrer-Policy, Cross-Origin-Opener-Policy, Permissions-Policy, see <see cref="HttpServerBaseParams"/>)
+        /// </summary>
+        readonly KeyValuePair<String, String>[] SecurityHeaders;
+
+        /// <summary>
+        /// The Strict-Transport-Security header value (https responses to a domain name only, see <see cref="HttpServerBaseParams.StrictTransportSecurity"/>), null for none
+        /// </summary>
+        readonly String Hsts;
+
+        /// <summary>
+        /// Per prefix: true if the host is a domain name that may get HSTS (see <see cref="IsHstsHost(string)"/>)
+        /// </summary>
+        readonly System.Collections.Concurrent.ConcurrentDictionary<String, bool> HstsHosts = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// True if the host of a request prefix may get HSTS: a domain name, not an ip address, "localhost", a ".local", ".localhost", ".lan", ".internal" or ".home.arpa" name, or a single label
+        /// (a LAN or test server with its own certificate must never be locked to https by a browser).
+        /// </summary>
+        /// <param name="prefix">The request prefix, ex: "https://www.example.com/"</param>
+        /// <returns>True if HSTS may be sent</returns>
+        public static bool IsHstsHostName(String prefix)
+        {
+            if (!Uri.TryCreate(prefix, UriKind.Absolute, out var u))
+                return false;
+            var h = u.Host.TrimEnd('.').ToLowerInvariant();
+            if ((u.HostNameType != UriHostNameType.Dns) || (h.IndexOf('.') < 0))
+                return false;
+            return !(h.EndsWith(".localhost", StringComparison.Ordinal) || h.EndsWith(".local", StringComparison.Ordinal) || h.EndsWith(".lan", StringComparison.Ordinal)
+                || h.EndsWith(".internal", StringComparison.Ordinal) || h.EndsWith(".home.arpa", StringComparison.Ordinal));
+        }
+
+        bool IsHstsHost(String prefix)
+        {
+            if (prefix == null)
+                return false;
+            var c = HstsHosts;
+            if (c.TryGetValue(prefix, out var ok))
+                return ok;
+            ok = IsHstsHostName(prefix);
+            //  The Host header is client controlled: only a bounded number of prefixes are remembered
+            if (c.Count < 1024)
+                c.TryAdd(prefix, ok);
+            return ok;
+        }
+
 
         readonly FastMemCache<String, String> AcceptLangCache = new FastMemCache<string, string>(TimeSpan.FromHours(24), StringComparer.Ordinal);
 
@@ -3697,7 +3867,12 @@ namespace SysWeaver.Net
         /// <param name="acceptLanguageValue">The header value, may be null</param>
         /// <returns>The language code, "en" if none of the languages are supported</returns>
         protected ValueTask<String> GetAcceptLanguage(String acceptLanguageValue)
-            => AcceptLangCache.GetOrUpdateAsync(String.IsNullOrEmpty(acceptLanguageValue) ? "en" : acceptLanguageValue, GetAcceptLang);
+            => AcceptLangCache.GetOrUpdateAsync(String.IsNullOrEmpty(acceptLanguageValue) ? "en" : acceptLanguageValue, GetAcceptLangFunc ??= GetAcceptLang);
+
+        /// <summary>
+        /// <see cref="GetAcceptLang"/> as a delegate, made once (a method group of an instance method is a new delegate per call, this runs per request)
+        /// </summary>
+        Func<String, Task<String>> GetAcceptLangFunc;
 
 
         /// <summary>
@@ -4097,6 +4272,8 @@ namespace SysWeaver.Net
                 yield return e;
             foreach (var e in GetProbeTrapStats(sys))
                 yield return e;
+            yield return new Stats(sys, "ScriptPolicy.Reports", Interlocked.Read(ref ScriptPolicyReports), "Number of script policy violation reports sent by browsers (csp-report)");
+            yield return new Stats(sys, "ScriptPolicy.EntryPoints", Interlocked.Read(ref ScriptPolicyEntryPoints), "Number of script policy reports about the page entry points (body onload, the older form of data-sw-main, run by sw/core.js without inline script), not logged");
             foreach (var e in TransformExceptions.GetStats(sys, "Transform."))
                 yield return e;
             foreach (var e in RequestStats.GetStats(sys, "", "Requests per second", "Input bytes per request", "Bytes per second"))

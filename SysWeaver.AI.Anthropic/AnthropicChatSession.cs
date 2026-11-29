@@ -173,7 +173,7 @@ namespace SysWeaver.AI
                 return err;
             if ((sb.Length > 0) || (link.Length > 0))
                 return null;
-            return "No text response!";
+            return AiStopTexts.NoText;
         }
 
         /// <inheritdoc />

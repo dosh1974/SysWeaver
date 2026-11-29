@@ -283,11 +283,7 @@ namespace SysWeaver.EmailReader
 
         void AddRecord(Pop3Email rec)
         {
-            lock (Messages)
-            {
-                Messages.AddFirst(rec);
-                Messages.Drain(Size);
-            }
+            Messages.AddFirstLocked(rec, Size);
         }
 
         /// <summary>
@@ -310,7 +306,7 @@ namespace SysWeaver.EmailReader
         [WebApiRequestCache(1)]
         [WebMenuTable(null, "Pop3Emails", "POP3 emails", "The list of emails received using POP3")]
         public TableData MessageTable(TableDataRequest request)
-            => TableDataTools.Get(request, 2000, Messages, "POP3 emails");
+            => TableDataTools.Get(request, 2000, Messages.ToArrayLocked(), "POP3 emails");
 
         #endregion//Receiving
 

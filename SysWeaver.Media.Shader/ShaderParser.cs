@@ -411,7 +411,7 @@ public static class ShaderParser
             var raw = lines[i];
             var t = raw.Trim();
             // iMouse channel descriptions (in comments, the first one of a channel is used)
-            if ((inBlockComment || t.StartsWith("//") || t.StartsWith("/*")) && t.Contains("iMouse", StringComparison.OrdinalIgnoreCase))
+            if ((inBlockComment || t.StartsWith("//", StringComparison.Ordinal) || t.StartsWith("/*", StringComparison.Ordinal)) && t.Contains("iMouse", StringComparison.OrdinalIgnoreCase))
             {
                 var mm = MouseRx.Match(t);
                 if (mm.Success)
@@ -424,14 +424,14 @@ public static class ShaderParser
                 last = null;
                 continue;
             }
-            if (t.StartsWith("/*") && !t.Contains("*/"))
+            if (t.StartsWith("/*", StringComparison.Ordinal) && !t.Contains("*/"))
             {
                 inBlockComment = true;
                 last = null;
                 continue;
             }
             // Comment continuation lines (aligned with the comment of the previous variable)
-            if (t.StartsWith("//"))
+            if (t.StartsWith("//", StringComparison.Ordinal))
             {
                 if (last != null && last.CommentCol >= 0)
                 {
@@ -519,7 +519,7 @@ public static class ShaderParser
                 last = c;
                 continue;
             }
-            if (guards.Count == 0 && t.StartsWith("const"))
+            if (guards.Count == 0 && t.StartsWith("const", StringComparison.Ordinal))
             {
                 var m = ConstRx.Match(t);
                 if (!m.Success)
@@ -531,7 +531,7 @@ public static class ShaderParser
                 if (valueText.Contains(','))
                 {
                     // Must be a single vector constructor, not multiple declarations
-                    if (!valueText.StartsWith("vec"))
+                    if (!valueText.StartsWith("vec", StringComparison.Ordinal))
                         continue;
                 }
                 if (!TryParseLiteral(valueText, out var litType, out var values))
@@ -769,7 +769,7 @@ public static class ShaderParser
                     if (isColor)
                     {
                         v.Type = v.GlslType == "vec4" ? "color4" : v.GlslType == "vec3" ? "color" : v.GlslType;
-                        if (v.Type.StartsWith("color"))
+                        if (v.Type.StartsWith("color", StringComparison.Ordinal))
                             return;
                     }
                     v.Type = v.GlslType;
@@ -839,7 +839,7 @@ public static class ShaderParser
         int i = 0;
         while (i < lines.Length && lines[i].Trim().Length == 0)
             ++i;
-        if (i < lines.Length && lines[i].TrimStart().StartsWith("/*"))
+        if (i < lines.Length && lines[i].TrimStart().StartsWith("/*", StringComparison.Ordinal))
         {
             for (; i < lines.Length; ++i)
             {
@@ -864,7 +864,7 @@ public static class ShaderParser
                     text.Add("");
                     continue;
                 }
-                if (!l.StartsWith("//"))
+                if (!l.StartsWith("//", StringComparison.Ordinal))
                     break;
                 var c = l[2..];
                 if (c.StartsWith(' '))

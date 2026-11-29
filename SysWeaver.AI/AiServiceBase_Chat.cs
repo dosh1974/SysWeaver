@@ -99,6 +99,10 @@ namespace SysWeaver.AI
             var api = a.TryGet(url);
             if (api == null)
                 throw new Exception("Couldn't find the API " + url.ToQuoted());
+            //  An audited api (sign in, account changes, administration ...) is never run by a model: text the model read (a web page, a file,
+            //  another user's message) could make it act in the user's name (prompt injection). The user calls it from its page.
+            if (api.AuditGroup != null)
+                throw new Exception("The API " + url.ToQuoted() + " changes an account or other sensitive data (it is audited): a model may not call it, use the page it belongs to");
             var inp = data.PostJsonData;
             api.GetDesc(out var arg, out var ret, out var _, out var _, out var _, out var _);
             ReadOnlyMemory<Byte> indata = ReadOnlyMemory<Byte>.Empty;
@@ -347,7 +351,11 @@ namespace SysWeaver.AI
                 {
                     if (!s.MessageLookup.TryGetValue(messageId, out var m))
                         throw new Exception("Unknown message id #" + messageId);
-                    if (!m.IsFor(auth?.Guid))
+                    //  A session chat (only this http session sees it), a message only for this user, its own message, or a user who may
+                    //  clear the chat. Before 2026-11-28 every public message of a shared chat passed (IsFor is also true for messages to
+                    //  everyone): any member could delete anyone's message
+                    var guid = auth?.Guid;
+                    if ((scope != ChatScopes.Session) && !m.IsPrivateTo(guid) && !m.IsAuthor(guid))
                     {
                         if ((auth == null) || (!auth.IsValid(s.ClearAuth)))
                             throw new Exception("Not authorized to clear this message");
@@ -377,9 +385,10 @@ namespace SysWeaver.AI
                 maxCount = -maxCount;
             List<Chat.ChatMessage> ret = new (maxCount);
             var m = s.Messages;
-            var ml = m.Count;
             lock (m)
             {
+                //  (the count inside the lock: a clear or a delete between the two could index past the end)
+                var ml = m.Count;
                 if (ml > 0)
                 {
                     if (pivotId <= 0)
@@ -522,12 +531,21 @@ namespace SysWeaver.AI
         }
 
 
+        /// <summary>
+        /// Remove the "sandbox:" prefix (and the slashes after it) of the links a model writes (called with the whole text on every streaming update)
+        /// </summary>
+        /// <param name="s">The text</param>
+        /// <returns>The text without the prefixes, the same instance when it has none (no allocation)</returns>
         static String ReplaceSandbox(String s)
         {
             if (s == null)
                 return s;
             var l = s.Length;
             if (l < 10)
+                return s;
+            //  Most texts have no sandbox link: nothing to build
+            var first = s.FastIndexOf("sandbox:", 0);
+            if (first < 0)
                 return s;
             var sb = new StringBuilder(l);
             int i = 0;

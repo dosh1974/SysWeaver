@@ -434,6 +434,7 @@ namespace SysWeaver.MicroService
                 {
                     if (!MessageListeners.TryAdd(t, info))
                         throw new Exception("Internal error!");
+                    InvalidateMessageListeners();
                 }
                 AddMessageHandler(instance as MessageHandler);
                 AddHavePerfMonitor(instance as IPerfMonitored);
@@ -890,6 +891,7 @@ namespace SysWeaver.MicroService
             {
                 if (!MessageListeners.TryRemove(t, out var _))
                     throw new Exception("Internal error!");
+                InvalidateMessageListeners();
             }
             var type = instance.GetType();
             RemoveType(type, instance);
@@ -1662,6 +1664,31 @@ namespace SysWeaver.MicroService
         readonly ConcurrentDictionary<Object, ServiceInfo> Instances = new ConcurrentDictionary<object, ServiceInfo>();
         readonly ConcurrentDictionary<IServiceMessageListener, ServiceInfo> MessageListeners = new ConcurrentDictionary<IServiceMessageListener, ServiceInfo>();
 
+        /// <summary>
+        /// The listeners of <see cref="MessageListeners"/> as an array, with the <see cref="MessageListenerVersion"/> it was copied at: a message doesn't
+        /// copy the keys (Keys takes every lock of the dictionary and returns a new list) unless a listener was added or removed since the last copy
+        /// </summary>
+        volatile Tuple<int, IServiceMessageListener[]> MessageListenerSnapshot;
+
+        /// <summary>
+        /// Incremented by every add or remove of a listener, a snapshot of another version is never used
+        /// </summary>
+        int MessageListenerVersion;
+
+        void InvalidateMessageListeners() => Interlocked.Increment(ref MessageListenerVersion);
+
+        IServiceMessageListener[] GetMessageListeners()
+        {
+            var v = Volatile.Read(ref MessageListenerVersion);
+            var s = MessageListenerSnapshot;
+            if ((s != null) && (s.Item1 == v))
+                return s.Item2;
+            //  The version is read before the copy: a change during the copy makes the stored snapshot old, so the next message copies again
+            var a = MessageListeners.Keys.ToArray();
+            MessageListenerSnapshot = Tuple.Create(v, a);
+            return a;
+        }
+
 
 
         #endregion//Internals
@@ -1683,8 +1710,8 @@ namespace SysWeaver.MicroService
         /// <returns></returns>
         public Task PostMessageAsync(String key, Object data)
         {
-            var k = MessageListeners.Keys.ToList();
-            var kl = k.Count;
+            var k = GetMessageListeners();
+            var kl = k.Length;
             if (kl <= 0)
                 return Task.CompletedTask;
             if (kl == 1)

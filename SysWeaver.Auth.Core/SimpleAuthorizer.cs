@@ -310,7 +310,7 @@ namespace SysWeaver.Auth
             var ud = u?.Trim();
             if (String.IsNullOrEmpty(ud))
                 return null;
-            if (ud.StartsWith("//"))
+            if (ud.StartsWith("//", StringComparison.Ordinal))
                 return null;
             if (ud[0] == '#')
                 return null;

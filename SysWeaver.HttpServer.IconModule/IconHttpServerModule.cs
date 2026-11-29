@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Text;
+using System.Threading;
 using System.Collections.Concurrent;
 
 [assembly: SysWeaver.ResourceOrder(-100)]
@@ -198,9 +199,60 @@ namespace SysWeaver.Net.IconModule
         static readonly String LocGen = "Generated " + typeof(IconHttpServerModule).Assembly.GetName().Name;
         static readonly String LocEmbedded = "Embedded " + typeof(IconHttpServerModule).Assembly.GetName().Name;
 
+        /// <summary>
+        /// The most icons that requests can add (every new name under the extension or mime prefix is generated and kept): anyone can ask for any
+        /// name, so without a limit the memory grows with every made up name. When it's reached the generated icons are removed (an icon in use is
+        /// generated again on its next request). Far above the real extensions and mime types.
+        /// </summary>
+        public const int MaxGenerated = 4096;
+
+        int Generated;
+
+        /// <summary>
+        /// The urls of the generated icons (removed when <see cref="MaxGenerated"/> is reached)
+        /// </summary>
+        readonly ConcurrentQueue<String> GeneratedUrls = new();
+
+        readonly Object EvictLock = new();
+
+        /// <summary>
+        /// Make room for a generated icon: at <see cref="MaxGenerated"/> the generated icons are removed (served and cached), the count restarts
+        /// </summary>
+        void EnsureRoom()
+        {
+            if (Volatile.Read(ref Generated) < MaxGenerated)
+                return;
+            lock (EvictLock)
+            {
+                if (Volatile.Read(ref Generated) < MaxGenerated)
+                    return;
+                var data = Data;
+                while (GeneratedUrls.TryDequeue(out var url))
+                    data.Remove(url);
+                ExtCache.Clear();
+                MimeCache.Clear();
+                Volatile.Write(ref Generated, 0);
+            }
+        }
+
         void Add(String l, String data)
         {
+            GeneratedUrls.Enqueue(l);
+            Interlocked.Increment(ref Generated);
             Data.AddText(l, LocGen, data, "image/svg+xml" + HttpServerTools.TextMimeSuffix, Encoding.UTF8, ClientCacheDuration, Comp, DisableComp, AsmTime, AsmETag, Auth);
+        }
+
+        /// <summary>
+        /// Add a generated icon and get its handler (added once more if another request evicted it in between, see <see cref="EnsureRoom"/>)
+        /// </summary>
+        IHttpRequestHandler AddAndServe(String l, String icon, HttpServerRequest context)
+        {
+            Add(l, icon);
+            var h = Data.Handler(context);
+            if (h != null)
+                return h;
+            Add(l, icon);
+            return Data.Handler(context);
         }
 
         void AddRes(String l, Assembly asm, ICompDecoder decoder, String data)
@@ -528,19 +580,19 @@ namespace SysWeaver.Net.IconModule
             if (l.StartsWith(c, StringComparison.Ordinal))
             {
                 var cl = c.Length;
+                EnsureRoom();
                 //  The same as GetFromExt(l.FastToLower(cl, l.Length - cl - 4)), the lower cased name is only created if it's not cached
                 var icon = GetFromLower(l.AsSpan(cl, l.Length - cl - 4), ExtCacheLookup, false);
-                Add(l, icon);
-                return data.Handler(context);
+                return AddAndServe(l, icon, context);
             }
             c = MimePrefix;
             if (l.StartsWith(c, StringComparison.Ordinal))
             {
                 var cl = c.Length;
+                EnsureRoom();
                 //  The same as GetFromMime(l.FastToLower(cl, l.Length - cl - 4)), the lower cased name is only created if it's not cached
                 var icon = GetFromLower(l.AsSpan(cl, l.Length - cl - 4), MimeCacheLookup, true);
-                Add(l, icon);
-                return data.Handler(context);
+                return AddAndServe(l, icon, context);
             }
             return null;
         }

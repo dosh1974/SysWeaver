@@ -57,7 +57,8 @@ await ImageTools.FillInto("photo.jpg", "photo_256.png", 256, 256);
 ## Limitations and considerations
 
 - ImageMagick is a large native dependency; image processing is CPU and memory intensive
-- `ImageTools.ReadImage` downloads `http(s)://` names (15 second timeout); `ReadImageWeb` returns null for unsuccessful status codes
+- `ImageTools.ReadImage` downloads `http(s)://` names (15 second timeout, buffered up to 128 MB); `ReadImageWeb` returns null for unsuccessful status codes
+- **Untrusted images:** thumbnails decode files that users upload and images that anyone may ask for, so [`ImageSecurity`](ImageSecurity.cs) hardens ImageMagick once, before the first read (module initializer and `ImageTools` type initializer): resource limits (width and height 32768, 256 megapixels in memory, 1 GB pixel cache memory, 2 GB disk, 1000 frames) and a security policy that denies the URL, HTTP, HTTPS, FTP, MVG, MSL, TEXT, TXT, LABEL, CAPTION, PANGO, EPHEMERAL, SCRIPT, VID, SHOW and Ghostscript (PDF, PS, EPS, XPS, AI) coders and the `@*` indirect read path (svg is kept, but can't fetch urls). `ImageTools.ReadImage*` read the header first and throw an `ArgumentException` above 100 megapixels, so a few KB png that claims 60000 x 60000 pixels is refused without allocating. At most `Environment.ProcessorCount` thumbnail builds (`MediaInfo.GetAsync`) decode at the same time.
 - Video and audio information is only available when SysWeaver.Media.Video / SysWeaver.Media.Audio can be loaded
 
 ## Relationships

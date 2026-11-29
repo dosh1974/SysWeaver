@@ -182,11 +182,19 @@ namespace SysWeaver.Chat
             {
                 if (!room.MessageLookup.TryGetValue(messageId, out var m))
                     throw new Exception("Unknown message id #" + messageId);
-                if (!m.IsFor(auth?.Guid))
+                //  A message only for this user, its own message (RemoveOwn), or a user who may remove any message (RemoveAnyAuth) or clear
+                //  the room. Before 2026-11-28 every public message passed (IsFor is also true for messages to everyone): any member could
+                //  delete anyone's message
+                var guid = auth?.Guid;
+                var r = room.R;
+                bool allowed = m.IsPrivateTo(guid) || r.CanClear(auth);
+                if (!allowed)
                 {
-                    if (!room.R.CanClear(auth))
-                        throw new Exception("Not allowed to delete the chat message!");
+                    var rm = r.CanRemove(auth);
+                    allowed = (rm == ChatRemoveMessages.Any) || ((rm == ChatRemoveMessages.Own) && m.IsAuthor(guid));
                 }
+                if (!allowed)
+                    throw new Exception("Not allowed to delete the chat message!");
                 if (!room.MessageLookup.TryRemove(messageId, out m))
                     throw new Exception("Internal error!");
                 room.Messages.Remove(m);
@@ -210,9 +218,11 @@ namespace SysWeaver.Chat
                 maxCount = -maxCount;
             List<Chat.ChatMessage> ret = new(maxCount);
             var m = s.Messages;
-            var ml = m.Count;
-            lock (m)
+            //  The room is the lock of its messages (clear, remove and add lock it): the list itself was locked here, and the count read before
+            //  the lock, so a clear or a delete during a history read could index past the end
+            lock (s)
             {
+                var ml = m.Count;
                 if (ml > 0)
                 {
                     if (pivotId <= 0)

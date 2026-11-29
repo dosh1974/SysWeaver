@@ -341,8 +341,8 @@ namespace SysWeaver.Data
             // Url;{0};{1}/README.md;Click to open "{3}".
             var valueText = f(value, nextValue, col);
             var t = col.Format.Split(';');
-            var text = String.Format(TableDataExporterTools.GetIndexed(t, 1, "{0}"), valueText, nextValue);
-            var link = String.Format(TableDataExporterTools.GetIndexed(t, 2, "{2}"), value, nextValue, text);
+            var text = TableDataTextFormat.Format(TableDataExporterTools.GetIndexed(t, 1, "{0}"), valueText, nextValue);
+            var link = TableDataTextFormat.Format(TableDataExporterTools.GetIndexed(t, 2, "{2}"), value, nextValue, text);
             if (String.IsNullOrEmpty(link))
                 return text;
             switch (link[0])
@@ -350,7 +350,7 @@ namespace SysWeaver.Data
                 case '*':
                 case '^':
                 case '-':
-                    if (link.IndexOf("://") < 0)
+                    if (link.IndexOf("://", StringComparison.Ordinal) < 0)
                         return text;
                     link = link.Substring(1);
                     break;
@@ -360,7 +360,7 @@ namespace SysWeaver.Data
             }
             if (!TableDataExporterTools.IsSafeLink(link))
                 return text;
-            var title = String.Format(TableDataExporterTools.GetIndexed(t, 3, "Click to open \"{3}\"."), value, nextValue, text, link);
+            var title = TableDataTextFormat.Format(TableDataExporterTools.GetIndexed(t, 3, "Click to open \"{3}\"."), value, nextValue, text, link);
             if (!String.IsNullOrEmpty(title))
                 return String.Concat((Char)1,
                     "<a href=\"",

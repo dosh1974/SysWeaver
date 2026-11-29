@@ -279,7 +279,8 @@ namespace SysWeaver.AI
             if (IsClosed)
                 return Task.CompletedTask;
             W.Write(EventPrefix);
-            W.Write(Encoding.UTF8.GetBytes(name));
+            //  Encoded into the pipe (no array per event: the responses api sends one event per token)
+            Encoding.UTF8.GetBytes(name.AsSpan(), W);
             W.Write(NewLine);
             W.Write(DataPrefix);
             W.Write(json);

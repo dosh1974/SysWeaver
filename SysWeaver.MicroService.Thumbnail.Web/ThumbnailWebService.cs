@@ -114,10 +114,10 @@ namespace SysWeaver.MicroService
             var c = CorsProxy;
             var data = await c.GetOrUpdateAsync(newUrl, async x =>
             {
-                var c = WebTools.HttpClient;
                 try
                 {
-                    var d = await c.GetByteArrayAsync(url).ConfigureAwait(false);
+                    //  Only cross origin media is proxied: public internet addresses only (never the server, the LAN or a cloud metadata service), at most 200 MB
+                    var d = await WebTools.GetPublicBytesAsync(url, 200L << 20).ConfigureAwait(false);
                     var m = MimeTypeMap.GetMimeType(ext);
                     return new StaticMemoryHttpRequestHandler(
                         String.Concat("thumbnailWebProxy/", newUrl),

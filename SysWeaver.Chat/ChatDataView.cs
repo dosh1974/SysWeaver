@@ -63,10 +63,12 @@ namespace SysWeaver.Chat
             var data = message.Data;
             if ((message.DataViews != null) && (message.DataViewsOf == null))
                 return;
-            if (String.Equals(message.DataViewsOf, data, StringComparison.Ordinal) && (message.DataViews != null || String.IsNullOrEmpty(data)))
+            //  Filled for this data already (also when it has no views: a message of plain links was looked up again on every poll)
+            if (String.Equals(message.DataViewsOf, data ?? "", StringComparison.Ordinal))
                 return;
             message.DataViews = Get(manager, data);
-            message.DataViewsOf = data ?? "";
+            //  Without a manager nothing could be looked up: not marked as filled, so a later fill with a manager finds the views
+            message.DataViewsOf = manager == null ? null : (data ?? "");
         }
 
         /// <summary>
@@ -96,6 +98,18 @@ namespace SysWeaver.Chat
         /// The site root relative prefix of the chat files (the files of a chat, ex: what the AI made, "file/AI/..." relative to the chat page).
         /// </summary>
         const String ChatFilePrefix = "chat/file/";
+
+        /// <summary>
+        /// True if a site root relative path is user / chat content (starts with one of the <see cref="ContentPrefixes(ServiceManager)"/>, case insensitive)
+        /// </summary>
+        static bool IsContent(String path, IReadOnlyList<String> contentPrefixes)
+        {
+            if (contentPrefixes != null)
+                foreach (var p in contentPrefixes)
+                    if (path.StartsWith(p, StringComparison.OrdinalIgnoreCase))
+                        return true;
+            return false;
+        }
 
         /// <summary>
         /// Get the site root relative url prefixes of user / chat content (files, not application pages): the chat files and the user storage
@@ -178,22 +192,13 @@ namespace SysWeaver.Chat
             if (IsApi(path))
                 return v;
             var ext = path.Substring(dot + 1).ToLowerInvariant();
-            var lowerPath = path.ToLowerInvariant();
-            bool isContent = false;
-            if (contentPrefixes != null)
-                foreach (var p in contentPrefixes)
-                    if (lowerPath.StartsWith(p, StringComparison.Ordinal))
-                    {
-                        isContent = true;
-                        break;
-                    }
             //  The viewer / editor formats are site root relative, with the read url relative to the viewer page (one folder in), the
             //  same as the data urls are to the chat page: prefix "../" to get the chat page relative url
             if (HtmlFiles.Contains(ext))
             {
                 //  An application page (a table, a chart, an explorer, ...): the page itself is the view, its source (the page template)
                 //  means nothing to the reader
-                if (live || !isContent)
+                if (live || !IsContent(path, contentPrefixes))
                     return v;
                 //  A document (an uploaded page, a page the AI made): the html viewer and its source.
                 //  The viewer runs the page with this site's origin ("sandbox=0"): a page the AI made uses the files it made and the apis

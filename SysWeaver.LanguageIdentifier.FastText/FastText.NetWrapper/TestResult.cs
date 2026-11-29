@@ -194,7 +194,7 @@ public class TestResult
             {
                 result.Examples = long.Parse(lines[++i]);
             }
-            else if (line.StartsWith("= c"))
+            else if (line.StartsWith("= c", StringComparison.Ordinal))
             {
                 int cnt = int.Parse(lines[++i]);
                 for (int j = 0; j < cnt; j++)
@@ -203,7 +203,7 @@ public class TestResult
                     curve.Add((double.Parse(parts[0]), double.Parse(parts[1])));
                 }
             }
-            else if (line.StartsWith("="))
+            else if (line.StartsWith("=", StringComparison.Ordinal))
             {
                 int labelIdx = int.Parse(line.Substring(2));
                 Metrics metrics;

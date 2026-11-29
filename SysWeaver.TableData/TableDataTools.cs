@@ -1597,7 +1597,7 @@ namespace SysWeaver.Data
         {
             // 1. Define the private backing field (e.g., _status)
             FieldBuilder fieldBuilder = typeBuilder.DefineField(
-                "_" + propertyName.ToLower(),
+                "_" + propertyName.ToLowerInvariant(),
                 propertyType,
                 FieldAttributes.Private);
 

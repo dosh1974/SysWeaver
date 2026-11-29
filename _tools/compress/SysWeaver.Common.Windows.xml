@@ -16,6 +16,9 @@
             <para>The type initializer creates the performance counter and the constructor queries WMI; if the counter can't be created <see cref="M:SysWeaver.WindowsPlatformTools.GetCpuUsage(System.Double@)"/> returns false,
             and if WMI fails <see cref="P:SysWeaver.WindowsPlatformTools.OsFriendlyName"/> falls back to <see cref="P:System.Runtime.InteropServices.RuntimeInformation.OSDescription"/>.</para>
             </remarks>
+            <summary>
+            The network connections (<see cref="T:SysWeaver.Net.INetConnections"/>), read using the IP helper api (GetExtendedTcpTable / GetExtendedUdpTable).
+            </summary>
         </member>
         <member name="P:SysWeaver.WindowsPlatformTools.Name">
             <summary>
@@ -103,6 +106,45 @@
             Returns the exception statistics (system "Windows.Platform", names prefixed with "Exception.").
             </summary>
             <returns>The statistics.</returns>
+        </member>
+        <member name="F:SysWeaver.WindowsPlatformTools.TcpTableOwnerPidAll">
+            <summary>
+            TCP_TABLE_OWNER_PID_ALL: all connections and listeners, with the owning process
+            </summary>
+        </member>
+        <member name="F:SysWeaver.WindowsPlatformTools.TcpTableOwnerModuleAll">
+            <summary>
+            TCP_TABLE_OWNER_MODULE_ALL: all connections and listeners, with the owning process and the creation time
+            </summary>
+        </member>
+        <member name="F:SysWeaver.WindowsPlatformTools.UdpTableOwnerPid">
+            <summary>
+            UDP_TABLE_OWNER_PID: all bound ports, with the owning process
+            </summary>
+        </member>
+        <member name="F:SysWeaver.WindowsPlatformTools.TcpTableMode">
+            <summary>
+            0 = not tried, 1 = the module table works (has the creation time), 2 = use the pid table
+            </summary>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.TryGetConnections(System.Collections.Generic.List{SysWeaver.Net.NetConnection},System.Boolean)">
+            <summary>
+            Get all network connections of this computer (TCP connections and listeners, and the bound UDP ports), with the owning process and (for TCP, when Windows knows it) the creation time.
+            </summary>
+            <param name="into">The connections are added to this list</param>
+            <param name="includeUdp">True to include the bound UDP ports</param>
+            <returns>True if successful, false if the tables couldn't be read (the exception is tracked in the stats)</returns>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.GetTable(System.Boolean,System.Int32,System.Int32)">
+            <summary>
+            Call the IP helper api until the table fits in the buffer
+            </summary>
+            <returns>The table (free with Marshal.FreeHGlobal), IntPtr.Zero if there are no rows</returns>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.ReadPort(System.IntPtr)">
+            <summary>
+            The port is in network byte order (in the low 16 bits)
+            </summary>
         </member>
     </members>
 </doc>

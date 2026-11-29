@@ -823,13 +823,13 @@ namespace SysWeaver.Net.IsoDataModule
             var localUrl = context.LocalUrl;
             //  Substring throws the same exception as before if the url is too short
             var url = localUrl.Length >= 9 ? localUrl.AsSpan(9) : localUrl.Substring(9);
-            if (url.StartsWith("country/"))
+            if (url.StartsWith("country/", StringComparison.Ordinal))
                 return HandleCountry(url.Slice(8));
-            if (url.StartsWith("language/"))
+            if (url.StartsWith("language/", StringComparison.Ordinal))
                 return HandleLanguage(url.Slice(9));
-            if (url.StartsWith("phone_prefix/"))
+            if (url.StartsWith("phone_prefix/", StringComparison.Ordinal))
                 return HandlePhonePrefix(url.Slice(13));
-            if (url.StartsWith("currency/"))
+            if (url.StartsWith("currency/", StringComparison.Ordinal))
                 return HandleCurrency(url.Slice(9));
             return null;
         }

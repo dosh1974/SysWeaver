@@ -249,7 +249,7 @@ namespace SysWeaver.Net
         HttpServerHostInfo Resolve(ReadOnlySpan<char> u, String urlString, bool decoded, out String prefix, out int queryStart, out bool didIndex, out String newUrl)
         {
             var ul = u.Length;
-            var start = u.IndexOf("://");
+            var start = u.IndexOf("://", StringComparison.Ordinal);
             start = start < 0 ? 0 : start + 3;
             var end = u[start..].IndexOfAny('/', '?');
             end = end < 0 ? ul : end + start;

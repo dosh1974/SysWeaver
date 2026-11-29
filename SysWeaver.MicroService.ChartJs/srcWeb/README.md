@@ -30,4 +30,4 @@ The `EmbedLocal` target of [`SysWeaver.MicroService.ChartJs.csproj`](../SysWeave
 ## Relationships
 
 - **Part of:** [SysWeaver.MicroService.ChartJs](../README.md)
-- **Uses:** `common/` and `app/` scripts and styles from [SysWeaver.HttpServer](../../SysWeaver.HttpServer/README.md)
+- **Uses:** `sw/core.js`, `sw/ui.js`, `sw/ui.css` and `common/theme.css` from [SysWeaver.HttpServer](../../SysWeaver.HttpServer/README.md)

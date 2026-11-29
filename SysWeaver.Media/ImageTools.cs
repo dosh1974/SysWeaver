@@ -11,6 +11,11 @@ namespace SysWeaver.Media
     /// </summary>
     public static class ImageTools
     {
+        static ImageTools()
+        {
+            //  Resource limits and security policy, before the first image is read
+            ImageSecurity.Init();
+        }
 
 
         /// <summary>
@@ -170,6 +175,8 @@ namespace SysWeaver.Media
         /// <exception cref="MagickException">The data can't be decoded</exception>
         public static MagickImage ReadImage(ReadOnlyMemory<Byte> data)
         {
+            //  The header is checked first: a few KB can declare an image of gigabytes
+            ImageSecurity.CheckData(data.Span);
             return new MagickImage(data.Span);
         }
 
@@ -181,6 +188,8 @@ namespace SysWeaver.Media
         /// <exception cref="MagickException">The file can't be read or decoded</exception>
         public static Task<MagickImage> ReadImageLocal(String filename)
         {
+            //  The header is checked first: a few KB can declare an image of gigabytes
+            ImageSecurity.CheckFile(filename);
             return Task.FromResult(new MagickImage(filename));
         }
 
@@ -196,7 +205,20 @@ namespace SysWeaver.Media
             using var response = await client.SendAsync(request);
             if (!response.IsSuccessStatusCode)
                 return null;
-            return new MagickImage(await response.Content.ReadAsStreamAsync().ConfigureAwait(false));
+            //  Buffered (at most MaxDownloadBytes) so that the header can be checked before the pixels are decoded
+            using var ms = new MemoryStream();
+            using (var src = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+            {
+                var buf = new Byte[81920];
+                int n;
+                while ((n = await src.ReadAsync(buf).ConfigureAwait(false)) > 0)
+                {
+                    if (ms.Length + n > ImageSecurity.MaxDownloadBytes)
+                        throw new ArgumentException("The image download is too large");
+                    ms.Write(buf, 0, n);
+                }
+            }
+            return ReadImage(new ReadOnlyMemory<Byte>(ms.GetBuffer(), 0, (int)ms.Length));
         }
 
 
@@ -208,7 +230,8 @@ namespace SysWeaver.Media
         /// <returns>The encoded image</returns>
         public static ReadOnlyMemory<Byte> ToData(MagickImage image)
         {
-            var size = (int)(image.Width * image.Height + 32);
+            //  A start capacity of about one byte per pixel, at most 16 MB (the encoded image is usually far smaller; the product of the uint sizes also wrapped)
+            var size = (int)Math.Min((ulong)image.Width * image.Height + 32, 16UL << 20);
             using var ms = new MemoryStream(size);
             image.Write(ms);
             return new ReadOnlyMemory<Byte>(ms.GetBuffer(), 0, (int)ms.Length);

@@ -188,7 +188,7 @@ namespace SysWeaver.HttpTransformer
                     return null;
                 if (fi.Length == 0)
                     continue;
-                files.Add(new FileHttpRequestHandler(format.Mime, fi, CachedTransformer.Options, true, mime.Item2 ? compType : null, true));
+                files.Add(new FileHttpRequestHandler(format.Mime, fi, CachedTransformer.Options, true, (mime.Item2 || format.ForceCompress) ? compType : null, true));
             }
             long orgSize = 0;
             if (info.IsSupported)

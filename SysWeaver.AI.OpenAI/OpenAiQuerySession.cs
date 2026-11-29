@@ -174,7 +174,7 @@ namespace SysWeaver.AI
                     case ChatFinishReason.Length:
                         if (onUsage != null)
                             await onUsage(model, totalIn, totalOut).ConfigureAwait(false);
-                        return "Error: Incomplete model output due to MaxTokens parameter or token limit exceeded.";
+                        return AiStopTexts.MaxTokens;
 
                     case ChatFinishReason.ContentFilter:
                         if (onUsage != null)

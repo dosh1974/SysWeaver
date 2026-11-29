@@ -426,6 +426,51 @@
         // ------------------------------------------------------------------ type info
 
         /**
+         * The function of a hide rule of the forms that C# EditHideIfAttribute writes, without eval (the server's script policy allows
+         * none): "this.X" (truthy), "!this.X" (falsy) and "this.X<op><literal>" (op: === !== > < >= <=; literal: a "string" or 'c' char with
+         * \-escapes, a number, true, false or null).
+         * @param {string} expr - The expression (after "Hide:").
+         * @returns {?function} The rule (called with `this` = the object), null for any other expression.
+         */
+        static HideRule(expr) {
+            const s = String(expr).trim();
+            let m = /^(!?)this\.([A-Za-z_$][\w$]*)$/.exec(s);
+            if (m) {
+                const not = m[1] === "!", name = m[2];
+                return function () {
+                    return not ? !this[name] : !!this[name];
+                };
+            }
+            m = /^this\.([A-Za-z_$][\w$]*)\s*(===|!==|>=|<=|>|<)\s*([\s\S]+)$/.exec(s);
+            if (!m)
+                return null;
+            const name = m[1], op = m[2], lit = m[3].trim();
+            let v;
+            try {
+                if (lit.startsWith("\"") && lit.endsWith("\"") && lit.length >= 2)
+                    v = JSON.parse(lit);
+                else if (lit.startsWith("'") && lit.endsWith("'") && lit.length >= 2)
+                    v = JSON.parse("\"" + lit.slice(1, -1).replace(/\\'/g, "'").replace(/"/g, "\\\"") + "\"");
+                else if (lit === "true" || lit === "false" || lit === "null")
+                    v = JSON.parse(lit);
+                else if (/^-?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(lit))
+                    v = Number(lit);
+                else
+                    return null;
+            }
+            catch {
+                return null;
+            }
+            const cmp = {
+                "===": (a, b) => a === b, "!==": (a, b) => a !== b, ">": (a, b) => a > b,
+                "<": (a, b) => a < b, ">=": (a, b) => a >= b, "<=": (a, b) => a <= b,
+            }[op];
+            return function () {
+                return cmp(this[name], v);
+            };
+        }
+
+        /**
          * Test if a type (or member) description is primitive.
          * @param {{Flags:number}} type - TypeDesc or TypeMemberDesc.
          * @returns {boolean} True when IsPrimitive is set.
@@ -1047,12 +1092,17 @@
             else {
                 if (!mt || !mt.startsWith("Hide:"))
                     return;
-                try {
-                    fn = new Function("return " + mt.substring(5));
-                }
-                catch (x) {
-                    console.warn("Invalid hide expression \"" + mt + "\": " + x);
-                    return;
+                //  The forms of EditHideIfAttribute run without eval (the script policy allows none): "this.X <op> literal", "this.X", "!this.X"
+                fn = Edit.HideRule(mt.substring(5));
+                if (!fn) {
+                    //  A free expression (EditHideIfAttribute(expression)) needs eval: "'unsafe-eval'" in the server's ScriptSources
+                    try {
+                        fn = new Function("return " + mt.substring(5));
+                    }
+                    catch (x) {
+                        console.warn("Invalid hide expression \"" + mt + "\" (a free expression needs 'unsafe-eval' in the script policy): " + x);
+                        return;
+                    }
                 }
             }
             const apply = () => {

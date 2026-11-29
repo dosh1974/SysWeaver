@@ -524,7 +524,7 @@ namespace SysWeaver
                     var text = val.GetRawText().Trim();
                     if (text.AsSpan().IndexOfAny('.', 'e', 'E') >= 0)
                         return Tuple.Create(k, (Object)val.GetDecimal());
-                    if (text.StartsWith("-"))
+                    if (text.StartsWith("-", StringComparison.Ordinal))
                     {
                         if (val.TryGetInt64(out var sv))
                             return Tuple.Create(k, (Object)sv);

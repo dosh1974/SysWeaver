@@ -44,7 +44,7 @@ namespace SysWeaver.Knowledge
         {
             if (desc == null)
                 desc = "";
-            if (!desc.EndsWith("."))
+            if (!desc.EndsWith(".", StringComparison.Ordinal))
                 desc += '.';
             Name = name;
             Desc = desc;

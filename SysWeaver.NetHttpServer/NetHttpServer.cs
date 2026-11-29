@@ -217,6 +217,7 @@ namespace SysWeaver.Net
             SetPrefixes(prefixes, haveFirewall);
             Listener = l;
             SecondsToWait = Math.Max(1, p.SecondsToWait);
+            HighTimerResolution = p.HighTimerResolution && OperatingSystem.IsWindows();
         }
 
 
@@ -224,6 +225,36 @@ namespace SysWeaver.Net
         /// The number of seconds to wait for pending requests when shutting down (see <see cref="NetHttpServerParams.SecondsToWait"/>).
         /// </summary>
         public readonly int SecondsToWait;
+
+        /// <summary>
+        /// True if a 1 ms timer resolution is asked for while listening (see <see cref="NetHttpServerParams.HighTimerResolution"/>, Windows only)
+        /// </summary>
+        public readonly bool HighTimerResolution;
+
+        [System.Runtime.InteropServices.DllImport("winmm.dll")]
+        static extern uint timeBeginPeriod(uint period);
+
+        [System.Runtime.InteropServices.DllImport("winmm.dll")]
+        static extern uint timeEndPeriod(uint period);
+
+        /// <summary>
+        /// Ask for (or release) the 1 ms timer resolution; Windows counts the calls, so every begin is paired with one end
+        /// </summary>
+        void SetTimerResolution(bool high)
+        {
+            if (!HighTimerResolution)
+                return;
+            try
+            {
+                if (high)
+                    timeBeginPeriod(1);
+                else
+                    timeEndPeriod(1);
+            }
+            catch
+            {
+            }
+        }
 
 
 
@@ -276,6 +307,7 @@ namespace SysWeaver.Net
                 Msg?.AddMessage(MessageLevels.Debug, $"{Prefix}Starting");
                 IsListening = new SemaphoreSlim(0, 1);
                 Listener.Start();
+                SetTimerResolution(true);
                 IsPaused = false;
                 Task.Run(() => Dispatcher().ConfigureAwait(false)).ConfigureAwait(false);
             }
@@ -311,6 +343,7 @@ namespace SysWeaver.Net
                 Listener.Stop();
                 l.Wait();
                 IsListening = null;
+                SetTimerResolution(false);
             }
             Msg?.AddMessage(MessageLevels.Debug, $"{Prefix}Stopped");
             return true;
@@ -462,16 +495,14 @@ namespace SysWeaver.Net
         async Task HandlePaused(HttpListenerRequest req, HttpListenerResponse res)
         {
             res.StatusCode = 503;
-            var lang = await GetAcceptLanguage(req.Headers["Accept-Language"]).ConfigureAwait(false);
-            var text = await Translator.TranslateSafe("The service is temporarily paused", lang).ConfigureAwait(false);
+            var text = await GetListenerText(req.Headers["Accept-Language"], true).ConfigureAwait(false);
             await WriteResponseString(res, text).ConfigureAwait(false);
         }
 
         async Task Handle404(HttpListenerRequest req, HttpListenerResponse res)
         {
             res.StatusCode = 404;
-            var lang = await GetAcceptLanguage(req.Headers["Accept-Language"]).ConfigureAwait(false);
-            var text = await Get404Text(lang).ConfigureAwait(false);
+            var text = await GetListenerText(req.Headers["Accept-Language"], false).ConfigureAwait(false);
             await WriteResponseString(res, text).ConfigureAwait(false);
         }
 

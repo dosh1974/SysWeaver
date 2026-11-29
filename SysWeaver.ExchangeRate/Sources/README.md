@@ -17,6 +17,7 @@ Each source is registered in the manifest before the `ExchangeRateService` and f
 
 | Item | Description |
 |---|---|
+| [`ErsApiLayerSource.cs`](ErsApiLayerSource.cs) | The shared base of the two APILayer sources below (the same "latest" json, the access key in the query string); each only gives its url and its error field |
 | [`ErsExchangeRatesApiDotIo.cs`](ErsExchangeRatesApiDotIo.cs) | Source using [exchangeratesapi.io](https://exchangeratesapi.io/) |
 | [`ErsExchangeRatesApiDotIoParams.cs`](ErsExchangeRatesApiDotIoParams.cs) | Its parameters: API key, refresh interval (default 8 hours), reference currency |
 | [`ErsFixerDotIo.cs`](ErsFixerDotIo.cs) | Source using [fixer.io](https://fixer.io/) |

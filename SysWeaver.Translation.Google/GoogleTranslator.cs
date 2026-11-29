@@ -173,17 +173,7 @@ namespace SysWeaver.Translation
         /// <param name="from">The language code to check</param>
         /// <returns>The language code in the format used by the translator, or null if the language isn't supported</returns>
         public String CanTranslateFrom(String from)
-        {
-            var sl = SourceLangs;
-            if (IsValid(ref from, sl))
-                return from;
-            if (sl != null)
-                return null;
-            var li = IsoLanguage.TryGet(out var lang, from);
-            if (li == null)
-                return null;
-            return lang == null ? li.Iso639_1 : String.Join('-', li.Iso639_1, lang.Iso3166a2);
-        }
+            => CanTranslate(from, SourceLangs);
 
         /// <summary>
         /// Returns a formatted to language if it's valid, else null
@@ -191,17 +181,26 @@ namespace SysWeaver.Translation
         /// <param name="to">The language code to check</param>
         /// <returns>The language code in the format used by the translator, or null if the language isn't supported</returns>
         public String CanTranslateTo(String to)
+            => CanTranslate(to, TargetLangs);
+
+        /// <summary>
+        /// A language code in the format of a language set if it's in the set; without a set (not loaded yet) any ISO language code is accepted
+        /// </summary>
+        static String CanTranslate(String code, HashSet<String> set)
         {
-            var sl = TargetLangs;
-            if (IsValid(ref to, sl))
-                return to;
-            if (sl != null)
+            if (IsValid(ref code, set))
+                return code;
+            if (set != null)
                 return null;
-            var li = IsoLanguage.TryGet(out var lang, to);
-            if (li == null)
-                return null;
-            return lang == null ? li.Iso639_1 : String.Join('-', li.Iso639_1, lang.Iso3166a2);
+            var li = IsoLanguage.TryGet(out var lang, code);
+            return li == null ? null : IsoCode(li, lang);
         }
+
+        /// <summary>
+        /// The code of a language: "en", or with a country "en-US"
+        /// </summary>
+        static String IsoCode(IsoLanguage li, IsoCountry country)
+            => country == null ? li.Iso639_1 : String.Join('-', li.Iso639_1, country.Iso3166a2);
 
 
         String ValidateFrom(String from)
@@ -224,7 +223,7 @@ namespace SysWeaver.Translation
             var li = IsoLanguage.TryGet(out var lang, to);
             if (li == null)
                 throw new ArgumentException("To must be a valid two letter ISO-639-1 language code, optionally combined with an ISO 3166-A2 country code using a hyphen, got \"" + to + "\"", nameof(to));
-            return [ lang == null ? li.Iso639_1 : String.Join('-', li.Iso639_1, lang.Iso3166a2) ];
+            return [IsoCode(li, lang)];
         }
 
 
@@ -243,7 +242,7 @@ namespace SysWeaver.Translation
                 var li = IsoLanguage.TryGet(out var lang, s);
                 if (li == null)
                     throw new ArgumentException("To must be a valid two letter ISO-639-1 language code, optionally combined with an ISO 3166-A2 country code using a hyphen, or a comma sperated list of such", nameof(to));
-                t[i] = lang == null ? li.Iso639_1 : String.Join('-', li.Iso639_1, lang.Iso3166a2);
+                t[i] = IsoCode(li, lang);
             }
             return t;
         }

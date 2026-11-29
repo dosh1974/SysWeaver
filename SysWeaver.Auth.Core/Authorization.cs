@@ -369,6 +369,25 @@ namespace SysWeaver.Auth
         /// </summary>
         public event Action<String> OnRequestLogout;
 
+        /// <summary>
+        /// A copy of this authorization without some tokens (ex: privileged roles held back until the user signs in with a passkey).
+        /// Everything else is kept (the authorizer, the user, the authorizer data, the address restrictions).
+        /// </summary>
+        /// <param name="remove">The lower case tokens to remove</param>
+        /// <returns>This instance if it has none of the tokens, else a new authorization</returns>
+        public Authorization WithoutTokens(IReadOnlySet<String> remove)
+        {
+            var t = Tokens;
+            if ((remove == null) || (remove.Count == 0) || (t == null) || !t.Overlaps(remove))
+                return this;
+            var keep = new HashSet<String>(t.Where(x => !remove.Contains(x)), StringComparer.Ordinal);
+            return new Authorization(Auth, Username, keep, WeakMethod, Guid, Email, NickName, AuthContext, Domain, Language)
+            {
+                AllowedNetworks = AllowedNetworks,
+                IsApiKey = IsApiKey,
+            };
+        }
+
 
 
         /// <summary>
@@ -513,7 +532,40 @@ namespace SysWeaver.Auth
         /// <param name="rootUrl">Depends on where the link will be used, this value should "point" to the web root</param>
         /// <returns>An url to the specified image</returns>
         public String GetUserImage(String imageName = "small", String rootUrl = "../")
-            => String.Concat(rootUrl, "auth/UserImages/", Guid.ToHex(), '/', imageName);
+            => String.Concat(rootUrl, UserImagesPath, Guid.ToHex(), '/', imageName);
+
+        const String UserImagesPath = "auth/UserImages/";
+
+        /// <summary>
+        /// Get the user guid from a user image url made by <see cref="GetUserImage"/> (the inverse: the hex of the guid's UTF-8 bytes)
+        /// </summary>
+        /// <param name="userImageUrl">A user image url, any root</param>
+        /// <returns>The user guid, or null if the url isn't a user image url (or is malformed)</returns>
+        public static String GuidFromUserImage(String userImageUrl)
+        {
+            if (String.IsNullOrEmpty(userImageUrl))
+                return null;
+            var i = userImageUrl.IndexOf(UserImagesPath, StringComparison.Ordinal);
+            if (i < 0)
+                return null;
+            i += UserImagesPath.Length;
+            var e = userImageUrl.IndexOf('/', i);
+            var l = e - i;
+            if ((l <= 0) || ((l & 1) != 0))
+                return null;
+            for (int x = i; x < e; ++x)
+                if (!Char.IsAsciiHexDigit(userImageUrl[x]))
+                    return null;
+            try
+            {
+                var g = userImageUrl.Substring(i, l).ToStringFromHex();
+                return String.IsNullOrEmpty(g) ? null : g;
+            }
+            catch
+            {
+                return null;
+            }
+        }
 
     }
 

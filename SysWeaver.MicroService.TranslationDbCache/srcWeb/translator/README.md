@@ -17,7 +17,7 @@
 
 | Item | Description |
 |---|---|
-| [`Edit.html`](Edit.html) | The page (new format: `sw/core.js`, `sw/ui.js`), `<body onload="translatorEditMain()">` |
+| [`Edit.html`](Edit.html) | The page (`sw/core.js`, `sw/ui.js`), `<body data-sw-main="translatorEditMain()">` |
 | [`Translator.js`](Translator.js) | `translatorEditMain()`, `trLanguage(iso, name)`, `trBlock(title, tip, text, bold)` |
 | [`Translator.css`](Translator.css) | Page styles |
 

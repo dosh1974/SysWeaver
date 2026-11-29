@@ -532,13 +532,19 @@ namespace SysWeaver.MicroService
             var auth = await author.UsePassKey(credId, res.SignCount, res.IsBackedUp).ConfigureAwait(false);
             if (auth == null)
                 return PassKeyResult.Fail(PassKeyErrors.UnknownCredential);
-            return await SignIn(auth, context).ConfigureAwait(false);
+            return await SignIn(auth, context, credId).ConfigureAwait(false);
         }
 
-        static async Task<PassKeyResult> SignIn(Authorization auth, HttpServerRequest context)
+        /// <summary>
+        /// Sign the session in
+        /// </summary>
+        /// <param name="auth">The user</param>
+        /// <param name="context">The request</param>
+        /// <param name="credentialId">The passkey that was used (an assertion of an existing passkey), null for a passkey that was just made (it proves nothing older)</param>
+        static async Task<PassKeyResult> SignIn(Authorization auth, HttpServerRequest context, String credentialId)
         {
             var session = context.Session;
-            session.SetAuth(auth);
+            session.SetPassKeyAuth(auth, credentialId);
             await context.Server.RunOnLogin(session, context).ConfigureAwait(false);
             session.InvalidateCache();
             return new PassKeyResult
@@ -741,7 +747,7 @@ namespace SysWeaver.MicroService
             var auth = r?.Auth;
             if (auth == null)
                 return PassKeyResult.Fail((r?.Error ?? PassKeyTokenErrors.TokenExpired) == PassKeyTokenErrors.UserAlreadyExist ? PassKeyErrors.AccountExists : PassKeyErrors.TokenExpired);
-            return await SignIn(auth, context).ConfigureAwait(false);
+            return await SignIn(auth, context, null).ConfigureAwait(false);
         }
 
         /// <summary>

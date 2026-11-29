@@ -42,7 +42,7 @@ namespace PhotoshopFile
 
         // Photoshop writes out a null terminator for Unicode alpha names.
         // There is no null terminator on other Unicode strings in PSD files.
-        if (channelName.EndsWith("\0"))
+        if (channelName.EndsWith("\0", StringComparison.Ordinal))
         {
           channelName = channelName.Substring(0, channelName.Length - 1);
         }

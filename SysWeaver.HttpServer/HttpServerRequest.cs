@@ -532,6 +532,14 @@ namespace SysWeaver.Net
         String LazyProxyIp;
 
         /// <summary>
+        /// The address key of the client (<see cref="HttpIpRateLimiters.GetKey(string)"/>: the address, or the /64 network of an IPv6 address),
+        /// computed once per request (the rate limiters, the intrusion detection and the probe trap all use it)
+        /// </summary>
+        public String ClientKey => LazyClientKey ??= HttpIpRateLimiters.GetKey(GetIpAddress());
+
+        String LazyClientKey;
+
+        /// <summary>
         /// True if the client used https: the connection is https, or the connection comes from a trusted proxy (<see cref="HttpServerBaseParams.TrustedProxies"/>)
         /// that ended the TLS and says so ("https" as the first "X-Forwarded-Proto" value; the "Forwarded" header is never read).
         /// </summary>
@@ -558,6 +566,8 @@ namespace SysWeaver.Net
         /// <summary>
         /// Find the client address once per request: the connection, or (from a trusted proxy) the first address from the right of the forwarded chain
         /// that is not a trusted proxy itself (the addresses to the left of it could be set by the client).
+        /// The standard "Forwarded" header (RFC 7239) is never read: the proxies in use write "X-Forwarded-For" and pass a "Forwarded" header of the
+        /// client on unchanged, so reading it let a client choose its own address.
         /// </summary>
         void ResolveClientIp()
         {
@@ -578,21 +588,25 @@ namespace SysWeaver.Net
                 LazyClientIp = IpText(peer);
                 return;
             }
-            var chain = ForwardedChain();
-            if (chain == null)
+            var xff = GetReqHeader("X-Forwarded-For");
+            if (String.IsNullOrWhiteSpace(xff))
             {
                 LazyClientIp = IpText(peer);
                 return;
             }
+            //  From the right (the last proxy) to the left, on the header text itself (no split, list or substrings)
             IPAddress client = null;
-            for (int i = chain.Count - 1; i >= 0; --i)
+            var rest = xff.AsSpan();
+            for (; ; )
             {
-                var a = chain[i];
+                var c = rest.LastIndexOf(',');
+                var a = ParseForwardedAddress(c < 0 ? rest : rest.Slice(c + 1));
                 if (a == null)
                     break;     //  (an unknown or obfuscated entry: no address further left can be trusted)
                 client = a;
-                if (!server.IsTrustedProxy(a))
+                if (!server.IsTrustedProxy(a) || (c < 0))
                     break;
+                rest = rest.Slice(0, c);
             }
             if (client == null)
             {
@@ -604,42 +618,27 @@ namespace SysWeaver.Net
         }
 
         /// <summary>
-        /// The client addresses of the "X-Forwarded-For" header, from the client to the last proxy.
-        /// An entry that isn't an address (ex: "unknown") is null. Null if there is no such header.
-        /// The standard "Forwarded" header (RFC 7239) is never read: the proxies in use write "X-Forwarded-For" and pass a "Forwarded" header of the
-        /// client on unchanged, so reading it let a client choose its own address.
+        /// Parse an entry of the "X-Forwarded-For" header: "1.2.3.4", "1.2.3.4:5678", "\"[2001:db8::1]:4711\"", "2001:db8::1"
         /// </summary>
-        List<IPAddress> ForwardedChain()
+        /// <param name="s">The entry (the text between two commas)</param>
+        /// <returns>The address, null if the entry is not an address (ex: "unknown")</returns>
+        static IPAddress ParseForwardedAddress(ReadOnlySpan<Char> s)
         {
-            var xff = GetReqHeader("X-Forwarded-For");
-            if (String.IsNullOrWhiteSpace(xff))
-                return null;
-            var list = new List<IPAddress>();
-            foreach (var x in xff.Split(','))
-                list.Add(ParseForwardedAddress(x));
-            return list;
-        }
-
-        /// <summary>
-        /// Parse an address of a forwarding header: "1.2.3.4", "1.2.3.4:5678", "\"[2001:db8::1]:4711\"", "2001:db8::1"; null if not an address
-        /// </summary>
-        static IPAddress ParseForwardedAddress(String s)
-        {
-            s = s?.Trim().Trim('"').Trim();
-            if (String.IsNullOrEmpty(s))
+            s = s.Trim().Trim('"').Trim();
+            if (s.IsEmpty)
                 return null;
             if (s[0] == '[')
             {
                 var e = s.IndexOf(']');
                 if (e < 0)
                     return null;
-                s = s.Substring(1, e - 1);
+                s = s.Slice(1, e - 1);
             }
             else
             {
                 var c = s.IndexOf(':');
-                if ((c > 0) && (s.IndexOf(':', c + 1) < 0))
-                    s = s.Substring(0, c);     //  (one colon: an IPv4 address with a port)
+                if ((c > 0) && (s.Slice(c + 1).IndexOf(':') < 0))
+                    s = s.Slice(0, c);     //  (one colon: an IPv4 address with a port)
             }
             return IPAddress.TryParse(s, out var a) ? a : null;
         }

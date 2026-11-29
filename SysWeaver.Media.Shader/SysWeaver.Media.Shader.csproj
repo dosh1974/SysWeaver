@@ -25,9 +25,10 @@
     written by Effect Weaver's snippet scanner). Every file is brotli compressed to data\...\<file>.br (like the
     web assets of the other projects) and embedded as "snippets/<path>.br" (SnippetLibrary.Builtin decodes them once, when first used).
     -OptimizeShaders False: the snippets are stored as they are (no stripping or minification; they are inserted into effects as source code).
+    -IncludeDocs: the README.md is data here (SnippetLibrary serves it as the library docs), Compress skips README.md files by default.
   -->
   <Target Name="EmbedLocal" BeforeTargets="BeforeBuild">
-    <Exec Command="..\_tools\compress\Compress.exe -Methods br -OptimizeShaders False .\srcData\*+ .\data" />
+    <Exec Command="..\_tools\compress\Compress.exe -Methods br -OptimizeShaders False -IncludeDocs .\srcData\*+ .\data" />
     <ItemGroup>
       <EwSnippetData Include="data\**\*.glsl.br;data\**\*.md.br" />
       <EmbeddedResource Include="@(EwSnippetData)" LogicalName="snippets/%(EwSnippetData.RecursiveDir)%(EwSnippetData.Filename)%(EwSnippetData.Extension)" Visible="false" />

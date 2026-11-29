@@ -85,7 +85,7 @@ namespace SysWeaver.Media
                         var rotStr = vsd.GetMetaData("rotate");
                         if (rotStr != null)
                         {
-                            if (double.TryParse(rotStr, out var rot))
+                            if (double.TryParse(rotStr, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var rot))
                             {
                                 image.Rotate(-rot);
                             }

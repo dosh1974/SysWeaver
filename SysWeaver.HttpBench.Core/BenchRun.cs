@@ -69,7 +69,7 @@ namespace SysWeaver.HttpBench
             if (comp == null)
                 return Uri.EscapeDataString(Encoding.UTF8.GetString(json));
             var data = comp.GetCompressed(json, CompEncoderLevels.Balanced).ToArray();
-            var b64 = Convert.ToBase64String(data).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+            var b64 = System.Buffers.Text.Base64Url.EncodeToString(data);
             return String.Concat("_", QueryLetter(comp.HttpCode).ToString(), b64);
         }
 

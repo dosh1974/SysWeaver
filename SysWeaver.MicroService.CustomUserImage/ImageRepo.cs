@@ -41,13 +41,34 @@ namespace SysWeaver.MicroService
         /// <summary>
         /// Decode the uploaded image and save it in each of the <see cref="Sizes"/> (in the folder of the uploaded file)
         /// </summary>
-        /// <returns><see cref="FileUploadStatus.InvalidFile"/> if the data isn't an image in a supported format, else <see cref="FileUploadStatus.None"/></returns>
+        /// <returns><see cref="FileUploadStatus.InvalidFile"/> if the data isn't an image in a supported format, <see cref="FileUploadStatus.RefuseSize"/> if the
+        /// image is larger than <see cref="ImageRepoService.MaxSourcePixels"/> (the uploaded file is removed in both cases), else <see cref="FileUploadStatus.None"/></returns>
         protected override async Task<FileUploadStatus> OnUploaded(FileInfo file, long replacedSize, FileUploadInfo info, HttpServerRequest r, object context)
         {
-            using var data = await FileReadOnlyMemory.ReadAsync(file.FullName).ConfigureAwait(false);
-            using var img = ImageRepoService.ReadSupportedSource(data.Memory);
-            if (img == null)
-                return FileUploadStatus.InvalidFile;
+            MagickImage decoded;
+            var refused = FileUploadStatus.None;
+            using (var data = await FileReadOnlyMemory.ReadAsync(file.FullName).ConfigureAwait(false))
+            {
+                try
+                {
+                    decoded = ImageRepoService.ReadSupportedSource(data.Memory);
+                    if (decoded == null)
+                        refused = FileUploadStatus.InvalidFile;
+                }
+                catch (ArgumentException)
+                {
+                    //  More pixels than allowed (checked from the header, before decoding)
+                    decoded = null;
+                    refused = FileUploadStatus.RefuseSize;
+                }
+            }
+            if (refused != FileUploadStatus.None)
+            {
+                //  (the data is released first: it may be a mapped file) A refused upload isn't kept
+                await PathExt.TryDeleteFileAsync(file.FullName).ConfigureAwait(false);
+                return refused;
+            }
+            using var img = decoded;
             var fn = Path.GetFileNameWithoutExtension(file.Name);
             var sizes = Sizes;
             var ss = sizes.Length;

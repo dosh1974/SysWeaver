@@ -629,7 +629,7 @@ namespace SysWeaver.Markdown
             var s = line.Trim();
             if (s.StartsWith('|'))
                 s = s.Substring(1);
-            if (s.EndsWith('|') && !s.EndsWith("\\|"))
+            if (s.EndsWith('|') && !s.EndsWith("\\|", StringComparison.Ordinal))
                 s = s.Substring(0, s.Length - 1);
             var cells = new List<String>();
             var sb = new StringBuilder();

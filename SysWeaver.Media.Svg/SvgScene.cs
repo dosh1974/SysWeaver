@@ -402,7 +402,7 @@ namespace SysWeaver.Media
                 if (!String.IsNullOrEmpty(mask.Item4))
                     svg.Append($" transform='{mask.Item4}'");
                 svg.AppendLine(">");
-                if (mask.Item2.EndsWith("\n"))
+                if (mask.Item2.EndsWith("\n", StringComparison.Ordinal))
                     svg.Append(mask.Item2);
                 else
                     svg.AppendLine(mask.Item2);

@@ -128,8 +128,16 @@ namespace SysWeaver.Chat
         }
 
 
+        /// <summary>
+        /// The table of a room. The name is an identifier in the SQL text (quoted with '`', which the quoting doesn't escape): a room name with a
+        /// '`' or a control char could break out of it, so it's refused (a room provider may derive names from chat ids)
+        /// </summary>
         static String ToTableName(String roomName)
-            => "Room_" + roomName;
+        {
+            if (String.IsNullOrEmpty(roomName) || (roomName.AsSpan().IndexOfAny('`', '\0') >= 0) || roomName.AsSpan().ContainsAnyInRange('\u0001', '\u001f'))
+                throw new ArgumentException("Invalid room name " + roomName.ToQuoted(), nameof(roomName));
+            return "Room_" + roomName;
+        }
 
 
         sealed class Room
@@ -348,7 +356,7 @@ namespace SysWeaver.Chat
             }).ConfigureAwait(false);
             if (m == null)
                 throw new Exception("Unknown message id #" + messageId);
-            if (!room.R.CanClear(auth))
+            if (!CanRemoveMessage(room, auth, m))
                 throw new Exception("Not allowed to delete the chat message!");
             await con.DeleteAllAsync<DbChatMessage>(x =>
             {
@@ -377,7 +385,7 @@ namespace SysWeaver.Chat
             return m.Id;
         }
 
-        static ChatMessage ToMessage(DbChatMessage m) 
+        static ChatMessage ToMessage(DbChatMessage m)
             =>
             m == null ? null : new ChatMessage
             {
@@ -391,7 +399,50 @@ namespace SysWeaver.Chat
                 Lang = m.Lang,
             };
 
-        async Task<Chat.ChatMessage[]> InternalGetMessages(Room room, String guid, long pivotId, int maxCount)
+        /// <summary>
+        /// The guid of the user who posted a message: <see cref="DbChatMessage.UserGuid"/>, or for a message from before that column, the guid in
+        /// the user image url of <see cref="DbChatMessage.FromImage"/> ("[root]auth/UserImages/[the guid's UTF-8 bytes as hex]/[image]"); null if unknown
+        /// </summary>
+        internal static String AuthorOf(DbChatMessage m)
+        {
+            if (m == null)
+                return null;
+            if (!String.IsNullOrEmpty(m.UserGuid))
+                return m.UserGuid;
+            return Authorization.GuidFromUserImage(m.FromImage);
+        }
+
+        /// <summary>
+        /// True if a user may remove a message: a user who may clear the room (<see cref="ChatSessionParams.ClearAuth"/>) or remove any message
+        /// (<see cref="ChatSessionParams.RemoveAnyAuth"/>), or the author of the message when <see cref="ChatSessionParams.RemoveOwn"/> is set
+        /// (the author is known for signed in users only)
+        /// </summary>
+        static bool CanRemoveMessage(Room room, Authorization auth, DbChatMessage m)
+        {
+            var r = room.R;
+            if (r.CanClear(auth))
+                return true;
+            var rm = r.CanRemove(auth);
+            if (rm == ChatRemoveMessages.Any)
+                return true;
+            if (rm != ChatRemoveMessages.Own)
+                return false;
+            var guid = auth?.Guid;
+            return !String.IsNullOrEmpty(guid) && String.Equals(AuthorOf(m), guid, StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// A message for a user: with <see cref="ChatMessageFlags.CanRemove"/> if the user may remove it (the chat shows the delete action)
+        /// </summary>
+        static ChatMessage ToMessageFor(DbChatMessage m, Room room, Authorization auth)
+        {
+            var cm = ToMessage(m);
+            if ((cm != null) && CanRemoveMessage(room, auth, m))
+                cm.Flags |= ChatMessageFlags.CanRemove;
+            return cm;
+        }
+
+        async Task<Chat.ChatMessage[]> InternalGetMessages(Room room, Authorization auth, long pivotId, int maxCount)
         {
             bool reverse = maxCount < 0;
             if (reverse)
@@ -437,7 +488,7 @@ namespace SysWeaver.Chat
                             }).ConfigureAwait(false)).ToList();
                         }
                     }
-                    return msg.Convert(ToMessage);
+                    return msg.Convert(x => ToMessageFor(x, room, auth));
                 }
             }
             return Array.Empty<Chat.ChatMessage>();
@@ -447,7 +498,7 @@ namespace SysWeaver.Chat
         public async Task<Chat.ChatMessage[]> GetMessages(string providerChatId, HttpServerRequest request, long pivotId, int maxCount)
         {
             var room = await GetAuthenticatedRoom(providerChatId, request).ConfigureAwait(false);
-            return await InternalGetMessages(room, request.Session.Auth?.Guid, pivotId, maxCount).ConfigureAwait(false);
+            return await InternalGetMessages(room, request.Session.Auth, pivotId, maxCount).ConfigureAwait(false);
         }
 
         /// <inheritdoc/>
@@ -456,7 +507,7 @@ namespace SysWeaver.Chat
             var room = await GetAuthenticatedRoom(providerChatId, request).ConfigureAwait(false);
             var session = request.Session;
             var a = session.Auth;
-            var msgs = await InternalGetMessages(room, a?.Guid, pivotId, maxCount).ConfigureAwait(false);
+            var msgs = await InternalGetMessages(room, a, pivotId, maxCount).ConfigureAwait(false);
             return new ChatJoinResponse(room.R, session, msgs, Storage);
         }
 

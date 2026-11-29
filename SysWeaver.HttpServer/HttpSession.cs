@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -258,6 +259,64 @@ namespace SysWeaver.Net
         public void SetAuth(Authorization auth) => SetAuth(auth, true);
 
         /// <summary>
+        /// Set the signed in user after a passkey sign in, see <see cref="SetAuth(Authorization)"/>: the session also remembers the passkey (<see cref="SignInPassKey"/>).
+        /// </summary>
+        /// <param name="auth">The authorization of the user (not null)</param>
+        /// <param name="credentialId">The credential id of the passkey the user signed in with</param>
+        public void SetPassKeyAuth(Authorization auth, String credentialId)
+        {
+            ArgumentNullException.ThrowIfNull(auth);
+            SetAuth(auth, true);
+            Volatile.Write(ref InternalSignInPassKey, String.IsNullOrEmpty(credentialId) ? null : credentialId);
+        }
+
+        /// <summary>
+        /// The credential id of the passkey the current user signed in with (see <see cref="SetPassKeyAuth"/>), null if the user signed in some other way (or no user is signed in).
+        /// Kept when the authorization of the same user is refreshed (same <see cref="AuthorizationInfo.Guid"/>), cleared when the user signs out or another user is set.
+        /// A proof that the signer had that passkey, ex: to allow what a stolen password must not (see UserManagerService.KeepEmailChange).
+        /// </summary>
+        public String SignInPassKey => Volatile.Read(ref InternalSignInPassKey);
+
+        String InternalSignInPassKey;
+
+        /// <summary>
+        /// The roles of the signed in user that this session doesn't get because it didn't sign in with a passkey (see <see cref="HttpServerBaseParams.PassKeyRoles"/>),
+        /// null for none. The user gets them by signing in with a passkey.
+        /// </summary>
+        public IReadOnlyList<String> WithheldTokens => Volatile.Read(ref InternalWithheld);
+
+        /// <summary>
+        /// The roles to hold back from this session's user (also when its authorization is refreshed), null for none
+        /// </summary>
+        IReadOnlySet<String> InternalWithhold;
+
+        String[] InternalWithheld;
+
+        /// <summary>
+        /// Hold back roles of the signed in user (a sign in without a passkey, see <see cref="HttpServerBaseParams.PassKeyRoles"/>): the session's authorization
+        /// gets a copy without them, also after a refresh of the same user. Nothing is done for API keys or when the user has none of the roles.
+        /// </summary>
+        /// <param name="roles">The lower case roles</param>
+        /// <returns>The roles that were held back, null if none</returns>
+        internal String[] WithholdTokens(IReadOnlySet<String> roles)
+        {
+            Authorization a;
+            String[] w;
+            lock (AuthLock)
+            {
+                a = InternalAuth;
+                if ((a == null) || a.IsApiKey || (a.Tokens == null) || !a.Tokens.Overlaps(roles))
+                    return null;
+                w = a.Tokens.Where(roles.Contains).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+                InternalWithhold = roles;
+                Volatile.Write(ref InternalWithheld, w);
+            }
+            //  The same user: SetAuth makes the copy without the roles
+            SetAuth(a.WithoutTokens(roles), true);
+            return w;
+        }
+
+        /// <summary>
         /// Set (or clear) the logged in user, see <see cref="SetAuth(Authorization)"/>.
         /// </summary>
         /// <param name="auth">The authorization, null to log out</param>
@@ -271,6 +330,28 @@ namespace SysWeaver.Net
                 old = InternalAuth;
                 if (old == auth)
                     return;
+                //  The passkey proof only belongs to the user that signed in with it (a refresh of the same user keeps it)
+                if ((auth == null) || (old == null) || !String.Equals(old.Guid, auth.Guid, StringComparison.Ordinal))
+                {
+                    Volatile.Write(ref InternalSignInPassKey, null);
+                    Interlocked.Exchange(ref InternalSignedIn, 0);
+                    InternalWithhold = null;
+                    InternalWithheld = null;
+                }
+                else
+                {
+                    //  A refresh of the same user (ex: a changed nick name or roles) keeps the held back roles held back
+                    var w = InternalWithhold;
+                    if (w != null)
+                    {
+                        var r = auth.WithoutTokens(w);
+                        if (r != auth)
+                        {
+                            auth = r;
+                            owned = true;
+                        }
+                    }
+                }
                 oldOwned = InternalAuthOwned;
                 InternalAuthOwned = owned;
                 Volatile.Write(ref InternalAuth, auth);
@@ -348,6 +429,18 @@ namespace SysWeaver.Net
         }
 
         long Exp;
+
+        /// <summary>
+        /// When the current user signed in (UTC ticks, set by <see cref="HttpServerBase.RunOnLogin(HttpSession)"/>), 0 if no user signed in interactively
+        /// (ex: header auth). See <see cref="HttpServerBaseParams.MaxSignInHours"/>.
+        /// </summary>
+        public long SignedInTicks
+        {
+            get => Interlocked.Read(ref InternalSignedIn);
+            internal set => Interlocked.Exchange(ref InternalSignedIn, value);
+        }
+
+        long InternalSignedIn;
 
         /// <summary>
         /// When the session was last used (in a request)

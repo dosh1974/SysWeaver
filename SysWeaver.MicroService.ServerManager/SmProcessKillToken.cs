@@ -30,7 +30,7 @@ namespace SysWeaver.MicroService
         {
             var data = Encoding.UTF8.GetBytes(String.Join('|', pid.ToString(CultureInfo.InvariantCulture), start.Ticks.ToString(CultureInfo.InvariantCulture), expires.ToString(CultureInfo.InvariantCulture)));
             var h = HMACSHA256.HashData(Key, data);
-            return Convert.ToBase64String(h, 0, 16).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+            return System.Buffers.Text.Base64Url.EncodeToString(h.AsSpan(0, 16));
         }
 
         static long NowMinutes() => DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 60;

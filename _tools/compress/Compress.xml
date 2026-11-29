@@ -61,6 +61,12 @@
             If true, compress the files (even if it by default wouldn't)
             </summary>
         </member>
+        <member name="F:SysWeaver.CompressParams.IncludeDocs">
+            <summary>
+            If true, documentation files (README.md, ex: the one of a srcWeb folder) are processed too (other .md files always are, they can be data).
+            By default they are skipped and the outputs an earlier run made for them (copies, compressed copies) are deleted from the destination folder
+            </summary>
+        </member>
         <member name="F:SysWeaver.CompressParams.FailOnTypeError">
             <summary>
             If true, a failed type specific step (minify, shader minifier, png) fails the run (exit code 4, an MSBuild error) instead of
@@ -159,6 +165,19 @@
         <member name="F:SysWeaver.CompressProgram.ToolMinimizeShaders">
             <summary>
             https://github.com/laurentlb/shader-minifier
+            </summary>
+        </member>
+        <member name="M:SysWeaver.CompressProgram.IsDoc(System.String)">
+            <summary>
+            Documentation files (by name, any case), skipped unless IncludeDocs: the developer docs next to the web / data files (ex:
+            srcWeb/ui/README.md) would otherwise be embedded and served. Only README.md: other .md files can be data (message templates,
+            snippet docs).
+            </summary>
+        </member>
+        <member name="M:SysWeaver.CompressProgram.DeleteOutputs(SysWeaver.IMessageHost,System.String,System.String,System.String,System.String)">
+            <summary>
+            Delete the outputs an earlier run made for a file that is skipped now: the copy (only when the destination isn't the source
+            folder, it would be the source file) and the compressed copies (file name + "." + a compression extension, ex: README.md.br).
             </summary>
         </member>
         <member name="M:SysWeaver.CompressProgram.GetJsConverted(System.String,System.String,System.String,SysWeaver.CompressParams)">

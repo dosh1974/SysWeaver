@@ -61,7 +61,7 @@ Or register it from code at startup: `SysWeaver.Serialization.SysWeaverJsonSeria
 - `SerializerOptions` are ignored: output is always compact (no indentation).
 - Member names are matched case-sensitively.
 - Dictionaries with other key types are written with the key's `ToString()` as the property name and can't be read back.
-- JSON has no `NaN` / `Infinity`: a `float` / `double` NaN or infinity is written as `null` and read back as NaN (`null` for a nullable member), so infinities don't round-trip. The bare `NaN`, `Infinity` and `-Infinity` tokens written by older versions are still read.
+- JSON has no `NaN` / `Infinity`: a `float` / `double` NaN or infinity is written as `null` and read back as NaN (`null` for a nullable member), so infinities don't round-trip. The bare `NaN`, `Infinity` and `-Infinity` tokens are also read.
 - Integer values must be plain integers in the range of the target type when reading (a fraction, an exponent or an out-of-range value is an error).
 - **Security:** `$type` in the input can only name types allowed by the `DataTypePolicy` (see `TypeFinder.GetForData`), and the type must be assignable to the declared type.
 - Selection between serializers of the same extension is by priority, so the effective JSON implementation depends on which plug-ins are registered.

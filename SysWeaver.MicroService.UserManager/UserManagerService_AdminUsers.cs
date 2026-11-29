@@ -201,19 +201,16 @@ namespace SysWeaver.MicroService
                 ?? throw new HttpResponseException(404, String.Concat("There is no user ", user.ToQuoted(), ": check the user name, e-mail address or phone number"));
         }
 
-        int SignOutUser(HttpServerRequest context, long userId, String reason)
-        {
-            var server = context?.Server;
-            if (server == null)
-                return 0;
-            List<HttpSession> sessions = new List<HttpSession>();
-            server.EnumUserSessions(MakeGuid(userId), s => sessions.Add(s));
-            int n = 0;
-            foreach (var s in sessions)
-                if (server.CloseSession(s, reason))
-                    ++n;
-            return n;
-        }
+        /// <summary>
+        /// Sign out the sessions of a user (<see cref="HttpServerBase.CloseUserSessions"/>)
+        /// </summary>
+        /// <param name="context">The request (its server; its session is kept if <paramref name="keepOwn"/>)</param>
+        /// <param name="userId">The user</param>
+        /// <param name="reason">Why (shown to the signed out sessions)</param>
+        /// <param name="keepOwn">True to keep the session of the request</param>
+        /// <returns>The number of sessions signed out</returns>
+        int SignOutUser(HttpServerRequest context, long userId, String reason, bool keepOwn = false)
+            => context?.Server?.CloseUserSessions(MakeGuid(userId), reason, keepOwn ? context.Session : null) ?? 0;
 
         /// <summary>
         /// Refuse (403) to act on an account that has roles (tokens) the caller doesn't have: a user manager can't disable, delete, unlock or reset
@@ -452,6 +449,7 @@ namespace SysWeaver.MicroService
         [WebApi]
         [WebApiAuth(UserManagerRoles.ManageUser)]
         [WebApiAudit(AuditGroup)]
+        [WebApiAuditFilterParams(nameof(AuditInputFilter_Token))]
         public async Task<AdminUserResult> RowUnlockUser(String token, HttpServerRequest context)
             => await UnlockUser(new AdminUserRequest { User = await RowUserName(token).ConfigureAwait(false) }, context).ConfigureAwait(false);
 
@@ -464,6 +462,7 @@ namespace SysWeaver.MicroService
         [WebApi]
         [WebApiAuth(UserManagerRoles.ManageUser)]
         [WebApiAudit(AuditGroup)]
+        [WebApiAuditFilterParams(nameof(AuditInputFilter_Token))]
         public async Task<AdminUserResult> RowDisableUser(String token, HttpServerRequest context)
             => await DisableUser(new AdminUserRequest { User = await RowUserName(token).ConfigureAwait(false) }, context).ConfigureAwait(false);
 
@@ -476,6 +475,7 @@ namespace SysWeaver.MicroService
         [WebApi]
         [WebApiAuth(UserManagerRoles.ManageUser)]
         [WebApiAudit(AuditGroup)]
+        [WebApiAuditFilterParams(nameof(AuditInputFilter_Token))]
         public async Task<AdminUserResult> RowEnableUser(String token, HttpServerRequest context)
             => await EnableUser(new AdminUserRequest { User = await RowUserName(token).ConfigureAwait(false) }, context).ConfigureAwait(false);
 

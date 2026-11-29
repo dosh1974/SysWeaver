@@ -15,7 +15,7 @@ namespace SysWeaver.Data
     /// Dates are formatted using the invariant culture as <see cref="DateTimeFormat"/> (UTC by convention, see <see cref="UtcSuffix"/> and <see cref="GetHeader"/>).
     /// Null values are formatted as empty texts.
     /// If the column format is <see cref="TableDataFormats.Default"/> or <see cref="TableDataFormats.Number"/> with a format string part,
-    /// the text is formatted using <see cref="String.Format(string, object, object)"/> with {0} = the value text and {1} = the next column's value.
+    /// the text is formatted using <see cref="TableDataTextFormat.Format"/> (the web client's rules, never throws) with {0} = the value text and {1} = the next column's value.
     /// All spaces in formatted text are replaced with non breaking spaces (U+00A0).
     /// A formatter may return a text starting with char 1 to signal that the rest is already formatted (and escaped) markup that should be emitted as is.
     /// </remarks>
@@ -133,7 +133,7 @@ namespace SysWeaver.Data
             {
                 try
                 {
-                    var code = String.Format(p[5], s, nextValue, s);
+                    var code = TableDataTextFormat.Format(p[5], s, nextValue, s);
                     if (!String.IsNullOrEmpty(code))
                         s = String.Concat(s, " ", code);
                 }
@@ -144,7 +144,7 @@ namespace SysWeaver.Data
             var fmt = GetIndexed(p, fi, "{0}");
             if (fmt.FastEquals("{0}"))
                 return s.Replace(' ', (Char)0xa0);
-            return String.Format(fmt, s, nextValue).Replace(' ', (Char)0xa0);
+            return TableDataTextFormat.Format(fmt, s, nextValue).Replace(' ', (Char)0xa0);
         }
 
         static int GetDecimals(TableDataColumn col)
@@ -269,6 +269,49 @@ namespace SysWeaver.Data
         /// and servers often run in another time zone than the reader, so the zone is always stated.
         /// </summary>
         public const String UtcSuffix = " (UTC)";
+
+        /// <summary>
+        /// Replace the json values of a table (System.Text.Json makes a <see cref="System.Text.Json.JsonElement"/> of every Object typed value) with
+        /// plain values: a text, a whole number (long), a number (double), a bool or null; an array or an object becomes its json text.
+        /// Table data that was deserialized (the web client's view sent to an export api, or an api's own result after a serializer round trip)
+        /// has such values, and the formatters can't convert them (Convert.ToInt32 of a JsonElement throws: the export failed).
+        /// </summary>
+        /// <param name="tableData">The table (its rows are changed in place), may be null.</param>
+        public static void UnwrapJsonValues(BaseTableData tableData)
+        {
+            var rows = tableData?.Rows;
+            if (rows == null)
+                return;
+            foreach (var r in rows)
+            {
+                var vals = r?.Values;
+                if (vals == null)
+                    continue;
+                for (int i = 0; i < vals.Length; ++i)
+                    if (vals[i] is System.Text.Json.JsonElement e)
+                        vals[i] = FromJson(e);
+            }
+        }
+
+        static Object FromJson(System.Text.Json.JsonElement e)
+        {
+            switch (e.ValueKind)
+            {
+                case System.Text.Json.JsonValueKind.String:
+                    return e.GetString();
+                case System.Text.Json.JsonValueKind.Number:
+                    return e.TryGetInt64(out var l) ? l : e.GetDouble();
+                case System.Text.Json.JsonValueKind.True:
+                    return true;
+                case System.Text.Json.JsonValueKind.False:
+                    return false;
+                case System.Text.Json.JsonValueKind.Null:
+                case System.Text.Json.JsonValueKind.Undefined:
+                    return null;
+                default:
+                    return e.GetRawText();
+            }
+        }
 
         /// <summary>
         /// Format a date time (UTC by convention) or a date time offset (converted to UTC) using the invariant <see cref="DateTimeFormat"/>,
@@ -410,7 +453,8 @@ namespace SysWeaver.Data
         /// <returns>The header text.</returns>
         public static String GetHeader(TableDataColumn col)
         {
-            var t = col.Title ?? col.Name ?? "";
+            //  (an empty title is no title: the name)
+            var t = String.IsNullOrEmpty(col.Title) ? (col.Name ?? "") : col.Title;
             return IsUtcColumn(col) ? t + UtcSuffix : t;
         }
 

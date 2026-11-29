@@ -823,7 +823,7 @@ namespace SysWeaver.AI
                     if (output.Length > 0)
                         history.Add(new LlamaSharpMessage(RoleAssistant, output, calls != null));
                     if (r.IsTruncated)
-                        return "Error: Incomplete model output due to MaxTokens parameter or token limit exceeded.";
+                        return AiStopTexts.MaxTokens;
                     if (calls == null)
                         return null;
                     if (++toolRounds > MaxToolRounds)

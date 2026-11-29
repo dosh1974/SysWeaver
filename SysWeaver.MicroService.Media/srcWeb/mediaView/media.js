@@ -21,7 +21,7 @@
  *
  * Conventions:
  * - User preferences are stored in localStorage keys `SysWeaver.Media.Loop` ("true"/"false"),
- *   `SysWeaver.Media.Volume` (float string, default 0.25) and `SysWeaver.Media.Mute` ("true"/"false"); a value saved
+ *   `SysWeaver.Media.Volume` (float string, default 0.25; not used on a mobile device: always 1) and `SysWeaver.Media.Mute` ("true"/"false"); a value saved
  *   under the old names (`QuizzWeaver.MediaLoop` / `MediaVolume` / `MediaMute`) is still read until a new one is saved.
  * - Editor <-> MediaView.html remote control uses InterOp messages `<prefix><Name>` with names
  *   GetProps, SetProps, Reload, SetVolume, UpdateSize, Crop, Compile.
@@ -2650,8 +2650,12 @@
                 TrackTextCaption(caption, () => player ? player.Element : null, [mview]);
             player.OnLoop = () => console.log("Loop");
             const orgE = player.OnEnded;
+            //  The end of the media is posted to the host page ("MediaEnded" {Link, Type, Name}, frame protocol: the parent of a framed
+            //  page, else the opener; own origin only), ex: a play list (mediaPlayer/index.html) plays the next file. A rebuild keeps it
+            const endLink = U.Get("link") ?? U.Get("d");
             player.OnEnded = () => {
                 console.log("End");
+                Sw.Frame.PostParent("MediaEnded", { Link: endLink, Type: type, Name: document.title });
                 if (orgE)
                     return orgE();
             };
@@ -2712,8 +2716,10 @@
             const start = pos > 0 ? pos : mp.Start;
             if (start > 0)
                 await player.Seek(start);
-            //  `muted` / `loop` (ex: a background video of a page): instead of the visitor's stored preferences, which they don't change
-            await PlayWithPopup(player, { Muted: U.Has("muted") ? true : undefined, Loop: U.Has("loop") ? true : undefined });
+            //  `muted` / `loop` (ex: a background video of a page): instead of the visitor's stored preferences, which they don't change;
+            //  `loop=false` (also 0 / no) plays once (ex: a play list that plays the next file at the end)
+            const offFlag = k => /^(false|0|no)$/i.test(U.Get(k) ?? "");
+            await PlayWithPopup(player, { Muted: U.Has("muted") ? !offFlag("muted") : undefined, Loop: U.Has("loop") ? !offFlag("loop") : undefined });
         }
         catch (e) {
             //  An in-page error state with the reason and "Try again" (was a toast over an empty page)
@@ -3199,6 +3205,9 @@
             if (!p || !p.HaveAudio)
                 return;
             v = Math.max(0, Math.min(1, v));
+            //  A mobile device: only mute / un mute, the volume stays at 100 % (the device keys set it)
+            if (v > 0 && Prefs.FixedVolume())
+                v = 1;
             if (v > 0) {
                 Prefs.SetVolume(v);
                 await p.SetVolume(v);
@@ -3235,12 +3244,54 @@
                 await p.Loop();
         };
 
+        /**
+         * Full screen without the Fullscreen api (an iPhone has none for an element): the view fills the window, and the same-origin
+         * frames that show this page (ex: the player of the media library) fill their windows, up to the top window. The media plays
+         * on (the full page preview loads it again: a black page and no sound until a new tap).
+         * @type {?function():void} Leaves it, null when not used.
+         */
+        let pseudoFull = null;
+        /** @returns {boolean} True in full screen (the Fullscreen api or pseudoFull). */
+        const isFull = () => Sw.FullScreen.Is() || !!pseudoFull;
+        /** @returns {boolean} True when entered, false: a frame of another origin is in the way. */
+        const enterPseudoFull = () => {
+            const undo = [];
+            try {
+                for (let w = window; w !== w.parent; w = w.parent) {
+                    //  (null when the window around it is of another origin)
+                    const fe = w.frameElement;
+                    if (!fe)
+                        throw new Error("Cross origin frame");
+                    const css = fe.style.cssText;
+                    undo.push(() => fe.style.cssText = css);
+                    fe.style.cssText = css + ";position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;z-index:2147483000";
+                }
+            }
+            catch {
+                undo.forEach(f => f());
+                return false;
+            }
+            view.classList.add("MediaPseudoFull");
+            pseudoFull = () => {
+                pseudoFull = null;
+                view.classList.remove("MediaPseudoFull");
+                undo.forEach(f => f());
+            };
+            return true;
+        };
+        //  (a frame shown in another page is put back when this page goes, ex: the next file)
+        window.addEventListener("pagehide", () => pseudoFull && pseudoFull());
+
         const toggleFull = async () => {
+            if (pseudoFull) {
+                pseudoFull();
+                return;
+            }
             if (Sw.FullScreen.Is()) {
                 await Sw.FullScreen.Exit();
                 return;
             }
-            if (!(await Sw.FullScreen.Enter(view)))
+            if (!(await Sw.FullScreen.Enter(view)) && !enterPseudoFull())
                 o.FullPage();
         };
 
@@ -3392,7 +3443,7 @@
             if (ctl)
                 items.push({ Text: _TF("Show the controls", "Menu item of the media viewer that shows / hides the controls panel (the live controls of an effect, sliders)"), Icon: "sliders", Checked: !ctl.E.hidden, Hint: "C",
                     Disabled: !ctlDefs.length, Desc: ctlDefs.length ? undefined : _TF("The media has no controls", "Why the Show the controls menu item of the media viewer is disabled"), OnClick: () => setControls(ctl.E.hidden) });
-            items.push({ Text: Sw.FullScreen.Is() ? _TF("Leave full screen", "Tool tip of the full screen button of the media viewer in full screen") : _TF("Full screen", "Tool tip of the full screen button of the media viewer"), Icon: Sw.FullScreen.Is() ? "fullscreenExit" : "fullscreen", Hint: "F", OnClick: toggleFull });
+            items.push({ Text: isFull() ? _TF("Leave full screen", "Tool tip of the full screen button of the media viewer in full screen") : _TF("Full screen", "Tool tip of the full screen button of the media viewer"), Icon: isFull() ? "fullscreenExit" : "fullscreen", Hint: "F", OnClick: toggleFull });
             if (links)
                 items.push("-",
                     { Text: _TF("Show url...", "Menu item of the media viewer that asks for a media address and shows it"), Icon: "link", Hint: "U", OnClick: askLink },
@@ -3847,6 +3898,12 @@
                 case "f":
                     toggleFull();
                     break;
+                //  (the Fullscreen api leaves on Escape by itself)
+                case "Escape":
+                    if (!pseudoFull)
+                        return;
+                    pseudoFull();
+                    break;
                 case "c":
                     if (!ctl || !ctlDefs.length)
                         return;
@@ -3938,7 +3995,7 @@
                         muteB.SetTitle(p.Muted ? _TF("Un mute", "Tool tip of the mute button of the media viewer while muted") : _TF("Mute", "Tool tip of the mute button of the media viewer"));
                     });
                 }
-                put("full", Sw.FullScreen.Is(), v => {
+                put("full", isFull(), v => {
                     fullB.SetIcon(v ? "fullscreenExit" : "fullscreen");
                     fullB.SetTitle(v ? _TF("Leave full screen", "Tool tip of the full screen button of the media viewer in full screen") : _TF("Full screen", "Tool tip of the full screen button of the media viewer"));
                 });

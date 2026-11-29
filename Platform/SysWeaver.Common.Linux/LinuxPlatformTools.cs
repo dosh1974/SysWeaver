@@ -136,7 +136,7 @@ namespace SysWeaver
             if (tokenIndex < 0)
                 throw new InvalidDataException(String.Concat("No \"", token, "\" entry found at the start of /proc/meminfo"));
             var fromTokenSpan = readSpan.Slice(tokenIndex + token.Length);
-            var kbIndex = fromTokenSpan.IndexOf("kB");
+            var kbIndex = fromTokenSpan.IndexOf("kB", StringComparison.Ordinal);
             var notTrimmedSpan = fromTokenSpan.Slice(0, kbIndex);
             var trimmedSpan = notTrimmedSpan.Trim(' ');
             var kBytesCount = ulong.Parse(trimmedSpan);

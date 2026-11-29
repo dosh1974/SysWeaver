@@ -89,6 +89,10 @@
         DeleteUser: token => A.Call("DeleteUser", token),
         /** @param {string} token Token (the link in the changed e-mail notice). @returns {Promise<string>} Undo an e-mail address change (no sign in): the old address, where the reset link was sent; 410 for a dead link, 409 if another account now uses the old address. */
         UndoEmailChange: token => A.Call("UndoEmailChange", token),
+        /** @returns {Promise<object>} {Live, CanEnd, Expires} the undo links of the signed in user's e-mail address changes that still work, and how many this session may end (signed in with a passkey from before the change). */
+        GetEmailUndoState: () => A.Get("GetEmailUndoState"),
+        /** @returns {Promise<number>} End the undo links of the e-mail address changes ("it was me"); 403 unless the session signed in with a passkey from before the change, 404 when none works. */
+        KeepEmailChange: () => A.Call("KeepEmailChange", 0),
         /** @returns {Promise<string[]>} The sign up methods (com names: "Email", "Sms", "WhatsApp"). */
         SignUpMethods: () => A.Get("SignUpMethods"),
         /** @param {string} target E-mail / phone. @returns {Promise<boolean>} Send sign up instructions. */

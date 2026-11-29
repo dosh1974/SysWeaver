@@ -48,6 +48,24 @@ namespace SysWeaver.Chat
             return t.FastEquals(guid);
         }
 
+        /// <summary>
+        /// Check if this message is addressed to a specific user only (not a public message, unlike <see cref="IsFor"/> that is also true for
+        /// messages to everyone)
+        /// </summary>
+        /// <param name="guid">The authenticated users guid</param>
+        /// <returns>True if the message is only for that user</returns>
+        public bool IsPrivateTo(String guid)
+            => !String.IsNullOrEmpty(guid) && !String.IsNullOrEmpty(To) && To.FastEquals(guid);
+
+        /// <summary>
+        /// Check if a signed in user posted this message: the server sets <see cref="FromImage"/> to the user image url of the poster, and that
+        /// url holds the user guid (<see cref="SysWeaver.Auth.Authorization.GuidFromUserImage"/>)
+        /// </summary>
+        /// <param name="guid">The authenticated users guid</param>
+        /// <returns>True if the user posted the message</returns>
+        public bool IsAuthor(String guid)
+            => !String.IsNullOrEmpty(guid) && String.Equals(SysWeaver.Auth.Authorization.GuidFromUserImage(FromImage), guid, StringComparison.Ordinal);
+
 
         /// <summary>
         /// Get the intended user of this message

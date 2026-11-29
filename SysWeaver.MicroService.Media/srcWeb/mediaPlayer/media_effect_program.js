@@ -218,7 +218,7 @@ class EffectProgramData {
 
         /**
          * Tests if a character is a letter: characters with distinct upper/lower case, or non-ASCII characters
-         * that are accepted as a JavaScript function name (tested by eval of "function c(){}").
+         * that may start a JavaScript identifier (Unicode ID_Start).
          * @param {string} c - Single character.
          * @returns {boolean} True for a letter.
          */
@@ -227,12 +227,8 @@ class EffectProgramData {
                 return true;
             if (c.charCodeAt(0) < 128)
                 return false;
-            try {
-                eval("function " + c + "(){}");
-                return true;
-            } catch {
-                return false;
-            }
+            //  (no eval: the script policy allows none) a character that may start an identifier
+            return /^[\p{ID_Start}$_]$/u.test(c);
         }
 
         /**

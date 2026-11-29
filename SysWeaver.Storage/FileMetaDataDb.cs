@@ -76,7 +76,7 @@ namespace SysWeaver
                 {
                     try
                     {
-                        using var ms = new MemoryStream((int)fi.Length * 4);
+                        using var ms = new MemoryStream((int)Math.Min(fi.Length * 4, 64L << 20));
                         using (var s = fi.OpenRead())
                             comp.Decompress(s, ms);
                         data = ser.Create<T>(ms.GetBuffer().AsSpan().Slice(0, (int)ms.Length));

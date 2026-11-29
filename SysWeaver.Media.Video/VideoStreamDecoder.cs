@@ -1,5 +1,6 @@
 ﻿using FFmpeg.AutoGen.Abstractions;
 using System;
+using System.IO;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
@@ -64,15 +65,33 @@ namespace SysWeaver.Media
             return ReadString(d->value);
         }
 
+        /// <summary>
+        /// The demuxers (container formats) that are allowed for local files: no playlists or network formats (hls, dash, concat, sdp, rtsp, ...)
+        /// </summary>
+        const String LocalFormats = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,asf,flv,mpegts,mpeg,ogg,ogv,gif,apng,rm,mxf,nut,mpegvideo,h264,hevc,m4v,wav,mp3,flac,aac,ac3,caf,aiff,yuv4mpegpipe";
+
         public VideoStreamDecoder(string url, AVHWDeviceType hardwareCodec = AVHWDeviceType.AV_HWDEVICE_TYPE_NONE)
         {
+            //  ffmpeg opens a url itself (and follows redirects): an untrusted url (WebTools.UntrustedUrls, ex: a thumbnail that anyone asked for) could
+            //  reach internal addresses, so only an existing local file is opened (ffmpeg also has protocols without "://", ex: "tcp:host:port")
+            if (WebTools.InUntrustedUrlScope && !File.Exists(url))
+                throw new InvalidOperationException("An untrusted video url is not opened (the video decoder can't be limited to public addresses)");
             try
             {
                 var pFormatContext = ffmpeg.avformat_alloc_context();
                 if (pFormatContext == null)
                     throw new OutOfMemoryException("Failed to allocate a format context");
                 //  On failure avformat_open_input frees the context and sets pFormatContext to null, so only an opened context is stored (freed with avformat_close_input)
-                var openError = ffmpeg.avformat_open_input(&pFormatContext, url, null, null);
+                //  A local file (ex: a user upload) may be a playlist (hls, concat, ...) that makes ffmpeg open other files or urls: only the file protocol and
+                //  the common container formats are allowed. Other urls (trusted callers only, see above) keep the default behaviour.
+                AVDictionary* options = null;
+                if (File.Exists(url))
+                {
+                    ffmpeg.av_dict_set(&options, "protocol_whitelist", "file", 0);
+                    ffmpeg.av_dict_set(&options, "format_whitelist", LocalFormats, 0);
+                }
+                var openError = ffmpeg.avformat_open_input(&pFormatContext, url, null, &options);
+                ffmpeg.av_dict_free(&options);
                 _pFormatContext = pFormatContext;
                 openError.ThrowExceptionIfError();
                 _receivedFrame = AllocFrame();

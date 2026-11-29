@@ -36,7 +36,8 @@ and the header and footer, use the `Text.txt` files); `EmailComs` sends the `Mai
 | `AddEmail*`, `ChangeEmail*` | Add or change an e-mail address (with a short code) |
 | `AddEmailNoCode*`, `ChangeEmailNoCode*` | Add or change an e-mail address (link only, no short code) |
 | `DeletedEmail*` | Notification that an e-mail address was removed |
-| `ChangedEmail*` | Notice to the old e-mail address after the e-mail address of the account was changed (no code: "Was this you? Then you do not need to do anything." first, then the "Undo this change" button (`[UndoLink]`, auth/UndoEmail.html, 7 days: gives the account back to this address, signs everyone out and sends a reset link here), then the "Reset your password" link (`[Link]`, the forgot password page, with how to sign in for the reset: the phone number) for when the undo link no longer works; no notification on purpose: the one who changed the address would see it; localized message folders without it use the built in template) |
+| `ChangedEmail*` | Notice to the old e-mail address after the e-mail address of the account was changed (no code: "Was this you? Then you do not need to do anything." first, then the "Undo this change" button (`[UndoLink]`, auth/UndoEmail.html, `UndoEmailHours`, 3 days by default: gives the account back to this address, signs everyone out and sends a reset link here), then the "Reset your password" link (`[Link]`, the forgot password page, with how to sign in for the reset: the phone number) for when the undo link no longer works; no notification on purpose: the one who changed the address would see it; localized message folders without it use the built in template) |
+| `AccountExists*` | Sent instead of the sign up code when the address or phone number given on the sign up page already has an account ("You already have an account", a link (`[Link]`) to the forgot password page, "Did not try to sign up? Ignore this email. Nothing was changed."): sign up answers the same for an existing account. E-mail, text message and WhatsApp, no notification (the one who tried would not see it anyway, the owner would be alarmed for nothing); localized message folders without it use the built in template |
 | `AddPhone*`, `ChangePhone*`, `DeletedPhone*` | Add, change or removal of a phone number |
 | [`HeaderMail.html`](HeaderMail.html), [`FooterMail.html`](FooterMail.html) | Header and footer inserted into HTML e-mails |
 | [`HeaderText.txt`](HeaderText.txt), [`FooterText.txt`](FooterText.txt) | Header and footer inserted into text messages (empty, kept as hooks) |
@@ -46,6 +47,7 @@ and the header and footer, use the `Text.txt` files); `EmailComs` sends the `Mai
 That is 14 actions × 3 files plus 4 header/footer files, 9 WhatsApp files and 12 notification pairs, 79 files in total.
 `ForcedResetPassword*` adds 3 files, 1 WhatsApp file and 1 notification pair (6 files, 85 in total).
 `ChangedEmail*` adds 3 files (`Mail.txt`, `Mail.html`, an empty `Text.txt`; 88 in total).
+`AccountExists*` adds 4 files (`Mail.txt`, `Mail.html`, `Text.txt`, `WhatsApp.md`; 92 in total).
 Example: [`ResetPasswordMail.txt`](ResetPasswordMail.txt), [`ResetPasswordMail.html`](ResetPasswordMail.html),
 [`ResetPasswordText.txt`](ResetPasswordText.txt), [`ResetPasswordWhatsApp.md`](ResetPasswordWhatsApp.md),
 [`ResetPasswordNotification.md`](ResetPasswordNotification.md).

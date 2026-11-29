@@ -496,6 +496,48 @@ window.Sw.Sources["core/kernel.js"] = "common/common.js";
             });
         },
     };
+
+    /**
+     * Page entry point without inline script (blocked by the script policy): `<body data-sw-main="pageMain()">` (or the older onload=) is
+     * taken over (attribute and handler cleared), the function is called on the load event, once. Other onload texts are left to the browser.
+     */
+    if (!Sw.BodyOnLoadTaken && (document.readyState !== "complete")) {
+        Sw.BodyOnLoadTaken = true;
+        const take = () => {
+            const b = document.body;
+            //  data-sw-main="pageMain()": the same without any inline script (no console error under an enforced policy)
+            const a = b && (b.getAttribute("data-sw-main") || b.getAttribute("onload"));
+            if (!a)
+                return;
+            const m = /^\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\(\s*\)\s*;?\s*$/.exec(a);
+            if (!m)
+                return;
+            b.removeAttribute("onload");
+            //  (the parser registered the handler already: else it runs too, or is refused with a console error)
+            try {
+                b.onload = null;
+            }
+            catch {
+            }
+            window.addEventListener("load", () => {
+                //  "Sw.TextPage.Main()" is called as a method: this = Sw.TextPage (the object it is on), as the text says
+                let owner = window;
+                let f = window;
+                for (const p of m[1].split(".")) {
+                    owner = f;
+                    f = f == null ? null : f[p];
+                }
+                if (typeof f === "function")
+                    f.call(owner);
+                else
+                    console.warn("Sw: the page entry point " + m[1] + " is not a function");
+            }, { once: true });
+        };
+        if (document.body)
+            take();
+        else
+            document.addEventListener("DOMContentLoaded", take, { once: true });
+    }
 })();
 }
 
@@ -12424,7 +12466,7 @@ window.Sw.Sources["core/activity.js"] = "common/common.js";
             if (!same.length)
                 return t;
             const d = this.Ended || this.Started;
-            const fmt = x => x.toLocaleTimeString(Sw.Format.Locale(), { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+            const fmt = x => Sw.Format.Time(x);
             //  (two in the same second: a counter)
             const n = same.filter(j => fmt(j.Ended || j.Started) === fmt(d) && j.Id < this.Id).length;
             return t + " (" + fmt(d) + (n ? " #" + (n + 1) : "") + ")";
@@ -27116,8 +27158,9 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
         if (!on) {
             if (c) {
                 frameCatches.delete(win);
-                window.removeEventListener("resize", c.Place);
-                window.removeEventListener("scroll", c.Place, true);
+                window.removeEventListener("resize", c.Later);
+                window.removeEventListener("scroll", c.Later, true);
+                c.Stop();
                 /* SwWeb:allow ux-mot-1 (a transparent press catcher, nothing visible leaves) */
                 c.Host.remove();
             }
@@ -27183,12 +27226,21 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
                 p.style.height = Math.max(0, q[i][3]) + "px";
             });
         };
-        c = { Frame: frame, Host: host, Place: place };
+        //  Scroll (of any element) and resize events are coalesced to one placement per animation frame (each placement reads the layout)
+        let raf = 0;
+        const later = () => {
+            if (!raf)
+                raf = requestAnimationFrame(() => {
+                    raf = 0;
+                    place();
+                });
+        };
+        c = { Frame: frame, Host: host, Place: place, Later: later, Stop: () => cancelAnimationFrame(raf) };
         frameCatches.set(win, c);
         document.body.append(host);
         place();
-        window.addEventListener("resize", place);
-        window.addEventListener("scroll", place, true);
+        window.addEventListener("resize", later);
+        window.addEventListener("scroll", later, true);
     }
 
     /**

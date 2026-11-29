@@ -24,11 +24,12 @@ namespace SysWeaver.MicroService
     /// </summary>
     [WebApiUrl("auth")]
     [WebMenuPath("User", "User", "User", "User management", "IconUser")]
+    [WebMenuEmbedded("User", "User/Profile", "Profile", "auth/Profile.html", "Your account, sign in methods, sessions and devices", "IconUser", 0, "")]
     [WebMenuEmbedded("User", "User/Logout", "Sign out", "auth/Logout.html", "Click to sign out", "IconLogout", 1000, "")]
     [IsMicroService]
     [RequiredDep<AuthorizerBase>]
     [OptionalDep<IUserImageHandler>]
-    public sealed class AuthManagerService : IHttpServerModule, IDisposable
+    public sealed partial class AuthManagerService : IHttpServerModule, IDisposable
     {
         public override string ToString() => "[Service] " + Auth;
 
@@ -66,6 +67,7 @@ This server supports the following sizes:
             Auth = auth;
             AllowEmailIps = p.AllowEmailIps;
             OpaqueUserImage = !p.TransparentUserImage;
+            PublicUserImages = p.PublicUserImages;
 
             var siteName = p.SiteName ?? Path.GetFileNameWithoutExtension(EnvInfo.Executable);
             SiteName = siteName;
@@ -87,6 +89,7 @@ This server supports the following sizes:
             OnlyForPrefixes = [ImageRoot];
 
             AddReadMe(manager.TryGet<StaticDataHttpServerModule>());
+            HookDeviceServer(manager.TryGet<HttpServerBase>());
         }
 
         readonly DateTime Lwt;
@@ -180,6 +183,8 @@ This server supports the following sizes:
             var dui = service as IDefaultUserImageHandler;
             if (dui != null)
                 DefaultUserImageHandler = dui;
+            if (service is HttpServerBase hs)
+                HookDeviceServer(hs);
         }
 
         readonly String SiteName;
@@ -224,6 +229,10 @@ This server supports the following sizes:
         /// <returns>True if the email address seems to be valid</returns>
         public bool ValidateEmailAddress(String mail, bool exceptions)
         {
+            //  The common case of the callers that only ask (ex: is a sign in identifier an e-mail address?): no '@' is never an address, answered
+            //  without the exception that the validation throws (the same result)
+            if (!exceptions && ((mail == null) || (mail.IndexOf('@') < 0)))
+                return false;
             try
             {
                 switch (StringValidate.Email(mail?.Trim()))
@@ -389,6 +398,7 @@ This server supports the following sizes:
             var m = Manager;
             m.OnServiceAdded -= Manager_OnServiceAdded;
             m.OnServiceRemoved -= Manager_OnServiceRemoved;
+            UnhookDeviceServer();
             m.Unregister(Auth);
             RemoveReadMe();
         }
@@ -497,6 +507,9 @@ This server supports the following sizes:
             }
             else
             {
+                //  Not signed in: the same image for every guid (the url tells nothing: which accounts exist, their initials or photos)
+                if (!PublicUserImages && (context.Session?.Auth == null))
+                    return await context.Server.InternalRedirect(this, context, context.Prefix + AnonymousUserImage).ConfigureAwait(false);
                 try
                 {
                     guid = guid.ToStringFromHex();
@@ -525,8 +538,9 @@ This server supports the following sizes:
                         if (r != null)
                             return r;
                     }
-                    var dr = await DefaultImages.GetOrUpdateAsync(guid, GetDefaultImage).ConfigureAwait(false);
-                    return dr;
+                    var dr = await DefaultImages.GetOrUpdateAsync(guid, GetDefaultImageFunc ??= GetDefaultImage).ConfigureAwait(false);
+                    //  An unknown guid looks like an account without an image (made up initials), else the answer tells which accounts exist
+                    return dr ?? GenSvgImage(FakeImageName(guid), guid);
                 }).ConfigureAwait(false);
                 if (h != null)
                 {
@@ -598,6 +612,11 @@ This server supports the following sizes:
             return svgHandler;
         }
 
+        /// <summary>
+        /// <see cref="GetDefaultImage"/> as a delegate, made once (a method group is a new delegate per call, it's used per user image request)
+        /// </summary>
+        Func<String, Task<StaticMemoryHttpRequestHandler>> GetDefaultImageFunc;
+
         async Task<StaticMemoryHttpRequestHandler> GetDefaultImage(String userGuid)
         {
             var ui = await Auth.FindUserFromGuid(userGuid).ConfigureAwait(false);
@@ -608,6 +627,32 @@ This server supports the following sizes:
         }
 
         readonly FastMemCache<String, StaticMemoryHttpRequestHandler> DefaultImages = new (TimeSpan.FromMinutes(5), StringComparer.Ordinal);
+
+        /// <summary>
+        /// The image every guid gets for a visitor that isn't signed in (unless <see cref="AuthManagerServiceParams.PublicUserImages"/>)
+        /// </summary>
+        internal const String AnonymousUserImage = "auth/icons/user_not_found.svg";
+
+        /// <summary>
+        /// If true visitors that aren't signed in get the user images, see <see cref="AuthManagerServiceParams.PublicUserImages"/>
+        /// </summary>
+        readonly bool PublicUserImages;
+
+        /// <summary>
+        /// The made up name of the image of an unknown guid: one or two capital initials from a keyed hash of the guid (stable, nobody can compute it,
+        /// so it can't be told from the initials of a real account)
+        /// </summary>
+        /// <param name="guid">The (unknown) user guid</param>
+        /// <returns>The name, ex: "K" or "M T"</returns>
+        internal static String FakeImageName(String guid)
+        {
+            var h = AuthManager.FakeAnswerHash("image", guid ?? "");
+            var a = (Char)('A' + (h[0] % 26));
+            if ((h[2] & 3) == 0)
+                return a.ToString();
+            var b = (Char)('A' + (h[1] % 26));
+            return String.Concat(a, ' ', b);
+        }
 
         /// <summary>
         /// Try to login a user using a one time use token, typically used when integrating some other page.

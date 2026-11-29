@@ -517,7 +517,7 @@ namespace SysWeaver.Net
             }
         }
 
-        static String NewId() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(16)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        static String NewId() => System.Buffers.Text.Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(16));
 
         Job Find(IReadOnlyList<String> owners, String id)
         {

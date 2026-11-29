@@ -196,7 +196,7 @@ namespace SysWeaver.HttpTransformer
         {
             var data = state.Request;
             var key = String.Join('\n', data.LocalUrl, state.ETag);
-            var c = await Cache.GetOrUpdateAsync(key, GetFromCache, state).ConfigureAwait(false);
+            var c = await Cache.GetOrUpdateAsync(key, GetFromCacheFunc ??= GetFromCache, state).ConfigureAwait(false);
             var files = c.Files;
             if (files == null)
                 return false;
@@ -260,6 +260,11 @@ namespace SysWeaver.HttpTransformer
             e = n;
             return true;
         }
+
+        /// <summary>
+        /// <see cref="GetFromCache"/> as a delegate, made once (a method group is a new delegate per call, <see cref="Handle"/> runs per response)
+        /// </summary>
+        Func<String, HttpRequestTransformerState, Task<CachedTransformerEntry>> GetFromCacheFunc;
 
         /// <summary>
         /// Memory cache miss: validate the disc cache, else start (or join) a build.

@@ -98,9 +98,18 @@ namespace SysWeaver
         /// <returns>A shared http client</returns>
         /// <exception cref="ArgumentOutOfRangeException">If <paramref name="timeOutInSeconds"/> is less than 1 or greater than 2147483 (Int32.MaxValue milliseconds)</exception>
         /// <exception cref="InvalidOperationException">If <paramref name="useTor"/> is true and SysWeaver.Tor isn't available</exception>
-        /// <remarks>Thread safe, no allocations are made once the client is created</remarks>
+        /// <remarks>Thread safe, no allocations are made once the client is created. Inside a <see cref="UntrustedUrls"/> scope a client without tor is
+        /// a <see cref="PublicHttpClient"/> with the same timeout; a tor client is kept (a tor exit can't reach this server's network, and a direct
+        /// connection would reveal the server's address).</remarks>
         public static HttpClient GetHttpClient(int timeOutInSeconds, bool useTor = false)
         {
+            //  An untrusted url (see UntrustedUrls): only public addresses (the arguments are still validated)
+            if (!useTor && InternalUntrustedUrls.Value)
+            {
+                ArgumentOutOfRangeException.ThrowIfLessThan(timeOutInSeconds, 1);
+                ArgumentOutOfRangeException.ThrowIfGreaterThan(timeOutInSeconds, MaxTimeOutInSeconds);
+                return GetPublicHttpClient(timeOutInSeconds);
+            }
             var c = HttpClientCache;
             var key = ((long)timeOutInSeconds << 1) | (useTor ? 1L : 0L);
             if (c.TryGetValue(key, out var h))
@@ -125,7 +134,8 @@ namespace SysWeaver
         /// Do NOT dispose!
         /// Do NOT modify the state of the client!
         /// </summary>
-        public static HttpClient HttpClient => InternalHttpClients[1].Value;
+        /// <remarks>Inside a <see cref="UntrustedUrls"/> scope this is <see cref="PublicHttpClient"/>.</remarks>
+        public static HttpClient HttpClient => InternalUntrustedUrls.Value ? PublicHttpClient : InternalHttpClients[1].Value;
 
         /// <summary>
         /// Get shared http client that you can use (one instance is created and cached per combination of options, with the default timeout of 100 seconds).

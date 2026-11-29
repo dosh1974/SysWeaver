@@ -358,7 +358,7 @@ public sealed class SnippetLibrary
             foreach (var raw in text.Split('\n'))
             {
                 var l = PlainText(raw.Trim().TrimStart('/', '#', '|', '-', ' '));
-                if (l.Length < 8 || raw.TrimStart().StartsWith("<!--") || raw.TrimStart().StartsWith('#') || s.Summary.Contains(l, StringComparison.OrdinalIgnoreCase))
+                if (l.Length < 8 || raw.TrimStart().StartsWith("<!--", StringComparison.Ordinal) || raw.TrimStart().StartsWith('#') || s.Summary.Contains(l, StringComparison.OrdinalIgnoreCase))
                     continue;
                 var count = words.Count(w => l.Contains(w, StringComparison.OrdinalIgnoreCase));
                 if (count > bestCount)

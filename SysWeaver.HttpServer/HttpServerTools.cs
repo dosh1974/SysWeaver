@@ -621,6 +621,98 @@ namespace SysWeaver.Net
         public static IReadOnlyDictionary<String, String> ParseCookieString(String newCookieStr)
             => CookieStringDictionary.Create(newCookieStr);
 
+        /// <summary>
+        /// The path of a raw (undecoded) request target, with its dot segments removed (RFC 3986 5.2.4: "." and ".." segments, also when the dots are
+        /// escaped as "%2E"), the escapes are kept. Lets a server decode the path exactly once (<see cref="HttpServerHosts.GetHost"/>) instead of
+        /// decoding a path that the web server already decoded.
+        /// </summary>
+        /// <param name="rawTarget">The request target as sent ("/a/b?x=1" or an absolute "http://host/a/b?x=1")</param>
+        /// <param name="path">The path, starts with '/', without the query string</param>
+        /// <returns>True if the target has a path, false for other forms ("*", "host:port") or a null / empty target</returns>
+        public static bool TryGetRawPath(String rawTarget, out String path)
+        {
+            path = null;
+            if (String.IsNullOrEmpty(rawTarget))
+                return false;
+            var t = rawTarget.AsSpan();
+            if (t[0] != '/')
+            {
+                //  Absolute form: skip "scheme://authority"
+                var s = t.IndexOf("://".AsSpan(), StringComparison.Ordinal);
+                if (s <= 0)
+                    return false;
+                t = t.Slice(s + 3);
+                var slash = t.IndexOfAny('/', '?');
+                if ((slash < 0) || (t[slash] != '/'))
+                    t = "/".AsSpan();
+                else
+                    t = t.Slice(slash);
+            }
+            var q = t.IndexOfAny('?', '#');
+            if (q >= 0)
+                t = t.Slice(0, q);
+            if (t.IsEmpty)
+                t = "/".AsSpan();
+            path = RemoveDotSegments(t);
+            return true;
+        }
+
+        /// <summary>
+        /// True if a raw path segment is "." (also "%2E")
+        /// </summary>
+        static bool IsDot(ReadOnlySpan<Char> s)
+            => (s.Length == 1 && s[0] == '.') || (s.Length == 3 && s[0] == '%' && s[1] == '2' && (s[2] == 'E' || s[2] == 'e'));
+
+        /// <summary>
+        /// True if a raw path segment is ".." (any of the dots may be escaped as "%2E")
+        /// </summary>
+        static bool IsDotDot(ReadOnlySpan<Char> s)
+        {
+            if (s.Length < 2)
+                return false;
+            var first = s[0] == '.' ? 1 : (s.Length >= 3 && IsDot(s.Slice(0, 3)) ? 3 : 0);
+            return (first > 0) && IsDot(s.Slice(first));
+        }
+
+        /// <summary>
+        /// Remove the "." and ".." segments of a raw path that starts with '/' (RFC 3986 5.2.4, the dots may be escaped)
+        /// </summary>
+        static String RemoveDotSegments(ReadOnlySpan<Char> path)
+        {
+            //  Most paths have no dot segment
+            if ((path.IndexOf("/.".AsSpan(), StringComparison.Ordinal) < 0) && (path.IndexOf("/%2".AsSpan(), StringComparison.Ordinal) < 0))
+                return path.ToString();
+            var segs = new List<String>();
+            var rest = path.Slice(1);
+            bool trailing = false;
+            for (; ; )
+            {
+                var e = rest.IndexOf('/');
+                var seg = e < 0 ? rest : rest.Slice(0, e);
+                var last = e < 0;
+                if (IsDot(seg))
+                    trailing = last;
+                else if (IsDotDot(seg))
+                {
+                    if (segs.Count > 0)
+                        segs.RemoveAt(segs.Count - 1);
+                    trailing = last;
+                }
+                else
+                {
+                    segs.Add(seg.ToString());
+                    trailing = false;
+                }
+                if (last)
+                    break;
+                rest = rest.Slice(e + 1);
+            }
+            var r = "/" + String.Join('/', segs);
+            if (trailing && !r.EndsWith('/'))
+                r += "/";
+            return r;
+        }
+
 
         /// <summary>
         /// Urls up to this length are decoded on the stack (longer urls use a pooled buffer)

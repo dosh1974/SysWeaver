@@ -1113,6 +1113,53 @@ namespace SysWeaver
             return e.MoveNext();
         }
 
+        /// <summary>
+        /// Combine a folder with a relative name that came from someone else (a remote peer, a request), refusing anything that could leave the folder
+        /// (path traversal): a rooted name ("/x", "C:\x", "\\server\x"), a ".." segment, a NUL char, on Windows a ':' (a drive or an NTFS stream),
+        /// a name the file system can't have (too long), and a result that isn't inside the folder (compared with a trailing separator, so "C:\data2" is
+        /// not inside "C:\data"; case insensitive on Windows). Both '/' and '\' separate segments. The check is on the names (a symbolic link inside
+        /// the folder can still point outside).
+        /// </summary>
+        /// <param name="path">The full path, null if refused</param>
+        /// <param name="folder">The folder (trusted)</param>
+        /// <param name="relativeName">The relative name (untrusted), ex: "sub/file.txt"</param>
+        /// <returns>True if the path is inside the folder</returns>
+        public static bool TryCombineRelative(out String path, String folder, String relativeName)
+        {
+            path = null;
+            if (String.IsNullOrEmpty(folder) || String.IsNullOrEmpty(relativeName))
+                return false;
+            var n = relativeName.AsSpan();
+            var win = OperatingSystem.IsWindows();
+            //  ':' is a drive or an NTFS stream on Windows only (a legal file name char on Linux, ex: "10:30.log")
+            if ((n.IndexOf('\0') >= 0) || (win && (n.IndexOf(':') >= 0)) || Path.IsPathRooted(relativeName) || (n[0] == '/') || (n[0] == '\\'))
+                return false;
+            foreach (var r in n.SplitAny(SegmentSeparators))
+            {
+                var s = n[r].Trim();
+                if (s.SequenceEqual(".."))
+                    return false;
+            }
+            try
+            {
+                var root = Path.GetFullPath(folder);
+                if (!Path.EndsInDirectorySeparator(root))
+                    root += Path.DirectorySeparatorChar;
+                var p = Path.GetFullPath(Path.Combine(root, relativeName));
+                if (!p.StartsWith(root, win ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                    return false;
+                path = p;
+                return true;
+            }
+            catch (Exception ex) when (ex is PathTooLongException || ex is ArgumentException || ex is NotSupportedException)
+            {
+                //  (a name the file system can't have is refused, not thrown)
+                return false;
+            }
+        }
+
+        static readonly System.Buffers.SearchValues<Char> SegmentSeparators = System.Buffers.SearchValues.Create("/\\");
+
 
         /// <summary>
         /// The functions used to determine if the file is a web file or a local file

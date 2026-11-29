@@ -89,7 +89,20 @@
      */
     const HtmlSandbox = "allow-forms allow-presentation allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox allow-modals";
 
+    /**
+     * The sandbox of html attachments of this site (see FrameSandbox): WITH allow-same-origin, so a page the AI made in this chat can use
+     * its files and the site's apis as the viewer (see ChatDataView). Pages from the user storage still get a unique origin (the server's
+     * CSP sandbox header overrides this).
+     */
     const InternalHtmlSandbox = HtmlSandbox + " allow-same-origin";
+
+    /**
+     * The sandbox of an html attachment frame: InternalHtmlSandbox for an url of this site (Sw.Url.SafeSameOrigin), else HtmlSandbox:
+     * a page of another site never gets allow-same-origin (it runs with a unique origin instead of its own).
+     * @param {string} url The url of the frame.
+     * @returns {string} The sandbox.
+     */
+    const FrameSandbox = url => Sw.Url.SafeSameOrigin(url) ? InternalHtmlSandbox : HtmlSandbox;
 
     /** The menu icon (the hamburger of the icon module; the shared IconMenu class is a different image). */
     const MenuIcon = (Sw.Url ? Sw.Url.Root : "../") + "icons/menu.svg";
@@ -613,7 +626,7 @@
                     return img;
                 }
                 const f = Sw.CreateIFrame();
-                f.sandbox = InternalHtmlSandbox; // HtmlSandbox;
+                f.sandbox = FrameSandbox(url);
                 f.title = fileName;
                 f.className = "chat-att-view";
                 f.src = Sw.Url.AppendTheme(url);
