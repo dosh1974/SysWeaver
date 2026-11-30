@@ -17,7 +17,9 @@
  *  - userManMain (auth/UserMan.html, menu Admin/UserMan "Built-in users"): a Sw.PageLayout "fill" page with the tabs "Users" (the data table
  *    Api/debug/simpleAuth/UsersTable: every user with its type Config / File / Stored / ApiKey, created time, sessions and passkeys; the stored
  *    users have the row actions "Change tokens" (the client action "!simpleAuthTokens:<name>:<tokens>", Sw.Cells.ClientActions: the tokens
- *    dialog, SetStoredUserTokens) and "Remove" (RemoveStoredUserRow with the row token), hidden when the user has tokens the caller doesn't have)
+ *    dialog, SetStoredUserTokens) and "Remove" (RemoveStoredUserRow with the row token), hidden when the user has tokens the caller doesn't have;
+ *    the API keys have "Change tokens" ("!simpleAuthKeyTokens:<name>:<tokens>", the API key tokens dialog, SetApiKeyTokens) and "Remove"
+ *    (RemoveApiKeyRow with the row token) when the caller may manage API keys)
  *    and "Invitations" (Api/debug/simpleAuth/InvitesTable, row action Remove; only when InvitesSupported > 0, made when shown, the count as the
  *    tab badge). Header actions: "Add user" (dialog: the user line "username : $s1$..." of the Generate password hash page, the tokens and an
  *    optional domain) and "Invite user" (a dialog with an optional forced user name, the tokens and the domain; the tokens and the domain are
@@ -30,7 +32,7 @@
  * Loading: classic `defer` scripts ../sw/core.js, ../sw/ui.js, Auth.js, AuthUi.js (MicroService.Auth, same auth/
  * folder at runtime), SimpleAuth.js (UserMan.html also ../edit/Edit.js and ../explore/table.js for Sw.Table). Styles: Auth.css, SimpleAuth.css.
  * Server: Api/debug/simpleAuth/{GetAuthSalt, GetVerifierParams, GetPasswordPolicy, UsersTable, InvitesTable, RemoveInvite}, Api/simpleAuth/{ApiKeysSupported,
- * AppInfo, GetApiKeys, AddApiKey, RemoveApiKey, SetApiKeyAddresses, SetApiKeyTokens, StoredUsersSupported, AddStoredUser, RemoveStoredUserRow,
+ * AppInfo, GetApiKeys, AddApiKey, RemoveApiKey, RemoveApiKeyRow, SetApiKeyAddresses, SetApiKeyTokens, StoredUsersSupported, AddStoredUser, RemoveStoredUserRow,
  * SetStoredUserTokens, InvitesSupported, CreateInvite, GetInviteInfo, AcceptInvite}.
  */
 (function () {
@@ -1263,12 +1265,13 @@
     });
 
     /**
-     * The client action "Change tokens" of the users table (the link "!simpleAuthTokens:<name>:<tokens>", both escaped by the server, see
-     * SimpleAuthorizer.EscapeActionPart): the tokens dialog of the stored user (SetStoredUserTokens).
-     * @param {string} arg "<name>:<tokens>".
-     * @returns {Promise<boolean>} True if changed (the table refreshes).
+     * A client action "Change tokens" of the users table (the link "!<action>:<name>:<tokens>", both escaped by the server, see
+     * SimpleAuthorizer.EscapeActionPart): "simpleAuthTokens" is the tokens dialog of a stored user (SetStoredUserTokens), "simpleAuthKeyTokens"
+     * the tokens dialog of an API key (SetApiKeyTokens).
+     * @param {function(string, string): Promise<boolean>} edit The dialog (name, current tokens).
+     * @returns {function(string): Promise<boolean>} The action (arg "<name>:<tokens>"; true if changed, the table refreshes).
      */
-    async function tokensAction(arg) {
+    const tokensAction = edit => async arg => {
         const i = arg.indexOf(":");
         const dec = s => {
             try {
@@ -1278,8 +1281,8 @@
                 return s;
             }
         };
-        return await editStoredUserTokens(dec(i < 0 ? arg : arg.substring(0, i)), dec(i < 0 ? "" : arg.substring(i + 1)));
-    }
+        return await edit(dec(i < 0 ? arg : arg.substring(0, i)), dec(i < 0 ? "" : arg.substring(i + 1)));
+    };
 
     /**
      * The number of active invitations (for the tab badge).
@@ -1303,7 +1306,8 @@
      * @returns {Promise<void>}
      */
     function userManMain() {
-        Sw.Cells.ClientActions.simpleAuthTokens = tokensAction;
+        Sw.Cells.ClientActions.simpleAuthTokens = tokensAction(editStoredUserTokens);
+        Sw.Cells.ClientActions.simpleAuthKeyTokens = tokensAction(editApiKeyTokens);
         return Sw.Page.Main(async () => {
             let denied = false;
             const notAllowed = e => {

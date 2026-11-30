@@ -2448,31 +2448,68 @@
 
     /**
      * Merge new chart data into the live chart data so Chart.js animates the change: datasets are matched by label (removed /
-     * inserted), x positions by label text (labels, data and same length color arrays spliced), then values and array colors
-     * are copied.
+     * inserted), x positions by label text (labels, data and same length color arrays spliced; repeated labels match by occurrence),
+     * both are then reordered to the new order, then values and array colors are copied.
      * @param {object} cd The live chart.data (mutated).
      * @param {object} nd The new data.
      */
     function mergeInto(cd, nd) {
         const cds = cd.datasets, nds = nd.datasets;
+        /**
+         * Match keys: the label text plus its occurrence number, so repeated labels match one to one (a plain label key matched the
+         * first repeat only, the others were inserted again on every poll: the chart grew) and array labels (multi line) match by text.
+         * @param {Array} a Labels.
+         * @returns {string[]} Keys.
+         */
+        const keys = a => {
+            const seen = new Map();
+            return a.map(l => {
+                const t = String(l ?? "");
+                const n = seen.get(t) ?? 0;
+                seen.set(t, n + 1);
+                return t + "\u0000" + n;
+            });
+        };
+        /**
+         * Reorder an array in place so that it follows the new order (after the removals and the insertions both hold the same keys,
+         * but a new order, ex: a chart ordered by value, left the old one: the values were then copied to the wrong labels).
+         * @param {Array} a The array (mutated).
+         * @param {number[]} from For each new index, the current index.
+         */
+        const permute = (a, from) => {
+            const c = a.slice();
+            for (let j = 0; j < from.length; ++j)
+                a[j] = c[from[j]];
+        };
         //  Datasets by label
-        const oldDs = new Map(cds.map((d, i) => [d.label, i]));
+        const ndKeys = keys(nds.map(d => d.label));
+        const oldDs = new Map(keys(cds.map(d => d.label)).map((k, i) => [k, i]));
         const addDs = [];
-        nds.forEach((d, i) => {
-            if (oldDs.has(d.label))
-                oldDs.delete(d.label);
+        ndKeys.forEach((k, i) => {
+            if (oldDs.has(k))
+                oldDs.delete(k);
             else
                 addDs.push(i);
         });
         Array.from(oldDs.values()).sort((a, b) => b - a).forEach(i => cds.splice(i, 1));
         addDs.forEach(i => cds.splice(i, 0, null));
+        {
+            const live = [];
+            cds.forEach((d, i) => d && live.push(i));
+            const pos = new Map(keys(live.map(i => cds[i].label)).map((k, n) => [k, live[n]]));
+            //  (the inserted datasets are null: they keep their new index)
+            const from = ndKeys.map((k, i) => cds[i] === null ? i : (pos.get(k) ?? i));
+            if (from.some((f, i) => f !== i))
+                permute(cds, from);
+        }
         //  X positions by label
         const cl = cd.labels, nl = nd.labels;
-        const oldX = new Map(cl.map((l, i) => [l, i]));
+        const nlKeys = keys(nl);
+        const oldX = new Map(keys(cl).map((k, i) => [k, i]));
         const addX = [];
-        nl.forEach((l, i) => {
-            if (oldX.has(l))
-                oldX.delete(l);
+        nlKeys.forEach((k, i) => {
+            if (oldX.has(k))
+                oldX.delete(k);
             else
                 addX.push(i);
         });
@@ -2504,14 +2541,36 @@
             });
             len += insert ? 1 : -1;
         };
+        //  The new index of each live x position (kept in step with the splices, to reorder them to the new order at the end)
+        const newIndex = new Map(nlKeys.map((k, i) => [k, i]));
+        const tag = keys(cl).map(k => newIndex.get(k) ?? -1);
         Array.from(oldX.values()).sort((a, b) => b - a).forEach(i => {
             cl.splice(i, 1);
+            tag.splice(i, 1);
             spliceX(i, false);
         });
         addX.forEach(i => {
             cl.splice(i, 0, nl[i]);
+            tag.splice(i, 0, i);
             spliceX(i, true);
         });
+        //  A new order (ex: ordered by value, or the top n of a limited chart changed): the values were copied by index, so a label
+        //  showed the value of another one (or a moved label looked like a new one); reorder the labels, values and color arrays
+        if (tag.some((t, i) => t !== i)) {
+            const from = new Array(tag.length);
+            tag.forEach((t, i) => from[t] = i);
+            permute(cl, from);
+            cds.forEach(ds => {
+                if (!ds)
+                    return;
+                const n = ds.data.length;
+                permute(ds.data, from);
+                ["backgroundColor", "borderColor"].forEach(k => {
+                    if (Array.isArray(ds[k]) && ds[k].length === n)
+                        permute(ds[k], from);
+                });
+            });
+        }
         //  Values and colors
         nds.forEach((n, i) => {
             const c = cds[i];

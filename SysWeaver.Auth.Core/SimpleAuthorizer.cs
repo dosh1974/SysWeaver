@@ -605,24 +605,27 @@ namespace SysWeaver.Auth
             /// <summary>
             /// Actions on the user
             /// </summary>
-            //  The value is "rowToken,name,canChange,tokens" ({0}, {2}, {3} and {4}; the name and the tokens are escaped, see EscapeActionPart), null (no
-            //  actions) for users that aren't stored users or when the caller can't manage users. The row token can't be guessed (an HMAC with a per
-            //  process key), so a plain link or GET request can't remove a user. Remove is final; Change tokens is a client action of the page (a dialog).
+            //  The value is "rowToken,name,canChange,tokens,removeApi,canRemove,tokensAction" ({0}, {2}, {3}, {4}, {5}, {6} and {7}; the name and the
+            //  tokens are escaped, see EscapeActionPart), null (no actions) for users that aren't stored users or API keys, or when the caller can't
+            //  manage them. removeApi is RemoveStoredUserRow (stored users) or RemoveApiKeyRow (API keys); tokensAction is the client action of the
+            //  page: simpleAuthTokens (stored users, SetStoredUserTokens) or simpleAuthKeyTokens (API keys, SetApiKeyTokens: service tokens only).
+            //  The row token can't be guessed (an HMAC with a per process key), so a plain link or GET request can't remove a user. Remove is final;
+            //  Change tokens is a client action of the page (a dialog).
             [TableDataActionsFull(new[] { TableDataActionFlags.None, TableDataActionFlags.Final },
                 "Change tokens",
-                "Change the tokens (roles) of the user, the user is signed out when they change",
-                "!simpleAuthTokens:{2}:{4}",
+                "Change the tokens (roles) of the user or API key, it is signed out when they change",
+                "!{7}:{2}:{4}",
                 "../icons/lock.svg",
                 "-",
                 "{3}",
                 "",
 
                 "Remove",
-                "Remove the user, the user is signed out at once",
-                "../Api/simpleAuth/RemoveStoredUserRow?\"{0}\"",
+                "Remove the user or API key, it is signed out at once",
+                "../Api/simpleAuth/{5}?\"{0}\"",
                 "../icons/user_delete.svg",
-                "Remove the user {2}?\nThe user is signed out at once, and a removed user can't be restored.",
-                "{3}",
+                "Remove {2}?\nIt is signed out at once, and it can't be restored.",
+                "{6}",
                 "{2} was removed")]
             [TableDataOrder(100)]
             public readonly String Actions;
@@ -650,7 +653,8 @@ namespace SysWeaver.Auth
 
         /// <summary>
         /// The built-in users: the users of the service configuration, the user file, the stored users (added in the app) and the API keys.
-        /// A caller that may manage users (<see cref="Roles.Admin"/>) gets the actions of the stored users (change tokens, remove).
+        /// A caller that may manage users (<see cref="Roles.Admin"/>) gets the actions of the stored users (change tokens, remove), a caller that may
+        /// manage API keys (<see cref="SimpleAuthorizerParams.ApiKeyManagementAuth"/>) gets the actions of the API keys (change tokens, remove).
         /// </summary>
         /// <param name="r">Parameters</param>
         /// <param name="context">The caller (handled internally by the web api)</param>
@@ -664,6 +668,7 @@ namespace SysWeaver.Auth
         {
             var caller = context?.CallerAuth;
             var manage = Params.AllowStoredUsers && (caller != null) && caller.IsValid(UserManagementAuth);
+            var manageKeys = (ApiKeyDefaultTokens != null) && (caller != null) && caller.IsValid(ManagementAuth);
             var configTime = ConfigFileTime();
             var fileTime = UserFileTime();
             Dictionary<String, int> passkeys = null;
@@ -680,8 +685,14 @@ namespace SysWeaver.Auth
                 {
                     var t = x.Auth.Tokens;
                     var tokens = t == null ? "" : String.Join(',', t.Order(StringComparer.Ordinal));
-                    var canChange = NotHeld(context, tokens).Length == 0;
-                    actions = String.Join(',', UserRowToken(x.Auth.Username), EscapeActionPart(x.Auth.Username), canChange ? "1" : "0", EscapeActionPart(tokens));
+                    var canChange = NotHeld(context, tokens).Length == 0 ? "1" : "0";
+                    actions = String.Join(',', UserRowToken(x.Auth.Username), EscapeActionPart(x.Auth.Username), canChange, EscapeActionPart(tokens), nameof(RemoveStoredUserRow), canChange, "simpleAuthTokens");
+                }
+                else if (manageKeys && (x.Source == UserSources.ApiKey))
+                {
+                    var t = x.Auth.Tokens;
+                    var tokens = t == null ? "" : String.Join(',', t.Order(StringComparer.Ordinal));
+                    actions = String.Join(',', ApiKeyRowToken(x.Auth.Username), EscapeActionPart(x.Auth.Username), "1", EscapeActionPart(tokens), nameof(RemoveApiKeyRow), "1", "simpleAuthKeyTokens");
                 }
                 return new UserRow(x, configTime, fileTime, passkeys, actions);
             }));

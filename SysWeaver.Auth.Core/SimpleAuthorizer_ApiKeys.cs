@@ -80,6 +80,7 @@ namespace SysWeaver.Auth
                 d[nameof(GetApiKeys)] = aa;
                 d[nameof(AddApiKey)] = aa;
                 d[nameof(RemoveApiKey)] = aa;
+                d[nameof(RemoveApiKeyRow)] = aa;
                 d[nameof(SetApiKeyAddresses)] = aa;
                 d[nameof(SetApiKeyTokens)] = aa;
             }
@@ -399,6 +400,32 @@ namespace SysWeaver.Auth
                 UpdateUsers();
                 return true;
             }
+        }
+
+        /// <summary>
+        /// Remove an API key from the "Remove" action of the users table (<see cref="UsersTable"/>), as <see cref="RemoveApiKey"/>.
+        /// The row token can't be guessed, so a plain link or GET request (ex: an image on another site) can't remove a key.
+        /// Requires <see cref="SimpleAuthorizerParams.ApiKeyManagementAuth"/> (disabled if API keys are disabled).
+        /// </summary>
+        /// <param name="rowToken">The row token of the key (from the users table)</param>
+        /// <param name="context">The caller (handled internally by the web api), named in the log line, may be null</param>
+        /// <returns>True when removed</returns>
+        /// <exception cref="SysWeaver.Net.HttpResponseException">410: there is no API key with the token (it may already be removed)</exception>
+        [WebApi(ApiKeyPath)]
+        [WebApiAuth(ManagementAuthDisabled)]
+        [WebApiAudit(ApiKeyAuditGroup)]
+        public bool RemoveApiKeyRow(String rowToken, IAuthorizedRequest context = null)
+        {
+            rowToken = rowToken?.Trim() ?? "";
+            String name = null;
+            if (rowToken.Length > 0)
+            {
+                lock (ApiKeyLock)
+                    name = ReadApiKeyRecords().FirstOrDefault(x => String.Equals(ApiKeyRowToken(x.Name), rowToken, StringComparison.Ordinal))?.Name;
+            }
+            if (name == null)
+                throw SysWeaver.Net.HttpResponseException.Gone("Can't remove the API key: it doesn't exist (it may already be removed), refresh the list");
+            return RemoveApiKey(name, context);
         }
 
         /// <summary>

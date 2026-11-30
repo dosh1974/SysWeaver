@@ -346,9 +346,16 @@ namespace SysWeaver.Auth
         /// The row token of a user in the users table: an HMAC of the (lower case) user name with a per process key, 22 url safe chars.
         /// It can't be guessed, so a plain link or GET request can't use a row action.
         /// </summary>
-        static String UserRowToken(String name)
+        static String UserRowToken(String name) => RowToken("user|", name);
+
+        /// <summary>
+        /// The row token of an API key in the users table (as <see cref="UserRowToken"/>, never the same as the token of a user with the same name)
+        /// </summary>
+        static String ApiKeyRowToken(String name) => RowToken("key|", name?.Trim());
+
+        static String RowToken(String prefix, String name)
         {
-            var h = System.Security.Cryptography.HMACSHA256.HashData(RowTokenKey, System.Text.Encoding.UTF8.GetBytes("user|" + (name ?? "").FastToLower()));
+            var h = System.Security.Cryptography.HMACSHA256.HashData(RowTokenKey, System.Text.Encoding.UTF8.GetBytes(prefix + (name ?? "").FastToLower()));
             return Convert.ToBase64String(h, 0, 16).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         }
 
