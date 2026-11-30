@@ -16,7 +16,7 @@ namespace SysWeaver.ExchangeRate
     [RequiredDep<IRateSource>]
     [WebApiUrl("ExchangeRates")]
     [WebMenuPath(null, "Data/ExchangeRates", "Exchange rates", "Exchange rates and their sources", "IconRefund", 10)]
-    public sealed partial class ExchangeRateService : IDisposable, IPerfMonitored, IHaveStats
+    public sealed partial class ExchangeRateService : IDisposable, IPerfMonitored, IHaveStats, IRunTimeWebApiAuth
     {
         /// <summary>
         /// Create the service, all rate sources of the manager are used
@@ -27,6 +27,15 @@ namespace SysWeaver.ExchangeRate
         {
             p = p ?? new ExchangeRateParams();
             Manager = manager;
+
+            var auth = p.Auth;
+            MethodAuths = new Dictionary<String, String>(StringComparer.Ordinal)
+            {
+                { nameof(RatesTable), auth },
+                { nameof(SourcesTable), auth },
+                { nameof(AllRatesTable), auth },
+            }.Freeze();
+
 
             Dictionary<String, String> newToOldMap = new(StringComparer.Ordinal);
             foreach (var x in p.OldToNewRateMap.Nullable())
@@ -94,6 +103,8 @@ namespace SysWeaver.ExchangeRate
         /// <inheritdoc />
         public PerfMonitor PerfMon { get; } = new PerfMonitor(SystemName);
 
+        public IReadOnlyDictionary<string, string> MethodAuths { get; init; }
+
         /// <summary>
         /// The source currently used for rates, or a note when no source has any rates yet (a fresh install without a cache, all sources failing).
         /// </summary>
@@ -145,7 +156,6 @@ namespace SysWeaver.ExchangeRate
         /// <returns>The rates if they are newer than <paramref name="newerThan"/>, else null</returns>
         [WebApi]
         [WebApiAuth(Roles.Service)]
-
         public Rates SyncRates(DateTime newerThan)
         {
             var r = GetRates();
