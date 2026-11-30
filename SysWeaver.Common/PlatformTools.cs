@@ -128,6 +128,23 @@ namespace SysWeaver
         bool Reboot();
 
         /// <summary>
+        /// The name of the built-in administrator account (Windows: the local account with RID 500, usually "Administrator"; Linux: "root"),
+        /// used by <see cref="UnblockUser(string)"/> when no user name is given.
+        /// Null if <see cref="UnblockUser(string)"/> isn't supported.
+        /// </summary>
+        String AdminUserName { get; }
+
+        /// <summary>
+        /// Unblock a user account that was locked (ex: after too many failed logins caused by RDP or SSH password spraying).
+        /// Windows: clears the "disabled" and "locked out" flags of a local account (same as "net user NAME /active:yes").
+        /// Linux: resets the failed login counters of pam_faillock ("faillock --user NAME --reset") and pam_tally2 (when installed).
+        /// The process must run elevated (Windows) or as root / with password less sudo (Linux).
+        /// </summary>
+        /// <param name="userName">The name of the (local) user, null or empty for the built-in administrator account (<see cref="AdminUserName"/>)</param>
+        /// <returns>null if successful, else the exception that occurred (ex: a <see cref="NotSupportedException"/> if not supported)</returns>
+        Exception UnblockUser(String userName);
+
+        /// <summary>
         /// Make a directory accessible to all users
         /// </summary>
         /// <param name="directoryName">The full path to the directory</param>
@@ -216,6 +233,18 @@ namespace SysWeaver
         /// <returns>Always false.</returns>
         public bool Reboot()
             => false;
+
+        /// <summary>
+        /// Not supported, always null.
+        /// </summary>
+        public String AdminUserName => null;
+
+        /// <summary>
+        /// Not supported.
+        /// </summary>
+        /// <param name="userName">Ignored.</param>
+        /// <returns>Always a <see cref="NotSupportedException"/>.</returns>
+        public Exception UnblockUser(String userName) => new NotSupportedException("Unblocking users is not supported on " + Name);
 
         /// <summary>
         /// Does nothing.

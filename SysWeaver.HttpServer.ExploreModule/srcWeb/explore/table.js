@@ -1921,6 +1921,22 @@
         }
 
         /**
+         * The nodes of a multi line text: a text node per line with a line break element between them.
+         * @param {string} text The text ("\r\n", "\r" and "\n" are line breaks).
+         * @returns {Node[]} The nodes.
+         */
+        static Lines(text) {
+            const res = [];
+            text.split(/\r\n|\r|\n/).forEach((line, i) => {
+                if (i > 0)
+                    res.push(document.createElement("br"));
+                if (line)
+                    res.push(document.createTextNode(line));
+            });
+            return res;
+        }
+
+        /**
          * Make the nodes of one item.
          * @param {object} row The row.
          * @param {function(object, number): *} get The value of a column index.
@@ -1974,8 +1990,14 @@
                     else
                         n.nodeValue = "";
                 }
-                else
-                    n.nodeValue = CardTemplate.Text(v, x);
+                else {
+                    const text = CardTemplate.Text(v, x);
+                    //  Multi line text keeps its lines: a line break element between the lines (text nodes, so still no markup)
+                    if (!textOnly && v.Col && /[\r\n]/.test(text))
+                        n.replaceWith(...CardTemplate.Lines(text));
+                    else
+                        n.nodeValue = text;
+                }
             });
             if (this.Levels) {
                 frag.querySelectorAll("[data-level],[data-days]").forEach(CardTemplate.Level);

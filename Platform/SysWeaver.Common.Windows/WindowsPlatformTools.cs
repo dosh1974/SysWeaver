@@ -149,6 +149,101 @@ namespace SysWeaver
             => ExitWindows(ExitWindowsFlags.Reboot, ShutdownReason.FlagPlanned, true);
 
 
+        /// <summary>
+        /// The name of the built-in administrator account: the local account whose SID ends with the RID 500 (it may be renamed or localized),
+        /// "Administrator" if it can't be found.
+        /// </summary>
+        public String AdminUserName => InternalAdminUserName.Value;
+
+        static readonly Lazy<String> InternalAdminUserName = new Lazy<string>(GetAdminUserName);
+
+        static String GetAdminUserName()
+        {
+            try
+            {
+                using ManagementObjectSearcher searcher = new("SELECT Name, SID FROM Win32_UserAccount WHERE LocalAccount = TRUE");
+                using var res = searcher.Get();
+                foreach (ManagementObject x in res)
+                {
+                    using (x)
+                    {
+                        var sid = x["SID"]?.ToString();
+                        if ((sid != null) && sid.StartsWith("S-1-5-21-", StringComparison.Ordinal) && sid.EndsWith("-500", StringComparison.Ordinal))
+                        {
+                            var name = x["Name"]?.ToString();
+                            if (!String.IsNullOrEmpty(name))
+                                return name;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+            return "Administrator";
+        }
+
+        /// <summary>
+        /// Unblock a local user account: clears the "disabled" and "locked out" flags (same as "net user NAME /active:yes"), using NetUserSetInfo.
+        /// Requires that the process runs elevated.
+        /// </summary>
+        /// <param name="userName">The name of the local user, null or empty for the built-in administrator account (<see cref="AdminUserName"/>)</param>
+        /// <returns>null if successful (or the account wasn't blocked), else the exception that occurred (also tracked in the stats).</returns>
+        public Exception UnblockUser(String userName)
+        {
+            try
+            {
+                userName = userName?.Trim();
+                if (String.IsNullOrEmpty(userName))
+                    userName = AdminUserName;
+                if ((userName.Length > 256) || (userName.IndexOfAny(InvalidUserNameChars) >= 0))
+                    throw new ArgumentException("Invalid user name \"" + userName + "\"", nameof(userName));
+                var err = NetUserGetInfo(null, userName, 1, out var buf);
+                if (err != 0)
+                    throw NetApiException(err, "Failed to get the account of \"" + userName + "\"");
+                uint flags;
+                try
+                {
+                    flags = Marshal.PtrToStructure<USER_INFO_1>(buf).usri1_flags;
+                }
+                finally
+                {
+                    NetApiBufferFree(buf);
+                }
+                const uint clear = UF_ACCOUNTDISABLE | UF_LOCKOUT;
+                if ((flags & clear) == 0)
+                    return null;
+                var info = new USER_INFO_1008
+                {
+                    usri1008_flags = flags & ~clear,
+                };
+                err = NetUserSetInfo(null, userName, 1008, ref info, out var _);
+                if (err != 0)
+                    throw NetApiException(err, "Failed to unblock the account of \"" + userName + "\"");
+                return null;
+            }
+            catch (Exception ex)
+            {
+                Exs.OnException(ex);
+                return ex;
+            }
+        }
+
+        static readonly char[] InvalidUserNameChars = "\"/\\[]:;|=,+*?<>\0\r\n\t".ToCharArray();
+
+        static Exception NetApiException(int err, String message)
+        {
+            var text = err switch
+            {
+                NERR_UserNotFound => "The user name could not be found",
+                NERR_InvalidComputer => "The computer name is invalid",
+                _ => new System.ComponentModel.Win32Exception(err).Message,
+            };
+            var m = String.Concat(message, ": ", text, " (", err.ToString(), ')');
+            return err == ERROR_ACCESS_DENIED ? new UnauthorizedAccessException(m) : new Exception(m);
+        }
+
+
         static readonly SecurityIdentifier Everyone = new SecurityIdentifier(WellKnownSidType.WorldSid, null);
 
 
@@ -308,6 +403,40 @@ namespace SysWeaver
 
         [DllImport("kernel32")]
         static extern int GetLastError();
+
+        const uint UF_ACCOUNTDISABLE = 0x0002;
+        const uint UF_LOCKOUT = 0x0010;
+        const int ERROR_ACCESS_DENIED = 5;
+        const int NERR_InvalidComputer = 2351;
+        const int NERR_UserNotFound = 2221;
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct USER_INFO_1
+        {
+            public IntPtr usri1_name;
+            public IntPtr usri1_password;
+            public uint usri1_password_age;
+            public uint usri1_priv;
+            public IntPtr usri1_home_dir;
+            public IntPtr usri1_comment;
+            public uint usri1_flags;
+            public IntPtr usri1_script_path;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct USER_INFO_1008
+        {
+            public uint usri1008_flags;
+        }
+
+        [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
+        static extern int NetUserGetInfo(String servername, String username, int level, out IntPtr bufptr);
+
+        [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
+        static extern int NetUserSetInfo(String servername, String username, int level, ref USER_INFO_1008 buf, out int parm_err);
+
+        [DllImport("netapi32.dll")]
+        static extern int NetApiBufferFree(IntPtr buffer);
 
         [DllImport("user32.dll", SetLastError = true)]
         static extern int ExitWindowsEx(ExitWindowsFlags uFlags, ShutdownReason dwReason);

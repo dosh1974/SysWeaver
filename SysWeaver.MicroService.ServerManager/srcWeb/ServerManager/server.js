@@ -5,13 +5,14 @@
  * entry from `<body onload>`.
  *
  * Design v2 page anatomy (Design v2, PORTING.md B11 "Server"), built from the shared ui components (ui/page.js):
- *  - Sw.PageLayout: page header "Server" (the menu name), a one line description, actions "Deleted files" and "Reboot..." (danger outline,
+ *  - Sw.PageLayout: page header "Server" (the menu name), a one line description, actions "Deleted files", "Unblock <admin>" and
+ *    "Unblock user..." (admins only, when the platform supports it, see GetServerInfo AdminUser) and "Reboot..." (danger outline,
  *    confirmed),
  *  - Sw.Facts: the facts strip (Host, Operating system, Processors, Memory, Processes, Server time) instead of the old pill row,
  *  - Sw.Kpi: KPI tiles with a meter for the running services, CPU, Memory and every drive (instead of the donut charts, fed by the same
  *    chart apis at the same rate, so the page sends the same requests as the original page).
  *
- * Globals defined: `serverMain`, `serverMetricsMain`, `smReboot`, class `SmServerClock`.
+ * Globals defined: `serverMain`, `serverMetricsMain`, `smReboot`, `smUnblockUser`, class `SmServerClock`.
  *
  * Server API (relative to ServerManager/), the same requests as the original page: GetServerInfo (once), GetServerStats (every 5 s), the
  * chart apis GetServicesChart, GetCpuChart, GetMemChart (every 2 s) and GetDriveChart?<i> (every 10 s; the rate is the RefreshRate of the
@@ -204,6 +205,36 @@ function serverMain() {
                         _TF("Nothing is deleted by this button.", "Tool tip line of a button that opens the folder with backups of deleted and replaced files")),
                     OnClick: () => Sw.Page.Navigate("../ServerManager/Bak/explore", "_self"),
                 }),
+                //  Unblock a locked user (only sent to admins on platforms that support it, AdminUser is the built-in admin account)
+                ...(info.AdminUser ? [
+                    new Sw.Button({
+                        Text: _T("Unblock {0}", info.AdminUser, "Text of a button that unblocks (unlocks) the built-in administrator account of the server, {0} is the account name, ex: Administrator or root"),
+                        Icon: "unlock",
+                        Title: SmShared.Lines(
+                            _T("Unblock the \"{0}\" account of the server.", info.AdminUser, "Tool tip line of a button that unblocks the built-in administrator account, {0} is the account name"),
+                            _TF("Use it when the account is locked after too many failed logins (ex: RDP or SSH password attacks).", "Tool tip line of a button that unblocks the built-in administrator account")),
+                        OnClick: () => smUnblockUser(info.AdminUser),
+                    }),
+                    new Sw.Button({
+                        Text: _TF("Unblock user...", "Text of a button that asks for a user name and unblocks (unlocks) that user account on the server"),
+                        Icon: "user",
+                        Title: _TF("Unblock a user account of the server (asks for the user name first)", "Tool tip of a button that asks for a user name and unblocks that user account"),
+                        OnClick: async () => {
+                            const user = await Sw.Dialog.Prompt(
+                                _TF("Unblock user", "Title of the dialog asking for the name of a user account to unblock"),
+                                "",
+                                info.AdminUser,
+                                {
+                                    Text: _T("The name of the user account on {0} to unblock. Leave it empty to unblock \"{1}\".", info.Machine, info.AdminUser, "Text of the dialog asking for a user account to unblock, {0} is the server name, {1} is the built-in administrator account name"),
+                                    Label: _TF("User name", "Label of the user name input of the unblock user dialog"),
+                                    OkText: _TF("Unblock", "Text of the OK button of the unblock user dialog"),
+                                });
+                            if (user === null)
+                                return;
+                            await smUnblockUser(user || info.AdminUser);
+                        },
+                    }),
+                ] : []),
                 new Sw.Button({
                     Text: _TF("Reboot...", "Text of a button that reboots the server (asks for a confirmation first)"),
                     Icon: "power",
@@ -366,6 +397,22 @@ async function smReboot(host, processes, info, infoAt) {
         Sw.Info(_TF("Rebooting the server", "Message shown when the server reboot was started"));
     else
         Sw.Fail(_TF("Failed to reboot the server", "Message shown when the server reboot failed"));
+}
+
+/**
+ * The Unblock user command: asks the server to unblock a (locked) user account, UnblockUser (admins only, audited).
+ * @param {string} user - The name of the user account (empty for the built-in administrator account).
+ * @returns {Promise<void>}
+ */
+async function smUnblockUser(user) {
+    try {
+        const name = await Sw.Net.Get("UnblockUser?" + encodeURIComponent(JSON.stringify(user || "")), { Reload: true });
+        if (name)
+            Sw.Info(_T("Unblocked the user \"{0}\"", name, "Message shown when a user account on the server was unblocked, {0} is the user name"));
+    }
+    catch (e) {
+        Sw.Fail(_T("Failed to unblock the user \"{0}\", error: {1}", user, e.message, "Error message when unblocking a user account on the server failed, {0} is the user name, {1} the error"));
+    }
 }
 
 /**

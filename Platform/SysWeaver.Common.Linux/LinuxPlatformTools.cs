@@ -165,6 +165,117 @@ namespace SysWeaver
         }
 
         /// <summary>
+        /// Returns "root".
+        /// </summary>
+        public String AdminUserName => "root";
+
+        /// <summary>
+        /// Unblock a user that was locked out by failed logins (ex: SSH password spraying): resets the failed login counters of
+        /// pam_faillock ("faillock --user NAME --reset") and pam_tally2 ("pam_tally2 --user NAME --reset"), the ones that are installed.
+        /// The tools are run directly when the process runs as root, else using "sudo -n" (requires password less sudo).
+        /// A password locked with "passwd -l" / "usermod -L" is NOT unlocked (an intentionally locked root account stays locked).
+        /// </summary>
+        /// <param name="userName">The name of the user, null or empty for "root"</param>
+        /// <returns>null if successful (or no lockout tool is installed, so nothing can lock the user), else the exception that occurred (also tracked in the stats).</returns>
+        public Exception UnblockUser(String userName)
+        {
+            try
+            {
+                userName = userName?.Trim();
+                if (String.IsNullOrEmpty(userName))
+                    userName = AdminUserName;
+                if (!ValidUserName().IsMatch(userName))
+                    throw new ArgumentException("Invalid user name \"" + userName + "\"", nameof(userName));
+                var getent = FindTool("getent");
+                if (getent != null)
+                {
+                    var (code, _) = RunTool(getent, false, "passwd", userName);
+                    if (code == 2)
+                        throw new Exception("The user \"" + userName + "\" could not be found");
+                }
+                bool asRoot = Environment.IsPrivilegedProcess;
+                var faillock = FindTool("faillock");
+                if (faillock != null)
+                {
+                    var (code, err) = RunTool(faillock, !asRoot, "--user", userName, "--reset");
+                    if (code != 0)
+                        throw new Exception(String.Concat("faillock failed with exit code ", code.ToString(), ": ", err));
+                }
+                var tally = FindTool("pam_tally2");
+                if (tally != null)
+                {
+                    var (code, err) = RunTool(tally, !asRoot, "--user", userName, "--reset");
+                    if (code != 0)
+                        throw new Exception(String.Concat("pam_tally2 failed with exit code ", code.ToString(), ": ", err));
+                }
+                return null;
+            }
+            catch (Exception ex)
+            {
+                Exs.OnException(ex);
+                return ex;
+            }
+        }
+
+        /// <summary>
+        /// A POSIX style user name (a name for useradd, including the "$" suffix of machine accounts), max 32 characters.
+        /// </summary>
+        [System.Text.RegularExpressions.GeneratedRegex(@"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,30}\$?$", System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+        private static partial System.Text.RegularExpressions.Regex ValidUserName();
+
+        static readonly String[] ToolFolders = ["/usr/sbin", "/sbin", "/usr/bin", "/bin"];
+
+        static String FindTool(String name)
+        {
+            foreach (var x in ToolFolders)
+            {
+                var f = Path.Combine(x, name);
+                if (File.Exists(f))
+                    return f;
+            }
+            return null;
+        }
+
+        static (int ExitCode, String Error) RunTool(String file, bool useSudo, params String[] args)
+        {
+            var pi = new ProcessStartInfo
+            {
+                FileName = useSudo ? "/usr/bin/sudo" : file,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                RedirectStandardInput = true,
+            };
+            if (useSudo)
+            {
+                pi.ArgumentList.Add("-n");
+                pi.ArgumentList.Add(file);
+            }
+            foreach (var a in args)
+                pi.ArgumentList.Add(a);
+            using var p = Process.Start(pi) ?? throw new Exception("Failed to start \"" + file + "\"");
+            p.StandardInput.Close();
+            var outTask = p.StandardOutput.ReadToEndAsync();
+            var errTask = p.StandardError.ReadToEndAsync();
+            if (!p.WaitForExit(15000))
+            {
+                try
+                {
+                    p.Kill(true);
+                }
+                catch
+                {
+                }
+                throw new TimeoutException("\"" + file + "\" didn't exit within 15 seconds");
+            }
+            p.WaitForExit();
+            var err = errTask.Result?.Trim();
+            if (String.IsNullOrEmpty(err))
+                err = outTask.Result?.Trim();
+            return (p.ExitCode, err ?? "");
+        }
+
+        /// <summary>
         /// Find the files that are ELF executables or scripts ("#!"), any name (shared library names, *.so and *.so.[version], are skipped), see <see cref="ExecutableFinder"/>.
         /// </summary>
         /// <param name="folder">The folder (not recursive).</param>

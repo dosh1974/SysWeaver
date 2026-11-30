@@ -46,6 +46,12 @@ namespace SysWeaver.MicroService
         /// The token required by RebootComputer (valid for at least 15 minutes), so a crafted link or a plain GET request can't reboot the computer
         /// </summary>
         public String RebootToken;
+
+        /// <summary>
+        /// The name of the built-in administrator account ("Administrator" on Windows, "root" on Linux) that UnblockUser unblocks by default.
+        /// Null if the caller isn't an admin or unblocking users isn't supported on this platform (hide the unblock commands)
+        /// </summary>
+        public String AdminUser;
     }
 
 

@@ -1040,6 +1040,33 @@ namespace SysWeaver.MicroService
             return true;
         }
 
+        /// <summary>
+        /// Unblock a user account that was locked (ex: after too many failed logins caused by RDP or SSH password spraying).
+        /// Windows: clears the "disabled" and "locked out" flags of a local account (same as "net user NAME /active:yes").
+        /// Linux: resets the failed login counters (pam_faillock / pam_tally2).
+        /// </summary>
+        /// <param name="user">The name of the user to unblock, null or empty for the built-in administrator account ("Administrator" on Windows, "root" on Linux)</param>
+        /// <returns>The name of the user that was unblocked</returns>
+        /// <exception cref="NotSupportedException">Unblocking users isn't supported on this platform</exception>
+        [WebApi]
+        [WebApiAuth(Roles.Admin)]
+        [WebApiAudit(AuditGroup)]
+        public String UnblockUser(String user)
+        {
+            var tools = PlatformTools.Current;
+            user = user?.Trim();
+            if (String.IsNullOrEmpty(user))
+                user = tools.AdminUserName ?? throw new NotSupportedException("Unblocking users is not supported on " + tools.Name);
+            var ex = tools.UnblockUser(user);
+            if (ex != null)
+            {
+                Manager.AddMessage(LogPrefix + "Failed to unblock user \"" + user + "\"", ex, MessageLevels.Warning);
+                throw ex;
+            }
+            Manager.AddMessage(LogPrefix + "Unblocked user \"" + user + "\"", MessageLevels.Info);
+            return user;
+        }
+
         #region Process info
 
         /// <summary>
@@ -1483,10 +1510,11 @@ namespace SysWeaver.MicroService
         /// <summary>
         /// Get static server info
         /// </summary>
+        /// <param name="context">Automatically populated by the request handler, don't use</param>
         /// <returns>Machine name, operating system, processor count, memory size, time zone and the current time (and a token that can be used to reboot the server)</returns>
         [WebApi]
         [WebApiAuth(Roles.AdminOps)]
-        public SmServerInfo GetServerInfo()
+        public SmServerInfo GetServerInfo(HttpServerRequest context)
         {
             var mi = MemInfo;
             var time = DateTime.UtcNow;
@@ -1508,6 +1536,8 @@ namespace SysWeaver.MicroService
                 Time = ltime.ToString("yyyy-MM-dd HH:mm:ss.fff"),
                 TzDayName = isDls ? t.DaylightName : t.StandardName,
                 RebootToken = SmProcessKillToken.CreateReboot(),
+                //  Only admins may unblock users (UnblockUser), and only if the platform supports it
+                AdminUser = context.Session.IsValid(Auth.AuthTools.AdminAuth) ? PlatformTools.Current.AdminUserName : null,
             };
         }
 
