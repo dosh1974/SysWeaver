@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>SysWeaver.Db.Sqlite</RootNamespace>
+    <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
+    <GenerateDocumentationFile>True</GenerateDocumentationFile>
+    <NoWarn>1701;1702;1591;CS0169;CS0649</NoWarn>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <Features>runtime-async=on</Features>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SysWeaver.Db\SysWeaver.Db.csproj" />
+  </ItemGroup>
+
+  <!-- the golden SQL tests check the FTS5 query rewrite -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="SysWeaver.Db.Tests" />
+  </ItemGroup>
+
+  <!-- System.Data.SQLite 2.x is managed only: the native SQLite (e_sqlite3, with JSON, FTS5 and the math functions) comes from SourceGear.sqlite3 -->
+  <ItemGroup>
+    <PackageReference Include="System.Data.SQLite" Version="2.0.4" />
+    <PackageReference Include="SourceGear.sqlite3" Version="3.53.4" />
+  </ItemGroup>
+
+</Project>

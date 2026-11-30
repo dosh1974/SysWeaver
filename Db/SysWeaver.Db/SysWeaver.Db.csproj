@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>SysWeaver.Db</RootNamespace>
+    <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
+    <GenerateDocumentationFile>True</GenerateDocumentationFile>
+    <NoWarn>1701;1702;1591</NoWarn>
+    <!-- Sketch phase: stubs have unused fields / events, remove when implementing -->
+    <NoWarn>$(NoWarn);CS0169;CS0649;CS0414;CS0067</NoWarn>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <Features>runtime-async=on</Features>
+  </PropertyGroup>
+
+  <!-- The provider dialects share internal rendering helpers of the core (statement shapes where MySql and PostgreSql differ) -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="SysWeaver.Db.MySql" />
+    <InternalsVisibleTo Include="SysWeaver.Db.PostgreSql" />
+    <InternalsVisibleTo Include="SysWeaver.Db.MsSql" />
+    <InternalsVisibleTo Include="SysWeaver.Db.Sqlite" />
+    <!-- TableData: the dynamic select builder's EXPLAIN prefix / time limit hint and the dialect's plan and time limit hooks -->
+    <InternalsVisibleTo Include="SysWeaver.Db.TableData" />
+  </ItemGroup>
+
+  <!-- Db agnostic core: no provider packages here, only System.Data.Common (part of the framework) -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\SysWeaver.Common\SysWeaver.Common.csproj" />
+    <ProjectReference Include="..\..\SysWeaver.Compression\SysWeaver.Compression.csproj" />
+    <ProjectReference Include="..\..\SysWeaver.Serialization\SysWeaver.Serialization.csproj" />
+  </ItemGroup>
+
+</Project>

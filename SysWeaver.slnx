@@ -24,6 +24,15 @@
   <Folder Name="/Converter/">
     <Project Path="Converter/SysWeaver.Converter.Js/SysWeaver.Converter.Js.csproj" />
   </Folder>
+  <Folder Name="/Db/">
+    <Project Path="Db/SysWeaver.Db.Generators/SysWeaver.Db.Generators.csproj" />
+    <Project Path="Db/SysWeaver.Db.MsSql/SysWeaver.Db.MsSql.csproj" />
+    <Project Path="Db/SysWeaver.Db.MySql/SysWeaver.Db.MySql.csproj" />
+    <Project Path="Db/SysWeaver.Db.PostgreSql/SysWeaver.Db.PostgreSql.csproj" />
+    <Project Path="Db/SysWeaver.Db.Sqlite/SysWeaver.Db.Sqlite.csproj" />
+    <Project Path="Db/SysWeaver.Db.TableData/SysWeaver.Db.TableData.csproj" />
+    <Project Path="Db/SysWeaver.Db/SysWeaver.Db.csproj" />
+  </Folder>
   <Folder Name="/Internet/">
     <Project Path="Internet/SysWeaver.WebBrowser.Cef/SysWeaver.WebBrowser.Cef.csproj" />
     <Project Path="Internet/SysWeaver.WebBrowser.WebView2/SysWeaver.WebBrowser.WebView2.csproj" />

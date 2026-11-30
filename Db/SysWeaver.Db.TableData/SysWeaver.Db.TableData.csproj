@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Serve db tables (typed or dynamic) as SysWeaver TableData: filtering, sorting, searching, paging. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>SysWeaver.Db</RootNamespace>
+    <GenerateDocumentationFile>True</GenerateDocumentationFile>
+    <NoWarn>1701;1702;1591;CS0169;CS0649;CS0414;CS0067</NoWarn>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <Features>runtime-async=on</Features>
+  </PropertyGroup>
+
+  <!-- The plan parser (DbTableDataPlan) is tested directly with captured plans of every format -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="SysWeaver.Db.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SysWeaver.Db\SysWeaver.Db.csproj" />
+    <ProjectReference Include="..\..\SysWeaver.TableData\SysWeaver.TableData.csproj" />
+  </ItemGroup>
+
+</Project>

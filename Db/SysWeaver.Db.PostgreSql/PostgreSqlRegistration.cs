@@ -1,0 +1,20 @@
+using System;
+using System.Runtime.CompilerServices;
+
+namespace SysWeaver.Db.PostgreSql
+{
+    /// <summary>
+    /// Registers the provider in <see cref="DbProviders"/> when the assembly is loaded, so <c>DbParams.Provider = "PostgreSql"</c> finds it
+    /// without any code reference (the core loads SysWeaver.Db.*.dll next to the application).
+    /// </summary>
+    internal static class PostgreSqlRegistration
+    {
+#pragma warning disable CA2255 // intentional: provider packages register themselves when loaded (see DbProviders)
+        [ModuleInitializer]
+#pragma warning restore CA2255
+        internal static void Register()
+        {
+            DbProviders.Register("PostgreSql", static () => new PostgreSqlDbProvider());
+        }
+    }
+}

@@ -28,6 +28,12 @@ namespace SysWeaver.ExchangeRate
         /// </summary>
         public String CacheFolder;
 
+
+        /// <summary>
+        /// Auth required to use the API's
+        /// </summary>
+        public String Auth;
+
         /// <summary>
         /// Can contain a map for some fictive symbol to a real symbol.
         /// Ex: "NLE=SLL".
