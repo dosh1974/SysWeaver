@@ -1,11 +1,29 @@
 ﻿/*
  * SimpleAuth.css - styles of the SimpleAuthorizer pages of SysWeaver.Auth.Core (served as auth/SimpleAuth.css):
- * auth/index.html (password hash generator, pwdGenMain) and auth/KeyMan.html (API keys, keyManMain).
+ * auth/index.html (password hash generator, pwdGenMain), auth/KeyMan.html (API keys, keyManMain), auth/UserMan.html (built-in users:
+ * the users / invitations tabs and the invite user dialog, userManMain) and auth/accept.html (accept an invitation, acceptMain).
  *
  * Load after ../common/theme.css, ../sw/ui.css and Auth.css (MicroService.Auth, merged into the same auth/ folder),
  * which provide the card, fields, lists and buttons. Icon classes (IconLock, IconKey, IconCopy, IconDownload,
  * IconRemove, IconAdd) are defined in sw/ui.css. Not templated.
  */
+
+/* ===== Built-in users (UserMan.html, userManMain): a fill page, the tabs fill the rest of the page and each tab holds a table that fills it
+   (a tab panel is a block: without the flex column the table's scroll area, flex 1 1 0, collapsed to zero height) ===== */
+.auth-users-table {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.auth-users-tabs {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+    .auth-users-tabs > .sw-tabs-body {
+        margin-top: var(--sw-space-3, .75rem);
+    }
 
 /* ===== Tool pages (auth-tool: index.html, KeyMan.html; SimpleAuth.js toolPage -> AuthPage.SetHeader) =====
    The Design v2 form page layout itself (page header above a start aligned card) is shared by every auth page: Auth.css
@@ -18,12 +36,12 @@
         overflow: hidden;
     }
 
-/* The key and user lists: rows divided by hairlines (name and lines left, the actions right), no boxes in a box */
-.auth-tool .auth-list:is(.auth-keys, .auth-users) {
+/* The key list: rows divided by hairlines (name and lines left, the actions right), no boxes in a box */
+.auth-tool .auth-list.auth-keys {
     gap: 0;
 }
 
-    .auth-tool .auth-list:is(.auth-keys, .auth-users) > .auth-item {
+    .auth-tool .auth-list.auth-keys > .auth-item {
         display: grid;
         grid-template-columns: minmax(0, 1fr) auto;
         align-items: center;
@@ -35,11 +53,11 @@
         background: transparent;
     }
 
-        .auth-tool .auth-list:is(.auth-keys, .auth-users) > .auth-item:first-child {
+        .auth-tool .auth-list.auth-keys > .auth-item:first-child {
             border-top: 0;
         }
 
-        .auth-tool .auth-list:is(.auth-keys, .auth-users) > .auth-item > .auth-buttons {
+        .auth-tool .auth-list.auth-keys > .auth-item > .auth-buttons {
             grid-column: 2;
             grid-row: 1 / span 2;
             margin: 0;
@@ -52,11 +70,11 @@
         }
 
 /* Phones: the actions go below the name and the lines */
-html.SwNarrow .auth-tool .auth-list:is(.auth-keys, .auth-users) > .auth-item {
+html.SwNarrow .auth-tool .auth-list.auth-keys > .auth-item {
     grid-template-columns: minmax(0, 1fr);
 }
 
-    html.SwNarrow .auth-tool .auth-list:is(.auth-keys, .auth-users) > .auth-item > .auth-buttons {
+    html.SwNarrow .auth-tool .auth-list.auth-keys > .auth-item > .auth-buttons {
         grid-column: 1;
         grid-row: auto;
         /* (the four actions wrap at a large text size instead of leaving the window) */
@@ -64,7 +82,7 @@ html.SwNarrow .auth-tool .auth-list:is(.auth-keys, .auth-users) > .auth-item {
     }
 
         /* (44 px touch targets: UX guide 15 Phones and touch) */
-        html.SwNarrow .auth-tool .auth-list:is(.auth-keys, .auth-users) > .auth-item > .auth-buttons .sw-button {
+        html.SwNarrow .auth-tool .auth-list.auth-keys > .auth-item > .auth-buttons .sw-button {
             min-width: 2.75rem;
             min-height: 2.75rem;
         }
@@ -167,6 +185,41 @@ html.SwNarrow .auth-tool .auth-list:is(.auth-keys, .auth-users) > .auth-item {
     color: var(--sw-text-2);
     font-size: var(--sw-text-sm, 0.875rem);
 }
+
+/* ===== Invite user dialog (UserMan.html, inviteStoredUser): the text with the Reset icon button on its right ===== */
+.auth-invite-head {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--sw-space-3, 12px);
+}
+
+    .auth-invite-head > .sw-dialog-text {
+        flex: 1 1 auto;
+        min-width: 0;
+    }
+
+.auth-invite-tools {
+    flex: 0 0 auto;
+    display: flex;
+    gap: var(--sw-space-2, 8px);
+}
+
+/* ===== Accept invitation page (accept.html, acceptMain): the read only tokens as pills (the sw-tag of the table "Tags" cells) ===== */
+.auth-invite-tokens {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sw-space-1, 4px);
+}
+
+.auth-invite-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sw-space-1, 4px);
+}
+
+    .auth-invite-pills > .sw-tag {
+        margin: 0;
+    }
 
 /* The policy rules and the notes of the password hash generator (UX guide INP-30: text that changes from run to run can be selected and copied) */
 :where(.auth-hashgen-rules, .auth-hashgen-leak, .auth-hashgen-note) {

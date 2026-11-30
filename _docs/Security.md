@@ -82,7 +82,7 @@ The main remaining weaknesses are distributed password guessing, phishing of acc
 - **Per key tokens:** every key has its own tokens, "service" and / or scoped "service_<scope>" tokens. Each is a token of its own: a scoped token only reaches its own scope, not "service" end points. "debug" and "dev" users reach every service end point. So a key can be limited to the services that use it.
 - **Checking a key costs no PBKDF2**, so header auth stays fast.
 - **No keys in urls:** API keys are never accepted as one time tokens in a url (`?t=`). Those come from external authorizers and are validated server to server.
-- **Run time users** of the simple authorizer (the "Stored users" page) are stored encrypted like the API keys and managed by "admin" or "debug" users. Creating, removing and changing API keys and users is audited.
+- **Run time users** of the simple authorizer (the "Built-in users" page, or an invitation link) are stored encrypted like the API keys and managed by "admin" or "debug" users. Creating, removing and changing API keys and users is audited.
 - **No role escalation:** a caller may only give roles (tokens) it has itself, and may only change, remove, disable, enable, unlock or force a password reset on an account whose roles it all has. That holds for stored users, invitations and the user manager's administration of accounts. So an "admin" without "UserManagement" can't give it, and a "UserManagement" user can't touch an "Admin" account. A "debug" user has every role.
 
 ### The server can't be made to fetch internal addresses

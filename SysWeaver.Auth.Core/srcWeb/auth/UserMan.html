@@ -5,9 +5,11 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title data-translation_context="Browser tab title of the page where an administrator adds and removes the stored users of the server and changes their tokens">Stored users</title>
+    <title data-translation_context="Browser tab title of the page that lists the users of the service (configuration, user file, users added in the app and API keys), where an administrator adds, invites and removes users and changes their tokens">Built-in users</title>
     <script defer src="../sw/core.js"></script>
     <script defer src="../sw/ui.js"></script>
+    <script defer src="../edit/Edit.js"></script>
+    <script defer src="../explore/table.js"></script>
     <script defer src="Auth.js"></script>
     <script defer src="AuthUi.js"></script>
     <script defer src="SimpleAuth.js"></script>
@@ -17,9 +19,11 @@
     <link rel="manifest" href="../app/manifest.json">
     <link rel="stylesheet" href="../common/theme.css">
     <link rel="stylesheet" href="../sw/ui.css">
+    <link rel="stylesheet" href="../explore/table.css">
     <link rel="stylesheet" href="Auth.css">
     <link rel="stylesheet" href="SimpleAuth.css">
 </head>
-<body data-sw-main="userManMain()" class="Top">
+<body class="sw-root" data-sw-main="userManMain()">
+    <main class="auth-users"></main>
 </body>
 </html>

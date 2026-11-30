@@ -66,10 +66,17 @@ namespace SysWeaver.Auth
         public String ApiKeyAuth = "Service";
 
         /// <summary>
-        /// If true (the default) users can be added and removed at run time and their tokens changed (the "Stored users" page, by users with the "admin" or "debug" token),
+        /// If true (the default) users can be added and removed at run time and their tokens changed (the "Built-in users" page, by users with the "admin" or "debug" token),
         /// they are stored encrypted in <see cref="KeyValueStore.AllApp"/> (see <see cref="SimpleAuthorizer.AddStoredUser"/>).
         /// </summary>
         public bool AllowStoredUsers = true;
+
+        /// <summary>
+        /// The number of minutes an invitation link (see <see cref="SimpleAuthorizer.CreateInvite"/>) can be used, the default is 4 hours.
+        /// Invitations are kept in memory only (a restart ends them all), 0 or less disables invitations.
+        /// Requires <see cref="AllowStoredUsers"/>.
+        /// </summary>
+        public int InviteExpirationMinutes = 4 * 60;
 
         /// <summary>
         /// The auth (comma separated tokens) required to manage API keys.

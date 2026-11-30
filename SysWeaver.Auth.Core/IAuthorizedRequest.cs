@@ -11,5 +11,12 @@
         /// The authorization of the caller (the signed in user or API key of the request's session), null if no one is signed in.
         /// </summary>
         Authorization CallerAuth { get; }
+
+        /// <summary>
+        /// Sign in a user on the request's session, as a password sign in does (the session token is rotated and the on login handlers run).
+        /// </summary>
+        /// <param name="auth">The authorization to give the session</param>
+        /// <returns>True when signed in, false if there is no session, someone is already signed in or <paramref name="auth"/> is null</returns>
+        System.Threading.Tasks.Task<bool> SignIn(Authorization auth);
     }
 }

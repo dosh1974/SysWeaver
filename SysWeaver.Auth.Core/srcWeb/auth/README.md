@@ -19,10 +19,11 @@ Three developer / operator pages built with the auth page framework (`Sw.AuthUi`
 |---|---|
 | [`index.html`](index.html) | "Generate password hash" (menu Admin/GenPwd, role ops), calls `pwdGenMain()` |
 | [`KeyMan.html`](KeyMan.html) | "API key management" (menu Admin/KeyMan "API-key management", only when `CanManageKeys`), calls `keyManMain()` |
-| [`UserMan.html`](UserMan.html) | "Stored users" (menu Admin/UserMan, only when `CanManageUsers`: the "admin" or "debug" token), calls `userManMain()` |
-| [`cards.html`](cards.html) | Not a page: the card template (`user`) of the "Built-in users" table (`SimpleAuthorizer.UsersTable`, `[TableDataCard("+user@auth/cards")]`) |
-| [`SimpleAuth.js`](SimpleAuth.js) | The three pages (`Sw.SimpleAuth`) |
-| [`SimpleAuth.css`](SimpleAuth.css) | The hash generator form, the key and user lists and the key value styles |
+| [`UserMan.html`](UserMan.html) | "Built-in users" (menu Admin/UserMan, only when `CanManageUsers`: the "admin" or "debug" token), calls `userManMain()` |
+| [`accept.html`](accept.html) | "Accept invitation" (no menu, opened from an invitation link `accept.html?t=<token>`), calls `acceptMain()` |
+| [`cards.html`](cards.html) | Not a page: the card templates `user` (`SimpleAuthorizer.UsersTable`, `[TableDataCard("+user@auth/cards")]`) and `invite` (`SimpleAuthorizer.InvitesTable`) of the "Built-in users" page |
+| [`SimpleAuth.js`](SimpleAuth.js) | The four pages (`Sw.SimpleAuth`) |
+| [`SimpleAuth.css`](SimpleAuth.css) | The hash generator form, the key list, the key value, the invite dialog and the accept page styles |
 
 ## Relationships
 
@@ -50,25 +51,34 @@ A form page (`Sw.PageLayout` type "form", `body.Top`) with two cards. The *User*
 
 *Create new key* opens a dialog with a *Name* field (max 64, filtered live to letters, digits, `_`, `-`; the dialog says so in a visible note, and left out characters are named at the field, ex: "Left out spaces, "!": a name may only have letters, digits, "_" and "-".") and a *Tokens* field (prefilled with the tokens of `ApiKeysSupported`, checked as in the tokens dialog). Enter or the button submits; the button is disabled with the reason while the name is empty or the tokens are invalid. `AddApiKey {Name, Tokens}` returns the new `name:key`, which is copied to the clipboard (toast `Key "name" created and copied to the clipboard.`; removing a key closes its copy toast); a refusal (ex: the name exists) is a fail toast with the server's reason. The list refreshes every 30 s and after changes, keeping unchanged items (an item is rebuilt when its key, tokens or addresses change). The GETs (`ApiKeysSupported`, `AppInfo`, `GetApiKeys`) are plain requests (the server's cache headers apply, no cache bypass). A refused refresh (the role was taken away) shows the shared "not allowed" state once and the refresh goes on every 30 s; when a later refresh is allowed again the page loads again. The page keeps the default user change reloads (`KeepUserChanges`).
 
-### Stored users (`userManMain`)
+### Built-in users (`userManMain`)
 
-For users with the "admin" or "debug" token. `Api/simpleAuth/StoredUsersSupported` must be true (false: fail toast "Can't manage users for this service!", exception: "Not authorized to manage users!"; a warning icon). The page lists the stored users of `GetStoredUsers` (`{Name, Tokens, CanChange}`; the users of the configuration and the user file are not listed): name, a *Tokens* line ("none" for no tokens) and icon buttons *edit tokens* (`IconLock`, the "Tokens of "<name>"" dialog: comma separated, no spaces, `:` or `|` in a token, may be empty; saved with `SetStoredUserTokens {Name, Tokens}`, a refusal is shown at the field) and *remove* (a danger confirmation "Remove user", Cancel has the focus; `RemoveStoredUser`; then the focus goes to the Remove button of the next user, else the previous one, else *Add user*). When `CanChange` is false (the user has the "debug" token and the caller doesn't) both buttons are disabled with the reason "Only a user with the "debug" token may change this user".
+For users with the "admin" or "debug" token. Includes also `../edit/Edit.js`, `../explore/table.js` and `../explore/table.css` (`Sw.Table`, from SysWeaver.HttpServer.ExploreModule). `Api/simpleAuth/StoredUsersSupported` must be true (false: fail toast "Can't manage users for this service!"; refused: the shared "not allowed" state). A `Sw.PageLayout` "fill" page (as the Users page of the user manager) with the header actions *Add user* and *Invite user* (only when invitations are enabled) and the tabs:
 
-*Add user* opens a dialog with a *User line* field (paste `username : $s1$...` from the *Generate password hash* page, linked in the dialog text; checked for a name and a `$s1$` verifier while typing) and a *Tokens* field; `AddStoredUser {Auth, Tokens}`, a refusal (ex: the name exists, the "debug" token given by a user without it) is a fail toast with the server's reason. The list refreshes every 30 s and after changes, keeping unchanged items; refused refreshes and user changes are handled as on the API keys page.
+- *Users*: the data table `Api/debug/simpleAuth/UsersTable` (role admin or ops, not cached): every user of the simple authorizer with *Type* (`Config`: the service configuration, `File`: the user file, `Stored`: added in the app or by an invitation, `ApiKey`: an API key), *Auth*, *Domain*, *Created* (Config: the last write time of the `*.Services.json` file, File: the last write time of the user file, Stored: when it was added, empty for users stored before this was recorded and for API keys), *Sessions* (signed in sessions right now) and *Passkeys*. Stored users have the row actions *Change tokens* (a client action of the page, `!simpleAuthTokens:<name>:<tokens>` handled by `Sw.Cells.ClientActions.simpleAuthTokens`: the "Tokens of "<name>"" dialog, `SetStoredUserTokens {Name, Tokens}`) and *Remove* (confirmed, final, `RemoveStoredUserRow` with the row's unguessable token); both are hidden for a user that has tokens the caller doesn't have, and for callers that may not manage users.
+- *Invitations* (only when invitations are enabled): the data table `Api/debug/simpleAuth/InvitesTable` (role admin) with the row action *Remove* (`RemoveInvite`); made when the tab is shown and removed when another tab is, the number of active invitations is the tab badge. The selected tab is kept for Back / reload (`Sw.History` "SimpleAuthUsersTab"), `?tab=invitations` opens the invitations.
+
+*Add user* opens a dialog with a *User line* field (paste `username : $s1$...` from the *Generate password hash* page, linked in the dialog text; checked for a name and a `$s1$` verifier while typing), a *Tokens* field and an optional *Domain* field; `AddStoredUser {Auth, Tokens, Domain}`, a refusal (ex: the name exists, the "debug" token given by a user without it) is a fail toast with the server's reason. The users table refreshes after it.
+
+*Invite user* (only when `InvitesSupported` returns the minutes a link can be used, `SimpleAuthorizerParams.InviteExpirationMinutes`, default 240) opens a dialog with an optional *Forced user name*, *Tokens* and *Domain*. The tokens and the domain are remembered in the session storage (`SysWeaver.SimpleAuth.Invite`, this tab only) and fill the dialog the next time; a *Reset* icon button clears every field and the stored values. *Create link* calls `CreateInvite {ForcedName, Tokens, Domain}` (role admin, 10 calls per minute for the process, audited with only the SHA256 of the returned token), which returns a random token; the link `<site>/auth/accept.html?t=<token>` is copied to the clipboard (a toast says how long it works; when copying fails the link is shown once in a dialog). The invitations tab (and its badge) refreshes after it.
+
+### Accept an invitation (`acceptMain`)
+
+`accept.html?t=<token>` (a landing page, no dialog). Without a token: "This invitation link is incomplete". When a user is signed in: a warning with a *Sign out* button (the new user is signed in on this session). Else `GetInviteInfo` (open, 20 per minute, audited with the token's SHA256) returns `{ForcedName, Domain, Tokens, PasswordPolicy, Iterations, Binding}`; an unknown, used or expired token gets a made up answer of the same shape (only accepting fails). The page shows *User name* (read only when forced), *Domain* (read only, only when set), *Tokens* (read only `sw-tag` pills, only when set) and *Password* (generator, the policy "?" button, the rules checklist, leak check). *Create user* is disabled with the first problem; it gets the salt of the name (`Api/debug/simpleAuth/GetAuthSalt`), computes the SCRAM verifier in the page (as the hash generator) and calls `AcceptInvite {Token, Name, Verifier}` (open, 20 per minute, audited with the token's SHA256 and the verifier masked). The server checks the name, removes the invitation (only one caller can use it), adds the stored user with the invitation's tokens and domain, and signs it in; the page then opens the start page. A failure (ex: the name is taken, the invitation is gone) is shown in the status line.
 
 ## JavaScript reference (`SimpleAuth.js`)
 
 | Member | Description |
 |---|---|
-| `pwdGenMain()` / `keyManMain()` / `userManMain()` | Page entry points (globals; also `Sw.SimpleAuth.*`). |
+| `pwdGenMain()` / `keyManMain()` / `userManMain()` / `acceptMain()` | Page entry points (globals; also `Sw.SimpleAuth.*`). |
+| `Sw.SimpleAuth.inviteStoredUser(minutes)` | The invite user dialog; true if an invitation was created (its link copied). |
 | `Sw.SimpleAuth.isApiKeysSupported(onDenied)` | API key support / authorization gate: the tokens of a new key, or false (fail toasts; a refused request calls `onDenied(error)` instead when given: KeyMan shows the shared "not allowed" state, `Sw.Page.ShowNotAllowed`, naming the user and the role). |
 | `Sw.SimpleAuth.isStoredUsersSupported(onDenied)` | The same gate for the stored users (true or false). |
 | `Sw.SimpleAuth.removeApiKey(name)` | Confirm and remove an API key; true if removed. |
 | `Sw.SimpleAuth.createApiKey(defaultTokens)` | The create key dialog; true if a key was created. |
-| `Sw.SimpleAuth.removeStoredUser(name)` | Confirm and remove a stored user; true if removed. |
 | `Sw.SimpleAuth.addStoredUser()` | The add user dialog; true if a user was added. |
 
-Server: `Api/debug/simpleAuth/{GetAuthSalt, GetVerifierParams, GetPasswordPolicy}`, `Api/simpleAuth/{ApiKeysSupported, AppInfo, GetApiKeys, AddApiKey, RemoveApiKey, SetApiKeyAddresses, SetApiKeyTokens, StoredUsersSupported, GetStoredUsers, AddStoredUser, RemoveStoredUser, SetStoredUserTokens}`.
+Server: `Api/debug/simpleAuth/{GetAuthSalt, GetVerifierParams, GetPasswordPolicy, UsersTable, InvitesTable, RemoveInvite}`, `Api/simpleAuth/{ApiKeysSupported, AppInfo, GetApiKeys, AddApiKey, RemoveApiKey, SetApiKeyAddresses, SetApiKeyTokens, StoredUsersSupported, AddStoredUser, RemoveStoredUserRow, SetStoredUserTokens, InvitesSupported, CreateInvite, GetInviteInfo, AcceptInvite}`.
 
 ## CSS reference (`SimpleAuth.css`)
 
@@ -76,7 +86,9 @@ Server: `Api/debug/simpleAuth/{GetAuthSalt, GetVerifierParams, GetPasswordPolicy
 |---|---|
 | `.auth-hashgen-form`, `.auth-hashgen-pwd`, `.auth-hashgen-rules`, `.auth-hashgen-tools`, `.auth-hashgen-leak` | The password hash generator form: field stack, policy rules under the password, generate button and leak badge row. |
 | `.auth-hashgen-line` (`.auth-hashgen-empty`, `.auth-hashgen-busy`), `.auth-hashgen-note` | The configuration line (monospace, select all; the "empty" token, the computing state) and the note under it. |
-| `.auth-tool .auth-list:is(.auth-keys, .auth-users)` | The key list of KeyMan.html and the user list of UserMan.html (on phones the action buttons wrap and are 44 px touch targets). |
+| `.auth-tool .auth-list.auth-keys` | The key list of KeyMan.html (on phones the action buttons wrap and are 44 px touch targets). |
+| `.auth-invite-head`, `.auth-invite-tools` | The invite user dialog: the text with the *Reset* icon button on its right. |
+| `.auth-invite-tokens`, `.auth-invite-pills`, `.auth-invite-fixed` | The accept page: the read only tokens as `sw-tag` pills, the read only fields. |
 | `.auth-key` (`.auth-key-masked`) | API key value in the list (monospace, wraps anywhere, select all); masked: one line of dots, cut with an ellipsis, not selectable. |
 
 Icon classes (`IconKey`, `IconUsers`, `IconLock`, `IconEdit`, `IconCopy`, `IconDownload`, `IconRemove`, `IconAdd`, `IconWarning`) come from `sw/ui.css`; the card, list and dialog styles from `Auth.css`.

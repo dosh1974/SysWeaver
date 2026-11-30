@@ -7,7 +7,7 @@ using SysWeaver.MicroService;
 namespace SysWeaver.Auth
 {
     /// <summary>
-    /// Stored users: users added at run time (web API / the "Users" page), stored encrypted in <see cref="KeyValueStore.AllApp"/> like the API keys.
+    /// Stored users: users added at run time (web API / the "Built-in users" page, or an invitation), stored encrypted in <see cref="KeyValueStore.AllApp"/> like the API keys.
     /// A stored user has a SCRAM verifier ("$s1$...", made by the "Generate password hash" page or the "hash" verb of the service host) and tokens.
     /// Managed by users with the <see cref="Roles.Admin"/> tokens ("admin" or "debug"). A caller may only give the tokens it has itself, and may only change
     /// or remove a user whose tokens it all has (no role escalation, see <see cref="AuthTools.TokensNotHeld(Authorization, IEnumerable{string})"/>; "debug" has every token).
@@ -16,7 +16,8 @@ namespace SysWeaver.Auth
     public sealed partial class SimpleAuthorizer
     {
         /// <summary>
-        /// The key value store key of the stored users, one line per user: "name:random:encryptedVerifier:tokens" (random and encryptedVerifier are base64)
+        /// The key value store key of the stored users, one line per user: "name:random:encryptedVerifier:tokens:created:domain" (random and encryptedVerifier are base64,
+        /// created is the UTC ticks when the user was added, the domain is last so it may contain ':'; older lines end after the tokens)
         /// </summary>
         const String StoredUsersStoreKey = "SimpleAuthorizer.Users";
 
@@ -40,6 +41,11 @@ namespace SysWeaver.Auth
             public String Name;
             public String Verifier;
             public String Tokens;
+            public String Domain;
+            /// <summary>
+            /// When the user was added (UTC), null for users stored before it was recorded
+            /// </summary>
+            public DateTime? Created;
         }
 
         Task<bool> CanManageUsers(Authorization auth, WebMenuItem item)
@@ -64,6 +70,23 @@ namespace SysWeaver.Auth
         }
 
         /// <summary>
+        /// Validate and normalize the (application specific) domain of a stored user or an invitation: white spaces trimmed, may be empty.
+        /// </summary>
+        /// <param name="domain">The domain, null is empty</param>
+        /// <param name="paramName">The parameter name for the exception</param>
+        /// <returns>The trimmed domain ("" for none)</returns>
+        /// <exception cref="ArgumentException">The domain is too long or has control characters (ex: a line break)</exception>
+        static String ValidateDomain(String domain, String paramName)
+        {
+            domain = domain?.Trim() ?? "";
+            if (domain.Length > AuhorizationLimits.MaxDomainName)
+                throw new ArgumentException("Domain too long, use at most " + AuhorizationLimits.MaxDomainName + " chars!", paramName);
+            if (domain.Any(Char.IsControl))
+                throw new ArgumentException("Invalid domain (may not contain control characters)", paramName);
+            return domain;
+        }
+
+        /// <summary>
         /// Read the stored users (decrypted), records that can't be read are skipped (with an error message).
         /// Must be called with <see cref="ApiKeyLock"/> held, or from <see cref="UpdateUsers"/> (which holds it).
         /// </summary>
@@ -76,7 +99,7 @@ namespace SysWeaver.Auth
                 return r;
             foreach (var l in lines)
             {
-                var p = l.Split(':', 4);
+                var p = l.Split(':', 6);
                 if (p.Length < 4)
                     continue;
                 String verifier;
@@ -98,6 +121,10 @@ namespace SysWeaver.Auth
                     Name = p[0],
                     Verifier = verifier,
                     Tokens = tokens,
+                    Created = (p.Length > 4) && long.TryParse(p[4], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var ct) && (ct > 0) && (ct <= DateTime.MaxValue.Ticks)
+                        ? new DateTime(ct, DateTimeKind.Utc) : null,
+                    //  (a 5 part line "..:tokens:domain" of a development build had the domain where the time is now)
+                    Domain = p.Length > 5 ? p[5] : ((p.Length == 5) && !long.TryParse(p[4], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out _) ? p[4] : ""),
                 });
             }
             return r;
@@ -113,7 +140,8 @@ namespace SysWeaver.Auth
             foreach (var u in users)
             {
                 var rnd = DataProtection.NewRandom();
-                lines.Add(String.Join(':', u.Name, Convert.ToBase64String(rnd), Convert.ToBase64String(dp.Encrypt(StoredUserKind, rnd, u.Verifier)), u.Tokens ?? ""));
+                lines.Add(String.Join(':', u.Name, Convert.ToBase64String(rnd), Convert.ToBase64String(dp.Encrypt(StoredUserKind, rnd, u.Verifier)), u.Tokens ?? "",
+                    u.Created.HasValue ? u.Created.Value.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture) : "", u.Domain ?? ""));
             }
             if (lines.Count == 0)
                 KeyValueStore.AllApp.Delete(StoredUsersStoreKey);
@@ -141,12 +169,12 @@ namespace SysWeaver.Auth
 
         static Object AuditInputFilter_AddStoredUser(long id, Object obj)
         {
-            //  The verifier isn't stored in the audit log, only the user name and the tokens
+            //  The verifier isn't stored in the audit log, only the user name, the tokens and the domain
             if (obj is not AddStoredUserRequest r)
                 return obj;
             var a = r.Auth ?? "";
             var i = a.IndexOf(':');
-            return new AddStoredUserRequest { Auth = (i < 0 ? a : a.Substring(0, i).Trim()) + " : *****", Tokens = r.Tokens };
+            return new AddStoredUserRequest { Auth = (i < 0 ? a : a.Substring(0, i).Trim()) + " : *****", Tokens = r.Tokens, Domain = r.Domain };
         }
 
         #region API
@@ -177,6 +205,7 @@ namespace SysWeaver.Auth
                 {
                     Name = x.Name,
                     Tokens = x.Tokens,
+                    Domain = x.Domain ?? "",
                     CanChange = NotHeld(context, x.Tokens).Length == 0,
                 }).ToArray();
         }
@@ -185,10 +214,10 @@ namespace SysWeaver.Auth
         /// Add a stored user.
         /// Requires the "admin" or "debug" token, only the tokens the caller has itself may be given.
         /// </summary>
-        /// <param name="request">The user line ("username : $s1$...", as made by the "Generate password hash" page or the "hash" verb of the service host) and the tokens (comma separated)</param>
+        /// <param name="request">The user line ("username : $s1$...", as made by the "Generate password hash" page or the "hash" verb of the service host), the tokens (comma separated) and an optional domain</param>
         /// <param name="context">The caller (handled internally by the web api), named in the log line, may be null</param>
         /// <returns>True when added</returns>
-        /// <exception cref="ArgumentException">The line, the name, the verifier or the tokens are invalid</exception>
+        /// <exception cref="ArgumentException">The line, the name, the verifier, the tokens or the domain are invalid</exception>
         /// <exception cref="SysWeaver.Net.HttpResponseException">409 with the reason: a user or API key with that name exists; 403: a token the caller doesn't have itself</exception>
         [WebApi(ApiKeyPath)]
         [WebApiAuth(ManagementAuthDisabled)]
@@ -207,21 +236,13 @@ namespace SysWeaver.Auth
             if (v == null)
                 throw new ArgumentException("Invalid password verifier, expected \"" + ScramVerifier.Prefix + "...\" (from the Generate password hash page)", nameof(request.Auth));
             var tokens = NormalizeUserTokens(request.Tokens);
+            var domain = ValidateDomain(request.Domain, nameof(request.Domain));
             RefuseNotHeld(NotHeld(context, tokens), "Can't add the user " + name.ToQuoted());
             lock (ApiKeyLock)
             {
                 var r = ReadStoredUserRecords();
-                if (r.Any(x => String.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase)) || Auths.ContainsKey(name.FastToLower()))
-                    throw SysWeaver.Net.HttpResponseException.Refused("Can't add the user " + name.ToQuoted() + ": a user or API key with that name already exists");
-                r.Add(new StoredUserRecord
-                {
-                    Name = name,
-                    Verifier = v.ToString(),
-                    Tokens = tokens,
-                });
-                WriteStoredUserRecords(r);
-                Msg?.AddMessage(MessageLevels.Info, $"{LogPrefix}The user {name.ToQuoted()} with the tokens {tokens.ToQuoted()} was added by {CallerName(context)}");
-                UpdateUsers();
+                RefuseExistingUser(r, name, "Can't add the user " + name.ToQuoted());
+                AddStoredUserLocked(r, name, v.ToString(), tokens, domain, "by " + CallerName(context));
                 return true;
             }
         }
@@ -288,7 +309,77 @@ namespace SysWeaver.Auth
             }
         }
 
+        /// <summary>
+        /// Remove a stored user from the "Remove" action of the users table (<see cref="UsersTable"/>), as <see cref="RemoveStoredUser"/>.
+        /// The row token can't be guessed, so a plain link or GET request (ex: an image on another site) can't remove a user.
+        /// Requires the "admin" or "debug" token, only a user whose tokens the caller all has may be removed.
+        /// </summary>
+        /// <param name="rowToken">The row token of the user (from the users table)</param>
+        /// <param name="context">The caller (handled internally by the web api), named in the log line, may be null</param>
+        /// <returns>True when removed</returns>
+        /// <exception cref="SysWeaver.Net.HttpResponseException">410: there is no stored user with the token (it may already be removed); 403: the user has a token the caller doesn't have</exception>
+        [WebApi(ApiKeyPath)]
+        [WebApiAuth(ManagementAuthDisabled)]
+        [WebApiAudit(StoredUserAuditGroup)]
+        public bool RemoveStoredUserRow(String rowToken, IAuthorizedRequest context = null)
+        {
+            rowToken = rowToken?.Trim() ?? "";
+            String name = null;
+            if (rowToken.Length > 0)
+            {
+                lock (ApiKeyLock)
+                    name = ReadStoredUserRecords().FirstOrDefault(x => String.Equals(UserRowToken(x.Name), rowToken, StringComparison.Ordinal))?.Name;
+            }
+            if (name == null)
+                throw SysWeaver.Net.HttpResponseException.Gone("Can't remove the user: it isn't a stored user (it may already be removed), refresh the list");
+            return RemoveStoredUser(name, context);
+        }
+
         #endregion//API
+
+        /// <summary>
+        /// The per process key of the row tokens (<see cref="UserRowToken"/>)
+        /// </summary>
+        static readonly Byte[] RowTokenKey = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+
+        /// <summary>
+        /// The row token of a user in the users table: an HMAC of the (lower case) user name with a per process key, 22 url safe chars.
+        /// It can't be guessed, so a plain link or GET request can't use a row action.
+        /// </summary>
+        static String UserRowToken(String name)
+        {
+            var h = System.Security.Cryptography.HMACSHA256.HashData(RowTokenKey, System.Text.Encoding.UTF8.GetBytes("user|" + (name ?? "").FastToLower()));
+            return Convert.ToBase64String(h, 0, 16).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        }
+
+        /// <summary>
+        /// Refuse (409) when a stored user, a configured user or an API key with the name exists (names are case insensitive).
+        /// Must be called with <see cref="ApiKeyLock"/> held.
+        /// </summary>
+        void RefuseExistingUser(List<StoredUserRecord> stored, String name, String what)
+        {
+            if (stored.Any(x => String.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase)) || Auths.ContainsKey(name.FastToLower()))
+                throw SysWeaver.Net.HttpResponseException.Refused(what + ": a user or API key with that name already exists");
+        }
+
+        /// <summary>
+        /// Add a stored user, write the users and apply them.
+        /// Must be called with <see cref="ApiKeyLock"/> held, after <see cref="RefuseExistingUser"/>.
+        /// </summary>
+        void AddStoredUserLocked(List<StoredUserRecord> stored, String name, String verifier, String tokens, String domain, String how)
+        {
+            stored.Add(new StoredUserRecord
+            {
+                Name = name,
+                Verifier = verifier,
+                Tokens = tokens,
+                Domain = domain,
+                Created = DateTime.UtcNow,
+            });
+            WriteStoredUserRecords(stored);
+            Msg?.AddMessage(MessageLevels.Info, $"{LogPrefix}The user {name.ToQuoted()} with the tokens {tokens.ToQuoted()}{(String.IsNullOrEmpty(domain) ? "" : " and the domain " + domain.ToQuoted())} was added {how}");
+            UpdateUsers();
+        }
     }
 
     /// <summary>
@@ -305,6 +396,11 @@ namespace SysWeaver.Auth
         /// The tokens (comma separated, lower case)
         /// </summary>
         public String Tokens { get; set; }
+
+        /// <summary>
+        /// The (application specific) domain, empty for none
+        /// </summary>
+        public String Domain { get; set; }
 
         /// <summary>
         /// True if the caller may change or remove the user (false: the user has a token the caller doesn't have)
@@ -326,6 +422,11 @@ namespace SysWeaver.Auth
         /// The tokens (comma separated, may be empty)
         /// </summary>
         public String Tokens { get; set; }
+
+        /// <summary>
+        /// An optional (application specific) domain, null or empty for none
+        /// </summary>
+        public String Domain { get; set; }
     }
 
     /// <summary>

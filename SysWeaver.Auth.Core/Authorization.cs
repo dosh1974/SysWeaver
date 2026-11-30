@@ -370,6 +370,12 @@ namespace SysWeaver.Auth
         public event Action<String> OnRequestLogout;
 
         /// <summary>
+        /// The number of listeners of <see cref="OnRequestLogout"/>: every http session signed in with this authorization listens until it signs out
+        /// or ends, so this is the number of active sessions using it (a session that holds back roles uses a copy, and isn't counted here).
+        /// </summary>
+        public int SessionCount => OnRequestLogout?.GetInvocationList().Length ?? 0;
+
+        /// <summary>
         /// A copy of this authorization without some tokens (ex: privileged roles held back until the user signs in with a passkey).
         /// Everything else is kept (the authorizer, the user, the authorizer data, the address restrictions).
         /// </summary>

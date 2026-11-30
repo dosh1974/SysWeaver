@@ -90,7 +90,13 @@ namespace SysWeaver.Auth
                 d[nameof(GetStoredUsers)] = ua;
                 d[nameof(AddStoredUser)] = ua;
                 d[nameof(RemoveStoredUser)] = ua;
+                d[nameof(RemoveStoredUserRow)] = ua;
                 d[nameof(SetStoredUserTokens)] = ua;
+                if (Params.InviteExpirationMinutes > 0)
+                {
+                    d[nameof(InvitesSupported)] = ua;
+                    d[nameof(CreateInvite)] = ua;
+                }
             }
             return d.Freeze();
         }

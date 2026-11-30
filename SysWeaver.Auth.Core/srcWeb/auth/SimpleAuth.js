@@ -14,16 +14,24 @@
  *    default of ApiKeysSupported; the new key is copied to the clipboard). The copy announcement and tool tips never show the
  *    secret ('The API key "name"'; only a create shows a toast), and that toast is closed when the key is removed.
  *    The list refreshes every 30 s (unchanged items are kept). This page reloads on user changes (it doesn't call IgnoreUserChanges).
- *  - userManMain (auth/UserMan.html, menu Admin/UserMan): the stored users (GetStoredUsers: name and tokens), add (dialog: the user
- *    line "username : $s1$..." of the Generate password hash page and the tokens), edit the tokens (SetStoredUserTokens) and remove
- *    (confirmed). A row the caller may not change (CanChange false: the user has tokens the caller doesn't have) has its buttons disabled with the
- *    reason. The list refreshes every 30 s (unchanged items are kept).
+ *  - userManMain (auth/UserMan.html, menu Admin/UserMan "Built-in users"): a Sw.PageLayout "fill" page with the tabs "Users" (the data table
+ *    Api/debug/simpleAuth/UsersTable: every user with its type Config / File / Stored / ApiKey, created time, sessions and passkeys; the stored
+ *    users have the row actions "Change tokens" (the client action "!simpleAuthTokens:<name>:<tokens>", Sw.Cells.ClientActions: the tokens
+ *    dialog, SetStoredUserTokens) and "Remove" (RemoveStoredUserRow with the row token), hidden when the user has tokens the caller doesn't have)
+ *    and "Invitations" (Api/debug/simpleAuth/InvitesTable, row action Remove; only when InvitesSupported > 0, made when shown, the count as the
+ *    tab badge). Header actions: "Add user" (dialog: the user line "username : $s1$..." of the Generate password hash page, the tokens and an
+ *    optional domain) and "Invite user" (a dialog with an optional forced user name, the tokens and the domain; the tokens and the domain are
+ *    remembered in the session storage, a Reset icon button clears them; CreateInvite returns a token, the link
+ *    "<site>/auth/accept.html?t=<token>" is copied to the clipboard).
+ *  - acceptMain (auth/accept.html?t=<token>): accept an invitation (GetInviteInfo): a user name (read only when forced), the domain and the
+ *    tokens (read only, when there are any) and a new password (policy, generator, leak check); AcceptInvite gets the SCRAM verifier (never
+ *    the password) and signs the new user in.
  *
  * Loading: classic `defer` scripts ../sw/core.js, ../sw/ui.js, Auth.js, AuthUi.js (MicroService.Auth, same auth/
- * folder at runtime), SimpleAuth.js. Styles: Auth.css, SimpleAuth.css.
- * Server: Api/debug/simpleAuth/{GetAuthSalt, GetVerifierParams, GetPasswordPolicy}, Api/simpleAuth/{ApiKeysSupported, AppInfo, GetApiKeys,
- * AddApiKey, RemoveApiKey, SetApiKeyAddresses, SetApiKeyTokens, StoredUsersSupported, GetStoredUsers, AddStoredUser, RemoveStoredUser,
- * SetStoredUserTokens}.
+ * folder at runtime), SimpleAuth.js (UserMan.html also ../edit/Edit.js and ../explore/table.js for Sw.Table). Styles: Auth.css, SimpleAuth.css.
+ * Server: Api/debug/simpleAuth/{GetAuthSalt, GetVerifierParams, GetPasswordPolicy, UsersTable, InvitesTable, RemoveInvite}, Api/simpleAuth/{ApiKeysSupported,
+ * AppInfo, GetApiKeys, AddApiKey, RemoveApiKey, SetApiKeyAddresses, SetApiKeyTokens, StoredUsersSupported, AddStoredUser, RemoveStoredUserRow,
+ * SetStoredUserTokens, InvitesSupported, CreateInvite, GetInviteInfo, AcceptInvite}.
  */
 (function () {
     "use strict";
@@ -67,6 +75,65 @@
         return h;
     }
     const post = { Post: true, Reload: true };
+
+    /**
+     * The SCRAM verifier of a legacy hash: "$s1$" + iterations + "$" + b64(salt) + "$" + b64(SHA256(HMAC(PBKDF2(hash|binding), "Client Key"))),
+     * with a random 16 byte salt (see ScramVerifier in Scram.cs). The verifier can't be used to sign in.
+     * @param {string} hash The legacy hash (b64(sha256(password|salt))).
+     * @param {{Iterations:number, Binding:string}} vp The parameters (GetVerifierParams, or the Iterations and Binding of GetInviteInfo).
+     * @returns {Promise<string>} The verifier.
+     */
+    async function makeVerifier(hash, vp) {
+        const s = new Uint8Array(16);
+        crypto.getRandomValues(s);
+        const it = vp.Iterations | 0;
+        const salted = await A.Pbkdf2(Sw.Util.Utf8Encode(hash + "|" + (vp.Binding || "")), s, it);
+        const storedKey = Sw.Util.Sha256Sync(A.Hmac256(salted, Sw.Util.Utf8Encode("Client Key")));
+        return "$s1$" + it + "$" + Sw.Util.Base64Encode(s) + "$" + Sw.Util.Base64Encode(storedKey);
+    }
+
+    /** The maximum length of a user name (AuhorizationLimits.MaxUserNameLength). */
+    const maxUserNameLength = 128;
+
+    /** The maximum length of a domain (AuhorizationLimits.MaxDomainName). */
+    const maxDomainLength = 256;
+
+    /**
+     * The problem with a user name (SimpleAuthorizer.ValidateName): no ':' or '|', may not start with '#' or "//", at most 128 chars.
+     * @param {string} v The typed name.
+     * @param {boolean} [required] An empty name is a problem.
+     * @returns {string|null} The reason, null if valid.
+     */
+    function userNameError(v, required) {
+        v = A.Trim(v || "");
+        if (!v)
+            return required ? _TF("Enter a user name.", "Message at the user name field when it is empty") : null;
+        if (v.length > maxUserNameLength)
+            return _T("A user name can have at most {0} characters.", maxUserNameLength, "Message at a user name field when the name is too long, {0} is the maximum number of characters");
+        if (/[:|]/.test(v))
+            return _TF("A user name may not have \":\" or \"|\".","Message at a user name field when the name has a character that isn't allowed");
+        if (v.startsWith("#") || v.startsWith("//"))
+            return _TF("A user name may not start with \"#\" or \"//\".","Message at a user name field when the name starts with characters that aren't allowed");
+        return null;
+    }
+
+    /**
+     * A domain field (optional, at most 256 chars).
+     * @param {object} [o] { Value, OnInput (field) }.
+     * @returns {object} The field (U.Field).
+     */
+    function domainField(o) {
+        o = o || {};
+        const f = new U.Field(null, {
+            Label: _TF("Domain", "The label of a text field with the optional (application specific) domain of a user"),
+            Placeholder: _TF("None", "The place holder text of the optional domain field of a user (empty means no domain)"),
+            Hint: _TF("Optional, an application specific domain of the user.", "The tool tip description of the optional domain field of a user"),
+            AutoComplete: "off", MaxLength: maxDomainLength,
+            OnInput: o.OnInput,
+        });
+        f.Set(o.Value || "", true);
+        return f;
+    }
 
     // ------------------------------------------------------------------ password hash generator
 
@@ -234,25 +301,9 @@
                     }
                 }
                 const hash = await A.PasswordHash(p, salt);
-                const line = await verifier(hash, vparams);
+                const line = await makeVerifier(hash, vparams);
                 if (my === seq)
                     show(u + " : " + line);
-            }
-
-            /**
-             * The SCRAM verifier of a legacy hash: "$s1$" + iterations + "$" + b64(salt) + "$" + b64(SHA256(HMAC(PBKDF2(hash|binding), "Client Key"))),
-             * with a random 16 byte salt (see ScramVerifier in Scram.cs). The verifier can't be used to sign in.
-             * @param {string} hash The legacy hash (b64(sha256(password|salt))).
-             * @param {{Iterations:number, Binding:string}} vp The parameters of GetVerifierParams.
-             * @returns {Promise<string>} The verifier.
-             */
-            async function verifier(hash, vp) {
-                const s = new Uint8Array(16);
-                crypto.getRandomValues(s);
-                const it = vp.Iterations | 0;
-                const salted = await A.Pbkdf2(Sw.Util.Utf8Encode(hash + "|" + (vp.Binding || "")), s, it);
-                const storedKey = Sw.Util.Sha256Sync(A.Hmac256(salted, Sw.Util.Utf8Encode("Client Key")));
-                return "$s1$" + it + "$" + Sw.Util.Base64Encode(s) + "$" + Sw.Util.Base64Encode(storedKey);
             }
             await update();
             user.Focus();
@@ -891,33 +942,6 @@
     }
 
     /**
-     * Ask and remove a stored user.
-     * @param {string} name User name.
-     * @returns {Promise<boolean>} True if removed.
-     */
-    async function removeStoredUser(name) {
-        //  Cancel has the focus, so Enter or Escape never removes the user
-        if (!await Sw.Dialog.Confirm(
-            _TF("Remove user", "The title of a confirmation dialog that is shown when an administrator wants to remove a stored user"),
-            _T("The user \"{0}\" will be removed!", name, "First line of the text of a confirmation dialog that is shown when an administrator wants to remove a stored user. {0} is the user name") + "\n" +
-            _TF("The user is signed out at once, and a removed user can't be restored (add the user again with a new password line).", "Second line of the text of a confirmation dialog that is shown when an administrator wants to remove a stored user: the consequence") + "\n\n" +
-            _TF("Are you sure?", "Last line of the text of a confirmation dialog that is shown when an administrator wants to remove a stored user"),
-            _TF("Yes, remove the user", "The text of a button on a confirmation dialog that when pressed will remove a stored user"),
-            {
-                CancelText: _TF("No, keep the user", "The text of a button on a confirmation dialog that when pressed will close the dialog without removing the user"),
-                Danger: true, OkIcon: "IconCancel", CancelIcon: "IconOk",
-            }))
-            return false;
-        try {
-            return !!(await Sw.Net.Send(keyApi("RemoveStoredUser"), name, post));
-        }
-        catch (e) {
-            Sw.Fail(e.message || String(e));
-            return false;
-        }
-    }
-
-    /**
      * The problem with a user line ("username : $s1$iterations$salt$storedKey", from the Generate password hash page).
      * @param {string} v The typed line.
      * @returns {string|null} The reason, null if it looks valid (the server checks it).
@@ -964,13 +988,14 @@
                 update();
             },
         });
+        const domain = domainField();
         const add = async () => {
             if (userLineError(line.Get()) || userTokensError(tokens.Get()))
                 return false;
-            line.SetReadOnly(true);
-            tokens.SetReadOnly(true);
+            const fields = [line, tokens, domain];
+            fields.forEach(f => f.SetReadOnly(true));
             try {
-                await Sw.Net.Send(keyApi("AddStoredUser"), { Auth: String(line.Get()).trim(), Tokens: normTokens(tokens.Get()).join(",") }, post);
+                await Sw.Net.Send(keyApi("AddStoredUser"), { Auth: String(line.Get()).trim(), Tokens: normTokens(tokens.Get()).join(","), Domain: A.Trim(domain.Get() || "") }, post);
                 added = true;
                 d.Close(true);
                 return;
@@ -978,11 +1003,10 @@
             catch (e) {
                 Sw.Fail(e.message || String(e));
             }
-            line.SetReadOnly(false);
-            tokens.SetReadOnly(false);
+            fields.forEach(f => f.SetReadOnly(false));
             return false;
         };
-        for (const f of [line, tokens])
+        for (const f of [line, tokens, domain])
             f.Input.addEventListener("keydown", e => {
                 if (e.key === "Enter" && Sw.IsPureEvent(e)) {
                     e.preventDefault();
@@ -1006,13 +1030,221 @@
                     ". " + _TF("The password itself is never sent here.", "End of the text of the add user dialog (after the link)")),
                 line.E,
                 el("p.sw-dialog-text", { text: _TF("The tokens decide what the user may do. You can only give tokens that you have yourself.", "Text of the add user dialog, above the tokens field") }),
-                tokens.E),
+                tokens.E,
+                domain.E),
             Buttons: buttons,
             Focus: line.Input,
         });
         ok = buttons[1].Button;
         await d.Result;
         return added;
+    }
+
+    /** The session storage key of the last used tokens and domain of the invite user dialog ({Tokens, Domain}). */
+    const inviteStoreKey = "SysWeaver.SimpleAuth.Invite";
+
+    /**
+     * The tokens and domain the invite user dialog used last (this tab only).
+     * @returns {{Tokens:string, Domain:string}} The values (empty strings when none are stored, or storage isn't available).
+     */
+    function loadInviteDefaults() {
+        try {
+            const v = JSON.parse(sessionStorage.getItem(inviteStoreKey) || "null");
+            if (v && typeof v === "object")
+                return { Tokens: String(v.Tokens || ""), Domain: String(v.Domain || "") };
+        }
+        catch {
+        }
+        return { Tokens: "", Domain: "" };
+    }
+
+    /**
+     * Remember the tokens and domain of the invite user dialog (this tab only), nothing is stored when both are empty.
+     * @param {{Tokens:string, Domain:string}} v The values.
+     */
+    function saveInviteDefaults(v) {
+        try {
+            if (v && (v.Tokens || v.Domain))
+                sessionStorage.setItem(inviteStoreKey, JSON.stringify({ Tokens: v.Tokens || "", Domain: v.Domain || "" }));
+            else
+                sessionStorage.removeItem(inviteStoreKey);
+        }
+        catch {
+        }
+    }
+
+    /**
+     * The absolute url of an invitation link: "<site>/auth/accept.html?t=<token>" (the site is the page url up to "/auth/").
+     * @param {string} token The token (CreateInvite).
+     * @returns {string} The link.
+     */
+    function inviteLink(token) {
+        const href = window.location.href;
+        const i = href.indexOf("/auth/");
+        const base = i >= 0 ? href.substring(0, i) : new URL("..", href).href.replace(/\/$/, "");
+        return base + "/auth/accept.html?t=" + encodeURIComponent(token);
+    }
+
+    /**
+     * How long an invitation can be used, for the messages ("4 hours", "90 minutes").
+     * @param {number} minutes Minutes.
+     * @returns {string} The text.
+     */
+    function inviteDuration(minutes) {
+        const m = minutes | 0;
+        if ((m >= 60) && ((m % 60) === 0))
+            return m === 60
+                ? _TF("1 hour", "How long an invitation link can be used: one hour")
+                : _T("{0} hours", m / 60, "How long an invitation link can be used, {0} is the number of hours");
+        return _T("{0} minutes", m, "How long an invitation link can be used, {0} is the number of minutes");
+    }
+
+    /**
+     * Show an invitation link that couldn't be copied (a dialog with the link in a field that has a copy button).
+     * @param {string} link The link.
+     * @returns {Promise<void>}
+     */
+    async function showInviteLink(link) {
+        const f = new U.Field(null, {
+            Label: _TF("Invitation link", "The label of the field with an invitation link (to send to the invited person)"),
+            AutoComplete: "off", MaxLength: 2000,
+        });
+        f.Set(link, true);
+        f.SetReadOnly(true);
+        const d = Sw.Dialog.Open({
+            Title: _TF("Invitation created", "Title of the dialog that shows a new invitation link when it couldn't be copied to the clipboard"),
+            Content: el("div.auth-dialog", null,
+                el("p.sw-dialog-text", { text: _TF("The link couldn't be copied to the clipboard, copy it here. It is shown only this once.", "Text of the dialog that shows a new invitation link when it couldn't be copied to the clipboard") }),
+                f.E),
+            Buttons: [{ Text: _TF("Close", "The text of a button that closes a dialog"), Value: true, Kind: "primary" }],
+            Focus: f.Input,
+        });
+        f.Input.select();
+        await d.Result;
+    }
+
+    /**
+     * The "invite user" dialog: an optional forced user name, the tokens and the domain of the new user (CreateInvite). The tokens and the
+     * domain are remembered in the session storage (Reset clears every field and the stored values). On success the link
+     * "auth/accept.html?t=<token>" is copied to the clipboard (shown in a dialog when copying fails).
+     * @param {number} minutes How long an invitation can be used (InvitesSupported).
+     * @returns {Promise<boolean>} True if an invitation was created.
+     */
+    async function inviteStoredUser(minutes) {
+        let created = false;
+        /** @type {Sw.Button|null} */
+        let ok = null;
+        let nameErr = null;
+        let tokensErr = null;
+        const stored = loadInviteDefaults();
+        const update = () => ok && ok.SetDisabled(!!(nameErr || tokensErr), nameErr || tokensErr || undefined);
+        const save = () => saveInviteDefaults({ Tokens: normTokens(tokens.Get()).join(","), Domain: A.Trim(domain.Get() || "") });
+        const name = new U.Field(null, {
+            Label: _TF("Forced user name", "The label of the optional field of the invite user dialog with the user name the invited person must use"),
+            Placeholder: _TF("Optional, the invited person chooses", "The place holder text of the optional forced user name field of the invite user dialog"),
+            Hint: _TF("Optional: the invited person must use this user name. Empty: the invited person chooses a user name.", "The tool tip description of the forced user name field of the invite user dialog"),
+            AutoComplete: "off", MaxLength: maxUserNameLength,
+            OnInput: f => {
+                nameErr = userNameError(f.Get(), false);
+                f.Box.SetError(nameErr);
+                update();
+            },
+        });
+        const tokens = tokensField({
+            Value: normTokens(stored.Tokens).join(", "),
+            Hint: _TF("Comma separated, ex: admin, ops. Empty: pages for any signed in user only.", "The tool tip description of the tokens field of a stored user (the example tokens are literal, not translated)"),
+            Check: userTokensError,
+            OnState: err => {
+                tokensErr = err;
+                update();
+                if (!err)
+                    save();
+            },
+        });
+        const domain = domainField({ Value: stored.Domain, OnInput: () => save() });
+        tokensErr = userTokensError(tokens.Get());
+        const fields = [name, tokens, domain];
+        const toolRow = el("div.auth-invite-tools");
+        const reset = U.Button(toolRow, {
+            Icon: "IconReset", Small: true,
+            Title: _TF("Clear all fields (also the remembered tokens and domain)", "The tool tip description of the reset button of the invite user dialog"),
+            OnClick: () => {
+                fields.forEach(f => {
+                    f.Set("", true);
+                    f.Box.SetError(null);
+                });
+                nameErr = null;
+                tokensErr = null;
+                saveInviteDefaults(null);
+                update();
+                name.Focus();
+            },
+        });
+        reset.E.setAttribute("aria-label", _TF("Reset", "Accessible name of the button of the invite user dialog that clears all fields"));
+        const create = async () => {
+            if (nameErr || tokensErr)
+                return false;
+            fields.forEach(f => f.SetReadOnly(true));
+            try {
+                const token = await Sw.Net.Send(keyApi("CreateInvite"), {
+                    ForcedName: A.Trim(name.Get() || "") || null,
+                    Tokens: normTokens(tokens.Get()).join(","),
+                    Domain: A.Trim(domain.Get() || ""),
+                }, post);
+                if (token) {
+                    save();
+                    created = true;
+                    d.Close(true);
+                    const link = inviteLink(String(token));
+                    //  (the link is a secret: the announcement names it, never reads it out)
+                    const copied = await Sw.Clipboard.Copy(link, { Toast: false, What: _TF("The invitation link", "What was copied, in the announcement after an invitation link was copied (the link itself is never read out)") });
+                    if (copied)
+                        Sw.Info(_T("Invitation link copied to the clipboard. It can be used once, within {0}.", inviteDuration(minutes), "Message displayed when a new invitation link was created and copied to the clipboard, {0} is how long it can be used, ex: 4 hours"), null, true);
+                    else
+                        await showInviteLink(link);
+                    return;
+                }
+                Sw.Fail(_TF("Could not create the invitation.", "An error message that is displayed when the back end service failed to create an invitation"));
+            }
+            catch (e) {
+                Sw.Fail(e.message || String(e));
+            }
+            fields.forEach(f => f.SetReadOnly(false));
+            return false;
+        };
+        for (const f of fields)
+            f.Input.addEventListener("keydown", e => {
+                if (e.key === "Enter" && Sw.IsPureEvent(e)) {
+                    e.preventDefault();
+                    ok.Click();
+                }
+            });
+        const buttons = [
+            { Text: _TF("Cancel", "The text of a button on a dialog that when pressed will close the dialog without performing the action"), Value: false },
+            {
+                Text: _TF("Create link", "The text of a button that creates an invitation link (and copies it to the clipboard)"),
+                Title: _TF("Create an invitation link and copy it to the clipboard", "The tool tip description of the button that creates an invitation link"),
+                Icon: "IconAdd", Kind: "primary", Close: false,
+                OnClick: () => create(),
+            },
+        ];
+        const d = Sw.Dialog.Open({
+            Title: _TF("Invite user", "Title of the dialog where an administrator creates an invitation link for a new stored user"),
+            Content: el("div.auth-dialog", null,
+                el("div.auth-invite-head", null,
+                    el("p.sw-dialog-text", { text: _T("Create a link that lets someone add themselves as a user, with a password they choose. The link can be used once, within {0}.", inviteDuration(minutes), "Text of the invite user dialog, {0} is how long the link can be used, ex: 4 hours") }),
+                    toolRow),
+                name.E,
+                el("p.sw-dialog-text", { text: _TF("The tokens decide what the user may do. You can only give tokens that you have yourself.", "Text of the add user dialog, above the tokens field") }),
+                tokens.E,
+                domain.E),
+            Buttons: buttons,
+            Focus: name.Input,
+        });
+        ok = buttons[1].Button;
+        update();
+        await d.Result;
+        return created;
     }
 
     /**
@@ -1031,141 +1263,378 @@
     });
 
     /**
-     * auth/UserMan.html: manage the stored users.
+     * The client action "Change tokens" of the users table (the link "!simpleAuthTokens:<name>:<tokens>", both escaped by the server, see
+     * SimpleAuthorizer.EscapeActionPart): the tokens dialog of the stored user (SetStoredUserTokens).
+     * @param {string} arg "<name>:<tokens>".
+     * @returns {Promise<boolean>} True if changed (the table refreshes).
+     */
+    async function tokensAction(arg) {
+        const i = arg.indexOf(":");
+        const dec = s => {
+            try {
+                return decodeURIComponent(s);
+            }
+            catch {
+                return s;
+            }
+        };
+        return await editStoredUserTokens(dec(i < 0 ? arg : arg.substring(0, i)), dec(i < 0 ? "" : arg.substring(i + 1)));
+    }
+
+    /**
+     * The number of active invitations (for the tab badge).
+     * @returns {Promise<number|null>} The count, null if it could not be read.
+     */
+    async function invitationCount() {
+        try {
+            const d = await Sw.Net.Send(dbgApi("InvitesTable"), { Row: 0, MaxRowCount: 1, LookAheadCount: 999 }, { NoNavigate: true, Post: true, Reload: true });
+            return d ? (d.RowCount || 0) : null;
+        }
+        catch {
+            return null;
+        }
+    }
+
+    /**
+     * auth/UserMan.html ("Built-in users"): the users of the simple authorizer (UsersTable: the users of the configuration, the user file, the stored
+     * users and the API keys, with their type, created time, sessions and passkeys; the stored users have the row actions Change tokens and
+     * Remove) and, when invitations are enabled, the active invitations (InvitesTable, with the row action Remove) on a second tab. The page
+     * header has Add user and Invite user.
      * @returns {Promise<void>}
      */
-    async function userManMain() {
-        /** The title of UserMan.html (translated by the server). */
-        const docTitle = document.title;
-        await U.Page("IconUsers", async page => {
+    function userManMain() {
+        Sw.Cells.ClientActions.simpleAuthTokens = tokensAction;
+        return Sw.Page.Main(async () => {
             let denied = false;
             const notAllowed = e => {
                 denied = true;
                 Sw.Page.ShowNotAllowed({ Error: e });
             };
-            if (!await isStoredUsersSupported(notAllowed)) {
-                if (!denied)
-                    page.SetIcon("IconWarning");
+            if (!await isStoredUsersSupported(notAllowed))
                 return;
+            if (denied)
+                return;
+            //  Invitations (InvitesSupported: the minutes a link can be used, 0 = disabled)
+            let inviteMinutes = 0;
+            try {
+                inviteMinutes = (await Sw.Net.Get(keyApi("InvitesSupported"))) | 0;
             }
-            const list = el("ul.auth-list.auth-users", { attrs: { "aria-live": "polite" } });
-            page.Box.append(list);
-            const add = U.Button(el("div"), {
+            catch {
+            }
+            const keptTab = Sw.History ? Sw.History.Get("SimpleAuthUsersTab", null) : null;
+            const startTab = keptTab === "invitations" || keptTab === "users" ? keptTab
+                : (new URLSearchParams(location.search).get("tab") === "invitations" ? "invitations" : "users");
+            const page = Sw.PageLayout({
+                Main: "main.auth-users",
+                Type: "fill",
+                Compact: false,
+                Title: _TF("Built-in users", "Title of the page with the users of the service (configuration, user file, stored users and API keys)"),
+                Description: _TF("The users of the service. Users added here or by an invitation can be changed and removed, the users of the configuration and the user file can't.", "Description of the built-in users page"),
+            });
+            let usersTable = null;
+            const refreshUsers = () => {
+                if (usersTable && usersTable.Changed)
+                    usersTable.Changed(true);
+                else if (usersTable && usersTable.UpdateNow)
+                    usersTable.UpdateNow();
+            };
+            /** @type {function():void} Refresh the invitations (the table when shown, and the tab badge). */
+            let refreshInvites = () => { };
+            page.Header.AddAction(new Sw.Button({
                 Text: _TF("Add user", "The text of a button that when pressed will show a dialog where an administrator adds a stored user"),
                 Title: _TF("Add a user with a line from the Generate password hash page", "The tool tip description of the button that opens the add user dialog"),
-                Icon: "IconAdd", Kind: "primary",
+                Icon: "plus", Kind: inviteMinutes > 0 ? "secondary" : "primary",
                 OnClick: async () => {
                     if (await addStoredUser())
-                        await rebuild();
+                        refreshUsers();
                 },
+            }));
+            if (inviteMinutes > 0)
+                page.Header.AddAction(new Sw.Button({
+                    Text: _TF("Invite user", "The text of a button that when pressed will show a dialog where an administrator creates an invitation link for a new user"),
+                    Title: _TF("Create a link that lets someone add themselves as a user", "The tool tip description of the button that opens the invite user dialog"),
+                    Icon: "mail", Kind: "primary",
+                    OnClick: async () => {
+                        if (await inviteStoredUser(inviteMinutes))
+                            refreshInvites();
+                    },
+                }));
+            const usersHost = el("div.sw-fill.auth-users-table");
+            const users = () => Sw.Table.Create({
+                Url: "../Api/debug/simpleAuth/UsersTable",
+                Element: usersHost,
+                Page: true,
+                Header: false,
+                CardTitle: "Name",
+                Name: _TF("Users", "Tab of the built-in users page with the users"),
+                EmptyTitle: _TF("No users", "Title of the empty users table of the built-in users page"),
+                EmptyText: _TF("Add a user, or invite one.", "Text of the empty users table of the built-in users page"),
             });
-            toolPage(page, _TF("Stored users", "The title of the page where administrators add and remove the stored users of a server"),
-                _TF("Users added here. The users of the configuration and the user file are not listed and can't be changed here.", "One line description below the title of the stored users page"), [add.E]);
-            if (!Sw.Page.IsEmbedded && docTitle)
-                document.title = docTitle;
-            /** @type {Map<string, HTMLElement>} "name\ntokens\ncanChange" -> list item. */
-            const items = new Map();
-            let timer = 0;
-            const debugOnly = () => _TF("This user has tokens that you don't have, so you can't change or remove it", "Reason of the disabled edit and remove buttons of a stored user that has tokens the signed in user doesn't have");
-
-            /**
-             * A list item of a user.
-             * @param {{Name:string, Tokens:string, CanChange:boolean}} u The user (GetStoredUsers).
-             * @returns {HTMLLIElement}
-             */
-            function item(u) {
-                const name = String(u.Name || "");
-                const row = U.Buttons(null);
-                const li = el("li.auth-item", null,
-                    el("div.auth-item-name", { text: name }),
-                    el("div.auth-item-line.auth-user-tokens", { text: _TF("Tokens", "Label before the tokens of an API key or a user in a list") + ": " + tokensText(u.Tokens) }),
-                    row);
-                const edit = U.Button(row, {
-                    Icon: "IconLock", Small: true,
-                    Title: _T("Change the tokens of \"{0}\"", name, "The tool tip description of a button that edits the tokens of a stored user. {0} is the user name"),
-                    OnClick: async () => {
-                        if (await editStoredUserTokens(name, u.Tokens))
-                            await rebuild();
-                    },
-                });
-                const remove = U.Button(row, {
-                    Icon: "IconRemove", Small: true, Kind: "danger", Class: "auth-remove-user",
-                    Title: _T("Remove the user \"{0}\"", name, "The tool tip description of a button that removes a stored user. {0} is the user name"),
-                    OnClick: async () => {
-                        if (await removeStoredUser(name)) {
-                            //  The focus goes to the same button of the next user, else the previous one, else Add user
-                            const next = li.nextElementSibling || li.previousElementSibling;
-                            const nextId = next ? [...items].find(([, x]) => x === next)?.[0] : null;
-                            await rebuild();
-                            const target = (nextId && items.get(nextId)?.querySelector(".auth-remove-user")) || add.E;
-                            target.focus();
-                        }
-                    },
-                });
-                if (!u.CanChange) {
-                    edit.SetDisabled(true, debugOnly());
-                    remove.SetDisabled(true, debugOnly());
-                }
-                return li;
+            if (inviteMinutes <= 0) {
+                page.Add(usersHost);
+                usersTable = await users();
+                return usersTable;
             }
-
-            /**
-             * Refresh the list (unchanged items are kept), then again in 30 s.
-             * @returns {Promise<void>}
-             */
-            async function rebuild() {
-                clearTimeout(timer);
-                try {
-                    /** @type {Array<{Name:string, Tokens:string, CanChange:boolean}>} */
-                    const users = (await Sw.Net.Get(keyApi("GetStoredUsers"))) ?? [];
-                    if (denied) {
-                        window.location.reload();
+            const invHost = el("div.sw-fill.auth-users-table");
+            let invTable = null;
+            /** Counts the shows of the invitations tab: a table made for an older show (the tab was left meanwhile) is dropped. */
+            let invShow = 0;
+            const tabs = new Sw.Tabs({
+                Class: "auth-users-tabs sw-fill",
+                Label: _TF("Users and invitations", "Accessible name of the tabs of the built-in users page"),
+                OnSelect: async tab => {
+                    if (Sw.History)
+                        Sw.History.Set("SimpleAuthUsersTab", tab.Id);
+                    //  A hidden invitations table doesn't poll: it is made when its tab is shown and removed when another tab is
+                    if (tab.Id !== "invitations") {
+                        ++invShow;
+                        if (invTable) {
+                            const old = invTable;
+                            invTable = null;
+                            old.Destroy();
+                            invHost.replaceChildren();
+                        }
                         return;
                     }
-                    const idOf = u => [u.Name, u.Tokens || "", u.CanChange ? "1" : "0"].join("\n");
-                    const want = new Set(users.map(idOf));
-                    for (const [k, li] of items)
-                        if (!want.has(k)) {
-                            li.remove();
-                            items.delete(k);
-                        }
-                    let prev = null;
-                    for (const u of users) {
-                        const id = idOf(u);
-                        let li = items.get(id);
-                        if (!li) {
-                            li = item(u);
-                            items.set(id, li);
-                        }
-                        if (prev ? prev.nextSibling !== li : list.firstChild !== li)
-                            prev ? prev.after(li) : list.prepend(li);
-                        prev = li;
+                    if (invTable)
+                        return;
+                    const show = ++invShow;
+                    const made = await Sw.Table.Create({
+                        Url: "../Api/debug/simpleAuth/InvitesTable",
+                        Element: invHost,
+                        Page: true,
+                        Header: false,
+                        CardTitle: "ForcedName",
+                        Name: _TF("Invitations", "Tab of the built-in users page with the active invitations"),
+                        EmptyTitle: _TF("No active invitations", "Title of the empty invitations table of the built-in users page"),
+                        EmptyText: _T("Invitations show up here until they are used, removed or expire (after {0}).", inviteDuration(inviteMinutes), "Text of the empty invitations table of the built-in users page, {0} is how long an invitation can be used, ex: 4 hours"),
+                    });
+                    if (show !== invShow || invTable) {
+                        made?.Destroy?.();
+                        if (!invTable)
+                            invHost.replaceChildren();
+                        return;
                     }
-                    list.querySelector(".auth-empty")?.remove();
-                    if (users.length === 0)
-                        list.append(el("li.auth-empty", null, Sw.StateView({
-                            Icon: "user",
-                            Title: _TF("No stored users", "Text shown when there are no stored users"),
-                            Text: _TF("Add a user with a line from the Generate password hash page.", "Text below \"No stored users\" on the stored users page"),
-                        }).E));
+                    invTable = made;
+                },
+            });
+            const usersTab = tabs.Add({ Id: "users", Title: _TF("Users", "Tab of the built-in users page with the users"), Icon: "user", Content: usersHost });
+            const invTab = tabs.Add({
+                Id: "invitations", Title: _TF("Invitations", "Tab of the built-in users page with the active invitations"), Icon: "mail",
+                Tip: _TF("Invitation links that were not used yet: remove one to make its link stop working", "Tool tip of the invitations tab of the built-in users page"),
+                Content: invHost, Select: false,
+            });
+            page.Add(tabs.E);
+            usersTable = await users();
+            const updateBadge = () => invitationCount().then(n => {
+                if (n !== null)
+                    invTab.SetBadge(n ? String(n) : "");
+            });
+            refreshInvites = () => {
+                if (invTable && invTable.Changed)
+                    invTable.Changed(true);
+                else if (invTable && invTable.UpdateNow)
+                    invTable.UpdateNow();
+                updateBadge();
+            };
+            updateBadge();
+            //  The badge follows the invitations table (ex: after Remove) and an accepted invitation adds a user
+            if (window.MutationObserver) {
+                let lastCount = null;
+                new MutationObserver(() => {
+                    const n = invTable && invTable.Data ? invTable.Data.RowCount : null;
+                    if (n === null || n === undefined || n === lastCount)
+                        return;
+                    lastCount = n;
+                    invTab.SetBadge(n ? String(n) : "");
+                }).observe(invHost, { childList: true, subtree: true, characterData: true });
+            }
+            document.addEventListener("visibilitychange", () => {
+                if (document.visibilityState === "visible")
+                    updateBadge();
+            });
+            tabs.Select(startTab === "invitations" ? invTab : usersTab);
+            return usersTable;
+        }, { Loading: true });
+    }
+
+    // ------------------------------------------------------------------ accept an invitation
+
+    /**
+     * A read only field (not part of the page's busy state, so it stays read only).
+     * @param {object} page The AuthPage.
+     * @param {object} o U.Field options.
+     * @param {string} value The value.
+     * @returns {object} The field.
+     */
+    function readOnlyField(page, o, value) {
+        const c = el("div.auth-invite-fixed");
+        page.Box.append(c);
+        const f = new U.Field(c, Object.assign({ AutoComplete: "off", Copy: false }, o));
+        f.Set(value, true);
+        f.SetReadOnly(true);
+        return f;
+    }
+
+    /**
+     * auth/accept.html?t=<token>: accept an invitation of the simple authorizer (GetInviteInfo, AcceptInvite). The invited person enters a user
+     * name (read only when the invitation forces one) and a password (generator, the policy rules, leak check); the domain and the tokens of the
+     * invitation are shown read only (when there are any). The password never leaves the page: its SCRAM verifier is sent (the salt of the name
+     * from GetAuthSalt, the PBKDF2 parameters from GetInviteInfo). The new user is signed in, then the start page opens.
+     * @returns {Promise<void>}
+     */
+    async function acceptMain() {
+        await U.Page("IconUsers", async page => {
+            let token = null;
+            try {
+                token = new URLSearchParams(window.location.search).get("t");
+            }
+            catch {
+            }
+            token = A.Trim(token || "");
+            if (!token) {
+                page.SetIcon("IconWarning");
+                new U.Status(page).Set(_TF("This invitation link is incomplete. Open the whole link that you were sent.", "Message on the accept invitation page when the link has no invitation token"), "warning");
+                return;
+            }
+            //  Someone signed in can't accept (the new user is signed in on this session)
+            if (!A.MaybeSignedIn || A.MaybeSignedIn()) {
+                const me = await A.GetUser().catch(() => null);
+                if (me && me.Username) {
+                    page.SetIcon("IconWarning");
+                    new U.Status(page).Set(_T("You are signed in as {0}. Sign out first, then open the invitation link again.", me.Username, "Message on the accept invitation page when a user is signed in, {0} is the user name"), "warning");
+                    const r = U.Buttons(page);
+                    U.Button(r, {
+                        Text: _TF("Sign out", "Text of a button that signs out the current user"),
+                        Icon: "IconAuthLogout",
+                        OnClick: () => Sw.Page.Navigate("Logout.html", "_self"),
+                    });
+                    return;
+                }
+            }
+            /** @type {{ForcedName:string, Domain:string, Tokens:string, PasswordPolicy:object, Iterations:number, Binding:string}} */
+            const info = await Sw.Net.Send(keyApi("GetInviteInfo"), token, post);
+            const policy = info.PasswordPolicy || null;
+            const forced = A.Trim(info.ForcedName || "");
+            U.Text(page, _TF("You are invited to create a user. Choose a user name and a password to finish.", "Text at the top of the accept invitation page"), { NoCopy: true });
+            const nameOpts = {
+                Label: _TF("User name", "The label of the user name field of the accept invitation page"),
+                Placeholder: _TF("Choose a user name", "The place holder text of the user name field of the accept invitation page"),
+                AutoComplete: "username", Name: "username", MaxLength: maxUserNameLength,
+            };
+            const name = forced
+                ? readOnlyField(page, Object.assign(nameOpts, { Hint: _TF("The invitation decides the user name", "Tool tip of the read only user name field of the accept invitation page") }), forced)
+                : new U.Field(page, Object.assign(nameOpts, { OnInput: () => update(name) }));
+            if (info.Domain)
+                readOnlyField(page, {
+                    Label: _TF("Domain", "The label of a text field with the optional (application specific) domain of a user"),
+                    Hint: _TF("The domain the new user gets", "Tool tip of the read only domain field of the accept invitation page"),
+                }, String(info.Domain));
+            const tokens = normTokens(info.Tokens);
+            if (tokens.length > 0) {
+                const label = el("span.sw-text-label", { id: "auth-invite-tokens-label", text: _TF("Tokens", "The label of a text field with the comma separated tokens (roles) of an API key or a user") });
+                page.Box.append(el("div.auth-field.auth-invite-tokens", { title: _TF("The tokens (roles) the new user gets", "Tool tip of the tokens of the accept invitation page") },
+                    label,
+                    el("div.auth-invite-pills", { attrs: { role: "list", "aria-labelledby": "auth-invite-tokens-label" } },
+                        ...tokens.map(t => el("span.sw-tag", { text: t, attrs: { role: "listitem" } })))));
+            }
+            const pwd = new U.Field(page, {
+                Label: _TF("Password", "The label of a user input field where the user should enter a new password"),
+                Placeholder: _TF("Enter a new password", "Placeholder text for an input box where the user should enter a new password"),
+                Type: "password", AutoComplete: "new-password", Name: "new-password",
+                Generate: policy || true,
+                MinLength: A.Limits(policy).Min,
+                LabelExtra: U.InfoButton(A.PolicyText(policy)).E,
+                OnInput: () => update(pwd),
+            });
+            const rules = U.Rules ? new U.Rules(page, policy, pwd) : null;
+            const status = new U.Status(page);
+            const row = U.Buttons(page);
+            const button = U.Button(row, {
+                Text: _TF("Create user", "Text of the button of the accept invitation page that creates the user (and signs in)"),
+                Title: _TF("Create the user and sign in", "Tool tip of the button of the accept invitation page"),
+                Icon: "IconAdd", Submit: true,
+            }, page);
+            /** Fields the user has typed in (their problems show). */
+            const touched = new Set();
+            let done = false;
+            /**
+             * The first problem (null when the form is valid).
+             * @returns {{Error:string, Field:object}|null}
+             */
+            const problem = () => {
+                const p = A.Trim(pwd.Get() || "");
+                rules?.Update(p);
+                const ne = forced ? null : userNameError(name.Get(), true);
+                if (ne)
+                    return { Error: ne, Field: name };
+                if (!p)
+                    return { Error: _TF("Enter a password that follows the rules below.", "Reason of the disabled button of the accept invitation page while no password is entered"), Field: pwd };
+                const pe = A.CheckPolicy(p, policy);
+                return pe ? { Error: pe, Field: pwd } : null;
+            };
+            /**
+             * Validate: the button is disabled with the first problem, which shows once its field was typed in.
+             * @param {object} [f] The field that changed.
+             */
+            function update(f) {
+                if (done)
+                    return;
+                if (f)
+                    touched.add(f);
+                const r = problem();
+                button.SetDisabled(!!r, r ? r.Error : undefined);
+                name.SetInvalid && name.SetInvalid(!!r && r.Field === name && touched.has(name));
+                pwd.SetInvalid && pwd.SetInvalid(!!r && r.Field === pwd && touched.has(pwd));
+                if (r && touched.has(r.Field))
+                    status.Set(r.Error, r.Field === pwd && !A.Trim(pwd.Get() || "") ? null : "error");
+                else if (!r)
+                    status.Leak(A.Trim(pwd.Get() || ""));
+                else
+                    status.Set("");
+            }
+            page.OnSubmit = async () => {
+                touched.add(name);
+                touched.add(pwd);
+                update();
+                if (problem())
+                    return;
+                const user = forced || A.Trim(name.Get());
+                status.Set(_TF("Creating the user..", "Message on the accept invitation page while the user is created"), "info");
+                try {
+                    const salt = await Sw.Net.Send(dbgApi("GetAuthSalt"), user, post);
+                    const verifier = await makeVerifier(await A.PasswordHash(A.Trim(pwd.Get()), salt), info);
+                    const signedIn = await Sw.Net.Send(keyApi("AcceptInvite"), { Token: token, Name: forced ? null : user, Verifier: verifier }, post);
+                    done = true;
+                    button.SetDisabled(true, _TF("The user was created", "Reason of the disabled button of the accept invitation page after the user was created"));
+                    if (signedIn) {
+                        status.Set(_T("Welcome {0}, your user was created and you are signed in.", user, "Message on the accept invitation page when the user was created and signed in, {0} is the user name"), "ok");
+                        page.SetBusy(true);
+                        await A.StartPage();
+                        return;
+                    }
+                    status.Set(_T("The user {0} was created. Sign in with your password.", user, "Message on the accept invitation page when the user was created but not signed in, {0} is the user name"), "ok");
+                    const r = U.Buttons(page);
+                    U.Button(r, {
+                        Text: _TF("Sign in", "Text of a button that opens the sign in page"),
+                        Icon: "IconAuthLogin",
+                        OnClick: () => Sw.Page.Navigate("Login.html", "_self"),
+                    });
                 }
                 catch (e) {
-                    if (Sw.Access && Sw.Access.IsDenied(e)) {
-                        if (!denied)
-                            notAllowed(e);
-                    }
-                    else
-                        Sw.Fail(e.message || String(e));
+                    const failed = _TF("Failed to create the user.", "Error message of the accept invitation page when the user couldn't be created");
+                    status.Set(typeof Sw.Net.Message === "function" ? String(Sw.Net.Message(failed, e)) : failed + " " + Sw.ErrorMessage(e), "error");
                 }
-                timer = setTimeout(rebuild, 30000);
-            }
-            await rebuild();
-        }, { KeepUserChanges: true, Class: "auth-wide" });
+            };
+            update();
+            page.Focus(forced ? pwd : name);
+        }, { Dialog: false });
     }
 
     /** @namespace Sw.SimpleAuth - the SimpleAuthorizer pages. */
-    Sw.SimpleAuth = { pwdGenMain, keyManMain, userManMain, isApiKeysSupported, isStoredUsersSupported, removeApiKey, createApiKey, removeStoredUser, addStoredUser };
+    Sw.SimpleAuth = { pwdGenMain, keyManMain, userManMain, acceptMain, isApiKeysSupported, isStoredUsersSupported, removeApiKey, createApiKey, addStoredUser, inviteStoredUser };
     window.pwdGenMain = pwdGenMain;
     window.keyManMain = keyManMain;
     window.userManMain = userManMain;
+    window.acceptMain = acceptMain;
 })();

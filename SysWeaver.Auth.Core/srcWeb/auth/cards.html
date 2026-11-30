@@ -7,7 +7,7 @@
     <title data-translation_context="Browser tab title of a file that only holds the card templates of the authorization tables, never shown to a user">Authorization cards</title>
 </head>
 <body>
-    <!-- SimpleAuthorizer.Info (UsersTable), table by default -->
+    <!-- SimpleAuthorizer.UserRow (UsersTable), table by default -->
     <template id="user">
         <article class="sw-card sw-card-rich sw-tone-2">
             <header class="sw-card-lead">
@@ -16,10 +16,35 @@
                     <h3>${Name}</h3>
                     <div class="sw-card-sub">${Domain}</div>
                 </div>
+                <span class="sw-badge">${Type}</span>
             </header>
             <dl class="sw-facts">
                 <div><dt data-translation_context="Label on the card of a user: the roles of the user">Roles</dt><dd>${+Auth}</dd></div>
+                <div><dt data-translation_context="Label on the card of a user: when the user was created (added, or the configuration / file that defines it was written)">Created</dt><dd>${+Created}</dd></div>
+                <div><dt data-translation_context="Label on the card of a user: the number of signed in sessions of the user">Sessions</dt><dd>${+Sessions}</dd></div>
+                <div><dt data-translation_context="Label on the card of a user: the number of passkeys of the user">Passkeys</dt><dd>${+Passkeys}</dd></div>
             </dl>
+            <footer class="sw-card-foot" data-sw-optional>${+Actions}</footer>
+        </article>
+    </template>
+
+    <!-- SimpleAuthorizer.InviteRow (InvitesTable), table by default -->
+    <template id="invite">
+        <article class="sw-card sw-card-rich sw-tone-3">
+            <header class="sw-card-lead">
+                <span class="sw-card-tile sw-card-mono" aria-hidden="true" translate="no">${^ForcedName}</span>
+                <div class="sw-card-lead-text">
+                    <h3 data-v="${ForcedName}"><span class="sw-if-empty" data-translation_context="Title on the card of an invitation when the invited person chooses the user name">Any user name</span>${ForcedName}</h3>
+                    <div class="sw-card-sub">${Domain}</div>
+                </div>
+            </header>
+            <dl class="sw-facts">
+                <div><dt data-translation_context="Label on the card of an invitation: the roles the new user gets">Roles</dt><dd>${+Auth}</dd></div>
+                <div><dt data-translation_context="Label on the card of an invitation: who created it">Created by</dt><dd>${CreatedBy}</dd></div>
+                <div><dt data-translation_context="Label on the card of an invitation: when it was created">Created</dt><dd>${+Created}</dd></div>
+                <div><dt data-translation_context="Label on the card of an invitation: when it stops working">Expires</dt><dd>${+Expires}</dd></div>
+            </dl>
+            <footer class="sw-card-foot" data-sw-optional>${+Actions}</footer>
         </article>
     </template>
 </body>

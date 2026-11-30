@@ -2475,7 +2475,9 @@
     /**
      * Renderer "Actions" (class Actions): one button per formats entry 1..n, each "text|title|link|image[|confirm|visible|done[|final]]" formatted with
      * the args (value parts, with nextValue inserted at index 1); the image is an icon. A link starting with '&' opens in the same tab, '@' in
-     * a new tab, anything else is a GET request; then onRefresh() is called. Actions without a link are disabled. An action with the same
+     * a new tab, '!' runs a client action of the page ("!name:arg": the async handler Sw.Cells.ClientActions[name](arg, button, cell) that the
+     * page registered, ex: an action that asks for input in a dialog; onRefresh() is called when it returns true), anything else is a GET
+     * request; then onRefresh() is called. Actions without a link are disabled. An action with the same
      * request as a Toggle switch of the row is left out (the switch shows the state and toggles it).
      * The optional parts come from the C# TableDataActionsExAttribute (confirm, visible) and TableDataActionsFullAttribute (also done):
      * - confirm: the server's confirmation question (ex: "Kill the process?"), "-" = never ask; empty / missing = the server says nothing,
@@ -2557,7 +2559,20 @@
                             return;
                         const u = d.Link;
                         const c = u.charAt(0);
-                        if (c === "&" || c === "@") {
+                        if (c === "!") {
+                            //  A client action of the page ("!name:arg"): the page registered the handler (Sw.Cells.ClientActions), it
+                            //  asks for what it needs (ex: a dialog) and makes the request itself; a truthy result refreshes the data
+                            const s = u.substring(1);
+                            const i = s.indexOf(":");
+                            const h = Sw.Cells.ClientActions[i < 0 ? s : s.substring(0, i)];
+                            if (typeof h !== "function") {
+                                Sw.Fail(_TF("This action is not available on this page.", "Error when a table action needs code of the page that isn't loaded"));
+                                return;
+                            }
+                            if (await h(i < 0 ? "" : s.substring(i + 1), b, e))
+                                onRefresh && onRefresh();
+                        }
+                        else if (c === "&" || c === "@") {
                             const P = Sw.Page || {};
                             const tgt = c === "&" ? "_self" : "_blank";
                             if (P.Navigate)
@@ -2667,6 +2682,12 @@
     }
 
     Sw.Cells = {
+        /**
+         * Client actions of the page for the Actions renderer: a link "!name:arg" calls ClientActions[name](arg, button, cell) (async), a true
+         * result refreshes the data. Pages register their handlers here, ex: Sw.Cells.ClientActions.editTokens = async (arg) => { ... }.
+         * @type {Object<string, function(string, HTMLElement, HTMLElement):Promise<boolean>>}
+         */
+        ClientActions: {},
         Classes,
         Update,
         Reset,

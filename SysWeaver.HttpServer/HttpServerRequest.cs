@@ -58,6 +58,21 @@ namespace SysWeaver.Net
         SysWeaver.Auth.Authorization SysWeaver.Auth.IAuthorizedRequest.CallerAuth => Session?.Auth;
 
         /// <summary>
+        /// Sign in a user on the session (<see cref="HttpSession.SetAuth(SysWeaver.Auth.Authorization)"/>; <see cref="HttpServerBase.RunOnLogin(HttpSession, HttpServerRequest)"/>
+        /// rotates the session token; the session cache is invalidated), for services that can't reference the http server.
+        /// </summary>
+        async Task<bool> SysWeaver.Auth.IAuthorizedRequest.SignIn(SysWeaver.Auth.Authorization auth)
+        {
+            var s = Session;
+            if ((s == null) || (auth == null) || (s.Auth != null))
+                return false;
+            s.SetAuth(auth);
+            await Server.RunOnLogin(s, this).ConfigureAwait(false);
+            s.InvalidateCache();
+            return true;
+        }
+
+        /// <summary>
         /// Dispose <see cref="Custom"/> if it's disposable.
         /// </summary>
         public virtual void Dispose()

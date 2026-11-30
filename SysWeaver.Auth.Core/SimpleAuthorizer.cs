@@ -26,7 +26,7 @@ namespace SysWeaver.Auth
     /// </remarks>
     [WebMenuEmbedded(null, "Admin/GenPwd", "Generate password hash", "auth/index.html", "Generate password hashes to be used for the simple authorizer", "IconLock", 3, Roles.Ops)]
     [WebMenuEmbedded(null, "Admin/KeyMan", "API-key management", "auth/KeyMan.html", "Manage API-keys", "IconKey", 2, "", false, nameof(CanManageKeys))]
-    [WebMenuEmbedded(null, "Admin/UserMan", "Stored users", "auth/UserMan.html", "Add and remove users and change their tokens", "IconUsers", 2, "", false, nameof(CanManageUsers))]
+    [WebMenuEmbedded(null, "Admin/UserMan", "Built-in users", "auth/UserMan.html", "The users of the service: add, invite and remove users and change their tokens", "IconUsers", 2, "", false, nameof(CanManageUsers))]
     public sealed partial class SimpleAuthorizer : AuthorizerBase, IDisposable, IRunTimeWebApiAuth
     {
         /// <inheritdoc/>
@@ -70,6 +70,7 @@ namespace SysWeaver.Auth
             ManagementTokens = Authorization.GetRequiredTokens(ManagementAuth);
             ApiKeyDefaultTokens = GetApiKeyDefaultTokens(p.ApiKeyAuth);
             MethodAuths = BuildMethodAuths();
+            Invites = new FastMemCache<String, InviteData>(x => x.Expires, StringComparer.Ordinal);
             if (!String.IsNullOrEmpty(p.Location))
             {
                 UserFile = new ManagedFile(p, OnFileUpdate);
@@ -128,10 +129,16 @@ namespace SysWeaver.Auth
             }
             var f = StringTools.GetLines(d.Data.Span);
             FileLines = f;
+            UserFileLocation = d.Location;
             UpdateUsers();
         }
 
         String[] FileLines;
+
+        /// <summary>
+        /// The (resolved) location of the user file, null until it was read
+        /// </summary>
+        String UserFileLocation;
 
 
         bool SetsAreEqual(IReadOnlySet<String> a, IReadOnlySet<String> b)
@@ -179,13 +186,13 @@ namespace SysWeaver.Auth
                     {
                         msg?.AddMessage(MessageLevels.Debug, $"{LogPrefix}Adding users from service config");
                         using (msg?.Tab())
-                            AddUsers(a, guidMap, p.Users, aba);
+                            AddUsers(a, guidMap, p.Users, aba, UserSources.Config);
                     }
                     if ((FileLines?.Length ?? 0) > 0)
                     {
                         msg?.AddMessage(MessageLevels.Debug, $"{LogPrefix}Adding users from file");
                         using (msg?.Tab())
-                            AddUsers(a, guidMap, FileLines, aba);
+                            AddUsers(a, guidMap, FileLines, aba, UserSources.File);
                     }
                     if (p.AllowStoredUsers)
                     {
@@ -203,7 +210,7 @@ namespace SysWeaver.Auth
                                     msg?.AddMessage(MessageLevels.Warning, $"{LogPrefix}Ignoring the stored user {rec.Name.ToQuoted()}, a user with that name already exists");
                                     continue;
                                 }
-                                AddUser(a, guidMap, String.Join(':', rec.Name, rec.Verifier, rec.Tokens ?? ""), aba, true);
+                                AddUser(a, guidMap, String.Join(':', rec.Name, rec.Verifier, rec.Tokens ?? "", rec.Domain ?? ""), aba, UserSources.Stored, true, created: rec.Created);
                             }
                         }
                     }
@@ -235,7 +242,7 @@ namespace SysWeaver.Auth
                                     msg?.AddMessage(MessageLevels.Warning, $"{LogPrefix}The allowed addresses of the api key {keyName.ToQuoted()} are invalid, the key can't be used: {ex.Message}");
                                     nets = [];
                                 }
-                                var auth = AddUser(a, guidMap, String.Join(':', rec.Name, rec.Key, rec.Tokens), true, true, true, nets);
+                                var auth = AddUser(a, guidMap, String.Join(':', rec.Name, rec.Key, rec.Tokens), true, UserSources.ApiKey, true, true, nets);
                                 if (auth == null)
                                     continue;
                                 bearerAuths[rec.Key] = Task.FromResult(auth);
@@ -297,15 +304,15 @@ namespace SysWeaver.Auth
             return Convert.TryFromBase64String(pwd, d, out var w) && (w == 32);
         }
 
-        void AddUsers(Dictionary<String, UserEntry> a, Dictionary<String, AuthorizationInfo> guidMap, IEnumerable<String> users, bool allowBasicAuth, bool ignorePolicy = false)
+        void AddUsers(Dictionary<String, UserEntry> a, Dictionary<String, AuthorizationInfo> guidMap, IEnumerable<String> users, bool allowBasicAuth, UserSources source, bool ignorePolicy = false)
         {
             if (users == null)
                 return;
             foreach (var x in users)
-                AddUser(a, guidMap, x, allowBasicAuth, ignorePolicy);
+                AddUser(a, guidMap, x, allowBasicAuth, source, ignorePolicy);
         }
 
-        Authorization AddUser(Dictionary<String, UserEntry> a, Dictionary<String, AuthorizationInfo> guidMap, String u, bool allowBasicAuth, bool ignorePolicy = false, bool isApiKey = false, IReadOnlyList<System.Net.IPNetwork> networks = null)
+        Authorization AddUser(Dictionary<String, UserEntry> a, Dictionary<String, AuthorizationInfo> guidMap, String u, bool allowBasicAuth, UserSources source, bool ignorePolicy = false, bool isApiKey = false, IReadOnlyList<System.Net.IPNetwork> networks = null, DateTime? created = null)
         {
             var ud = u?.Trim();
             if (String.IsNullOrEmpty(ud))
@@ -391,6 +398,8 @@ namespace SysWeaver.Auth
                 PasswordHash = basicAuth == null ? null : Convert.FromBase64String(hash),
                 PwdKey = verifier.ToString(),
                 IsApiKey = isApiKey,
+                Source = source,
+                Created = created,
             };
             Msg?.AddMessage(MessageLevels.Debug, $"{LogPrefix}Added user \"{user}\"");
             return basicAuth ?? auth;
@@ -425,6 +434,14 @@ namespace SysWeaver.Auth
             /// True for an API key user: every sign in method gives the weak authorization (<see cref="BasicAuth"/>), so a key never gets a strong session (ex: can't add passkeys)
             /// </summary>
             public bool IsApiKey;
+            /// <summary>
+            /// Where the user is defined
+            /// </summary>
+            public UserSources Source;
+            /// <summary>
+            /// When a stored user was added (UTC), null if unknown or not a stored user
+            /// </summary>
+            public DateTime? Created;
 
             /// <summary>
             /// The authorization to give after a successful sign in (password / proof): the weak one for API keys
@@ -468,8 +485,77 @@ namespace SysWeaver.Auth
         IReadOnlyDictionary<String, Task<Authorization>> BearerAuths = new Dictionary<String, Task<Authorization>>(StringComparer.Ordinal).Freeze();
 
 
+        /// <summary>
+        /// Where a user of the simple authorizer is defined
+        /// </summary>
+        enum UserSources
+        {
+            /// <summary>
+            /// The service configuration (<see cref="SimpleAuthorizerParams.Users"/>, the *.Services.json file)
+            /// </summary>
+            Config,
+            /// <summary>
+            /// The (monitored) user file (<see cref="ManagedFileParams.Location"/>)
+            /// </summary>
+            File,
+            /// <summary>
+            /// Added at run time (the "Built-in users" page or an invitation), see <see cref="SimpleAuthorizerParams.AllowStoredUsers"/>
+            /// </summary>
+            Stored,
+            /// <summary>
+            /// An API key (the "API-key management" page)
+            /// </summary>
+            ApiKey,
+        }
+
+        /// <summary>
+        /// The last write time (UTC) of the service manifest ("[ExecutableBase].Services.[Platform].json", else "[ExecutableBase].Services.json",
+        /// as ServiceManager.GetManifestFileName), null if there is none
+        /// </summary>
+        static DateTime? ConfigFileTime()
+        {
+            try
+            {
+                var b = EnvInfo.ExecutableBase;
+                foreach (var fn in new[] { String.Join('.', b, "Services", EnvInfo.OsPlatform.MakeFirstUppercase(), "json"), String.Join('.', b, "Services", "json") })
+                    if (File.Exists(fn))
+                        return File.GetLastWriteTimeUtc(fn);
+            }
+            catch
+            {
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// The last write time (UTC) of the user file, null if there is none
+        /// </summary>
+        DateTime? UserFileTime()
+        {
+            try
+            {
+                var fn = UserFileLocation;
+                if (!String.IsNullOrEmpty(fn) && File.Exists(fn))
+                    return File.GetLastWriteTimeUtc(fn);
+            }
+            catch
+            {
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Escape a value for the comma separated actions value of a table row ('%' and ',' are escaped, decodeURIComponent in the page decodes it)
+        /// </summary>
+        static String EscapeActionPart(String s)
+            => (s ?? "").Replace("%", "%25").Replace(",", "%2C");
+
+        /// <summary>
+        /// A row of the users table
+        /// </summary>
         [TableDataCard("+user@auth/cards")]
-        sealed class Info
+        [TableDataPrimaryKey(nameof(Name))]
+        sealed class UserRow
         {
             /// <summary>
             /// Icon for the user
@@ -483,6 +569,13 @@ namespace SysWeaver.Auth
             public readonly String Name;
 
             /// <summary>
+            /// Where the user is defined: "Config" (the service configuration, the *.Services.json file), "File" (the user file), "Stored" (added
+            /// in the app or by an invitation) or "ApiKey" (an API key)
+            /// </summary>
+            [TableDataTags]
+            public readonly String Type;
+
+            /// <summary>
             /// The auth token that this user have
             /// </summary>
             [TableDataTags]
@@ -493,29 +586,106 @@ namespace SysWeaver.Auth
             /// </summary>
             public readonly String Domain;
 
-            public Info(Authorization a)
+            /// <summary>
+            /// When the user was created: the last write time of the configuration ("Config") or of the user file ("File"), when it was added ("Stored", empty for
+            /// users added before this was recorded), empty for API keys
+            /// </summary>
+            public readonly DateTime? Created;
+
+            /// <summary>
+            /// The number of sessions that are signed in as this user right now
+            /// </summary>
+            public readonly int Sessions;
+
+            /// <summary>
+            /// The number of passkeys of the user
+            /// </summary>
+            public readonly int Passkeys;
+
+            /// <summary>
+            /// Actions on the user
+            /// </summary>
+            //  The value is "rowToken,name,canChange,tokens" ({0}, {2}, {3} and {4}; the name and the tokens are escaped, see EscapeActionPart), null (no
+            //  actions) for users that aren't stored users or when the caller can't manage users. The row token can't be guessed (an HMAC with a per
+            //  process key), so a plain link or GET request can't remove a user. Remove is final; Change tokens is a client action of the page (a dialog).
+            [TableDataActionsFull(new[] { TableDataActionFlags.None, TableDataActionFlags.Final },
+                "Change tokens",
+                "Change the tokens (roles) of the user, the user is signed out when they change",
+                "!simpleAuthTokens:{2}:{4}",
+                "../icons/lock.svg",
+                "-",
+                "{3}",
+                "",
+
+                "Remove",
+                "Remove the user, the user is signed out at once",
+                "../Api/simpleAuth/RemoveStoredUserRow?\"{0}\"",
+                "../icons/user_delete.svg",
+                "Remove the user {2}?\nThe user is signed out at once, and a removed user can't be restored.",
+                "{3}",
+                "{2} was removed")]
+            [TableDataOrder(100)]
+            public readonly String Actions;
+
+            public UserRow(UserEntry e, DateTime? configTime, DateTime? fileTime, Dictionary<String, int> passkeys, String actions)
             {
+                var a = e.Auth;
                 Icon = a.Guid.ToHex();
                 Name = a.Username;
+                Type = e.Source.ToString();
                 var t = a.Tokens;
                 Auth = t == null || (t.Count == 0) ? null : String.Join(',', t);
                 Domain = a.Domain;
+                Created = e.Source switch
+                {
+                    UserSources.Config => configTime,
+                    UserSources.File => fileTime,
+                    _ => e.Created,
+                };
+                Sessions = a.SessionCount + (e.BasicAuth?.SessionCount ?? 0);
+                Passkeys = (passkeys != null) && passkeys.TryGetValue(a.Guid, out var pk) ? pk : 0;
+                Actions = actions;
             }
         }
 
         /// <summary>
-        /// The built-in users: the users of the server configuration (handled by the simple authorizer), they can't be changed here
+        /// The built-in users: the users of the service configuration, the user file, the stored users (added in the app) and the API keys.
+        /// A caller that may manage users (<see cref="Roles.Admin"/>) gets the actions of the stored users (change tokens, remove).
         /// </summary>
         /// <param name="r">Parameters</param>
+        /// <param name="context">The caller (handled internally by the web api)</param>
         /// <returns>The users</returns>
-        /// <remarks>Shown as Administration > "Built-in users", so it never clashes with the user accounts of a user manager (Administration > Users).</remarks>
+        /// <remarks>Shown on the "Built-in users" page (auth/UserMan.html), so it never clashes with the user accounts of a user manager (Administration > Users).
+        /// Not cached: the actions depend on the caller, and the sessions change all the time.</remarks>
         [WebApi("debug/simpleAuth/{0}")]
-        [WebApiAuth(Roles.Ops)]
-        [WebApiClientCache(4)]
-        [WebApiRequestCache(3)]
+        [WebApiAuth(Roles.AdminOps)]
         [WebApiCompression("br:Best, deflate:Best, gzip:Best")]
-        [WebMenuTable(null, "Admin/{0}", "Built-in users", "The users of the service configuration, they can't be changed here", "IconUsers", 1)]
-        public TableData UsersTable(TableDataRequest r) => TableDataTools.Get(r, 5000, Auths.Values.Select(x => new Info(x.Auth)));
+        public TableData UsersTable(TableDataRequest r, IAuthorizedRequest context = null)
+        {
+            var caller = context?.CallerAuth;
+            var manage = Params.AllowStoredUsers && (caller != null) && caller.IsValid(UserManagementAuth);
+            var configTime = ConfigFileTime();
+            var fileTime = UserFileTime();
+            Dictionary<String, int> passkeys = null;
+            if (Params.AllowPasskeys)
+            {
+                passkeys = new Dictionary<String, int>(StringComparer.Ordinal);
+                foreach (var p in PassKeys)
+                    passkeys[p.UserGuid] = passkeys.TryGetValue(p.UserGuid, out var c) ? c + 1 : 1;
+            }
+            return TableDataTools.Get(r, 5000, Auths.Values.Select(x =>
+            {
+                String actions = null;
+                if (manage && (x.Source == UserSources.Stored))
+                {
+                    var t = x.Auth.Tokens;
+                    var tokens = t == null ? "" : String.Join(',', t.Order(StringComparer.Ordinal));
+                    var canChange = NotHeld(context, tokens).Length == 0;
+                    actions = String.Join(',', UserRowToken(x.Auth.Username), EscapeActionPart(x.Auth.Username), canChange ? "1" : "0", EscapeActionPart(tokens));
+                }
+                return new UserRow(x, configTime, fileTime, passkeys, actions);
+            }));
+        }
 
 
         /// <summary>

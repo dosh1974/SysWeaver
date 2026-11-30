@@ -4289,6 +4289,7 @@ namespace SysWeaver.Net
             yield return new Stats(sys, "Session.Authenticated", Interlocked.Read(ref SessionUserCount), "Number of active sessions that have a user logged in");
             yield return new Stats(sys, "Session.Users", Interlocked.Read(ref UserCount), "Number of unique active users ");
             yield return new Stats(sys, "ClientGone", Interlocked.Read(ref ClientGoneCount), ClientGoneDesc);
+            yield return new Stats(sys, "ExternalRootUri", ExternalRootUri, "The site root, used when creating absolute links that are not initiated by a request, for emails etc");
         }
 
         /// <summary>
