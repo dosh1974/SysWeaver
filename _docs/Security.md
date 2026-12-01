@@ -10,6 +10,25 @@ A copy of a users file or database can't be used to sign in: the server stores S
 
 The main remaining weaknesses are distributed password guessing, phishing of accounts without passkeys, plain http deployments, and machines without a TPM. See [Known weaknesses](#known-weaknesses).
 
+## At a glance
+
+What an attacker wants from a SysWeaver server, and how well SysWeaver stops it, with the default configuration on https: from 0 % (no protection) to 100 % (not possible with the current design). Each line sums up the detailed rows of [Attack resistance](#attack-resistance), weighted by the weakest realistic path. An assessment, not a measurement.
+
+| Goal of the attacker | Protection | Main defences | What's left |
+|---|---|---|---|
+| **Sign in as someone else** (account takeover) | 85 % (with passkeys), 70 % (passwords only) | SCRAM verifiers (a stolen database signs nobody in), single use sign ins, unguessable sessions and links, rate limits, intrusion detection and bans | Phishing of password users, distributed guessing of weak passwords, a recycled old mailbox |
+| **Get rights you weren't given** (role escalation) | 90 % | One gate for every end point, roles can only be given by someone who has them, AI tools act with the user's rights, administration roles held back until a passkey sign in (`PassKeyRoles`) | A missing auth attribute on an end point, roles that are too broad, a phished administrator password without `PassKeyRoles` |
+| **Leak sensitive data from a running service** (personal data, other users' files, keys) | 85 % | Personal data encrypted with a sealed secret, users only reach their own files, internal reads checked, no secrets in logs or audits, nothing to find for secret file scanners | Injected script while the script policy is only reported, a misconfigured end point, a compromised proxied service |
+| **Run code on the server through a service** (remote code execution) | 85 % | Managed .NET code; uploads are stored as data and never run, paths can't leave their folder, image and video decoders run with strict policies and size limits | Bugs in the native media decoders (ImageMagick, ffmpeg, an installed `inkscape`); administration roles that deploy software (the server manager) by design, so a taken over administrator account is the path |
+| **Read stolen copies** (database dump, key folder, backups, disc image or VM snapshot) | 95 % (TPM), 30 % (Windows without TPM), 5 % (Linux without TPM) | Verifiers instead of passwords, personal data and API keys encrypted, every secret sealed with a machine key that never leaves the TPM, secrets backups behind a strong password | A machine without a TPM: a full disc image then holds everything needed to unseal |
+| **Act through a signed in user's browser** (session theft, injected script, cross site requests, clickjacking) | 85 % (script policy enforced), 75 % (report only) | `HttpOnly` / `Secure` cookies, script policy, sandboxed user content, CSRF protection, frame protection, HSTS | Injected script until `ScriptPolicyEnforced` is set, plain http deployments, browsers without fetch metadata |
+| **Reach the internal network through the server** (server side request forgery) | 90 % | Urls from users and AI models are fetched from the public internet only (checked at connect, after redirects and DNS changes), internal reads stay on the server | ffmpeg reading video urls itself, the web screenshot apis (Service role) |
+| **Find out who has an account** (reconnaissance) | 80 % | The same keyed fake answers for unknown users everywhere (sign in, sign up, reset, passkeys, user images) | Small timing differences, SCRAM parameters of special users, user image guids for signed in users |
+| **Hide the tracks** (change or remove audit records) | 85 % (file audit storage) | Keyed hash chain with the head kept outside the files, "Verify integrity" | An attacker that controls the whole computer; the database audit storage isn't chained |
+| **Take a service down** (denial of service) | 65 % | Rate limits per address and per process, size caps on bodies, zips and images, decompression and image bomb checks, the probe trap with bans | Large distributed floods (need network level protection), AI chat and the AI proxy without cost limits |
+
+Once an attacker runs code as an administrator on the server itself, every secret of that server can be unsealed (15 %): sealing protects copies of the data, not a compromised machine.
+
 ## Key strengths
 
 ### Stolen password data can't be used to sign in
