@@ -1,0 +1,69 @@
+<?xml version="1.0"?>
+<doc>
+    <assembly>
+        <name>SwSeal</name>
+    </assembly>
+    <members>
+        <member name="T:SysWeaver.SwSealParams">
+            <summary>
+            The command line options of SwSeal (parsed by SysWeaver.CommandLine, the XML docs of the public properties are the help text).
+            </summary>
+        </member>
+        <member name="P:SysWeaver.SwSealParams.Unseal">
+            <summary>
+            If true, the files are unsealed instead of sealed.
+            Requires elevation (UAC / sudo) and must be run by a human from an interactive console (a random code must be typed), it can't be run from a script.
+            </summary>
+        </member>
+        <member name="P:SysWeaver.SwSealParams.Preview">
+            <summary>
+            If true, nothing is changed, only shows what would happen ("start of current value" => "start of new value").
+            </summary>
+        </member>
+        <member name="P:SysWeaver.SwSealParams.ShowChars">
+            <summary>
+            The max number of characters of a plain text secret that is shown in a preview (never more than a quarter of the secret).
+            </summary>
+        </member>
+        <member name="P:SysWeaver.SwSealParams.Info">
+            <summary>
+            If true, only show information about the TPM (version, manufacturer, firmware, if it can be used), the software fallback and the machine key, nothing is changed (no files are needed).
+            </summary>
+        </member>
+        <member name="T:SysWeaver.SwSealProgram">
+            <summary>
+            Seal (or unseal) the secrets in credential files, bound to this machine (TPM or a software fallback), see SysWeaver.SealedValue and SysWeaver.CredentialFileSealer.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.SwSealProgram.ExitSuccess">
+            <summary>
+            Exit code: success (also returned when help was requested), files in an unknown format or values that are already sealed (unsealed) are not errors.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.SwSealProgram.ExitGenericError">
+            <summary>
+            Exit code: generic error (an exception).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.SwSealProgram.ExitInvalidArguments">
+            <summary>
+            Exit code: invalid command line (no arguments, an unknown option or a folder that doesn't exist).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.SwSealProgram.ExitFailed">
+            <summary>
+            Exit code: one or more files or values failed (ex: can't be read / written, or a value can't be unsealed), those files are left unchanged.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.SwSealProgram.ExitRefused">
+            <summary>
+            Exit code: refused (unseal not run by a human from an interactive console, the wrong code was typed, elevation was declined or there is no machine key).
+            </summary>
+        </member>
+        <member name="M:SysWeaver.SwSealProgram.RunElevated(System.String[])">
+            <summary>
+            Run this command line elevated (UAC prompt on Windows, sudo on Linux) and wait for it to exit
+            </summary>
+        </member>
+    </members>
+</doc>

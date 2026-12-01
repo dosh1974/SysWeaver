@@ -31,6 +31,8 @@ The HTTP server serves pre-compressed static files through `CompressedFile`, aut
 ## Key features
 
 - **Key/value store**: values are serialized (json by default), compressed (Brotli by default), suffixed with a SHA256 checksum and written as several redundant copies (default 3, at least 2), optionally spread over several volumes; reads return the most recent valid copy and corrupt copies are deleted. Sync and async APIs
+- `DataProtection` (namespace `SysWeaver.Security`): keyed lookup hashes and AES-GCM encryption of stored values with random secrets stored sealed (machine bound) in administrator only stores, `Default` (per application) or `GetConfigured` (selected by `AppInfoParams.DataProtectionSecretFile` / `DataProtectionSecret`), used by the user manager and the simple authorizer
+- Stores enumerate their keys (`IEnumerable<String>`, over every folder of the store) and `FindKeys(pattern)` (wildcards); `GetApplicationDataAll` / `GetApplicationDataUser` list the applications on the computer and `CreateApplicationStorageAll` / `CreateApplicationStorageUser` open their default stores
 - Four ready-made stores (`AllApp`, `UserApp`, `AllShared`, `UserShared`: per user or all users, per application or shared) plus custom stores created with `KeyValueStore.Get(KeyValueStoreParams)` and cached by id
 - **Compressed file cache**: a compressed version of a file is created once and cached on disc, keyed by the file's content hash, compression type and level
 - **File meta data**: derived data (gzip compressed json) and derived files associated with a file's content hash, rebuilt when the content changes and pruned when unused
@@ -67,7 +69,7 @@ using var s = await CompressedFile.OpenAsync(path, CompManager.GetFromHttp("br")
 - Keys are used as file names and must be valid file names (no path separators, `:` etc.); invalid keys throw an `ArgumentException`. Keys are never transformed, so callers building keys from arbitrary text must sanitize them (ex: `PathExt.SafeFilename`).
 - The serializer and the compression method aren't stored with the data, so they must not change for an existing store. An unknown serializer or compression code makes `KeyValueStore.Get` throw.
 - `UserApp`, `AllShared` and `UserShared` have their own locations and read (and copy) a key they don't have from `AllApp`.
-- **Security**: stores that aren't per user (`AllApp`, `AllShared`, custom stores with `PerUser = false`) use folders that grant all local users read and write access. Don't store secrets or security relevant settings in them (ex: the API keys that `SimpleAuthorizer` keeps in `AllApp`).
+- **Security**: stores that aren't per user (`AllApp`, `AllShared`, custom stores with `PerUser = false`) use folders that grant all local users read and write access. Keep secrets in administrator only stores (`KeyValueStoreParams.AdminOnly`, `CreateApplicationAdminStorage` / `CreateSharedAdminStorage` in `[data root]/SecureStore`, as `DataProtection` does), or store data encrypted with such a secret (ex: the API keys that `SimpleAuthorizer` keeps in `AllApp`).
 - Locks are not re-entrant (taking the same lock twice from one flow dead locks), rely on cooperative use of a shared lock folder and wait by polling (10 ms, no fairness). `FileMetaData` processing holds a lock per key type, key suffix and content hash, so processing the same key type and suffix from inside its own callback dead locks.
 - Cleanup of caches and temp folders only happens at process exit.
 

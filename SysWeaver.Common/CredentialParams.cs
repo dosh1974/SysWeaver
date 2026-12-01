@@ -23,7 +23,7 @@ namespace SysWeaver
         public String User { get; set; }
 
         /// <summary>
-        /// Password
+        /// Password, can be sealed (see <see cref="SealedValue"/>, ex: using the "seal" verb of a service or the SwSeal tool).
         /// </summary>
         [EditPassword]
         public String Password { get; set; }
@@ -87,6 +87,8 @@ namespace SysWeaver
                     var t = l[i];
                     if (t[0] == '#')
                         continue;
+                    //  Sealed parts (see SealedValue) are unsealed before parsing
+                    t = SealedValue.UnsealCredentialLine(t);
                     var f = t.IndexOf(':');
                     if (f < 0)
                         throw new Exception("Credentials file " + fn.ToFilename() + " must only contain a user:password pair!");
@@ -106,8 +108,8 @@ namespace SysWeaver
                     throw new Exception("Credentials file " + fn.ToFilename() + " must contain at least one line of text!");
             }else
             {
-                user = User ?? "";
-                password = Password ?? "";
+                user = SealedValue.UnsealText(User ?? "");
+                password = SealedValue.UnsealText(Password ?? "");
                 if (mustBeValid)
                 {
                     if (user.Length <= 0)

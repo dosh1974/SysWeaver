@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using SysWeaver.Data;
 using SysWeaver.MicroService;
+using SysWeaver.Security;
 
 namespace SysWeaver.Auth
 {
@@ -321,6 +322,20 @@ namespace SysWeaver.Auth
                 return null;
             if (ud[0] == '#')
                 return null;
+            //  Sealed parts (see SealedValue, ex: a sealed password / verifier) are unsealed before parsing
+            if (SealedValue.ContainsSealed(ud))
+            {
+                try
+                {
+                    ud = SealedValue.UnsealCredentialLine(ud).Trim();
+                }
+                catch (Exception ex)
+                {
+                    var su = ud.IndexOf(':');
+                    Msg?.AddMessage(MessageLevels.Warning, $"{LogPrefix}Ignoring user {(su > 0 ? ud.Substring(0, su).TrimEnd() : "?").ToQuoted()}, failed to unseal the user line: {ex.Message}");
+                    return null;
+                }
+            }
             var i = ud.IndexOf(':');
             if (i <= 0)
                 return null;

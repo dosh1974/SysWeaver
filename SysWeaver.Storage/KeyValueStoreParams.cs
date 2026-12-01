@@ -59,6 +59,13 @@ namespace SysWeaver
         /// </summary>
         public bool PerApp = true;
 
+        /// <summary>
+        /// If true, the folders of the store are only accessible to administrators (SYSTEM and Administrators on Windows, root on Unix, see <see cref="SecureFile.EnsureAdministratorDirectory(string)"/>),
+        /// else stores that aren't per user are accessible to all local users.
+        /// Only an elevated process can open such a store. Use folders whose parent other users can't rename or delete (ex: not inside a folder that everyone can write to).
+        /// </summary>
+        public bool AdminOnly;
+
     }
 
 }

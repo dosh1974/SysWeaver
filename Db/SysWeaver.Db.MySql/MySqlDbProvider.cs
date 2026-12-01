@@ -290,7 +290,7 @@ namespace SysWeaver.Db.MySql
             if (String.IsNullOrEmpty(fn))
             {
                 user = p.User ?? "";
-                password = p.Password ?? "";
+                password = SealedValue.UnsealText(p.Password ?? "");
                 return;
             }
             String path;

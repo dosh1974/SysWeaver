@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using SysWeaver.MicroService;
+using SysWeaver.Security;
 
 namespace SysWeaver.Auth
 {

@@ -4,7 +4,7 @@ namespace SysWeaver.MicroService.Db
 {
     /// <summary>
     /// A row that stores one protected personal value (e-mail address, phone number, ...) of a user: a lookup hash (the primary key), a per row random value
-    /// and the encrypted value, see <see cref="SysWeaver.Auth.DataProtection"/> and <see cref="UserManagerService"/> (ProtectedValues).
+    /// and the encrypted value, see <see cref="SysWeaver.Security.DataProtection"/> and <see cref="UserManagerService"/> (ProtectedValues).
     /// To add a new kind of value: a new table class implementing this interface, and a kind string + normalization.
     /// </summary>
     public interface IDbProtectedValue

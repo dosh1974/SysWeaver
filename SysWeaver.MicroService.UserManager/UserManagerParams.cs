@@ -110,18 +110,18 @@ namespace SysWeaver.MicroService
         public int ScramIterations;
 
         /// <summary>
-        /// The secret (base64, at least 16 bytes) that protects the user names, nick names, e-mail addresses and phone numbers in the database, see <see cref="SysWeaver.Auth.DataProtection"/>.
-        /// null (the default) uses <see cref="SysWeaver.Auth.DataProtection.Default"/>: a random secret stored in the key value store of the application on this computer.
-        /// Set it when several applications or computers share the database (all must use the same secret).
-        /// IMPORTANT: without the secret the protected values can't be read or found (keep a backup); a database protected with another secret is refused (nothing is read or written).
+        /// MOVED: use <see cref="AppInfoParams.DataProtectionSecret"/> (now the name of a random secret, not the secret) or <see cref="AppInfoParams.DataProtectionSecretFile"/>.
+        /// The service refuses to start if this is set.
+        /// The user names, nick names, e-mail addresses and phone numbers in the database are protected by <see cref="SysWeaver.Security.DataProtection.GetConfigured"/>.
         /// </summary>
+        [Obsolete("Moved to AppInfoParams.DataProtectionSecret / AppInfoParams.DataProtectionSecretFile")]
         public String DataProtectionSecret;
 
         /// <summary>
-        /// Optional: a file with the data protection secret (base64), ex: "$(KeyFolder)\HypnosUsers_DataProtection.txt" (used when <see cref="DataProtectionSecret"/> is null).
-        /// The file is created with a new random secret if it doesn't exist. Every service that shares the user database must use the same secret (the same file, or a copy of it).
-        /// Back it up: without it the user names, e-mail addresses and phone numbers can't be read.
+        /// MOVED: use <see cref="AppInfoParams.DataProtectionSecretFile"/>.
+        /// The service refuses to start if this is set.
         /// </summary>
+        [Obsolete("Moved to AppInfoParams.DataProtectionSecretFile")]
         public String DataProtectionSecretFile;
 
 

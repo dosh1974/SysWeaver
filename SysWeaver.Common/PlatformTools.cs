@@ -73,6 +73,109 @@ namespace SysWeaver
         /// </summary>
         public static readonly IPlatformTools Current = Get(EnvInfo.OsPlatform);
 
+        /// <summary>
+        /// Encrypt data so that it can only be decrypted on this machine (using the TPM if available, else a software fallback, see <see cref="MachineKeyMethod"/>).
+        /// Uses AES-256-GCM with a per machine key that is sealed by <see cref="IPlatformTools.MachineSeal(ReadOnlySpan{byte})"/> and stored in <see cref="IPlatformTools.DefaultKeyDir"/>.
+        /// </summary>
+        /// <param name="data">The data to encrypt</param>
+        /// <returns>The encrypted data (29 bytes larger than the input)</returns>
+        public static ReadOnlyMemory<Byte> Encrypt(ReadOnlySpan<Byte> data) => MachineCrypto.Encrypt(data);
+
+        /// <summary>
+        /// Decrypt data that was encrypted using <see cref="Encrypt(ReadOnlySpan{byte})"/> on this machine.
+        /// </summary>
+        /// <param name="data">The encrypted data</param>
+        /// <returns>The decrypted data</returns>
+        /// <exception cref="System.Security.Cryptography.CryptographicException">If the data is invalid, tampered with or encrypted on another machine</exception>
+        public static ReadOnlyMemory<Byte> Decrypt(ReadOnlySpan<Byte> data) => MachineCrypto.Decrypt(data);
+
+        /// <summary>
+        /// How the machine key used by <see cref="Encrypt(ReadOnlySpan{byte})"/> and <see cref="Decrypt(ReadOnlySpan{byte})"/> is protected (loads or creates the key).
+        /// </summary>
+        public static MachineSealMethod MachineKeyMethod => MachineCrypto.Method;
+
+        /// <summary>
+        /// True if a machine key file exists (doesn't load or create the key), if false nothing has been encrypted using <see cref="Encrypt(ReadOnlySpan{byte})"/> on this machine (or the key was lost).
+        /// </summary>
+        public static bool MachineKeyExists => System.IO.File.Exists(MachineCrypto.KeyFile);
+
+        /// <summary>
+        /// Describe the TPM, the software fallback and the machine key (nothing is created or changed, the key isn't unsealed), ex: for the "-Info" option of tools.
+        /// </summary>
+        /// <returns>The lines of text</returns>
+        public static System.Collections.Generic.IReadOnlyList<String> DescribeMachineKey()
+        {
+            var l = new System.Collections.Generic.List<String>();
+            MachineSealInfo i;
+            try
+            {
+                i = Current.GetMachineSealInfo();
+            }
+            catch (Exception ex)
+            {
+                i = new MachineSealInfo { Problem = ex.Message };
+            }
+            l.Add("TPM:              " + (i.TpmPresent ? (i.TpmUsable ? "available" : "present, can't be used") : "not found"));
+            if (i.TpmVersion != null)
+                l.Add("  Version:        " + i.TpmVersion);
+            if (i.Manufacturer != null)
+                l.Add("  Manufacturer:   " + i.Manufacturer);
+            if (i.Firmware != null)
+                l.Add("  Firmware:       " + i.Firmware);
+            if (i.Details != null)
+                l.Add("  Details:        " + i.Details);
+            if (i.Problem != null)
+                l.Add("  Problem:        " + i.Problem);
+            l.Add("Fallback:         " + i.Fallback + (i.TpmUsable ? " (not used, the TPM is available)" : " (used, no usable TPM)"));
+            var file = MachineCrypto.KeyFile;
+            l.Add("Machine key file: " + file);
+            if (!System.IO.File.Exists(file))
+            {
+                l.Add("  State:          none, created on first use" + (i.TpmUsable ? " (sealed by the TPM)" : " (software fallback)"));
+                return l;
+            }
+            try
+            {
+                var fs = new System.IO.FileStream(file, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite);
+                var b = fs.ReadByte();
+                fs.Dispose();
+                l.Add("  Sealed by:      " + (b < 0 ? "invalid (empty file)" : ((MachineSealMethod)b).ToString()));
+            }
+            catch (UnauthorizedAccessException)
+            {
+                l.Add("  Sealed by:      unknown (only administrators can read the key file, run elevated)");
+            }
+            catch (Exception ex)
+            {
+                l.Add("  Sealed by:      unknown (" + ex.Message + ")");
+            }
+            try
+            {
+                l.Add("  Access:         " + (SecureFile.IsRestrictedToAdministrators(file) ? "administrators only" : "OTHER USERS HAVE ACCESS (it's restricted when an elevated process loads it)"));
+            }
+            catch
+            {
+            }
+            return l;
+        }
+
+        /// <summary>
+        /// A one line summary of the TPM, ex: "TPM 2.0 (INTC, firmware 1.2.3)" or "No TPM found, using the software fallback (...)"
+        /// </summary>
+        /// <returns>The summary</returns>
+        public static String DescribeTpm()
+        {
+            try
+            {
+                var i = Current.GetMachineSealInfo();
+                return i.TpmUsable ? i.ToString() : String.Concat(i.ToString(), ", using the software fallback: ", i.Fallback);
+            }
+            catch (Exception ex)
+            {
+                return "Unknown TPM state (" + ex.Message + ")";
+            }
+        }
+
     }
 
 
@@ -168,6 +271,145 @@ namespace SysWeaver
         /// <returns>null if successful (or nothing needed to be done), else the exception that occurred</returns>
         Exception MakeExecutable(String file);
 
+        /// <summary>
+        /// Seal (protect) a small secret (ex: a 32 byte key) so that it can only be unsealed on this machine.
+        /// Uses the TPM if available, else a software fallback (Windows: DPAPI machine scope, Linux: obfuscated with the machine-id, rely on file permissions).
+        /// The first byte of the result is the <see cref="MachineSealMethod"/> used.
+        /// </summary>
+        /// <param name="secret">The secret to seal (keep it small, max 128 bytes)</param>
+        /// <returns>The sealed data, pass to <see cref="MachineUnseal(ReadOnlySpan{byte})"/> to get the secret back</returns>
+        byte[] MachineSeal(ReadOnlySpan<byte> secret);
+
+        /// <summary>
+        /// Unseal a secret that was sealed using <see cref="MachineSeal(ReadOnlySpan{byte})"/> on this machine.
+        /// </summary>
+        /// <param name="sealedData">The sealed data</param>
+        /// <returns>The secret</returns>
+        /// <exception cref="Exception">On failure (ex: other machine, TPM cleared, no access to the TPM)</exception>
+        byte[] MachineUnseal(ReadOnlySpan<byte> sealedData);
+
+        /// <summary>
+        /// Get information about the TPM (if any) and the software fallback used by <see cref="MachineSeal(ReadOnlySpan{byte})"/>, nothing is created or changed.
+        /// </summary>
+        /// <returns>The information</returns>
+        MachineSealInfo GetMachineSealInfo();
+
+    }
+
+    /// <summary>
+    /// Information about the TPM and the software fallback of <see cref="IPlatformTools.MachineSeal(ReadOnlySpan{byte})"/> (see <see cref="IPlatformTools.GetMachineSealInfo"/>).
+    /// </summary>
+    public sealed class MachineSealInfo
+    {
+        /// <summary>
+        /// True if a TPM was found
+        /// </summary>
+        public bool TpmPresent { get; init; }
+        /// <summary>
+        /// True if this process can use the TPM (it's present, a supported version and accessible)
+        /// </summary>
+        public bool TpmUsable { get; init; }
+        /// <summary>
+        /// The TPM version, ex: "2.0", null if unknown
+        /// </summary>
+        public String TpmVersion { get; init; }
+        /// <summary>
+        /// The TPM manufacturer (vendor id), ex: "INTC", null if unknown
+        /// </summary>
+        public String Manufacturer { get; init; }
+        /// <summary>
+        /// The TPM firmware version, null if unknown
+        /// </summary>
+        public String Firmware { get; init; }
+        /// <summary>
+        /// Other details (ex: the device, the provider), null if none
+        /// </summary>
+        public String Details { get; init; }
+        /// <summary>
+        /// Why the TPM can't be used, null if it can
+        /// </summary>
+        public String Problem { get; init; }
+        /// <summary>
+        /// A description of the software fallback (used when the TPM can't be used)
+        /// </summary>
+        public String Fallback { get; init; }
+
+        /// <summary>
+        /// Describe a TPM vendor id (the TCG vendor id registry), ex: "INTC" => "INTC (Intel)"
+        /// </summary>
+        /// <param name="vendorId">The vendor id, ex: "INTC"</param>
+        /// <returns>The vendor id with the name if known, null if null or empty</returns>
+        public static String DescribeVendor(String vendorId)
+        {
+            if (String.IsNullOrWhiteSpace(vendorId))
+                return null;
+            var id = vendorId.Trim();
+            String name = id.ToUpperInvariant() switch
+            {
+                "AMD" => "AMD",
+                "ATML" => "Atmel",
+                "BRCM" => "Broadcom",
+                "CSCO" => "Cisco",
+                "FLYS" => "Flyslice",
+                "GOOG" => "Google",
+                "HPE" => "HPE",
+                "HISI" => "Huawei",
+                "IBM" => "IBM",
+                "IFX" => "Infineon",
+                "INTC" => "Intel",
+                "LEN" => "Lenovo",
+                "MSFT" => "Microsoft, a firmware or virtual TPM",
+                "NSM" => "National Semiconductor",
+                "NTZ" => "Nationz",
+                "NTC" => "Nuvoton",
+                "QCOM" => "Qualcomm",
+                "ROCC" => "Fuzhou Rockchip",
+                "SMSC" => "SMSC",
+                "SMSN" => "Samsung",
+                "SNS" => "Sinosun",
+                "STM" => "STMicroelectronics",
+                "TXN" => "Texas Instruments",
+                "WEC" => "Winbond",
+                _ => null,
+            };
+            return name == null ? id : String.Concat(id, " (", name, ")");
+        }
+
+        /// <summary>
+        /// A one line summary, ex: "TPM 2.0 (INTC, firmware 1.2.3)" or "No TPM (...)"
+        /// </summary>
+        /// <returns>The summary</returns>
+        public override string ToString()
+        {
+            if (!TpmPresent)
+                return "No TPM found" + (Problem != null ? " (" + Problem + ")" : "");
+            var parts = new System.Collections.Generic.List<String>();
+            if (!String.IsNullOrEmpty(Manufacturer))
+                parts.Add(Manufacturer);
+            if (!String.IsNullOrEmpty(Firmware))
+                parts.Add("firmware " + Firmware);
+            var s = String.Concat("TPM ", TpmVersion ?? "(unknown version)", parts.Count > 0 ? " (" + String.Join(", ", parts) + ")" : "");
+            return TpmUsable ? s : String.Concat(s, ", can't be used: ", Problem ?? "unknown reason");
+        }
+    }
+
+    /// <summary>
+    /// How a secret was sealed using <see cref="IPlatformTools.MachineSeal(ReadOnlySpan{byte})"/> (the first byte of the sealed data).
+    /// </summary>
+    public enum MachineSealMethod : byte
+    {
+        /// <summary>
+        /// Not sealed / unknown
+        /// </summary>
+        None = 0,
+        /// <summary>
+        /// Sealed using the TPM (hardware bound)
+        /// </summary>
+        Tpm = 1,
+        /// <summary>
+        /// Software fallback (Windows: DPAPI machine scope, Linux: machine-id obfuscation + file permissions).
+        /// </summary>
+        Software = 2,
     }
 
     /// <summary>
@@ -266,6 +508,29 @@ namespace SysWeaver
         /// <param name="file">Ignored.</param>
         /// <returns>Always null (reported as success).</returns>
         public Exception MakeExecutable(String file) => null;
+
+        /// <summary>
+        /// Not supported.
+        /// </summary>
+        /// <param name="secret">Ignored.</param>
+        /// <returns>Never returns.</returns>
+        /// <exception cref="NotSupportedException">Always</exception>
+        public byte[] MachineSeal(ReadOnlySpan<byte> secret) => throw new NotSupportedException("Machine sealing is not supported on " + Name);
+
+        /// <summary>
+        /// Not supported.
+        /// </summary>
+        /// <param name="sealedData">Ignored.</param>
+        /// <returns>Never returns.</returns>
+        /// <exception cref="NotSupportedException">Always</exception>
+        public byte[] MachineUnseal(ReadOnlySpan<byte> sealedData) => throw new NotSupportedException("Machine sealing is not supported on " + Name);
+
+        /// <inheritdoc/>
+        public MachineSealInfo GetMachineSealInfo() => new MachineSealInfo
+        {
+            Problem = "Machine sealing is not supported on " + Name,
+            Fallback = "None",
+        };
 
         #region IHaveStats
 

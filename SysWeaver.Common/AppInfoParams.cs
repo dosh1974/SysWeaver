@@ -46,6 +46,26 @@ namespace SysWeaver
         /// </summary>
         public String AppLanguage = "en-US";
 
+        /// <summary>
+        /// Optional: the name of the data protection secret (SysWeaver.Security.DataProtection.GetConfigured) that protects shared data, ex: the user names, e-mail addresses and phone numbers of a user database.
+        /// This is NOT the secret, only a name: the secret is always random, created on first use and stored sealed (machine bound, see SealedValue) in the shared key value store of this computer (KeyValueStore.AllShared)
+        /// as "SysWeaver.DataProtection.Secret.[name]", so applications on this computer that use the same name share the secret.
+        /// To share data with another computer, export the secret (ex: the user manager's GetDataProtectionSecret) and import it there with the same name (SwUpgradeSecret).
+        /// Only letters, digits, '.', '_' and '-' are allowed.
+        /// null (the default) uses the secret of the application on this computer (KeyValueStore.AllApp).
+        /// Ignored if <see cref="DataProtectionSecretFile"/> is set.
+        /// IMPORTANT: without the secret the protected values can't be read or found, keep a backup.
+        /// </summary>
+        public String DataProtectionSecret;
+
+        /// <summary>
+        /// Optional: a file that holds the NAME of the data protection secret (see <see cref="DataProtectionSecret"/>, the first non comment line), ex: "$(KeyFolder)\HypnosUsers_DataProtection.txt".
+        /// The file is created with a new random name if it doesn't exist. Takes precedence over <see cref="DataProtectionSecret"/>.
+        /// A file that contains a secret instead of a name is refused, "SwUpgradeSecret [file] [name]" stores such a secret under the name and writes the name to the file.
+        /// IMPORTANT: without the secret the protected values can't be read or found, keep a backup.
+        /// </summary>
+        public String DataProtectionSecretFile;
+
 
 
         /// <summary>

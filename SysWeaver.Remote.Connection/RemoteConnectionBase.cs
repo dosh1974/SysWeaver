@@ -317,7 +317,7 @@ namespace SysWeaver.Remote
             else
                 c.DefaultRequestHeaders.UserAgent.Add(ProductInfoHeaderValue.Parse(ua));
             String auth = "";
-            var b = p.BearerToken;
+            var b = SealedValue.UnsealText(p.BearerToken);
             if (String.IsNullOrEmpty(b))
             {
                 //  A configured credentials file must exist and contain valid credentials (fail loudly on a misconfiguration)

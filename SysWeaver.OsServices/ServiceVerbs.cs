@@ -69,6 +69,22 @@ namespace SysWeaver.OsServices
         /// "hash [user] [password]": compute and display a simple password hash.
         /// </summary>
         Hash,
+        /// <summary>
+        /// "seal [file | base64]": seal (machine bound encryption) the key / password in a credentials file (in place), or Base64 encoded data (output as Base64).
+        /// </summary>
+        Seal,
+        /// <summary>
+        /// "unseal [file | base64]": unseal the key / password in a credentials file (in place), or Base64 encoded data (output as Base64). Interactive only, always elevated.
+        /// </summary>
+        Unseal,
+        /// <summary>
+        /// "backup_tpm [zip] [password]": backup the machine key to a password protected zip file. Interactive only, always elevated.
+        /// </summary>
+        BackupTpm,
+        /// <summary>
+        /// "restore_tpm [zip] [password]": restore the machine key from a backup. Interactive only, always elevated.
+        /// </summary>
+        RestoreTpm,
     }
 
 
@@ -89,6 +105,10 @@ namespace SysWeaver.OsServices
             { ServiceVerbs.Continue, "Continuing (resuming): " },
             { ServiceVerbs.Restart, "Restarting: " },
             { ServiceVerbs.Hash, "Computing hash: " },
+            { ServiceVerbs.Seal, "Sealing: " },
+            { ServiceVerbs.Unseal, "Unsealing: " },
+            { ServiceVerbs.BackupTpm, "Backing up machine key: " },
+            { ServiceVerbs.RestoreTpm, "Restoring machine key: " },
 
         }.Freeze();
 

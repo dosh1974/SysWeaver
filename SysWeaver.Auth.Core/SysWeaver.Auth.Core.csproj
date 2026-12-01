@@ -12,6 +12,11 @@
 	</PropertyGroup>
 
   <ItemGroup>
+    <!-- The machine key / secrets backups (MachineSecretsBackup) -->
+    <PackageReference Include="SharpZipLib" Version="1.4.2" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\SysWeaver.Common\SysWeaver.Common.csproj" />
     <ProjectReference Include="..\SysWeaver.Compression\SysWeaver.Compression.csproj" />
     <ProjectReference Include="..\SysWeaver.MicroServices\SysWeaver.MicroServices.csproj" />

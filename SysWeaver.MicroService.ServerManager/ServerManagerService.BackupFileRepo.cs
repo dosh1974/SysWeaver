@@ -109,7 +109,9 @@ namespace SysWeaver.MicroService
                 var cache = HashCache;
                 if (cache.TryGetValue(dest, out var e) && (e.Length == length) && (e.Written == written) && (e.Created == created))
                     return e.HexHash;
-                var h = await FileHash.GetHashAsync(dest).ConfigureAwait(false);
+                //  A sealed key file is compared using it's unsealed content (what was uploaded), sealing is randomized
+                var h = IsKey ? await GetUnsealedHash(dest).ConfigureAwait(false) : null;
+                h ??= await FileHash.GetHashAsync(dest).ConfigureAwait(false);
                 if (h == null)
                     return HashTools.ToHexHash(h);
                 h = HashTools.ToHexHash(h);
@@ -118,6 +120,33 @@ namespace SysWeaver.MicroService
                     cache.Clear();
                 cache[dest] = new HashCacheEntry(length, written, created, h);
                 return h;
+            }
+
+            /// <summary>
+            /// Get the hash (same format as <see cref="FileHash.GetHashAsync(string)"/>) of the unsealed content of a key file
+            /// </summary>
+            /// <param name="dest">The full name of the file</param>
+            /// <returns>The hash, or null if the file has no sealed values (or they can't be unsealed, the file is then always replaced by an upload)</returns>
+            static async Task<String> GetUnsealedHash(String dest)
+            {
+                try
+                {
+                    var fi = new FileInfo(dest);
+                    if (fi.Length > CredentialFileSealer.MaxFileSize)
+                        return null;
+                    var data = await File.ReadAllBytesAsync(dest).ConfigureAwait(false);
+                    var plain = CredentialFileSealer.UnsealData(data);
+                    if (plain == null)
+                        return null;
+                    Span<Byte> hash = stackalloc Byte[System.Security.Cryptography.MD5.HashSizeInBytes];
+                    System.Security.Cryptography.MD5.HashData(plain, hash);
+                    System.Security.Cryptography.CryptographicOperations.ZeroMemory(plain);
+                    return HashTools.GetHashString16(hash);
+                }
+                catch
+                {
+                    return null;
+                }
             }
 
             /// <summary>
@@ -192,11 +221,56 @@ namespace SysWeaver.MicroService
                                 a.OnApiEnd(id, r, ad, "Refused, the data is larger than the announced length");
                             return FileUploadResult.RefuseSize;
                         }
-                        text = Encoding.UTF8.GetString(buffer, 0, used);
+                        if (IsKey)
+                        {
+                            //  Values that are already sealed must be sealed on this machine, else the key file would be useless here
+                            String unsealError = null;
+                            try
+                            {
+                                var plain = CredentialFileSealer.UnsealData(buffer.AsSpan(0, used));
+                                if (plain != null)
+                                    System.Security.Cryptography.CryptographicOperations.ZeroMemory(plain);
+                            }
+                            catch (Exception uex)
+                            {
+                                unsealError = uex.Message;
+                            }
+                            if (unsealError != null)
+                            {
+                                if (a != null)
+                                    a.OnApiEnd(id, r, ad, "Refused, the key file contains sealed values that can't be unsealed on this machine (sealed on another machine?): " + unsealError);
+                                return FileUploadResult.Refuse;
+                            }
+                        }
+                        if (IsKey && !Manager.P.UnsafeKeyUploads)
+                        {
+                            //  Seal in memory, only sealed data is written to disc
+                            var sealedData = CredentialFileSealer.SealData(buffer.AsSpan(0, used), out var sr);
+                            if (sealedData == null)
+                            {
+                                String reason = sr.Reason;
+                                if (reason == null)
+                                    foreach (var x in sr.Items)
+                                        if (x.Result == CredentialSealResult.Failed)
+                                        {
+                                            reason = "Failed to seal line " + x.LineNumber + ": " + x.Error;
+                                            break;
+                                        }
+                                if (a != null)
+                                    a.OnApiEnd(id, r, ad, "Refused, the key file can't be sealed: " + reason);
+                                return FileUploadResult.Refuse;
+                            }
+                            text = Encoding.UTF8.GetString(sealedData);
+                        }
+                        else
+                        {
+                            text = Encoding.UTF8.GetString(buffer, 0, used);
+                        }
                     }
                     finally
                     {
-                        ArrayPool<Byte>.Shared.Return(buffer);
+                        //  Never leave secrets in a pooled buffer
+                        ArrayPool<Byte>.Shared.Return(buffer, IsKey);
                     }
                     await Manager.SaveWithBackup(dest, text, true).ConfigureAwait(false);
                     if (a != null)

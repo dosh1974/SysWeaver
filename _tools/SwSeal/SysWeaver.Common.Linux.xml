@@ -1,0 +1,267 @@
+<?xml version="1.0"?>
+<doc>
+    <assembly>
+        <name>SysWeaver.Common.Linux</name>
+    </assembly>
+    <members>
+        <member name="T:SysWeaver.LinuxPlatformTools">
+            <summary>
+            Linux implementation of <see cref="T:SysWeaver.IPlatformTools"/>.
+            </summary>
+            <remarks>
+            <para>Not referenced directly: <see cref="F:SysWeaver.PlatformTools.Current"/> loads it by name ("SysWeaver.LinuxPlatformTools, SysWeaver.Common.Linux") when running on Linux,
+            so the assembly only needs to be deployed with the application.</para>
+            <para>Uses /etc/*-release for the OS name, /proc/meminfo for memory and two samples of /proc/stat for CPU usage.
+            <see cref="M:SysWeaver.LinuxPlatformTools.FlushToDisc(System.Runtime.InteropServices.SafeHandle)"/> is a no-op. <see cref="M:SysWeaver.LinuxPlatformTools.MakeDirectoryAccessableToEveryOne(System.String)"/> uses mode bits and POSIX default ACL's (setfacl).</para>
+            <para>Failures are counted in an <see cref="T:SysWeaver.ExceptionTracker"/> exposed through <see cref="M:SysWeaver.LinuxPlatformTools.GetStats"/>.</para>
+            </remarks>
+            <summary>
+            The network connections (<see cref="T:SysWeaver.Net.INetConnections"/>), read from /proc/net/tcp, tcp6, udp and udp6.
+            The owning process is found by matching the socket inodes with the open files of the processes (/proc/[pid]/fd),
+            only the processes that this process may inspect are found (all of them when running as root).
+            Linux doesn't tell when a connection was created (<see cref="F:SysWeaver.Net.NetConnection.Created"/> is default).
+            </summary>
+        </member>
+        <member name="P:SysWeaver.LinuxPlatformTools.Name">
+            <summary>
+            Returns "Linux".
+            </summary>
+        </member>
+        <member name="P:SysWeaver.LinuxPlatformTools.OsFriendlyName">
+            <summary>
+            The PRETTY_NAME value from the /etc/*-release files (ex: "Ubuntu 24.04 LTS"), or <see cref="P:System.Environment.OSVersion"/> if not found.
+            </summary>
+        </member>
+        <member name="P:SysWeaver.LinuxPlatformTools.DefaultKeyDir">
+            <summary>
+            Returns "/etc/keys".
+            </summary>
+        </member>
+        <member name="M:SysWeaver.LinuxPlatformTools.FlushToDisc(System.Runtime.InteropServices.SafeHandle)">
+            <summary>
+            Not implemented on Linux: does nothing (no fsync is performed) and always returns true.
+            </summary>
+            <param name="h">The file handle (ignored).</param>
+            <returns>Always true.</returns>
+        </member>
+        <member name="M:SysWeaver.LinuxPlatformTools.GetMemorySize(System.UInt64@,System.UInt64@)">
+            <summary>
+            Gets the physical memory size from the MemTotal and MemAvailable entries of /proc/meminfo.
+            </summary>
+            <param name="availableBytes">Receives the available memory in bytes (MemAvailable), 0 on failure.</param>
+            <param name="totalBytes">Receives the total memory in bytes (MemTotal), 0 on failure.</param>
+            <returns>True if successful, false on failure (the exception is tracked in the stats).</returns>
+            <remarks>Thread safe (serialized by a static lock, since a static buffer is reused). Only the first 200 characters of the file are read,
+            if an entry isn't found there (ex: kernels older than 3.14 have no MemAvailable) false is returned.</remarks>
+        </member>
+        <member name="M:SysWeaver.LinuxPlatformTools.Reboot">
+            <summary>
+            Starts "/usr/bin/sudo /sbin/reboot" (requires that the process may run it via sudo without a password prompt).
+            </summary>
+            <returns>True if the process could be started (not that the reboot succeeded), false if starting it failed.</returns>
+        </member>
+        <member name="P:SysWeaver.LinuxPlatformTools.AdminUserName">
+            <summary>
+            Returns "root".
+            </summary>
+        </member>
+        <member name="M:SysWeaver.LinuxPlatformTools.UnblockUser(System.String)">
+            <summary>
+            Unblock a user that was locked out by failed logins (ex: SSH password spraying): resets the failed login counters of
+            pam_faillock ("faillock --user NAME --reset") and pam_tally2 ("pam_tally2 --user NAME --reset"), the ones that are installed.
+            The tools are run directly when the process runs as root, else using "sudo -n" (requires password less sudo).
+            A password locked with "passwd -l" / "usermod -L" is NOT unlocked (an intentionally locked root account stays locked).
+            </summary>
+            <param name="userName">The name of the user, null or empty for "root"</param>
+            <returns>null if successful (or no lockout tool is installed, so nothing can lock the user), else the exception that occurred (also tracked in the stats).</returns>
+        </member>
+        <member name="M:SysWeaver.LinuxPlatformTools.ValidUserName">
+            <remarks>
+            Pattern:<br/>
+            <code>^[A-Za-z0-9_][A-Za-z0-9_.-]{0,30}\$?$</code><br/>
+            Options:<br/>
+            <code>RegexOptions.CultureInvariant</code><br/>
+            Explanation:<br/>
+            <code>
+            ○ Match if at the beginning of the string.<br/>
+            ○ Match a character in the set [0-9A-Z_a-z].<br/>
+            ○ Match a character in the set [\-.0-9A-Z_a-z] atomically at most 30 times.<br/>
+            ○ Match '$' atomically, optionally.<br/>
+            ○ Match if at the end of the string or if before an ending newline.<br/>
+            </code>
+            </remarks>
+        </member>
+        <member name="M:SysWeaver.LinuxPlatformTools.FindExecutables(System.String)">
+            <summary>
+            Find the files that are ELF executables or scripts ("#!"), any name (shared library names, *.so and *.so.[version], are skipped), see <see cref="T:SysWeaver.ExecutableFinder"/>.
+            </summary>
+            <param name="folder">The folder (not recursive).</param>
+            <returns>The executables, the best guess for the main executable first.</returns>
+        </member>
+        <member name="M:SysWeaver.LinuxPlatformTools.MakeExecutable(System.String)">
+            <summary>
+            Add the execute bit for every class (user, group, other) that has the read bit (like "chmod +x" but honoring the read bits).
+            Uploaded / created files get the mode 0666 &amp; ~umask, so executables never have the execute bits.
+            Only the owner of a file (or root) can change its mode.
+            </summary>
+            <param name="file">The file.</param>
+            <returns>null if successful (or the bits are already set, or not on Linux), else the exception that occurred (also tracked in the stats).</returns>
+        </member>
+        <member name="M:SysWeaver.LinuxPlatformTools.MakeDirectoryAccessableToEveryOne(System.String)">
+            <summary>
+            Make a directory and everything in it readable and writable by everyone (sets the file modes and a default ACL, symbolic links are not followed).
+            A directory (or parent directory) that was already handled by this process is skipped.
+            </summary>
+            <param name="directoryName">The directory</param>
+            <returns>Null if successful, else the exception (the directory doesn't exist, is a symbolic link, or permissions couldn't be changed)</returns>
+        </member>
+        <member name="F:SysWeaver.LinuxPlatformTools.CpuSampleIntervalMs">
+            <summary>
+            The time between the two /proc/stat samples of <see cref="M:SysWeaver.LinuxPlatformTools.GetCpuUsage(System.Double@)"/> in milliseconds.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.LinuxPlatformTools.TryParseProcStatCpu(System.String,System.UInt64@,System.UInt64@)">
+            <summary>
+            Parses the aggregated "cpu" line of /proc/stat ("cpu  user nice system idle iowait irq softirq steal guest guest_nice", in clock ticks since boot).
+            </summary>
+            <param name="procStat">The text of /proc/stat (only the line starting with "cpu " is used).</param>
+            <param name="idle">Receives the idle time (idle + iowait).</param>
+            <param name="total">Receives the total time (user + nice + system + idle + iowait + irq + softirq + steal; guest time is already included in user / nice). Missing trailing values (old kernels) count as 0.</param>
+            <returns>True if the line was found and parsed, false otherwise.</returns>
+        </member>
+        <member name="M:SysWeaver.LinuxPlatformTools.ComputeCpuUsage(System.UInt64,System.UInt64,System.UInt64,System.UInt64)">
+            <summary>
+            Computes the CPU usage in percent [0, 100] between two samples of /proc/stat (see <see cref="M:SysWeaver.LinuxPlatformTools.TryParseProcStatCpu(System.String,System.UInt64@,System.UInt64@)"/>).
+            </summary>
+            <param name="idle0">The idle time of the first sample.</param>
+            <param name="total0">The total time of the first sample.</param>
+            <param name="idle1">The idle time of the second sample.</param>
+            <param name="total1">The total time of the second sample.</param>
+            <returns>The CPU usage in percent, 0 if no time passed (or the counters went backwards).</returns>
+        </member>
+        <member name="M:SysWeaver.LinuxPlatformTools.GetCpuUsage(System.Double@)">
+            <summary>
+            Gets the current total CPU usage by sampling the aggregated "cpu" line of /proc/stat twice, 250 ms apart.
+            </summary>
+            <param name="cpuUsage">Receives the CPU usage in percent [0, 100] during the sampling interval, 0 on failure.</param>
+            <returns>True if successful, false on failure (the exception is tracked in the stats).</returns>
+            <remarks>Blocks the calling thread for the sampling interval (250 ms). Idle time includes iowait.</remarks>
+        </member>
+        <member name="M:SysWeaver.LinuxPlatformTools.GetStats">
+            <summary>
+            Returns the exception statistics (system "Linux.Platform", names prefixed with "Exception.").
+            </summary>
+            <returns>The statistics.</returns>
+        </member>
+        <member name="M:SysWeaver.LinuxPlatformTools.MachineSeal(System.ReadOnlySpan{System.Byte})">
+            <summary>
+            Seal a secret using the TPM (/dev/tpmrm0 or /dev/tpm0) if available and accessible, else using the software fallback (obfuscated using /etc/machine-id).
+            </summary>
+            <param name="secret">The secret to seal (max 128 bytes)</param>
+            <returns>The sealed data</returns>
+        </member>
+        <member name="M:SysWeaver.LinuxPlatformTools.MachineUnseal(System.ReadOnlySpan{System.Byte})">
+            <summary>
+            Unseal a secret sealed by <see cref="M:SysWeaver.LinuxPlatformTools.MachineSeal(System.ReadOnlySpan{System.Byte})"/> on this machine.
+            </summary>
+            <param name="sealedData">The sealed data</param>
+            <returns>The secret</returns>
+        </member>
+        <member name="M:SysWeaver.LinuxPlatformTools.GetMachineSealInfo">
+            <inheritdoc/>
+        </member>
+        <member name="M:SysWeaver.LinuxPlatformTools.TryGetConnections(System.Collections.Generic.List{SysWeaver.Net.NetConnection},System.Boolean)">
+            <summary>
+            Get all network connections of this computer (TCP connections and listeners, and the bound UDP ports), with the owning process (if it can be found).
+            </summary>
+            <param name="into">The connections are added to this list</param>
+            <param name="includeUdp">True to include the bound UDP ports</param>
+            <returns>True if successful, false if /proc/net couldn't be read (the exception is tracked in the stats)</returns>
+        </member>
+        <member name="M:SysWeaver.LinuxPlatformTools.Read(System.Collections.Generic.List{SysWeaver.Net.NetConnection},System.Collections.Generic.List{System.Int64},System.String,SysWeaver.Net.NetConnectionProtocols,System.Boolean)">
+            <summary>
+            Read a /proc/net file, ex: "  0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 12345 1 ..."
+            (sl, local address, remote address, state, queues, timer, retransmits, uid, timeout, inode)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.LinuxPlatformTools.TryParseEndPoint(System.String,System.Boolean,System.Net.IPAddress@,System.Int32@)">
+            <summary>
+            Parse "0100007F:1F90" (IPv4) or "00000000000000000000000001000000:1F90" (IPv6): the address is written as 32 bit words in host byte order (little endian), the port in hex
+            </summary>
+        </member>
+        <member name="M:SysWeaver.LinuxPlatformTools.GetSocketOwners">
+            <summary>
+            Map socket inodes to the process that has them open (from the "socket:[inode]" links in /proc/[pid]/fd)
+            </summary>
+            <returns>The owners, null if /proc can't be read</returns>
+        </member>
+        <member name="T:SysWeaver.TpmSealer">
+            <summary>
+            Seal / unseal small secrets using a TPM 2.0 (via TSS.Net).
+            </summary>
+            <remarks>
+            The secret is stored in a TPM "sealed data object" (keyed hash object) under the storage primary key (an ECC P-256 key derived from the owner hierarchy seed).
+            The primary key is re-created on demand (same template => same key, as long as the TPM isn't cleared), so nothing is persisted in the TPM.
+            No PCR policy is used, so firmware / OS updates doesn't affect unsealing.
+            Sealed format: [PublicLength:2 (big endian)][TpmPublic][TpmPrivate].
+            </remarks>
+        </member>
+        <member name="M:SysWeaver.TpmSealer.Seal(Tpm2Lib.Tpm2Device,System.ReadOnlySpan{System.Byte})">
+            <summary>
+            Seal a secret.
+            </summary>
+            <param name="device">A connected TPM device (will be disposed)</param>
+            <param name="secret">The secret (max 128 bytes)</param>
+            <returns>The sealed data</returns>
+        </member>
+        <member name="M:SysWeaver.TpmSealer.Unseal(Tpm2Lib.Tpm2Device,System.ReadOnlySpan{System.Byte})">
+            <summary>
+            Unseal a secret.
+            </summary>
+            <param name="device">A connected TPM device (will be disposed)</param>
+            <param name="sealedData">The sealed data, as returned by <see cref="M:SysWeaver.TpmSealer.Seal(Tpm2Lib.Tpm2Device,System.ReadOnlySpan{System.Byte})"/></param>
+            <returns>The secret</returns>
+        </member>
+        <member name="T:System.Text.RegularExpressions.Generated.ValidUserName_0">
+            <summary>Custom <see cref="T:System.Text.RegularExpressions.Regex"/>-derived type for the ValidUserName method.</summary>
+        </member>
+        <member name="F:System.Text.RegularExpressions.Generated.ValidUserName_0.Instance">
+            <summary>Cached, thread-safe singleton instance.</summary>
+        </member>
+        <member name="M:System.Text.RegularExpressions.Generated.ValidUserName_0.#ctor">
+            <summary>Initializes the instance.</summary>
+        </member>
+        <member name="T:System.Text.RegularExpressions.Generated.ValidUserName_0.RunnerFactory">
+            <summary>Provides a factory for creating <see cref="T:System.Text.RegularExpressions.RegexRunner"/> instances to be used by methods on <see cref="T:System.Text.RegularExpressions.Regex"/>.</summary>
+        </member>
+        <member name="M:System.Text.RegularExpressions.Generated.ValidUserName_0.RunnerFactory.CreateInstance">
+            <summary>Creates an instance of a <see cref="T:System.Text.RegularExpressions.RegexRunner"/> used by methods on <see cref="T:System.Text.RegularExpressions.Regex"/>.</summary>
+        </member>
+        <member name="T:System.Text.RegularExpressions.Generated.ValidUserName_0.RunnerFactory.Runner">
+            <summary>Provides the runner that contains the custom logic implementing the specified regular expression.</summary>
+        </member>
+        <member name="M:System.Text.RegularExpressions.Generated.ValidUserName_0.RunnerFactory.Runner.Scan(System.ReadOnlySpan{System.Char})">
+            <summary>Scan the <paramref name="inputSpan"/> starting from base.runtextstart for the next match.</summary>
+            <param name="inputSpan">The text being scanned by the regular expression.</param>
+        </member>
+        <member name="M:System.Text.RegularExpressions.Generated.ValidUserName_0.RunnerFactory.Runner.TryFindNextPossibleStartingPosition(System.ReadOnlySpan{System.Char})">
+            <summary>Search <paramref name="inputSpan"/> starting from base.runtextpos for the next location a match could possibly start.</summary>
+            <param name="inputSpan">The text being scanned by the regular expression.</param>
+            <returns>true if a possible match was found; false if no more matches are possible.</returns>
+        </member>
+        <member name="M:System.Text.RegularExpressions.Generated.ValidUserName_0.RunnerFactory.Runner.TryMatchAtCurrentPosition(System.ReadOnlySpan{System.Char})">
+            <summary>Determine whether <paramref name="inputSpan"/> at base.runtextpos is a match for the regular expression.</summary>
+            <param name="inputSpan">The text being scanned by the regular expression.</param>
+            <returns>true if the regular expression matches at the current position; otherwise, false.</returns>
+        </member>
+        <member name="T:System.Text.RegularExpressions.Generated.Utilities">
+            <summary>Helper methods used by generated <see cref="T:System.Text.RegularExpressions.Regex"/>-derived implementations.</summary>
+        </member>
+        <member name="F:System.Text.RegularExpressions.Generated.Utilities.s_defaultTimeout">
+            <summary>Default timeout value set in <see cref="T:System.AppContext"/>, or <see cref="F:System.Text.RegularExpressions.Regex.InfiniteMatchTimeout"/> if none was set.</summary>
+        </member>
+        <member name="F:System.Text.RegularExpressions.Generated.Utilities.s_hasTimeout">
+            <summary>Whether <see cref="F:System.Text.RegularExpressions.Generated.Utilities.s_defaultTimeout"/> is non-infinite.</summary>
+        </member>
+    </members>
+</doc>

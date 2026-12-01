@@ -60,6 +60,37 @@
             </summary>
             <returns>True if the process could be started (not that the reboot succeeded), false if starting it failed.</returns>
         </member>
+        <member name="P:SysWeaver.LinuxPlatformTools.AdminUserName">
+            <summary>
+            Returns "root".
+            </summary>
+        </member>
+        <member name="M:SysWeaver.LinuxPlatformTools.UnblockUser(System.String)">
+            <summary>
+            Unblock a user that was locked out by failed logins (ex: SSH password spraying): resets the failed login counters of
+            pam_faillock ("faillock --user NAME --reset") and pam_tally2 ("pam_tally2 --user NAME --reset"), the ones that are installed.
+            The tools are run directly when the process runs as root, else using "sudo -n" (requires password less sudo).
+            A password locked with "passwd -l" / "usermod -L" is NOT unlocked (an intentionally locked root account stays locked).
+            </summary>
+            <param name="userName">The name of the user, null or empty for "root"</param>
+            <returns>null if successful (or no lockout tool is installed, so nothing can lock the user), else the exception that occurred (also tracked in the stats).</returns>
+        </member>
+        <member name="M:SysWeaver.LinuxPlatformTools.ValidUserName">
+            <remarks>
+            Pattern:<br/>
+            <code>^[A-Za-z0-9_][A-Za-z0-9_.-]{0,30}\$?$</code><br/>
+            Options:<br/>
+            <code>RegexOptions.CultureInvariant</code><br/>
+            Explanation:<br/>
+            <code>
+            ○ Match if at the beginning of the string.<br/>
+            ○ Match a character in the set [0-9A-Z_a-z].<br/>
+            ○ Match a character in the set [\-.0-9A-Z_a-z] atomically at most 30 times.<br/>
+            ○ Match '$' atomically, optionally.<br/>
+            ○ Match if at the end of the string or if before an ending newline.<br/>
+            </code>
+            </remarks>
+        </member>
         <member name="M:SysWeaver.LinuxPlatformTools.FindExecutables(System.String)">
             <summary>
             Find the files that are ELF executables or scripts ("#!"), any name (shared library names, *.so and *.so.[version], are skipped), see <see cref="T:SysWeaver.ExecutableFinder"/>.
@@ -122,6 +153,23 @@
             </summary>
             <returns>The statistics.</returns>
         </member>
+        <member name="M:SysWeaver.LinuxPlatformTools.MachineSeal(System.ReadOnlySpan{System.Byte})">
+            <summary>
+            Seal a secret using the TPM (/dev/tpmrm0 or /dev/tpm0) if available and accessible, else using the software fallback (obfuscated using /etc/machine-id).
+            </summary>
+            <param name="secret">The secret to seal (max 128 bytes)</param>
+            <returns>The sealed data</returns>
+        </member>
+        <member name="M:SysWeaver.LinuxPlatformTools.MachineUnseal(System.ReadOnlySpan{System.Byte})">
+            <summary>
+            Unseal a secret sealed by <see cref="M:SysWeaver.LinuxPlatformTools.MachineSeal(System.ReadOnlySpan{System.Byte})"/> on this machine.
+            </summary>
+            <param name="sealedData">The sealed data</param>
+            <returns>The secret</returns>
+        </member>
+        <member name="M:SysWeaver.LinuxPlatformTools.GetMachineSealInfo">
+            <inheritdoc/>
+        </member>
         <member name="M:SysWeaver.LinuxPlatformTools.TryGetConnections(System.Collections.Generic.List{SysWeaver.Net.NetConnection},System.Boolean)">
             <summary>
             Get all network connections of this computer (TCP connections and listeners, and the bound UDP ports), with the owning process (if it can be found).
@@ -146,6 +194,74 @@
             Map socket inodes to the process that has them open (from the "socket:[inode]" links in /proc/[pid]/fd)
             </summary>
             <returns>The owners, null if /proc can't be read</returns>
+        </member>
+        <member name="T:SysWeaver.TpmSealer">
+            <summary>
+            Seal / unseal small secrets using a TPM 2.0 (via TSS.Net).
+            </summary>
+            <remarks>
+            The secret is stored in a TPM "sealed data object" (keyed hash object) under the storage primary key (an ECC P-256 key derived from the owner hierarchy seed).
+            The primary key is re-created on demand (same template => same key, as long as the TPM isn't cleared), so nothing is persisted in the TPM.
+            No PCR policy is used, so firmware / OS updates doesn't affect unsealing.
+            Sealed format: [PublicLength:2 (big endian)][TpmPublic][TpmPrivate].
+            </remarks>
+        </member>
+        <member name="M:SysWeaver.TpmSealer.Seal(Tpm2Lib.Tpm2Device,System.ReadOnlySpan{System.Byte})">
+            <summary>
+            Seal a secret.
+            </summary>
+            <param name="device">A connected TPM device (will be disposed)</param>
+            <param name="secret">The secret (max 128 bytes)</param>
+            <returns>The sealed data</returns>
+        </member>
+        <member name="M:SysWeaver.TpmSealer.Unseal(Tpm2Lib.Tpm2Device,System.ReadOnlySpan{System.Byte})">
+            <summary>
+            Unseal a secret.
+            </summary>
+            <param name="device">A connected TPM device (will be disposed)</param>
+            <param name="sealedData">The sealed data, as returned by <see cref="M:SysWeaver.TpmSealer.Seal(Tpm2Lib.Tpm2Device,System.ReadOnlySpan{System.Byte})"/></param>
+            <returns>The secret</returns>
+        </member>
+        <member name="T:System.Text.RegularExpressions.Generated.ValidUserName_0">
+            <summary>Custom <see cref="T:System.Text.RegularExpressions.Regex"/>-derived type for the ValidUserName method.</summary>
+        </member>
+        <member name="F:System.Text.RegularExpressions.Generated.ValidUserName_0.Instance">
+            <summary>Cached, thread-safe singleton instance.</summary>
+        </member>
+        <member name="M:System.Text.RegularExpressions.Generated.ValidUserName_0.#ctor">
+            <summary>Initializes the instance.</summary>
+        </member>
+        <member name="T:System.Text.RegularExpressions.Generated.ValidUserName_0.RunnerFactory">
+            <summary>Provides a factory for creating <see cref="T:System.Text.RegularExpressions.RegexRunner"/> instances to be used by methods on <see cref="T:System.Text.RegularExpressions.Regex"/>.</summary>
+        </member>
+        <member name="M:System.Text.RegularExpressions.Generated.ValidUserName_0.RunnerFactory.CreateInstance">
+            <summary>Creates an instance of a <see cref="T:System.Text.RegularExpressions.RegexRunner"/> used by methods on <see cref="T:System.Text.RegularExpressions.Regex"/>.</summary>
+        </member>
+        <member name="T:System.Text.RegularExpressions.Generated.ValidUserName_0.RunnerFactory.Runner">
+            <summary>Provides the runner that contains the custom logic implementing the specified regular expression.</summary>
+        </member>
+        <member name="M:System.Text.RegularExpressions.Generated.ValidUserName_0.RunnerFactory.Runner.Scan(System.ReadOnlySpan{System.Char})">
+            <summary>Scan the <paramref name="inputSpan"/> starting from base.runtextstart for the next match.</summary>
+            <param name="inputSpan">The text being scanned by the regular expression.</param>
+        </member>
+        <member name="M:System.Text.RegularExpressions.Generated.ValidUserName_0.RunnerFactory.Runner.TryFindNextPossibleStartingPosition(System.ReadOnlySpan{System.Char})">
+            <summary>Search <paramref name="inputSpan"/> starting from base.runtextpos for the next location a match could possibly start.</summary>
+            <param name="inputSpan">The text being scanned by the regular expression.</param>
+            <returns>true if a possible match was found; false if no more matches are possible.</returns>
+        </member>
+        <member name="M:System.Text.RegularExpressions.Generated.ValidUserName_0.RunnerFactory.Runner.TryMatchAtCurrentPosition(System.ReadOnlySpan{System.Char})">
+            <summary>Determine whether <paramref name="inputSpan"/> at base.runtextpos is a match for the regular expression.</summary>
+            <param name="inputSpan">The text being scanned by the regular expression.</param>
+            <returns>true if the regular expression matches at the current position; otherwise, false.</returns>
+        </member>
+        <member name="T:System.Text.RegularExpressions.Generated.Utilities">
+            <summary>Helper methods used by generated <see cref="T:System.Text.RegularExpressions.Regex"/>-derived implementations.</summary>
+        </member>
+        <member name="F:System.Text.RegularExpressions.Generated.Utilities.s_defaultTimeout">
+            <summary>Default timeout value set in <see cref="T:System.AppContext"/>, or <see cref="F:System.Text.RegularExpressions.Regex.InfiniteMatchTimeout"/> if none was set.</summary>
+        </member>
+        <member name="F:System.Text.RegularExpressions.Generated.Utilities.s_hasTimeout">
+            <summary>Whether <see cref="F:System.Text.RegularExpressions.Generated.Utilities.s_defaultTimeout"/> is non-infinite.</summary>
         </member>
     </members>
 </doc>

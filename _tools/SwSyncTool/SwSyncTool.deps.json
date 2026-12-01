@@ -810,6 +810,15 @@
           }
         }
       },
+      "Microsoft.TSS/2.1.1": {
+        "runtime": {
+          "lib/netcoreapp2.0/TSS.Net.dll": {
+            "assemblyVersion": "2.1.1.0",
+            "fileVersion": "2.1.1.0",
+            "localPath": "TSS.Net.dll"
+          }
+        }
+      },
       "System.CodeDom/11.0.0": {
         "runtime": {
           "lib/net11.0/System.CodeDom.dll": {
@@ -902,6 +911,7 @@
       },
       "SysWeaver.Common.Linux/1.0.0": {
         "dependencies": {
+          "Microsoft.TSS": "2.1.1",
           "SysWeaver.Common": "1.0.0"
         },
         "runtime": {
@@ -915,7 +925,8 @@
         "dependencies": {
           "SysWeaver.Common": "1.0.0",
           "System.Diagnostics.PerformanceCounter": "11.0.0",
-          "System.Management": "11.0.0"
+          "System.Management": "11.0.0",
+          "System.Security.Cryptography.ProtectedData": "11.0.0"
         },
         "runtime": {
           "SysWeaver.Common.Windows.dll": {
@@ -1068,6 +1079,13 @@
       "sha512": "sha512-2hmtrrU18x6NL3mbuAqwy0KpnoEEJOuK6sH5RKQfD/jHijn2pqvqBUC7WGy9dgNBL9BDA7eOC0kirsNPMp2f4Q==",
       "path": "communitytoolkit.highperformance/8.4.2",
       "hashPath": "communitytoolkit.highperformance.8.4.2.nupkg.sha512"
+    },
+    "Microsoft.TSS/2.1.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-87DBN+4ANSFO8TDRmFjjTBl6PL7tmrfofmxki4LUnE34gOdyQiBfJK/X1QSu0UfCGUtpoBVv/tD985s4FDpKiA==",
+      "path": "microsoft.tss/2.1.1",
+      "hashPath": "microsoft.tss.2.1.1.nupkg.sha512"
     },
     "System.CodeDom/11.0.0": {
       "type": "package",

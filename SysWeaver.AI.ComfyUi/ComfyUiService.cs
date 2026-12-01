@@ -43,7 +43,7 @@ namespace SysWeaver.AI
             var apiKey = p.GetApiKey(false);
             if (!String.IsNullOrEmpty(apiKey))
                 Auth = MakeAuth(p.AuthScheme, apiKey);
-            ComfyUiToken = String.IsNullOrEmpty(p.ComfyUiToken) ? null : p.ComfyUiToken;
+            ComfyUiToken = String.IsNullOrEmpty(p.ComfyUiToken) ? null : SealedValue.UnsealText(p.ComfyUiToken);
             UploadWorkflows = p.UploadWorkflows;
             var folder = p.WorkflowFolder;
             if (String.IsNullOrEmpty(folder))

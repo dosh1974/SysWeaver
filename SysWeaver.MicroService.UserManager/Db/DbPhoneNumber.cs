@@ -6,7 +6,7 @@ namespace SysWeaver.MicroService.Db
     /// <summary>
     /// The phone number of a user.
     /// The number isn't stored in plain text: <see cref="Key"/> is the lookup hash of the normalized number and
-    /// <see cref="Enc"/> the encrypted number (see <see cref="SysWeaver.Auth.DataProtection"/>).
+    /// <see cref="Enc"/> the encrypted number (see <see cref="SysWeaver.Security.DataProtection"/>).
     /// </summary>
     [Alias("PhoneNumbers")]
     [PartitionByKey(nameof(Key))]

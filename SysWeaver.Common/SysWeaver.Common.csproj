@@ -13,6 +13,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="SysWeaver.OsServices" />
+    <InternalsVisibleTo Include="SysWeaver.Auth.Core" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Folder Include="Location\" />
   </ItemGroup>
 </Project>

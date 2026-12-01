@@ -19,6 +19,7 @@ namespace SysWeaver
 
         /// <summary>
         /// The Api Key, optionally use the CredFile instead to read it from a file.
+        /// Can be sealed (see <see cref="SealedValue"/>, ex: using the "seal" verb of a service or the SwSeal tool), sealed values in the file are unsealed too.
         /// </summary>
         [EditPassword]
         public String ApiKey { get; set; }
@@ -75,11 +76,11 @@ namespace SysWeaver
                         throw new Exception("Credentials file " + fn.ToFilename() + " must contain at least one line of text!");
                     return null;
                 }
-                return t;
+                return SealedValue.UnsealCredentialLine(t);
             }
             else
             {
-                var r = ApiKey?.Trim();
+                var r = SealedValue.UnsealCredentialLine(ApiKey?.Trim());
                 if (mustBeValid)
                 {
                     if (String.IsNullOrEmpty(r))

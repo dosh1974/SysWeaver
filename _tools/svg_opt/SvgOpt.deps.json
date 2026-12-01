@@ -811,6 +811,15 @@
           }
         }
       },
+      "Microsoft.TSS/2.1.1": {
+        "runtime": {
+          "lib/netcoreapp2.0/TSS.Net.dll": {
+            "assemblyVersion": "2.1.1.0",
+            "fileVersion": "2.1.1.0",
+            "localPath": "TSS.Net.dll"
+          }
+        }
+      },
       "Microsoft.Win32.SystemEvents/5.0.0": {
         "runtime": {
           "runtimes/win/lib/netcoreapp3.0/Microsoft.Win32.SystemEvents.dll": {
@@ -937,6 +946,7 @@
       },
       "SysWeaver.Common.Linux/1.0.0": {
         "dependencies": {
+          "Microsoft.TSS": "2.1.1",
           "SysWeaver.Common": "1.0.0"
         },
         "runtime": {
@@ -950,7 +960,8 @@
         "dependencies": {
           "SysWeaver.Common": "1.0.0",
           "System.Diagnostics.PerformanceCounter": "11.0.0",
-          "System.Management": "11.0.0"
+          "System.Management": "11.0.0",
+          "System.Security.Cryptography.ProtectedData": "11.0.0"
         },
         "runtime": {
           "SysWeaver.Common.Windows.dll": {
@@ -1066,6 +1077,13 @@
       "sha512": "sha512-SyeAfu2wL5247sipJoPUzQfjiwQtfSd8hN4IbgoyVcDx4PP6Dud4znwPRibWQzLtTlUxYYcbf5f4p+EfFC7KtQ==",
       "path": "excss/4.2.3",
       "hashPath": "excss.4.2.3.nupkg.sha512"
+    },
+    "Microsoft.TSS/2.1.1": {
+      "type": "package",
+      "serviceable": true,
+      "sha512": "sha512-87DBN+4ANSFO8TDRmFjjTBl6PL7tmrfofmxki4LUnE34gOdyQiBfJK/X1QSu0UfCGUtpoBVv/tD985s4FDpKiA==",
+      "path": "microsoft.tss/2.1.1",
+      "hashPath": "microsoft.tss.2.1.1.nupkg.sha512"
     },
     "Microsoft.Win32.SystemEvents/5.0.0": {
       "type": "package",

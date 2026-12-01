@@ -39,7 +39,7 @@ namespace SysWeaver.Security
         {
             p = p ?? new LanCertificateProviderParams();
             Filename = String.IsNullOrEmpty(p.Filename) ? null : EnvInfo.MakeAbsoulte(PathTemplate.Resolve(p.Filename));
-            Password = EnvInfo.ResolveText(p.Password);
+            Password = SealedValue.UnsealText(EnvInfo.ResolveText(p.Password));
 
             String domainName = EnvInfo.ResolveText(p.DomainName ?? "$(KeyFolder)/LanCertificateProvider_DomainName.txt");
             var tname = PathTemplate.Resolve(domainName);

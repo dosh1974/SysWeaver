@@ -134,7 +134,7 @@ namespace SysWeaver.Security
             if (cex != null)
                 msg?.AddMessage(MessageLevels.Warning, $"{Prefix}Failed to create the folder required to store {certFilename.ToFilename()}", cex);
             Filename = certFilename;
-            Password = EnvInfo.ResolveText(p.Password);
+            Password = SealedValue.UnsealText(EnvInfo.ResolveText(p.Password));
             MinValidHours = Math.Max(p.MinValidHours, 2);
             RenewBeforeExpirationHours = -Math.Max(p.RenewBeforeExpirationHours, (MinValidHours + 1) >> 1);
             //  A loaded certificate that is due for renewal must be replaced, else the renewal is re-scheduled in the past (immediately, in a loop) (security-cov-2)
