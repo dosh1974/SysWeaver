@@ -245,7 +245,7 @@ namespace SysWeaver.MicroService
                         if (IsKey && !Manager.P.UnsafeKeyUploads)
                         {
                             //  Seal in memory, only sealed data is written to disc
-                            var sealedData = CredentialFileSealer.SealData(buffer.AsSpan(0, used), out var sr);
+                            var sealedData = CredentialFileSealer.SealData(buffer.AsSpan(0, used), out var sr, Manager.P.ForceSealKeyUploads);
                             if (sealedData == null)
                             {
                                 String reason = sr.Reason;

@@ -5131,9 +5131,14 @@
             The error message if <see cref="P:SysWeaver.CredentialSealItem.Result"/> is <see cref="F:SysWeaver.CredentialSealResult.Failed"/>.
             </summary>
         </member>
+        <member name="P:SysWeaver.CredentialSealItem.Forced">
+            <summary>
+            True if the value looks like a legacy password hash but was sealed anyway (force, a single "user:key" line, ex: a key of another system).
+            </summary>
+        </member>
         <member name="T:SysWeaver.CredentialFileSealResults">
             <summary>
-            The result of <see cref="M:SysWeaver.CredentialFileSealer.Process(System.String,System.Boolean,System.Boolean)"/>.
+            The result of <see cref="M:SysWeaver.CredentialFileSealer.Process(System.String,System.Boolean,System.Boolean,System.Boolean)"/>.
             </summary>
         </member>
         <member name="P:SysWeaver.CredentialFileSealResults.Format">
@@ -5170,7 +5175,8 @@
             - A single string (API token).
             - A single "user:key" line (API keys, basic auth styled), can also be a single SimpleAuthorizer user (they can't be separated), so everything after the first ':' is sealed.
             - Multiple "user:key[:tokens[:domain]]" lines (SimpleAuthorizer user lists, '|' is also a separator), only the key field is sealed.
-            A key that is a password verifier ("$s1$...") is never sealed (not a secret, it can't be used to sign in), nor is a legacy password hash (44 chars Base64, it's invalid, sealing it would only hide that).
+            A key that is a password verifier ("$s1$...") is never sealed (not a secret, it can't be used to sign in), nor is a legacy password hash (44 chars Base64, it's invalid, sealing it would only hide that),
+            unless forced and the file is a single "user:key" line without more fields (a key of another system that happens to look like a hash).
             Sealed verifiers are unsealed when unsealing.
             Since readers unseal every sealed value in a line (<see cref="M:SysWeaver.SealedValue.UnsealText(System.String)"/>), the unsealed line is identical to the original line.
             </remarks>
@@ -5180,22 +5186,24 @@
             Larger files are never processed (not a credentials file).
             </summary>
         </member>
-        <member name="M:SysWeaver.CredentialFileSealer.Process(System.String,System.Boolean,System.Boolean)">
+        <member name="M:SysWeaver.CredentialFileSealer.Process(System.String,System.Boolean,System.Boolean,System.Boolean)">
             <summary>
             Seal or unseal the values of a credentials file (in place, written using <see cref="M:SysWeaver.AtomicFile.Replace(System.String,System.ReadOnlySpan{System.Byte},System.String,System.Nullable{System.IO.UnixFileMode})"/>).
             </summary>
             <param name="fileName">The file name</param>
             <param name="seal">True to seal, false to unseal</param>
             <param name="preview">If true, the file isn't changed (and when sealing, the sealed values aren't computed)</param>
+            <param name="force">If true (and sealing), a single "user:key" line (no more fields) whose key looks like a legacy password hash is sealed anyway (a key of another system)</param>
             <returns>The results</returns>
             <exception cref="T:System.IO.IOException">The file can't be read or written</exception>
         </member>
-        <member name="M:SysWeaver.CredentialFileSealer.SealData(System.ReadOnlySpan{System.Byte},SysWeaver.CredentialFileSealResults@)">
+        <member name="M:SysWeaver.CredentialFileSealer.SealData(System.ReadOnlySpan{System.Byte},SysWeaver.CredentialFileSealResults@,System.Boolean)">
             <summary>
             Seal the values of credentials file data (in memory, nothing is written).
             </summary>
             <param name="data">The file data (UTF-8, with or without a BOM)</param>
             <param name="results">The results (check <see cref="P:SysWeaver.CredentialFileSealResults.Format"/> and the <see cref="P:SysWeaver.CredentialFileSealResults.Items"/>)</param>
+            <param name="force">If true, a single "user:key" line (no more fields) whose key looks like a legacy password hash is sealed anyway (a key of another system)</param>
             <returns>The sealed data, the input data if nothing needed to be sealed, or null if the format is unknown or sealing failed</returns>
         </member>
         <member name="M:SysWeaver.CredentialFileSealer.UnsealData(System.ReadOnlySpan{System.Byte})">
@@ -5236,13 +5244,14 @@
             End of the key / password field (in the line), the next field separator or the trimmed end
             </summary>
         </member>
-        <member name="M:SysWeaver.CredentialFileSealer.Analyze(System.ReadOnlySpan{System.Byte},System.Boolean,System.Boolean)">
+        <member name="M:SysWeaver.CredentialFileSealer.Analyze(System.ReadOnlySpan{System.Byte},System.Boolean,System.Boolean,System.Boolean)">
             <summary>
             Seal or unseal the values of credentials file data.
             </summary>
             <param name="data">The file data (UTF-8, with or without a BOM)</param>
             <param name="seal">True to seal, false to unseal</param>
             <param name="preview">If true, the sealed values aren't computed (unsealed values are), and <see cref="P:SysWeaver.CredentialFileSealResults.NewData"/> is null</param>
+            <param name="force">If true (and sealing), a single "user:key" line (no more fields) whose key looks like a legacy password hash is sealed anyway (a key of another system)</param>
             <returns>The results</returns>
         </member>
         <member name="T:SysWeaver.CredentialParams">

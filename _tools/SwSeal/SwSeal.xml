@@ -20,6 +20,12 @@
             If true, nothing is changed, only shows what would happen ("start of current value" => "start of new value").
             </summary>
         </member>
+        <member name="P:SysWeaver.SwSealParams.Force">
+            <summary>
+            If true, a file with a single "user:key" line (no more fields, not a user list) whose key looks like a legacy password hash (44 chars Base64) is sealed anyway, ex: a key of another system.
+            User lists and "user:key:tokens" lines are never forced.
+            </summary>
+        </member>
         <member name="P:SysWeaver.SwSealParams.ShowChars">
             <summary>
             The max number of characters of a plain text secret that is shown in a preview (never more than a quarter of the secret).
@@ -58,6 +64,11 @@
         <member name="F:SysWeaver.SwSealProgram.ExitRefused">
             <summary>
             Exit code: refused (unseal not run by a human from an interactive console, the wrong code was typed, elevation was declined or there is no machine key).
+            </summary>
+        </member>
+        <member name="M:SysWeaver.SwSealProgram.CanForce(System.String,SysWeaver.CredentialFileSealResults,System.Boolean)">
+            <summary>
+            True if -Force (not given) would seal the value (a single "user:key" line without more fields)
             </summary>
         </member>
         <member name="M:SysWeaver.SwSealProgram.RunElevated(System.String[])">

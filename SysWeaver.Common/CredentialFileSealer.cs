@@ -121,10 +121,14 @@ namespace SysWeaver
         /// The error message if <see cref="Result"/> is <see cref="CredentialSealResult.Failed"/>.
         /// </summary>
         public String Error { get; init; }
+        /// <summary>
+        /// True if the value looks like a legacy password hash but was sealed anyway (force, a single "user:key" line, ex: a key of another system).
+        /// </summary>
+        public bool Forced { get; init; }
     }
 
     /// <summary>
-    /// The result of <see cref="CredentialFileSealer.Process(string, bool, bool)"/>.
+    /// The result of <see cref="CredentialFileSealer.Process(string, bool, bool, bool)"/>.
     /// </summary>
     public sealed class CredentialFileSealResults
     {
@@ -158,7 +162,8 @@ namespace SysWeaver
     /// - A single string (API token).
     /// - A single "user:key" line (API keys, basic auth styled), can also be a single SimpleAuthorizer user (they can't be separated), so everything after the first ':' is sealed.
     /// - Multiple "user:key[:tokens[:domain]]" lines (SimpleAuthorizer user lists, '|' is also a separator), only the key field is sealed.
-    /// A key that is a password verifier ("$s1$...") is never sealed (not a secret, it can't be used to sign in), nor is a legacy password hash (44 chars Base64, it's invalid, sealing it would only hide that).
+    /// A key that is a password verifier ("$s1$...") is never sealed (not a secret, it can't be used to sign in), nor is a legacy password hash (44 chars Base64, it's invalid, sealing it would only hide that),
+    /// unless forced and the file is a single "user:key" line without more fields (a key of another system that happens to look like a hash).
     /// Sealed verifiers are unsealed when unsealing.
     /// Since readers unseal every sealed value in a line (<see cref="SealedValue.UnsealText(string)"/>), the unsealed line is identical to the original line.
     /// </remarks>
@@ -177,16 +182,17 @@ namespace SysWeaver
         /// <param name="fileName">The file name</param>
         /// <param name="seal">True to seal, false to unseal</param>
         /// <param name="preview">If true, the file isn't changed (and when sealing, the sealed values aren't computed)</param>
+        /// <param name="force">If true (and sealing), a single "user:key" line (no more fields) whose key looks like a legacy password hash is sealed anyway (a key of another system)</param>
         /// <returns>The results</returns>
         /// <exception cref="IOException">The file can't be read or written</exception>
-        public static CredentialFileSealResults Process(String fileName, bool seal, bool preview)
+        public static CredentialFileSealResults Process(String fileName, bool seal, bool preview, bool force = false)
         {
             var fi = new FileInfo(fileName);
             if (!fi.Exists)
                 throw new FileNotFoundException("File not found", fileName);
             if (fi.Length > MaxFileSize)
                 return new CredentialFileSealResults { Reason = "The file is too large (" + fi.Length + " bytes, max " + MaxFileSize + ")" };
-            var r = Analyze(File.ReadAllBytes(fileName), seal, preview);
+            var r = Analyze(File.ReadAllBytes(fileName), seal, preview, force);
             if ((!preview) && (r.NewData != null))
             {
                 AtomicFile.Replace(fileName, r.NewData);
@@ -200,10 +206,11 @@ namespace SysWeaver
         /// </summary>
         /// <param name="data">The file data (UTF-8, with or without a BOM)</param>
         /// <param name="results">The results (check <see cref="CredentialFileSealResults.Format"/> and the <see cref="CredentialFileSealResults.Items"/>)</param>
+        /// <param name="force">If true, a single "user:key" line (no more fields) whose key looks like a legacy password hash is sealed anyway (a key of another system)</param>
         /// <returns>The sealed data, the input data if nothing needed to be sealed, or null if the format is unknown or sealing failed</returns>
-        public static Byte[] SealData(ReadOnlySpan<Byte> data, out CredentialFileSealResults results)
+        public static Byte[] SealData(ReadOnlySpan<Byte> data, out CredentialFileSealResults results, bool force = false)
         {
-            var r = Analyze(data, true, false);
+            var r = Analyze(data, true, false, force);
             results = r;
             if (r.Format == CredentialFileFormat.Unknown)
                 return null;
@@ -296,8 +303,9 @@ namespace SysWeaver
         /// <param name="data">The file data (UTF-8, with or without a BOM)</param>
         /// <param name="seal">True to seal, false to unseal</param>
         /// <param name="preview">If true, the sealed values aren't computed (unsealed values are), and <see cref="CredentialFileSealResults.NewData"/> is null</param>
+        /// <param name="force">If true (and sealing), a single "user:key" line (no more fields) whose key looks like a legacy password hash is sealed anyway (a key of another system)</param>
         /// <returns>The results</returns>
-        public static CredentialFileSealResults Analyze(ReadOnlySpan<Byte> data, bool seal, bool preview)
+        public static CredentialFileSealResults Analyze(ReadOnlySpan<Byte> data, bool seal, bool preview, bool force = false)
         {
             if (data.Length > MaxFileSize)
                 return new CredentialFileSealResults { Reason = "The data is too large (" + data.Length + " bytes, max " + MaxFileSize + ")" };
@@ -412,6 +420,10 @@ namespace SysWeaver
                         items.Add(new CredentialSealItem { LineNumber = v.LineNumber, User = v.User, Type = type, Result = CredentialSealResult.AlreadySealed, From = line.Substring(v.KeyStart, v.TrimEnd - v.KeyStart) });
                         continue;
                     }
+                    //  Forced: a single "user:key" line without more fields (never a user list or "user:key:tokens") is a key of another system that looks like a hash
+                    var forced = force && (type == CredentialValueType.LegacyHash) && (format == CredentialFileFormat.UserKey) && (v.KeyEnd == v.TrimEnd);
+                    if (forced)
+                        type = CredentialValueType.Password;
                     if (type == CredentialValueType.LegacyHash)
                     {
                         items.Add(new CredentialSealItem { LineNumber = v.LineNumber, User = v.User, Type = type, Result = CredentialSealResult.LegacyHash, From = keyField.ToString() });
@@ -443,7 +455,7 @@ namespace SysWeaver
                         }
                         changes.Add((v.Start + v.KeyStart, value.Length, sealedValue));
                     }
-                    items.Add(new CredentialSealItem { LineNumber = v.LineNumber, User = v.User, Type = type, Result = CredentialSealResult.Sealed, From = value, To = sealedValue });
+                    items.Add(new CredentialSealItem { LineNumber = v.LineNumber, User = v.User, Type = type, Result = CredentialSealResult.Sealed, From = value, To = sealedValue, Forced = forced });
                     continue;
                 }
                 //  Unseal every sealed value of the line

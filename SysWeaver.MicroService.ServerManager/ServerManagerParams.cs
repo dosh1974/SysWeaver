@@ -157,6 +157,13 @@ namespace SysWeaver.MicroService
         /// Key files with sealed values that can't be unsealed on this machine (ex: sealed on another machine) are always refused.
         /// </summary>
         public bool UnsafeKeyUploads = false;
+
+        /// <summary>
+        /// If true, an uploaded key file with a single "user:key" line (no more fields, not a user list) whose key looks like a legacy password hash (44 chars Base64) is sealed anyway, ex: a key of another system (the same as SwSeal -Force).
+        /// If false (the default), such a key isn't sealed (it's written as uploaded).
+        /// User lists and "user:key:tokens" lines are never forced.
+        /// </summary>
+        public bool ForceSealKeyUploads = false;
     }
 
 
