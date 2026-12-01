@@ -73,7 +73,7 @@ namespace SysWeaver.TextMessage
                 throw new Exception(nameof(p.WebhookUrl) + " parameter may not be empty!");
             WebhookUrl = url;
             OnlyForPrefixes = [url];
-            VerifyToken = String.IsNullOrEmpty(p.VerifyToken) ? null : p.VerifyToken;
+            VerifyToken = String.IsNullOrEmpty(p.VerifyToken) ? null : SealedValue.UnsealText(p.VerifyToken);
             var secret = p.AppSecret?.GetApiKey(false);
             AppSecret = String.IsNullOrEmpty(secret) ? null : Encoding.UTF8.GetBytes(secret);
             VerifyHandler = new WebhookRequestHandler("Verify", Verify);

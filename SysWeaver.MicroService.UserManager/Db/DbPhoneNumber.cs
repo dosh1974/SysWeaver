@@ -6,7 +6,7 @@ namespace SysWeaver.MicroService.Db
     /// <summary>
     /// The phone number of a user.
     /// The number isn't stored in plain text: <see cref="Key"/> is the lookup hash of the normalized number and
-    /// <see cref="Enc"/> the encrypted number (see <see cref="SysWeaver.Auth.DataProtection"/>).
+    /// <see cref="Enc"/> the encrypted number (see <see cref="SysWeaver.Security.DataProtection"/>).
     /// </summary>
     [DbTable("PhoneNumbers")]
     [DbPartitionByKey(nameof(Key))]   // MIGRATION: was [PartitionByKey(nameof(Key))], now created with new tables only (one partition per MySqlDbParams.Partitions folder, none with fewer than 2)

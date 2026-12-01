@@ -63,7 +63,7 @@ namespace SysWeaver.MicroService.Db
         public string NickName { get; set; }
 
         /// <summary>
-        /// The random value of the row, used to encrypt the user name and nick name (replaced on every change), see <see cref="SysWeaver.Auth.DataProtection"/>
+        /// The random value of the row, used to encrypt the user name and nick name (replaced on every change), see <see cref="SysWeaver.Security.DataProtection"/>
         /// </summary>
         [TableDataIgnore]
         [DbNotNull]

@@ -30,7 +30,7 @@ namespace SysWeaver.Security
         public FileCertificateProvider(FileCertificateProviderParams p)
         {
             P = p;
-            CP = PathTemplate.Resolve(p.CertPassword);
+            CP = SealedValue.UnsealText(PathTemplate.Resolve(p.CertPassword));
         }
 
         readonly FileCertificateProviderParams P;

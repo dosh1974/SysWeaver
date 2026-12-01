@@ -46,9 +46,9 @@ namespace SysWeaver.Security
             P = new SignedCertificateCreator(p);
             Msg = msg;
             Filename = String.IsNullOrEmpty(p.Filename) ? null : EnvInfo.MakeAbsoulte(PathTemplate.Resolve(p.Filename));
-            Password = EnvInfo.ResolveText(p.Password);
+            Password = SealedValue.UnsealText(EnvInfo.ResolveText(p.Password));
             RootFilename = EnvInfo.MakeAbsoulte(PathTemplate.Resolve(p.RootFilename));
-            RootPassword = PathTemplate.Resolve(p.RootPassword);
+            RootPassword = SealedValue.UnsealText(PathTemplate.Resolve(p.RootPassword));
             MinValidHours = Math.Max(p.MinValidHours, 2);
             RenewBeforeExpirationHours = -Math.Max(p.RenewBeforeExpirationHours, (MinValidHours + 1) >> 1);
             //  A loaded certificate that is due for renewal must be replaced, else the renewal is re-scheduled in the past (immediately, in a loop) (security-cov-2)

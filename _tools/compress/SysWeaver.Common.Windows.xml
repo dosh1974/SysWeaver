@@ -64,6 +64,20 @@
             </summary>
             <returns>True if the reboot was initiated, false if the privilege couldn't be enabled or the call failed.</returns>
         </member>
+        <member name="P:SysWeaver.WindowsPlatformTools.AdminUserName">
+            <summary>
+            The name of the built-in administrator account: the local account whose SID ends with the RID 500 (it may be renamed or localized),
+            "Administrator" if it can't be found.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.UnblockUser(System.String)">
+            <summary>
+            Unblock a local user account: clears the "disabled" and "locked out" flags (same as "net user NAME /active:yes"), using NetUserSetInfo.
+            Requires that the process runs elevated.
+            </summary>
+            <param name="userName">The name of the local user, null or empty for the built-in administrator account (<see cref="P:SysWeaver.WindowsPlatformTools.AdminUserName"/>)</param>
+            <returns>null if successful (or the account wasn't blocked), else the exception that occurred (also tracked in the stats).</returns>
+        </member>
         <member name="M:SysWeaver.WindowsPlatformTools.FindExecutables(System.String)">
             <summary>
             Find the *.exe files that are PE executable images (console or gui subsystem, not dll's), see <see cref="T:SysWeaver.ExecutableFinder"/>.
@@ -106,6 +120,51 @@
             Returns the exception statistics (system "Windows.Platform", names prefixed with "Exception.").
             </summary>
             <returns>The statistics.</returns>
+        </member>
+        <member name="F:SysWeaver.WindowsPlatformTools.EntropyFileName">
+            <summary>
+            The name of the file with the random part of the DPAPI entropy (in the key folder)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.GetDpapiEntropy(System.Boolean)">
+            <summary>
+            Get the DPAPI entropy, creating the entropy file if it doesn't exist (only an elevated process may create it, else the creator could change the access rules)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.MachineSeal(System.ReadOnlySpan{System.Byte})">
+            <summary>
+            Seal a secret using the TPM (via the "Microsoft Platform Crypto Provider") if available, else using DPAPI (machine scope) with entropy from a file only administrators can read.
+            Creating the TPM key or the entropy file the first time requires admin rights.
+            </summary>
+            <param name="secret">The secret to seal (max 128 bytes)</param>
+            <returns>The sealed data</returns>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.MachineUnseal(System.ReadOnlySpan{System.Byte})">
+            <summary>
+            Unseal a secret sealed by <see cref="M:SysWeaver.WindowsPlatformTools.MachineSeal(System.ReadOnlySpan{System.Byte})"/> on this machine.
+            </summary>
+            <param name="sealedData">The sealed data</param>
+            <returns>The secret</returns>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.GetPcpPlatformType(System.String@)">
+            <summary>
+            Get the "PCP_PLATFORM_TYPE" of the Platform Crypto Provider, ex: "TPM-Version:2.0 -Level:0-Revision:1.38-VendorID:'INTC'-Firmware:..."
+            </summary>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.FormatFirmware(System.String)">
+            <summary>
+            The PCP firmware is the two 32 bit TPM firmware version values ("393220.65936"), each is two 16 bit numbers ("6.4.1.400")
+            </summary>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.GetMachineSealInfo">
+            <inheritdoc/>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.OpenTpmKey(System.Boolean)">
+            <summary>
+            Open (or create) the TPM machine key.
+            </summary>
+            <param name="create">True to create the key if it doesn't exist</param>
+            <returns>The key or null if it doesn't exist (and create is false)</returns>
         </member>
         <member name="F:SysWeaver.WindowsPlatformTools.TcpTableOwnerPidAll">
             <summary>

@@ -62,6 +62,49 @@ namespace SysWeaver.Auth
         }
 
         /// <summary>
+        /// Get a human readable description of the rules of a password policy, ex: "Password must be 12 to 128 characters, with both upper and lower case letters and at least one number."
+        /// </summary>
+        /// <param name="policy">The policy</param>
+        /// <returns>The description</returns>
+        public static String Describe(this PasswordPolicy policy)
+        {
+            var minLen = Math.Max(1, policy.MinLength);
+            var maxLen = Math.Clamp(policy.MaxLength, minLen, 128);
+            var parts = new List<String>();
+            if (policy.MixedCase)
+                parts.Add("both upper and lower case letters");
+            else if (policy.MixedNumerical || policy.MixedSpecial)
+                parts.Add("at least one letter");
+            if (policy.MixedNumerical)
+                parts.Add("at least one number");
+            if (policy.MixedSpecial)
+                parts.Add("at least one special character (not a letter or number)");
+            var s = String.Concat("Password must be ", minLen.ToString(), " to ", maxLen.ToString(), " characters");
+            if (parts.Count > 0)
+                s = String.Concat(s, ", with ", String.Join(" and ", parts));
+            return s + ".";
+        }
+
+        /// <summary>
+        /// Get a human readable description of a password status, ex: "Password is too short (min 12 characters)!".
+        /// </summary>
+        /// <param name="status">The status</param>
+        /// <param name="policy">The policy that was used</param>
+        /// <returns>The description</returns>
+        public static String Describe(this PasswordStatus status, PasswordPolicy policy) => status switch
+        {
+            PasswordStatus.Ok => "Password is ok.",
+            PasswordStatus.TooShort => String.Concat("Password is too short (min ", Math.Max(1, policy.MinLength).ToString(), " characters)!"),
+            PasswordStatus.TooLong => String.Concat("Password is too long (max ", Math.Clamp(policy.MaxLength, Math.Max(1, policy.MinLength), 128).ToString(), " characters)!"),
+            PasswordStatus.NeedLetter => "Password must contain a letter!",
+            PasswordStatus.NeedUpperCase => "Password must contain an upper case letter!",
+            PasswordStatus.NeedLowerCase => "Password must contain a lower case letter!",
+            PasswordStatus.NeedNumber => "Password must contain a number!",
+            PasswordStatus.NeedSpecial => "Password must contain a special character (not a letter or number)!",
+            _ => "Password is invalid!",
+        };
+
+        /// <summary>
         /// Check a password against a password policy
         /// </summary>
         /// <param name="policy">The policy</param>

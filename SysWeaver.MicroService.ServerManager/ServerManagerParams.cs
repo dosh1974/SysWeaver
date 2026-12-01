@@ -149,6 +149,21 @@ namespace SysWeaver.MicroService
         /// The process status alone can't tell if the new version is usable (ex: running but the web server failed to bind the port).
         /// </summary>
         public String SelfUpdateHealthUrl;
+
+        /// <summary>
+        /// If false (the default), uploaded key files are sealed to this machine (see SysWeaver.SealedValue and SysWeaver.CredentialFileSealer) before they are written, only sealed data is written to disc.
+        /// Uploads in an unknown format (that can't be sealed) are refused.
+        /// If true, uploaded key files are written as is (plain text).
+        /// Key files with sealed values that can't be unsealed on this machine (ex: sealed on another machine) are always refused.
+        /// </summary>
+        public bool UnsafeKeyUploads = false;
+
+        /// <summary>
+        /// If true, an uploaded key file with a single "user:key" line (no more fields, not a user list) whose key looks like a legacy password hash (44 chars Base64) is sealed anyway, ex: a key of another system (the same as SwSeal -Force).
+        /// If false (the default), such a key isn't sealed (it's written as uploaded).
+        /// User lists and "user:key:tokens" lines are never forced.
+        /// </summary>
+        public bool ForceSealKeyUploads = false;
     }
 
 

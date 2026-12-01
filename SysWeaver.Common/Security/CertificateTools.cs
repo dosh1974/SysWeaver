@@ -161,7 +161,7 @@ namespace SysWeaver.Security
                 if (File.Exists(password))
                 {
                     pfile = password;
-                    password = EnvInfo.ResolveText((await FileExt.ReadTextAsync(password).ConfigureAwait(false)).Trim());
+                    password = SealedValue.UnsealText(EnvInfo.ResolveText((await FileExt.ReadTextAsync(password).ConfigureAwait(false)).Trim()));
                     if (password.Length <= 0)
                         password = null;
                 }
@@ -193,7 +193,7 @@ namespace SysWeaver.Security
                 if (File.Exists(password))
                 {
                     pfile = password;
-                    password = EnvInfo.ResolveText((await FileExt.ReadTextAsync(password).ConfigureAwait(false)).Trim());
+                    password = SealedValue.UnsealText(EnvInfo.ResolveText((await FileExt.ReadTextAsync(password).ConfigureAwait(false)).Trim()));
                     if (password.Length <= 0)
                         password = null;
                 }

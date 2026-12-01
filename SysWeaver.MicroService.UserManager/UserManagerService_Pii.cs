@@ -6,14 +6,15 @@ using System.Threading.Tasks;
 using SysWeaver.Auth;
 using SysWeaver.Db;
 using SysWeaver.MicroService.Db;
+using SysWeaver.Security;
 
 namespace SysWeaver.MicroService
 {
     /// <summary>
     /// Protection of the personal values (user names, nick names, e-mail addresses, phone numbers), see <see cref="DataProtection"/>:
     /// the database only holds a lookup hash (to find a user from a value, and for uniqueness), a per row random value (replaced on every change)
-    /// and the encrypted value. A leaked database doesn't reveal them without the secret (<see cref="UserManagerParams.DataProtectionSecret"/>, or
-    /// <see cref="DataProtection.Default"/> stored in the key value store of the application on this computer).
+    /// and the encrypted value. A leaked database doesn't reveal them without the secret (<see cref="DataProtection.GetConfigured"/>: a random secret selected by
+    /// <see cref="AppInfoParams.DataProtectionSecretFile"/> / <see cref="AppInfoParams.DataProtectionSecret"/>, else the one in the key value store of the application on this computer).
     /// The fingerprint of the secret is stored in the database (<see cref="DbUserManagerMeta"/>): another secret makes the service refuse to use the database.
     /// A database in the old (plain text) format is migrated on start.
     /// </summary>
@@ -308,7 +309,7 @@ namespace SysWeaver.MicroService
             await using var c = await db.OpenAsync().ConfigureAwait(false);
             var stored = (await c.FirstOrDefaultAsync<DbUserManagerMeta>(x => x.Name == FingerprintMeta).ConfigureAwait(false))?.Value;
             if ((stored != null) && !String.Equals(stored, fingerprint, StringComparison.Ordinal))
-                throw new Exception($"The data protection secret (fingerprint {fingerprint}) isn't the one used for this user database (fingerprint {stored}): set {nameof(UserManagerParams)}.{nameof(UserManagerParams.DataProtectionSecret)} to the secret that was used, or restore the key value store of this application");
+                throw new Exception($"The data protection secret (fingerprint {fingerprint}, {DataProtection.ConfiguredSource}) isn't the one used for this user database (fingerprint {stored}): set {nameof(AppInfoParams)}.{nameof(AppInfoParams.DataProtectionSecretFile)} to a file with the secret that was used (see GetDataProtectionSecret), or restore the key value store");
             //  Only the names: the raw migration statements below use them as plain identifiers (no typed use of these tables before InitProtectedTables)
             var usersT = db.Table<DbUser>().Name;
             var emailsT = db.Table<DbEmailAddress>().Name;
@@ -327,7 +328,7 @@ namespace SysWeaver.MicroService
                     //  MIGRATION: the first typed use of the users table (adopts it, before InitProtectedTables ensured it; no migration in this branch)
                     var any = await c.FirstOrDefaultAsync<DbUser>(x => x.Id > 0).ConfigureAwait(false);
                     if ((any != null) && (dp.TryDecrypt(KindUserName, any.Rnd, any.NameEnc) == null))
-                        throw new Exception($"The user database is protected with another data protection secret than this one (fingerprint {fingerprint}): set {nameof(UserManagerParams)}.{nameof(UserManagerParams.DataProtectionSecret)} to the secret that was used");
+                        throw new Exception($"The user database is protected with another data protection secret than this one (fingerprint {fingerprint}, {DataProtection.ConfiguredSource}): set {nameof(AppInfoParams)}.{nameof(AppInfoParams.DataProtectionSecretFile)} to a file with the secret that was used");
                 }
                 if (!p.ReadOnly)
                     await c.InsertAsync(new DbUserManagerMeta { Name = FingerprintMeta, Value = fingerprint }).ConfigureAwait(false);

@@ -57,6 +57,23 @@ namespace SysWeaver
         public static readonly IReadOnlyList<String> UserAppFolders;
 
         /// <summary>
+        /// The root folders of the data shared for all OS users (resolved, absolute, not created), the application folders and the "Shared" folder are in these.
+        /// Default: "$(CommonApplicationData)/SysWeaver", configured using the "AllFolders" key.
+        /// </summary>
+        public static readonly IReadOnlyList<String> AllRootFolders;
+
+        /// <summary>
+        /// The root folders of the data unique to the running user (resolved, absolute, not created), the application folders and the "Shared" folder are in these.
+        /// Default: "$(LocalApplicationData)/SysWeaver", configured using the "UserFolders" key.
+        /// </summary>
+        public static readonly IReadOnlyList<String> UserRootFolders;
+
+        /// <summary>
+        /// The name of the folder of the shared data (in the root folders), "Shared".
+        /// </summary>
+        public const String SharedFolderName = "Shared";
+
+        /// <summary>
         /// The folder to use for key files, from the "KeyFolder" config key or <see cref="IPlatformTools.DefaultKeyDir"/>, without a trailing directory separator.
         /// Not resolved, created or validated.
         /// </summary>
@@ -224,6 +241,8 @@ namespace SysWeaver
             var userFolders = SplitFolders(x) ?? [@"$(LocalApplicationData)" + Path.DirectorySeparatorChar + "SysWeaver"];
             if (OperatingSystem.IsLinux())
                 SetupLinuxRoots(allFolders);
+            AllRootFolders = Array.ConvertAll(allFolders, r => EnvInfo.MakeAbsoulte(PathTemplate.Resolve(r)));
+            UserRootFolders = Array.ConvertAll(userFolders, r => EnvInfo.MakeAbsoulte(PathTemplate.Resolve(r)));
             //  Derived folders
             var userShared = FromConfig("UserSharedFolders", userFolders, "Shared");
             var userApp = FromConfig("UserAppFolders", userFolders, "$(*AppAssemblyName)_$(*AppGuid)");

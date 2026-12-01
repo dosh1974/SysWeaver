@@ -1,0 +1,209 @@
+<?xml version="1.0"?>
+<doc>
+    <assembly>
+        <name>SysWeaver.Common.Windows</name>
+    </assembly>
+    <members>
+        <member name="T:SysWeaver.WindowsPlatformTools">
+            <summary>
+            Windows implementation of <see cref="T:SysWeaver.IPlatformTools"/>.
+            </summary>
+            <remarks>
+            <para>Not referenced directly: <see cref="F:SysWeaver.PlatformTools.Current"/> loads it by name ("SysWeaver.WindowsPlatformTools, SysWeaver.Common.Windows") when running on Windows,
+            so the assembly only needs to be deployed with the application.</para>
+            <para>Uses WMI for the OS name, a "Processor Information" performance counter for CPU usage, GlobalMemoryStatusEx for memory,
+            FlushFileBuffers, ExitWindowsEx and directory ACLs.</para>
+            <para>The type initializer creates the performance counter and the constructor queries WMI; if the counter can't be created <see cref="M:SysWeaver.WindowsPlatformTools.GetCpuUsage(System.Double@)"/> returns false,
+            and if WMI fails <see cref="P:SysWeaver.WindowsPlatformTools.OsFriendlyName"/> falls back to <see cref="P:System.Runtime.InteropServices.RuntimeInformation.OSDescription"/>.</para>
+            </remarks>
+            <summary>
+            The network connections (<see cref="T:SysWeaver.Net.INetConnections"/>), read using the IP helper api (GetExtendedTcpTable / GetExtendedUdpTable).
+            </summary>
+        </member>
+        <member name="P:SysWeaver.WindowsPlatformTools.Name">
+            <summary>
+            Returns "Windows".
+            </summary>
+        </member>
+        <member name="P:SysWeaver.WindowsPlatformTools.DefaultKeyDir">
+            <summary>
+            Returns "C:\Keys".
+            </summary>
+        </member>
+        <member name="P:SysWeaver.WindowsPlatformTools.OsFriendlyName">
+            <summary>
+            The WMI caption of the OS with build number and bitness, ex: "Microsoft Windows 11 Pro build 26100 (64 bits)".
+            </summary>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.FlushToDisc(System.Runtime.InteropServices.SafeHandle)">
+            <summary>
+            Flushes the OS buffers of a file to disc using FlushFileBuffers.
+            </summary>
+            <param name="h">The file handle, must have write access.</param>
+            <returns>True if successful, false on failure (ex: a handle without write access). Exceptions (ex: a null handle) are tracked in the stats, a failed FlushFileBuffers call isn't.</returns>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.GetMemorySize(System.UInt64@,System.UInt64@)">
+            <summary>
+            Gets the physical memory size using GlobalMemoryStatusEx.
+            </summary>
+            <param name="availableBytes">Receives the available physical memory in bytes, 0 on failure.</param>
+            <param name="totalBytes">Receives the total physical memory in bytes, 0 on failure.</param>
+            <returns>True if successful, false on failure (the exception is tracked in the stats).</returns>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.GetCpuUsage(System.Double@)">
+            <summary>
+            Gets the total CPU usage from the "Processor Information\% Processor Time\_Total" performance counter.
+            </summary>
+            <param name="cpuUsage">Receives the CPU usage in percent, 0 on failure.</param>
+            <returns>True if successful, false on failure (the exception is tracked in the stats).</returns>
+            <remarks>The value is averaged over the time since the previous call (by any caller, the counter is shared and calls are serialized).</remarks>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.Reboot">
+            <summary>
+            Reboots the computer using ExitWindowsEx (planned shutdown, not forced) after enabling the SeShutdownPrivilege.
+            </summary>
+            <returns>True if the reboot was initiated, false if the privilege couldn't be enabled or the call failed.</returns>
+        </member>
+        <member name="P:SysWeaver.WindowsPlatformTools.AdminUserName">
+            <summary>
+            The name of the built-in administrator account: the local account whose SID ends with the RID 500 (it may be renamed or localized),
+            "Administrator" if it can't be found.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.UnblockUser(System.String)">
+            <summary>
+            Unblock a local user account: clears the "disabled" and "locked out" flags (same as "net user NAME /active:yes"), using NetUserSetInfo.
+            Requires that the process runs elevated.
+            </summary>
+            <param name="userName">The name of the local user, null or empty for the built-in administrator account (<see cref="P:SysWeaver.WindowsPlatformTools.AdminUserName"/>)</param>
+            <returns>null if successful (or the account wasn't blocked), else the exception that occurred (also tracked in the stats).</returns>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.FindExecutables(System.String)">
+            <summary>
+            Find the *.exe files that are PE executable images (console or gui subsystem, not dll's), see <see cref="T:SysWeaver.ExecutableFinder"/>.
+            </summary>
+            <param name="folder">The folder (not recursive).</param>
+            <returns>The executables, the best guess for the main executable first.</returns>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.MakeExecutable(System.String)">
+            <summary>
+            Nothing to do on Windows (execution isn't controlled by a file mode bit).
+            </summary>
+            <param name="file">Ignored.</param>
+            <returns>Always null.</returns>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.MakeDirectoryAccessableToEveryOne(System.String)">
+            <summary>
+            Allow everyone to read and write a directory and everything inside it, by adding an inheritable full control rule for "Everyone" (if missing).
+            </summary>
+            <param name="directoryName">The directory</param>
+            <returns>Null if successful, else the exception that occurred (also tracked in the stats), ex: a <see cref="T:System.IO.DirectoryNotFoundException"/>.</returns>
+            <remarks>
+            The rule applies to the directory itself and is inherited by all files and sub directories.
+            An existing Everyone rule only counts if it grants full control to the directory itself and its descendants
+            (so directories processed by older versions, that only got an inherit-only rule, are fixed).
+            A non inherited rule added by older versions (using <see cref="F:System.Security.AccessControl.PropagationFlags.NoPropagateInherit"/>, only inherited by direct children) is replaced,
+            same as <see cref="M:SysWeaver.PathExt.AllowAllAccess(System.String)"/>.
+            This makes files and folders created by a service (ex: running as SYSTEM) modifiable by users (without an UAC prompt) and vice versa.
+            </remarks>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.TokenAdjuster.EnablePrivilege(System.String,System.Boolean)">
+            <summary>
+            Enables a privilege (ex: "SeShutdownPrivilege") in the current process token.
+            </summary>
+            <param name="lpszPrivilege">The privilege name.</param>
+            <param name="bEnablePrivilege">Intended to choose enable/disable, but the privilege is always enabled.</param>
+            <returns>True if the privilege was enabled (the process holds it), else false.</returns>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.GetStats">
+            <summary>
+            Returns the exception statistics (system "Windows.Platform", names prefixed with "Exception.").
+            </summary>
+            <returns>The statistics.</returns>
+        </member>
+        <member name="F:SysWeaver.WindowsPlatformTools.EntropyFileName">
+            <summary>
+            The name of the file with the random part of the DPAPI entropy (in the key folder)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.GetDpapiEntropy(System.Boolean)">
+            <summary>
+            Get the DPAPI entropy, creating the entropy file if it doesn't exist (only an elevated process may create it, else the creator could change the access rules)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.MachineSeal(System.ReadOnlySpan{System.Byte})">
+            <summary>
+            Seal a secret using the TPM (via the "Microsoft Platform Crypto Provider") if available, else using DPAPI (machine scope) with entropy from a file only administrators can read.
+            Creating the TPM key or the entropy file the first time requires admin rights.
+            </summary>
+            <param name="secret">The secret to seal (max 128 bytes)</param>
+            <returns>The sealed data</returns>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.MachineUnseal(System.ReadOnlySpan{System.Byte})">
+            <summary>
+            Unseal a secret sealed by <see cref="M:SysWeaver.WindowsPlatformTools.MachineSeal(System.ReadOnlySpan{System.Byte})"/> on this machine.
+            </summary>
+            <param name="sealedData">The sealed data</param>
+            <returns>The secret</returns>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.GetPcpPlatformType(System.String@)">
+            <summary>
+            Get the "PCP_PLATFORM_TYPE" of the Platform Crypto Provider, ex: "TPM-Version:2.0 -Level:0-Revision:1.38-VendorID:'INTC'-Firmware:..."
+            </summary>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.FormatFirmware(System.String)">
+            <summary>
+            The PCP firmware is the two 32 bit TPM firmware version values ("393220.65936"), each is two 16 bit numbers ("6.4.1.400")
+            </summary>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.GetMachineSealInfo">
+            <inheritdoc/>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.OpenTpmKey(System.Boolean)">
+            <summary>
+            Open (or create) the TPM machine key.
+            </summary>
+            <param name="create">True to create the key if it doesn't exist</param>
+            <returns>The key or null if it doesn't exist (and create is false)</returns>
+        </member>
+        <member name="F:SysWeaver.WindowsPlatformTools.TcpTableOwnerPidAll">
+            <summary>
+            TCP_TABLE_OWNER_PID_ALL: all connections and listeners, with the owning process
+            </summary>
+        </member>
+        <member name="F:SysWeaver.WindowsPlatformTools.TcpTableOwnerModuleAll">
+            <summary>
+            TCP_TABLE_OWNER_MODULE_ALL: all connections and listeners, with the owning process and the creation time
+            </summary>
+        </member>
+        <member name="F:SysWeaver.WindowsPlatformTools.UdpTableOwnerPid">
+            <summary>
+            UDP_TABLE_OWNER_PID: all bound ports, with the owning process
+            </summary>
+        </member>
+        <member name="F:SysWeaver.WindowsPlatformTools.TcpTableMode">
+            <summary>
+            0 = not tried, 1 = the module table works (has the creation time), 2 = use the pid table
+            </summary>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.TryGetConnections(System.Collections.Generic.List{SysWeaver.Net.NetConnection},System.Boolean)">
+            <summary>
+            Get all network connections of this computer (TCP connections and listeners, and the bound UDP ports), with the owning process and (for TCP, when Windows knows it) the creation time.
+            </summary>
+            <param name="into">The connections are added to this list</param>
+            <param name="includeUdp">True to include the bound UDP ports</param>
+            <returns>True if successful, false if the tables couldn't be read (the exception is tracked in the stats)</returns>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.GetTable(System.Boolean,System.Int32,System.Int32)">
+            <summary>
+            Call the IP helper api until the table fits in the buffer
+            </summary>
+            <returns>The table (free with Marshal.FreeHGlobal), IntPtr.Zero if there are no rows</returns>
+        </member>
+        <member name="M:SysWeaver.WindowsPlatformTools.ReadPort(System.IntPtr)">
+            <summary>
+            The port is in network byte order (in the low 16 bits)
+            </summary>
+        </member>
+    </members>
+</doc>

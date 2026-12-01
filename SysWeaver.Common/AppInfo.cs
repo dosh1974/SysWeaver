@@ -74,6 +74,11 @@ namespace SysWeaver
                     EnvInfo.AppLanguage = lang;
                 }
             }
+            //  Data protection (only where the secret is, never the secret)
+            DataProtectionSecret = String.IsNullOrWhiteSpace(p.DataProtectionSecret) ? null : PathTemplate.Resolve(p.DataProtectionSecret.Trim());
+            DataProtectionSecretFile = String.IsNullOrWhiteSpace(p.DataProtectionSecretFile) ? null : EnvInfo.MakeAbsoulte(PathTemplate.Resolve(p.DataProtectionSecretFile.Trim()));
+            if ((DataProtectionSecretFile != null) && (DataProtectionSecret != null))
+                m?.AddMessage(MessageLevels.Warning, $"{LogPrefix}Both {nameof(AppInfoParams.DataProtectionSecretFile)} and {nameof(AppInfoParams.DataProtectionSecret)} are set, {nameof(AppInfoParams.DataProtectionSecret)} is ignored");
             EnvInfo.AppSeed = p.AppSeed;
             //  Null or empty restores the executable version
             EnvInfo.AppVersion = PathTemplate.Resolve(p.AppVersion);
@@ -131,6 +136,16 @@ namespace SysWeaver
             UseIoThreads = ioThreads;
         }
 
+
+        /// <summary>
+        /// The name of the configured data protection secret (see <see cref="AppInfoParams.DataProtectionSecret"/>), null if not set.
+        /// </summary>
+        public static String DataProtectionSecret { get; private set; }
+
+        /// <summary>
+        /// The full name of the configured data protection secret file (see <see cref="AppInfoParams.DataProtectionSecretFile"/>), null if not set.
+        /// </summary>
+        public static String DataProtectionSecretFile { get; private set; }
 
         readonly int DefWorkerThreads;
         readonly int DefIoThreads;

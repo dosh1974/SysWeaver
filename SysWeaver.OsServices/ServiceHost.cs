@@ -19,7 +19,7 @@ namespace SysWeaver.OsServices
     /// Entry point for running an application as an OS service (Windows service, systemd or SysVinit), see <see cref="Run"/>.
     /// Also contains helpers for backing up and recognizing backed up manifest (configuration) files.
     /// </summary>
-    public static class ServiceHost
+    public static partial class ServiceHost
     {
 
         /// <summary>
@@ -49,12 +49,20 @@ namespace SysWeaver.OsServices
             ServiceVerbs.Continue,
             ServiceVerbs.Restart,
             ServiceVerbs.Daemon,
-            ServiceVerbs.Hash
+            ServiceVerbs.Hash,
+            ServiceVerbs.Seal,
+            ServiceVerbs.Unseal,
+            ServiceVerbs.BackupTpm,
+            ServiceVerbs.RestoreTpm
         );
 
         static readonly IReadOnlyDictionary<ServiceVerbs, int> ArgCounts = new Dictionary<ServiceVerbs, int>()
         {
             { ServiceVerbs.Hash, 2 },
+            { ServiceVerbs.Seal, 1 },
+            { ServiceVerbs.Unseal, 1 },
+            { ServiceVerbs.BackupTpm, 2 },
+            { ServiceVerbs.RestoreTpm, 2 },
         }.Freeze();
 
         static readonly IReadOnlyDictionary<String, ServiceVerbs> Verbs = new Dictionary<string, ServiceVerbs>(StringComparer.Ordinal)
@@ -80,6 +88,10 @@ namespace SysWeaver.OsServices
             { "execute", ServiceVerbs.Execute },
             { "daemon", ServiceVerbs.Daemon },
             { "hash", ServiceVerbs.Hash },
+            { "seal", ServiceVerbs.Seal },
+            { "unseal", ServiceVerbs.Unseal },
+            { "backup_tpm", ServiceVerbs.BackupTpm },
+            { "restore_tpm", ServiceVerbs.RestoreTpm },
         }.Freeze();
 
 
@@ -197,6 +209,12 @@ namespace SysWeaver.OsServices
             item("execute", "run as a command line program.");
             item("debug", "run as a command line program with more verbose output.");
             item("hash [user] [password]", "compute and display a users file line with a password verifier (\"$s1$...\", for the simple authorizer of this service).");
+            item("seal [file|base64]", "seal (machine bound encryption, TPM if available) the key or password in a credentials file in place, or Base64 data (output as Base64).");
+            item("unseal [file|base64]", "unseal a credentials file in place, or Base64 data (output as Base64). Interactive only, elevated.");
+            item("backup_tpm [zip] [password]", "backup the machine key to a new password protected zip file. Interactive only, elevated.");
+            item("restore_tpm [zip] [password]", "restore the machine key from a backup. Interactive only, elevated.");
+            ConsoleTools.ForegroundColor = ConsoleColor.Gray;
+            Console.WriteLine("  Backup passwords: " + BackupPasswordPolicy.Describe());
             ConsoleTools.ResetColor();
             var ci = i.ToExitCode(ServiceVerbs.Help);
             Environment.Exit(ci);
@@ -1019,6 +1037,11 @@ namespace SysWeaver.OsServices
                         var hashResult = Hash(p, serviceManager, args[2], args[3]);
                         setProgress(ConsoleProgressDisplays.Disabled, 0);
                         return hashResult;
+                    case ServiceVerbs.Seal:
+                    case ServiceVerbs.Unseal:
+                    case ServiceVerbs.BackupTpm:
+                    case ServiceVerbs.RestoreTpm:
+                        return RunSecretVerb(verb, p, serviceManager, args);
                     case ServiceVerbs.Help:
                         setProgress(ConsoleProgressDisplays.Disabled, 0);
                         return Usage(p, ServiceResponse.Ok, serviceManager);

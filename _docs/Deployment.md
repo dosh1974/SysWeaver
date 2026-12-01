@@ -10,7 +10,10 @@
 |---|---|---|
 | External address | `ExternalRootUri` (HttpServerBaseParams) | Absolute links (e-mails, redirects, passkey origin checks) |
 | Reverse proxy | `TrustedProxies` (HttpServerBaseParams) | Client addresses for rate limits, bans and audit |
-| Secrets | Key files, never config values | Configs are copied, logged and committed |
+| Secrets | Key files, never config values; sealed on each server (`SwSeal`) | Configs are copied, logged and committed; a sealed key file is useless on another computer |
+| Machine key | A TPM 2.0, and a secrets backup (`SwBackupSecrets`) | The machine key protects every sealed secret, it can't be recovered without the backup |
+| Key folder | An ACL for Administrators / SYSTEM and the service accounts | Plain key files are only as safe as the folder |
+| Shared user database | The same `AppInfoParams.DataProtectionSecret` name, the secret on every computer | Every service must use the same data protection secret |
 | AWS End User Messaging | The SQS queue policy (`aws:SourceArn`) | The queue is trusted as the source of delivery events |
 | Caps | Request, table and image limits | Defaults suit a general site, tune to the load |
 
@@ -28,6 +31,24 @@ When it isn't set, the server uses the local prefix, or **the prefix of the firs
 - Only `X-Forwarded-For` and `X-Forwarded-Proto` are read. The standard `Forwarded` header is ignored (proxies pass the client's one on unchanged).
 
 A wrong value either rate limits and bans the proxy (every client shares one address), or lets clients choose their own address.
+
+## Machine key, sealed secrets and backups
+
+Every server has one machine key (`<KeyFolder>/SysWeaver.MachineKey`, `C:\Keys` on Windows and `/etc/keys` on Linux), sealed by the TPM. It seals the data protection secrets (in the key value stores) and the key files sealed with `SwSeal`. See [Security.md](Security.md#secrets-are-bound-to-the-machine).
+
+Setting up a server:
+
+1. Run the services that use protected data (user databases, API keys) as SYSTEM / LocalSystem, an administrator account or root: the data protection secrets are in administrator only stores (`[data root]/SecureStore`). The data root (`$(CommonApplicationData)/SysWeaver`, or the "AllFolders" config key) must not give other users "Delete subfolders and files".
+1. Use a computer (or VM) with a TPM 2.0. On Linux run the services as root, or give their user access to `/dev/tpmrm0` (the `tss` group). Without a TPM a weaker software fallback is used: check with `SwSeal -Info` (or `SwBackupSecrets -Info`), it shows the TPM version, manufacturer and firmware, whether it can be used, and how the machine key is sealed.
+2. Restrict the key folder: Administrators / SYSTEM (root) and the service accounts only.
+3. Copy the plain key files to the key folder (or upload them with the server manager, they are sealed on upload), then seal them on the server: `SwSeal -Preview <KeyFolder>\*.txt+`, then `SwSeal <KeyFolder>\*.txt+`. Never copy sealed key files to another computer, they only work where they were sealed.
+4. Start the services once (the data protection secrets are created on first use), then back up: `SwBackupSecrets <zip>`. It asks for a password (at least 12 characters with upper and lower case letters and a number) and writes the machine key and the data protection secrets of all applications on the computer to a new zip (about 15 MB). Keep the zip and the password apart. Back up again after adding services.
+
+Restoring (a re-installed or replaced computer): `SwBackupSecrets -Restore <zip>`. It shows exactly what changes (the machine key, added, conflicting and re-sealed secrets, sealed files that would become unreadable) and needs a typed code; a different secret or machine key is only replaced after a separate confirmation. `-Preview` only shows the changes. Restart the services afterwards.
+
+Services on several computers that share a user database need the same data protection secret: set the same `AppInfoParams.DataProtectionSecret` name in all of them, read the secret on the first computer (`auth/GetDataProtectionSecret`, Admin) and store it on the others with `SwUpgradeSecret <file> <name>` (or restore a secrets backup of the first computer there).
+
+Unsealing, backups and restores run elevated (UAC / sudo) and only from an interactive console by a person (a random code must be typed); they can't be run from scripts or scheduled tasks. Sealing (`SwSeal`, the `seal` verb) can be automated.
 
 ## AWS End User Messaging (SMS delivery events)
 

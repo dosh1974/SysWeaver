@@ -9,7 +9,8 @@
             The XML documentation of a type or member, as read from the compiler generated documentation file.
             </summary>
             <remarks>
-            Texts are the element's inner text, trimmed; nested elements contribute only their text, so self closing tags such as &lt;see cref="..."/&gt; disappear.
+            Texts are the element's text, trimmed, with references rendered as text: &lt;see cref="..."/&gt; gives the name of the type ("MyType") or member ("MyType.Method"),
+            &lt;see langword="..."/&gt; the keyword, &lt;paramref&gt; / &lt;typeparamref&gt; the name, &lt;para&gt; a line break; other nested elements contribute their text.
             &lt;inheritdoc/&gt; is not resolved.
             </remarks>
         </member>
@@ -239,6 +240,34 @@
             <param name="best">The documentation of the closest base type (or interface) member found so far</param>
             <param name="bestType">The declaring type of <paramref name="best"/></param>
             <param name="other">The documentation of the first member of another related type (ex: a derived type) found so far</param>
+        </member>
+        <member name="M:SysWeaver.Docs.XmlDocExt.GetText(System.Xml.Linq.XElement)">
+            <summary>
+            The text of a documentation element, with the references rendered as text (XElement.Value drops self closing tags such as &lt;see cref="..."/&gt;):
+            &lt;see cref&gt; / &lt;seealso cref&gt; give the name of the referenced type or member (or their own text if they have any), &lt;see langword&gt; the keyword,
+            &lt;see href&gt; the url, &lt;paramref&gt; / &lt;typeparamref&gt; the name, &lt;para&gt; and &lt;br/&gt; a line break; other elements (ex: &lt;c&gt;) give their text.
+            </summary>
+            <param name="e">The element</param>
+            <returns>The text (not trimmed)</returns>
+        </member>
+        <member name="M:SysWeaver.Docs.XmlDocExt.CrefText(System.String)">
+            <summary>
+            The text of a cref: the name of a type ("T:Ns.MyType" => "MyType"), the type and member name of a member ("M:Ns.MyType.Method(System.String)" => "MyType.Method"),
+            the type name of a constructor; generic arity suffixes and arguments are removed. An unresolved cref ("!:text") gives its text.
+            </summary>
+            <param name="cref">The cref attribute value (as written by the compiler)</param>
+            <returns>The text</returns>
+        </member>
+        <member name="M:SysWeaver.Docs.XmlDocExt.TryResolveType(System.Type@,System.String@,System.String[],System.Int32,System.Reflection.Assembly)">
+            <summary>
+            Resolve a type from the dot separated parts of a documentation id (ex: "Ns.Outer.Inner.Leaf"), where any number of the trailing parts can be nested types.
+            </summary>
+            <param name="t">The type found, or null.</param>
+            <param name="typeName">The reflection name of the type found ("Ns.Outer+Inner+Leaf"), or the last name tried.</param>
+            <param name="names">The dot separated parts.</param>
+            <param name="count">The number of parts (from the start) that names the type.</param>
+            <param name="asm">The assembly that defines the type.</param>
+            <returns>True if the type was found.</returns>
         </member>
         <member name="M:SysWeaver.Docs.XmlDocExt.GetAsm(System.Reflection.Assembly)">
             <summary>

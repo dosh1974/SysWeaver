@@ -1,5 +1,7 @@
 ﻿using System;
+using System.Collections;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
@@ -33,9 +35,214 @@ namespace SysWeaver
     /// (ex: using <see cref="PathExt.SafeFilename(string)"/>).
     /// Values are written with the configured serializer, so the same type should be used when reading.
     /// Not intended for large values or high write rates, every operation touches all copies.
+    /// Enumerating a store (<see cref="IEnumerable{T}"/>) returns all keys that have at least one copy (in any of the folders of the store), see <see cref="FindKeys(string)"/>.
+    /// The default stores of other applications can be enumerated and opened using <see cref="GetApplicationDataAll"/> / <see cref="CreateApplicationStorageAll(string)"/>.
     /// </remarks>
-    public sealed class KeyValueStore
+    public sealed class KeyValueStore : IEnumerable<String>
     {
+        #region Enumeration
+
+        /// <summary>
+        /// Key comparison, keys are file names (case insensitive on Windows).
+        /// </summary>
+        public static readonly StringComparer KeyComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
+        /// <summary>
+        /// Get all keys of this store (a snapshot, sorted using <see cref="KeyComparer"/>): every key that has at least one copy in any of the folders of the store.
+        /// Keys are not validated (a key with only invalid copies is still returned, reading it returns the default value).
+        /// Only keys of this store are returned (not keys that are only readable from <see cref="AllApp"/> through the fallback of the other default stores).
+        /// </summary>
+        /// <returns>The keys</returns>
+        public IReadOnlyList<String> GetKeys()
+        {
+            var keys = new HashSet<String>(KeyComparer);
+            foreach (var p in Paths)
+            {
+                if (!Directory.Exists(p))
+                    continue;
+                foreach (var f in Directory.EnumerateFiles(p))
+                {
+                    var k = Path.GetFileName(f);
+                    if (IsValidKey(k))
+                        keys.Add(k);
+                }
+            }
+            var l = new List<String>(keys);
+            l.Sort(KeyComparer);
+            return l;
+        }
+
+        /// <inheritdoc/>
+        public IEnumerator<String> GetEnumerator() => GetKeys().GetEnumerator();
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+        /// <summary>
+        /// Find the keys that matches a wildcard pattern (see <see cref="Wildcard.Match(string, string, bool)"/>, * and ?, case insensitive Windows style rules on Windows, else Unix style rules).
+        /// </summary>
+        /// <param name="pattern">The pattern, ex: "SysWeaver.DataProtection.Secret*"</param>
+        /// <returns>The matching keys (sorted)</returns>
+        public IEnumerable<String> FindKeys(String pattern)
+        {
+            ArgumentNullException.ThrowIfNull(pattern);
+            var unix = !OperatingSystem.IsWindows();
+            foreach (var k in GetKeys())
+                if (Wildcard.Match(k, pattern, unix))
+                    yield return k;
+        }
+
+        /// <summary>
+        /// The name of the key value store folder in an application (or shared) data folder
+        /// </summary>
+        const String StoreFolderName = "KeyValueStore";
+
+        /// <summary>
+        /// The id of the default stores
+        /// </summary>
+        const String DefaultId = "Default";
+
+        /// <summary>
+        /// The application key of the running application (the name of it's data folder, "[AppAssemblyName]_[AppGuid]"), see <see cref="GetApplicationDataAll"/>.
+        /// </summary>
+        public static String CurrentApplicationKey => Path.GetFileName(Folders.AllAppFolders[0].TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+
+        /// <summary>
+        /// Get the application keys of all applications (on this computer) that have a default store for all users (see <see cref="AllApp"/>, the folder names in <see cref="Folders.AllRootFolders"/>, "[AppAssemblyName]_[AppGuid]").
+        /// Applications that are configured to use other folders (the "AllAppFolders" config key) are not found.
+        /// </summary>
+        /// <returns>The application keys (sorted), use <see cref="CreateApplicationStorageAll(string)"/> to open the store of an application</returns>
+        public static IEnumerable<String> GetApplicationDataAll() => GetApplications(Folders.AllRootFolders);
+
+        /// <summary>
+        /// Get the application keys of all applications that have a default store for the running user (see <see cref="UserApp"/>, the folder names in <see cref="Folders.UserRootFolders"/>, "[AppAssemblyName]_[AppGuid]").
+        /// Applications that are configured to use other folders (the "UserAppFolders" config key) are not found.
+        /// </summary>
+        /// <returns>The application keys (sorted), use <see cref="CreateApplicationStorageUser(string)"/> to open the store of an application</returns>
+        public static IEnumerable<String> GetApplicationDataUser() => GetApplications(Folders.UserRootFolders);
+
+        /// <summary>
+        /// Open the default store for all users of an application (the same data as the <see cref="AllApp"/> store of that application).
+        /// The store isn't cached, and the folders are created if they don't exist.
+        /// </summary>
+        /// <param name="applicationKey">The application key (see <see cref="GetApplicationDataAll"/>)</param>
+        /// <returns>The store</returns>
+        /// <exception cref="ArgumentException">Invalid application key</exception>
+        public static KeyValueStore CreateApplicationStorageAll(String applicationKey) => CreateApplicationStorage(applicationKey, Folders.AllRootFolders, false);
+
+        /// <summary>
+        /// Open the default store for the running user of an application (the same data as the <see cref="UserApp"/> store of that application, without the fallback to <see cref="AllApp"/>).
+        /// The store isn't cached, and the folders are created if they don't exist.
+        /// </summary>
+        /// <param name="applicationKey">The application key (see <see cref="GetApplicationDataUser"/>)</param>
+        /// <returns>The store</returns>
+        /// <exception cref="ArgumentException">Invalid application key</exception>
+        public static KeyValueStore CreateApplicationStorageUser(String applicationKey) => CreateApplicationStorage(applicationKey, Folders.UserRootFolders, true);
+
+        static IEnumerable<String> GetApplications(IReadOnlyList<String> roots)
+        {
+            var apps = new HashSet<String>(KeyComparer);
+            foreach (var r in roots)
+            {
+                if (!Directory.Exists(r))
+                    continue;
+                foreach (var d in Directory.EnumerateDirectories(r))
+                {
+                    var name = Path.GetFileName(d);
+                    if (String.Equals(name, Folders.SharedFolderName, StringComparison.OrdinalIgnoreCase) || String.Equals(name, SecureFolderName, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (Directory.Exists(Path.Combine(d, StoreFolderName, DefaultId)))
+                        apps.Add(name);
+                }
+                //  Applications that only have an administrator only store (only visible to administrators)
+                var secure = Path.Combine(r, SecureFolderName);
+                try
+                {
+                    if (Directory.Exists(secure))
+                        foreach (var d in Directory.EnumerateDirectories(secure))
+                        {
+                            var name = Path.GetFileName(d);
+                            if (!String.Equals(name, Folders.SharedFolderName, StringComparison.OrdinalIgnoreCase))
+                                apps.Add(name);
+                        }
+                }
+                catch (UnauthorizedAccessException)
+                {
+                }
+            }
+            var l = new List<String>(apps);
+            l.Sort(KeyComparer);
+            return l;
+        }
+
+        /// <summary>
+        /// The name of the folder (in <see cref="Folders.AllRootFolders"/>) with the administrator only stores (see <see cref="CreateApplicationAdminStorage(string)"/>)
+        /// </summary>
+        public const String SecureFolderName = "SecureStore";
+
+        /// <summary>
+        /// Open the administrator only store of an application ("[root]/SecureStore/[application key]", see <see cref="KeyValueStoreParams.AdminOnly"/>), ex: for secrets.
+        /// The folder is directly in the root folder (that other users can't rename or delete things in), and only SYSTEM / Administrators (root) can access it.
+        /// The store isn't cached, and the folders are created (and secured) if needed.
+        /// </summary>
+        /// <param name="applicationKey">The application key (see <see cref="GetApplicationDataAll"/>, <see cref="CurrentApplicationKey"/>)</param>
+        /// <returns>The store</returns>
+        /// <exception cref="ArgumentException">Invalid application key</exception>
+        /// <exception cref="UnauthorizedAccessException">Not an elevated process</exception>
+        public static KeyValueStore CreateApplicationAdminStorage(String applicationKey)
+        {
+            if (!IsValidKey(applicationKey) || String.Equals(applicationKey, Folders.SharedFolderName, StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("Invalid application key " + (applicationKey ?? "null").ToQuoted(), nameof(applicationKey));
+            return CreateAdminStorage(applicationKey);
+        }
+
+        /// <summary>
+        /// Open the administrator only store that is shared by all applications on this computer ("[root]/SecureStore/Shared", see <see cref="CreateApplicationAdminStorage(string)"/>).
+        /// </summary>
+        /// <returns>The store</returns>
+        /// <exception cref="UnauthorizedAccessException">Not an elevated process</exception>
+        public static KeyValueStore CreateSharedAdminStorage() => CreateAdminStorage(Folders.SharedFolderName);
+
+        static KeyValueStore CreateAdminStorage(String name)
+        {
+            if (!Environment.IsPrivilegedProcess)
+                throw new UnauthorizedAccessException("The administrator only key value store " + name.ToQuoted() + " can only be used by an elevated process (administrator, SYSTEM or root)");
+            var roots = Folders.AllRootFolders;
+            var folders = new String[roots.Count];
+            for (int i = 0; i < folders.Length; ++i)
+            {
+                var secure = Path.Combine(roots[i], SecureFolderName);
+                SecureFile.EnsureAdministratorDirectory(secure);
+                folders[i] = Path.Combine(secure, name);
+            }
+            return new KeyValueStore(new KeyValueStoreParams
+            {
+                PerApp = true,
+                PerUser = false,
+                AdminOnly = true,
+                Folders = String.Join(Path.PathSeparator, folders),
+            });
+        }
+
+        static KeyValueStore CreateApplicationStorage(String applicationKey, IReadOnlyList<String> roots, bool perUser)
+        {
+            if (!IsValidKey(applicationKey) || String.Equals(applicationKey, Folders.SharedFolderName, StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("Invalid application key " + (applicationKey ?? "null").ToQuoted(), nameof(applicationKey));
+            var folders = new String[roots.Count];
+            for (int i = 0; i < folders.Length; ++i)
+                folders[i] = Path.Combine(roots[i], applicationKey, StoreFolderName);
+            return new KeyValueStore(new KeyValueStoreParams
+            {
+                PerApp = true,
+                PerUser = perUser,
+                Folders = String.Join(Path.PathSeparator, folders),
+            });
+        }
+
+        static bool IsValidKey(String key)
+            => !String.IsNullOrEmpty(key) && (key != ".") && (key != "..") && ReferenceEquals(PathExt.SafeFilename(key), key);
+
+        #endregion//Enumeration
+
         /// <summary>
         /// A default key/value store that is the same for all users but application specific.
         /// This is the store with the id "Default" (returned by <see cref="Get(KeyValueStoreParams)"/> for the id "Default"), stored in <see cref="Folders.AllAppFolders"/>.
@@ -381,7 +588,13 @@ namespace SysWeaver
             if (r < 2)
                 r = 2;
             var wr = r - 1;
-            var folders = Folders.FromString(p.Folders, Folders.GetBase(p.PerUser, p.PerApp), "KeyValueStore", !p.PerUser);
+            var adminOnly = p.AdminOnly;
+            if (adminOnly && !Environment.IsPrivilegedProcess)
+                throw new UnauthorizedAccessException("The key value store " + id.ToQuoted() + " is only accessible to administrators, run elevated (as administrator, SYSTEM or root)");
+            var folders = Folders.FromString(p.Folders, Folders.GetBase(p.PerUser, p.PerApp), "KeyValueStore", !p.PerUser && !adminOnly);
+            if (adminOnly)
+                foreach (var f in folders)
+                    SecureFile.EnsureAdministratorDirectory(f);
             var fl = folders.Length;
             while ((r % fl) != 0)
             {
@@ -395,7 +608,13 @@ namespace SysWeaver
             for (int i = 0; i < r; ++ i)
             {
                 var x = Path.Combine(folders[i % fl], id, i.ToString());
-                PathExt.EnsureFolderExist(x);
+                if (adminOnly)
+                {
+                    SecureFile.EnsureAdministratorDirectory(Path.Combine(folders[i % fl], id));
+                    SecureFile.EnsureAdministratorDirectory(x);
+                }
+                else
+                    PathExt.EnsureFolderExist(x);
                 paths[i] = x;
             }
             Paths = paths;
@@ -707,7 +926,10 @@ namespace SysWeaver
         }
 
 
-        readonly String LockPrefix;
+        /// <summary>
+        /// The prefix of the system wide lock names of this store (unique per set of folders), also used by DataProtection for it's machine wide locks
+        /// </summary>
+        internal readonly String LockPrefix;
         readonly String[] Paths;
 
         readonly ISerializerType Ser;

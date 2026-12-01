@@ -32,7 +32,7 @@ namespace SysWeaver.ExchangeRate
         /// <summary>
         /// Auth required to use the API's
         /// </summary>
-        public String Auth;
+        public String Auth = "Service, Admin, Ops";
 
         /// <summary>
         /// Can contain a map for some fictive symbol to a real symbol.

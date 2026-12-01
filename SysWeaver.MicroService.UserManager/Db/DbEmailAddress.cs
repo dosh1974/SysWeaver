@@ -7,7 +7,7 @@ namespace SysWeaver.MicroService.Db
     /// <summary>
     /// The e-mail address of a user.
     /// The address isn't stored in plain text: <see cref="Key"/> is the lookup hash of the normalized (trimmed, lower case) address and
-    /// <see cref="IDbProtectedValue.Enc"/> the encrypted address (see <see cref="SysWeaver.Auth.DataProtection"/>).
+    /// <see cref="IDbProtectedValue.Enc"/> the encrypted address (see <see cref="SysWeaver.Security.DataProtection"/>).
     /// </summary>
     [DbTable("Emails")]
     [DbPartitionByKey(nameof(Key))]   // MIGRATION: was [PartitionByKey(nameof(Key))], now created with new tables only (one partition per MySqlDbParams.Partitions folder, none with fewer than 2)

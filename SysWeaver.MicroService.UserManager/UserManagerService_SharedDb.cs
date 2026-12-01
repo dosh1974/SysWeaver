@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using SysWeaver.Auth;
 using SysWeaver.Db;
 using SysWeaver.Net;
+using SysWeaver.Security;
 
 namespace SysWeaver.MicroService
 {
@@ -108,7 +109,7 @@ namespace SysWeaver.MicroService
         }
 
         /// <summary>
-        /// Get the data protection secret that this service uses for the user database, ex: to set <see cref="UserManagerParams.DataProtectionSecret"/>
+        /// Get the data protection secret that this service uses for the user database, ex: for a <see cref="AppInfoParams.DataProtectionSecretFile"/>
         /// in another service that shares the database, or to keep a backup (without it the user names, e-mail addresses and phone numbers can't be read).
         /// IMPORTANT: anyone with the secret and a copy of the database can read the personal values, every call is audited.
         /// </summary>
@@ -119,14 +120,7 @@ namespace SysWeaver.MicroService
         public DataProtectionSecretInfo GetDataProtectionSecret()
         {
             var dp = Volatile.Read(ref Pii) ?? throw new HttpResponseException(503, "The user database isn't ready (or can't be used), the data protection secret isn't loaded");
-            var p = Params;
-            String source;
-            if (!String.IsNullOrEmpty(p.DataProtectionSecret))
-                source = nameof(UserManagerParams.DataProtectionSecret) + " (configuration)";
-            else if (!String.IsNullOrEmpty(p.DataProtectionSecretFile))
-                source = String.Concat(nameof(UserManagerParams.DataProtectionSecretFile), " ", PathTemplate.Resolve(p.DataProtectionSecretFile).ToQuoted());
-            else
-                source = String.Concat("The key value store of the application on this computer (", DataProtection.SecretKey, ")");
+            var source = DataProtection.ConfiguredSource;
             Manager.AddMessage(MessageLevels.Warning, $"The data protection secret (fingerprint {dp.Fingerprint}) was read using the API");
             return new DataProtectionSecretInfo
             {
@@ -137,49 +131,19 @@ namespace SysWeaver.MicroService
         }
 
         /// <summary>
-        /// Get the data protection secret: <see cref="UserManagerParams.DataProtectionSecret"/>, else <see cref="UserManagerParams.DataProtectionSecretFile"/>
-        /// (created with a new random secret if it doesn't exist), else <see cref="DataProtection.Default"/>.
+        /// Get the data protection of the user database: the configured secret of the application (see <see cref="DataProtection.GetConfigured"/>,
+        /// <see cref="AppInfoParams.DataProtectionSecretFile"/> and <see cref="AppInfoParams.DataProtectionSecret"/>), created with a new random secret if it doesn't exist (unless read only).
         /// </summary>
         /// <returns>The data protection</returns>
+        /// <exception cref="Exception">The old (moved) parameters are used</exception>
         DataProtection GetDataProtection()
         {
             var p = Params;
-            if (!String.IsNullOrEmpty(p.DataProtectionSecret))
-                return DataProtection.FromBase64(p.DataProtectionSecret);
-            if (String.IsNullOrEmpty(p.DataProtectionSecretFile))
-                return DataProtection.Default;
-            var file = PathTemplate.Resolve(p.DataProtectionSecretFile);
-            if (!File.Exists(file))
-            {
-                if (p.ReadOnly)
-                    throw new Exception("The data protection secret file " + file.ToQuoted() + " doesn't exist");
-                var dir = Path.GetDirectoryName(file);
-                if (!String.IsNullOrEmpty(dir))
-                    Directory.CreateDirectory(dir);
-                //  Written to a temp file and moved in place (no overwrite): another service never reads a partial file, and never overwrites a secret that another service just created
-                var temp = String.Concat(file, ".", Guid.NewGuid().ToString("N"), ".tmp");
-                try
-                {
-                    File.WriteAllText(temp, Convert.ToBase64String(RandomNumberGenerator.GetBytes(DataProtection.SecretSize)), Encoding.ASCII);
-                    File.Move(temp, file, false);
-                    Manager.AddMessage(MessageLevels.Warning, $"Created a new data protection secret in {file.ToQuoted()}: back it up, without it the user names, e-mail addresses and phone numbers can't be read. Every service that shares the user database must use this file (or the same secret)");
-                }
-                catch (IOException) when (File.Exists(file))
-                {
-                    //  Another service created it first
-                }
-                finally
-                {
-                    try
-                    {
-                        File.Delete(temp);
-                    }
-                    catch
-                    {
-                    }
-                }
-            }
-            return DataProtection.FromBase64(File.ReadAllText(file).Trim());
+#pragma warning disable CS0618
+            if (!String.IsNullOrEmpty(p.DataProtectionSecret) || !String.IsNullOrEmpty(p.DataProtectionSecretFile))
+#pragma warning restore CS0618
+                throw new Exception($"{nameof(UserManagerParams)}.DataProtectionSecret and {nameof(UserManagerParams)}.DataProtectionSecretFile have moved to {nameof(AppInfoParams)}.{nameof(AppInfoParams.DataProtectionSecretFile)} (the same file) and {nameof(AppInfoParams)}.{nameof(AppInfoParams.DataProtectionSecret)} (now the name of a random secret, not the secret)");
+            return DataProtection.GetConfigured(!p.ReadOnly, Manager);
         }
     }
 
@@ -189,7 +153,7 @@ namespace SysWeaver.MicroService
     public sealed class DataProtectionSecretInfo
     {
         /// <summary>
-        /// The secret (base64), use it as <see cref="UserManagerParams.DataProtectionSecret"/> (or as the content of a <see cref="UserManagerParams.DataProtectionSecretFile"/>)
+        /// The secret (base64), use it as the content of a <see cref="AppInfoParams.DataProtectionSecretFile"/> (to share the database with services on other computers, or to restore a backup)
         /// </summary>
         public String Secret;
 
