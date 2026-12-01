@@ -1,7 +1,7 @@
 using System;
-using SimpleStack.Orm.Attributes;
 using SysWeaver.Auth;
 using SysWeaver.Data;
+using SysWeaver.Db;
 
 namespace SysWeaver.MicroService.Db
 {
@@ -11,62 +11,65 @@ namespace SysWeaver.MicroService.Db
     /// (decrypted from <see cref="DbPhoneNumber"/>) and its row actions.
     /// The plain users table (<see cref="UserManagerService.UserDataTable"/>) stays <see cref="DbUser"/>, without the actions, as before.
     /// </summary>
-    [Alias("Users")]
+    /// <remarks>
+    /// Not a table of its own: the users table belongs to <see cref="DbUser"/>. Never read from the database (built in memory), so it has no [DbTable]
+    /// (nothing can create or alter a table from this type). If it is ever read: through the view Db.Table&lt;DbUser&gt;().As&lt;DbUserAdminRow&gt;().
+    /// </remarks>
+    //  MIGRATION: was [Alias("Users")] (a second type on the users table); only used in memory, no [DbTable] so it is never bound / ensured as a table
     public sealed class DbUserAdminRow
     {
         /// <summary>
         /// Unqiue user id
         /// </summary>
-        [PrimaryKey]
-        [AutoIncrement]
+        [DbKey]
+        [DbAutoIncrement]
         public long Id { get; set; }
 
         /// <summary>
         /// When the user was created
         /// </summary>
-        [Index]
-        [Required]
+        [DbIndex]
         public DateTime Created { get; set; }
 
         /// <summary>
         /// Icon, this only works if the UserManasger instance is the default "UM"
         /// </summary>
-        [Ignore]
+        [DbIgnore]
         [TableDataUserIcon]
         public String Icon => UserManagerService.MakeGuid(Id, "UM").ToHex();
 
         /// <summary>
         /// The user name (decrypted)
         /// </summary>
-        [Ignore]
+        [DbIgnore]
         public string UserName { get; set; }
 
         /// <summary>
         /// The domain that the user belongs to (the meaning may be application specific)
         /// </summary>
-        [Index]
-        [StringLength(AuhorizationLimits.MaxDomainName)]
+        [DbIndex]
+        [DbLength(AuhorizationLimits.MaxDomainName)]
         public string Domain { get; set; }
 
         /// <summary>
         /// The language preference for the user
         /// </summary>
-        [Index]
-        [Ascii]
-        [StringLength(8)]
+        [DbIndex]
+        [DbText(DbTextOptions.Ascii)]
+        [DbLength(8)]
         [TableDataIsoLanguage]
         public string Language { get; set; }
 
         /// <summary>
         /// Nick name (decrypted)
         /// </summary>
-        [Ignore]
+        [DbIgnore]
         public string NickName { get; set; }
 
         /// <summary>
         /// The phone number of the user (decrypted, normalized: "+46 701234567"), null if none
         /// </summary>
-        [Ignore]
+        [DbIgnore]
         [TableDataPhone]
         public string Phone { get; set; }
 
@@ -74,6 +77,7 @@ namespace SysWeaver.MicroService.Db
         /// See <see cref="DbUser.Rnd"/> (not shown)
         /// </summary>
         [TableDataIgnore]
+        [DbBinary(Compressor = null)]
         public byte[] Rnd { get; set; }
 
         /// <summary>
@@ -86,12 +90,14 @@ namespace SysWeaver.MicroService.Db
         /// See <see cref="DbUser.NameEnc"/> (not shown)
         /// </summary>
         [TableDataIgnore]
+        [DbBinary(Compressor = null)]
         public byte[] NameEnc { get; set; }
 
         /// <summary>
         /// See <see cref="DbUser.NickEnc"/> (not shown)
         /// </summary>
         [TableDataIgnore]
+        [DbBinary(Compressor = null)]
         public byte[] NickEnc { get; set; }
 
         /// <summary>
@@ -108,7 +114,7 @@ namespace SysWeaver.MicroService.Db
         /// None of the four is final (<see cref="TableDataActionFlags.None"/>, declared, G47 / N53): the user stays, so after each action the row is re-read and
         /// offers the actions of its new state (ex: Undo forced reset right after Force password reset). The tool tips' words ("…their open sessions end")
         /// never decide that.</remarks>
-        [Ignore]
+        [DbIgnore]
         [TableDataActionsFull(new[] { TableDataActionFlags.None, TableDataActionFlags.None, TableDataActionFlags.None, TableDataActionFlags.None },
             "Force password reset",
             "Make the user choose a new password at the next sign in: the current password stops working and their open sessions end",

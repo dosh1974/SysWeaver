@@ -37,12 +37,24 @@ namespace SysWeaver.Db
         /// </summary>
         public readonly bool NotUnicode;
         /// <summary>
+        /// The column is an ASCII column (CHARACTER SET ascii) for a member that isn't declared [DbText(Ascii)]: the adopted type is marked
+        /// Ascii (non ASCII values are rejected before the write, text functions convert the column before a utf8mb4 collation)
+        /// </summary>
+        public readonly bool AsciiOnly;
+        /// <summary>
         /// Why the type is not Compatible (null when it is)
         /// </summary>
         public readonly String Note;
+        /// <summary>
+        /// The comparison rules (case sensitivity) of a text column differ from the declared ones (part of TextCompat; the rest of a Lossy
+        /// TextCompat is the character set: NotUnicode)
+        /// </summary>
+        public readonly bool CollationDiffers;
 
-        public DbColumnAdoption(DbCompat typeCompat, DbTypeMatch match, bool useActual, String note, DbCompat nullCompat, DbCompat textCompat, bool notUnicode)
+        public DbColumnAdoption(DbCompat typeCompat, DbTypeMatch match, bool useActual, String note, DbCompat nullCompat, DbCompat textCompat, bool notUnicode, bool asciiOnly = false, bool collationDiffers = false)
         {
+            CollationDiffers = collationDiffers;
+            AsciiOnly = asciiOnly;
             TypeCompat = typeCompat;
             Match = match;
             UseActual = useActual;
@@ -504,6 +516,8 @@ namespace SysWeaver.Db
             // character set and comparison rules of text columns
             var xc = DbCompat.Compatible;
             var notUnicode = false;
+            var asciiOnly = false;
+            var collationDiffers = false;
             if (IsText(a.Type.Kind) && (c.Member.UnderlyingType == typeof(String) || c.Member.UnderlyingType == typeof(char)))
             {
                 if ((c.Type.Text & DbTextOptions.Ascii) == 0 && !FullUnicode(a.CharSet) && !String.Equals(a.CharSet, "ascii", StringComparison.OrdinalIgnoreCase))
@@ -511,12 +525,17 @@ namespace SysWeaver.Db
                     xc = DbCompat.Lossy;
                     notUnicode = true;
                 }
+                if ((c.Type.Text & DbTextOptions.Ascii) == 0 && String.Equals(a.CharSet, "ascii", StringComparison.OrdinalIgnoreCase))
+                    asciiOnly = true;
                 var wantCi = (c.Type.Text & DbTextOptions.CaseInsensitive) != 0;
                 var isCi = (a.Type.Text & DbTextOptions.CaseInsensitive) != 0;
                 if (wantCi != isCi && c.Type.Collation == null)
+                {
                     xc = DbCompat.Lossy;
+                    collationDiffers = true;
+                }
             }
-            return new DbColumnAdoption(tc, match, useActual, note, nc, xc, notUnicode);
+            return new DbColumnAdoption(tc, match, useActual, note, nc, xc, notUnicode, asciiOnly, collationDiffers);
         }
 
         /// <summary>
@@ -579,11 +598,13 @@ namespace SysWeaver.Db
             var r = Compare(c, a);
             var renamed = !String.Equals(c.Name, a.Name, StringComparison.OrdinalIgnoreCase);
             var nullable = c.Computed != null || c.Identity ? c.Nullable : a.Nullable;
-            if (!renamed && !r.UseActual && !r.NotUnicode && nullable == c.Nullable)
+            if (!renamed && !r.UseActual && !r.NotUnicode && !r.AsciiOnly && nullable == c.Nullable)
                 return c;
             var type = r.UseActual ? a.Type : c.Type;
             if (r.NotUnicode)
                 type = type with { Unicode = false };
+            if (r.AsciiOnly)
+                type = type with { Text = type.Text | DbTextOptions.Ascii };
             return c.CloneAdopted(renamed ? a.Name : c.Name, type, nullable, nullable == c.Nullable ? c.Default : a.Default);
         }
 

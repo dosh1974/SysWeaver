@@ -386,6 +386,13 @@ namespace SysWeaver.Db
         public static readonly DbSchemaPolicy ReportOnly = new DbSchemaPolicy { CreateSchema = false, CreateTables = false };
 
         /// <summary>
+        /// Create missing schemas and tables, add missing columns and indices; never alter, widen or drop anything (the old
+        /// DbSimpleStack InitTable / ValidateTable without its column changes). NOT NULL columns without a default are added to tables with rows
+        /// where the server fills them (AddNotNullWithImplicitDefault: MySql, MariaDB), else they need a default.
+        /// </summary>
+        public static readonly DbSchemaPolicy AddMissing = new DbSchemaPolicy { AddColumns = true, AddIndices = true, AddNotNullWithImplicitDefault = true };
+
+        /// <summary>
         /// Treat every Lossy difference as an Error (default: only on key columns)
         /// </summary>
         public bool LossyIsError { get; init; }
@@ -415,6 +422,12 @@ namespace SysWeaver.Db
         /// Uses ALGORITHM=INSTANT on MySql 8.0.29+ when possible, refuses (reports) when the server would copy the table and the table is above MaxRowsForRebuild.
         /// </summary>
         public bool AddColumns { get; init; }
+        /// <summary>
+        /// With AddColumns: add a NOT NULL column without a default to a table with rows where the server fills the existing rows with the
+        /// type's implicit value (DbCapabilities.AddColumnImplicitDefault: MySql, MariaDB fill 0, '', false; a DATETIME fails in strict mode),
+        /// like the old DbSimpleStack ValidateTable. Elsewhere such a column is still refused. Default false (AddMissing: true).
+        /// </summary>
+        public bool AddNotNullWithImplicitDefault { get; init; }
         /// <summary>
         /// Change a column to a wider type (longer string, bigger int), never loses data. Most widenings COPY the table (MySql: a VARCHAR growing
         /// past 255 bytes, any int widening; PostgreSql: most type changes), those are FixRebuilds and obey MaxRowsForRebuild

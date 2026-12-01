@@ -62,7 +62,7 @@ namespace SysWeaver.Db.MySql
                         w.Append("COALESCE(");
                     else
                         w.Append('(');
-                    if (MariaDb)
+                    if (MariaDb || Json57)
                     {
                         // no MEMBER OF: an ARRAY containing the value (a scalar / null / missing path never matches)
                         w.Append("JSON_TYPE(");
@@ -288,6 +288,19 @@ namespace SysWeaver.Db.MySql
                     if (limited)
                         v.Append(" END");
                 }
+                else if (Json57)
+                {
+                    var x = new DbSqlWriter(this, 128);
+                    try
+                    {
+                        Extract(ref x, n, n.Path);
+                        v.Append(Value57(n, x.ToText()));
+                    }
+                    finally
+                    {
+                        x.Dispose();
+                    }
+                }
                 else
                 {
                     v.Append("JSON_VALUE(");
@@ -307,6 +320,56 @@ namespace SysWeaver.Db.MySql
         }
 
         /// <summary>
+        /// MySql before 8.0 (5.7.8+ has JSON): no JSON_VALUE / RETURNING (8.0.21), no MEMBER OF (8.0.17), no JSON_TABLE (8.0.4)
+        /// </summary>
+        bool Json57 => !MariaDb && Old57;
+
+        /// <summary>
+        /// MySql 5.7: the value JSON_VALUE(doc, path RETURNING type) gives on 8.0, from x = JSON_EXTRACT(doc, path) (verified against 9.7):
+        /// a text is any non null value as text (strings unquoted, a longer one than the declared length is NULL); a number reads numbers
+        /// (integers rounded half to even, NULL out of range), booleans as 1 / 0 and number texts; NULL for anything else (JSON null, a
+        /// missing path, objects, arrays, other texts)
+        /// </summary>
+        String Value57(DbJsonNode n, String x)
+        {
+            var u = String.Concat("JSON_UNQUOTE(", x, ")");
+            switch (n.Scalar)
+            {
+                case DbJsonScalar.String:
+                case DbJsonScalar.Instant:
+                    return n.Length > 0
+                        ? String.Concat("(CASE WHEN JSON_TYPE(", x, ") <> 'NULL' AND CHAR_LENGTH(", u, ") <= ", n.Length.ToString(CultureInfo.InvariantCulture), " THEN ", u, " END)", BinCollate)
+                        : String.Concat("(CASE WHEN JSON_TYPE(", x, ") <> 'NULL' THEN ", u, " END)", BinCollate);
+                case DbJsonScalar.Integer:
+                    // 5.7 types large positive integers 'UNSIGNED INTEGER': NULL above the BIGINT range
+                    return String.Concat("CASE JSON_TYPE(", x, ") WHEN 'INTEGER' THEN CAST(", u, " AS SIGNED) WHEN 'UNSIGNED INTEGER' THEN CASE WHEN CAST(", u,
+                        " AS UNSIGNED) <= 9223372036854775807 THEN CAST(", u, " AS SIGNED) END WHEN 'DOUBLE' THEN CASE WHEN ABS(", u,
+                        ") < 9.2E18 THEN CAST(ROUND(", u, " + 0E0) AS SIGNED) END WHEN 'DECIMAL' THEN CASE WHEN ABS(", u, ") < 9.2E18 THEN CAST(ROUND(", u,
+                        " + 0E0) AS SIGNED) END WHEN 'BOOLEAN' THEN CASE WHEN ", x, " = CAST('true' AS JSON) THEN 1 ELSE 0 END WHEN 'STRING' THEN CASE WHEN ", u,
+                        " REGEXP '^ *-?[0-9]{1,18}$' THEN CAST(", u, " AS SIGNED) END END");
+                case DbJsonScalar.Decimal:
+                    {
+                        var type = String.Concat("DECIMAL(", n.Precision.ToString(CultureInfo.InvariantCulture), ",", n.Scale.ToString(CultureInfo.InvariantCulture), ")");
+                        var limit = String.Concat("1E", (n.Precision - n.Scale).ToString(CultureInfo.InvariantCulture));
+                        var cast = String.Concat("CASE WHEN ABS(", u, " + 0E0) < ", limit, " THEN CAST(", u, " AS ", type, ") END");
+                        return String.Concat("CASE JSON_TYPE(", x, ") WHEN 'INTEGER' THEN ", cast, " WHEN 'UNSIGNED INTEGER' THEN ", cast, " WHEN 'DOUBLE' THEN ", cast, " WHEN 'DECIMAL' THEN ", cast,
+                            " WHEN 'BOOLEAN' THEN CAST(CASE WHEN ", x, " = CAST('true' AS JSON) THEN 1 ELSE 0 END AS ", type, ") WHEN 'STRING' THEN CASE WHEN ", u,
+                            " REGEXP '", NumberText, "' THEN ", cast, " END END");
+                    }
+                case DbJsonScalar.Double:
+                    return String.Concat("CASE JSON_TYPE(", x, ") WHEN 'INTEGER' THEN ", u, " + 0E0 WHEN 'UNSIGNED INTEGER' THEN ", u, " + 0E0 WHEN 'DOUBLE' THEN ", u,
+                        " + 0E0 WHEN 'DECIMAL' THEN ", u, " + 0E0 WHEN 'BOOLEAN' THEN CASE WHEN ", x, " = CAST('true' AS JSON) THEN 1E0 ELSE 0E0 END WHEN 'STRING' THEN CASE WHEN ", u,
+                        " REGEXP '", NumberText, "' THEN ", u, " + 0E0 END END");
+            }
+            throw new ArgumentOutOfRangeException(nameof(n));
+        }
+
+        /// <summary>
+        /// A number text (optional spaces, sign, digits with an optional fraction, an optional exponent): no backslashes (escape mode independent)
+        /// </summary>
+        const String NumberText = "^ *-?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][-+]?[0-9]+)? *$";
+
+        /// <summary>
         /// An extracted scalar: a DateTime text without the trailing Z (shortest fractions then sort in time order), a DateTimeOffset text as the UTC
         /// DATETIME (NULL for another text: a cast would fail writes in strict mode), the value itself for the rest
         /// </summary>
@@ -318,7 +381,12 @@ namespace SysWeaver.Db.MySql
             {
                 // MySql applies the offset of a datetime literal (8.0.19+); MariaDB's CAST ignores it: the text without its offset as DATETIME,
                 // converted from the offset (none / Z = UTC) to UTC
-                if (MariaDb)
+                if (Json57)
+                    // MySql 5.7: no offsets in datetime literals (8.0.19), no REGEXP_REPLACE: the offset cut off and applied by CONVERT_TZ
+                    w.Append(String.Concat("CASE WHEN ", value, " REGEXP '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}' THEN CASE WHEN ", value,
+                        " REGEXP '[+-][0-9]{2}:[0-9]{2}$' THEN CONVERT_TZ(CAST(LEFT(", value, ", CHAR_LENGTH(", value, ") - 6) AS DATETIME(6)), RIGHT(", value,
+                        ", 6), '+00:00') ELSE CAST(TRIM(TRAILING 'Z' FROM ", value, ") AS DATETIME(6)) END END"));
+                else if (MariaDb)
                     w.Append(String.Concat("CASE WHEN ", value, " REGEXP '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}' THEN CONVERT_TZ(CAST(REGEXP_REPLACE(",
                         value, ", '(Z|[+-][0-9]{2}:[0-9]{2})$', '') AS DATETIME(6)), COALESCE(NULLIF(REGEXP_SUBSTR(", value, ", '[+-][0-9]{2}:[0-9]{2}$'), ''), '+00:00'), '+00:00') END"));
                 else
@@ -348,6 +416,9 @@ namespace SysWeaver.Db.MySql
         /// </summary>
         void AnyElement(ref DbSqlWriter w, DbJsonNode n)
         {
+            // MySql 5.7: no JSON_TABLE, an element predicate has no equivalent
+            if (Json57)
+                throw Unsupported("A predicate on the elements of a JSON array (Any(x => ...))", "MySql 8.0.4 (JSON_TABLE)");
             var cols = CollectJsonElements(n.Arg);
             // NO_SEMIJOIN: MySql 9.7 turns the correlated JSON_TABLE into a "constant row" semijoin that returns WRONG results (an equality
             // on an element member matched no row of 30, verified); the dependent EXISTS is correct
@@ -386,8 +457,8 @@ namespace SysWeaver.Db.MySql
         internal override System.Collections.Generic.List<(String Name, String Sql)> JsonIndexes(DbTableDef table)
         {
             var l = new System.Collections.Generic.List<(String, String)>();
-            // MariaDB: no functional / multi valued indexes, [DbJsonIndex] is ignored (DbSupport None)
-            if (MariaDb)
+            // MariaDB, MySql before 8.0.13: no functional / multi valued indexes, [DbJsonIndex] is ignored (DbSupport None)
+            if (MariaDb || !Caps.FunctionalIndices && Caps.ServerVersion != null)
                 return l;
             foreach (var ix in table.JsonIndices)
             {

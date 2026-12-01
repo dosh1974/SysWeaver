@@ -1,6 +1,4 @@
-﻿using SimpleStack.Orm;
-using SimpleStack.Orm.Expressions.Statements.Typed;
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -52,7 +50,7 @@ namespace SysWeaver.FileDatabase
         /// <param name="isMetaData">Optional, given a changed file name it returns the name of the file that it's meta data for (or null if it isn't a meta data file).
         /// When a meta data file changes (or is deleted) the row of the other file is updated</param>
         /// <param name="instanceName">The instance name used in the system name ("FileDatabase." + instance name), null to use the name of T</param>
-        public FileDatabase(IMessageHost msg, DbSimpleStack db, UpdateEntry entryFn, Func<String, String> isMetaData = null, String instanceName = null)
+        public FileDatabase(IMessageHost msg, Database db, UpdateEntry entryFn, Func<String, String> isMetaData = null, String instanceName = null)
         {
             Db = db;
             Msg = msg;
@@ -73,7 +71,10 @@ namespace SysWeaver.FileDatabase
         String[] Folders;
         StringTree ValidFolders;
         readonly UpdateEntry EntryFn;
-        readonly DbSimpleStack Db;
+        readonly Database Db;
+
+        // MIGRATION: old InitTable/ValidateTable added missing columns and indices (it also altered / dropped columns: not done anymore)
+        static readonly DbSchemaPolicy LegacyPolicy = DbSchemaPolicy.AddMissing;
 
 
         readonly ExceptionTracker GenericFails = new ExceptionTracker();
@@ -126,9 +127,14 @@ namespace SysWeaver.FileDatabase
             using (msg?.Tab())
             {
                 var db = Db;
-                using var cons = ObjectPool.CreateAsync(() => db.GetAsync());
-                using (var c = await cons.Alloc().ConfigureAwait(false))
-                    await db.InitTable<T>(c).ConfigureAwait(false);
+                //  MIGRATION: the old ObjectPool of connections (cons.Alloc()) is replaced by a session per use from the library's pool (DbSession is
+                //  only IAsyncDisposable: the ObjectPool would never close them); at most 10 at a time as before (maxConc)
+                //  MIGRATION: old (MySql) InitTable did nothing when the old params were ReadOnly; the frozen db.Params.ReadOnly is false when the
+                //  database was started with LegacyStart, but that leaves SchemaPolicy = ReportOnly (CreateTables = false): such a database gets no DDL
+                //  here either (a read only account may not even run CREATE TABLE IF NOT EXISTS on an existing table)
+                var dbp = db.Params;
+                if ((!dbp.ReadOnly) && (dbp.SchemaPolicy?.CreateTables ?? true))
+                    await db.EnsureAsync(LegacyPolicy, db.Table<T>()).ConfigureAwait(false);
                 if (folders != null)
                 {
                     StringTree validFolders = null;
@@ -137,8 +143,8 @@ namespace SysWeaver.FileDatabase
                     var newFolders = new List<String>(fc);
                     var entryFn = EntryFn;
                     ConcurrentDictionary<String, T> all = new ConcurrentDictionary<string, T>(StringComparer.Ordinal);
-                    using (var c = await cons.Alloc().ConfigureAwait(false))
-                        foreach (var x in await ((OrmConnection)c).SelectAsync<T>().ConfigureAwait(false))
+                    await using (var c = await db.OpenAsync().ConfigureAwait(false))
+                        foreach (var x in await c.SelectAsync(db.Table<T>()).ConfigureAwait(false))
                         {
                             all[x.FullPath] = x;
                             allList.Add(x);
@@ -161,8 +167,8 @@ namespace SysWeaver.FileDatabase
                             };
                             if (!await entryFn(data).ConfigureAwait(false))
                                 return;
-                            using (var c = await cons.Alloc().ConfigureAwait(false))
-                                await ((OrmConnection)c).InsertAsync(data).ConfigureAwait(false);
+                            await using (var c = await db.OpenAsync().ConfigureAwait(false))
+                                await c.InsertAsync(data).ConfigureAwait(false);
                         }
                         catch (Exception ex)
                         {
@@ -185,8 +191,8 @@ namespace SysWeaver.FileDatabase
                             data.Changed = DateTime.UtcNow.Ticks;
                             if (!await entryFn(data).ConfigureAwait(false))
                                 return;
-                            using (var c = await cons.Alloc().ConfigureAwait(false))
-                                await ((OrmConnection)c).UpdateAsync(data).ConfigureAwait(false);
+                            await using (var c = await db.OpenAsync().ConfigureAwait(false))
+                                await c.UpdateAsync(data).ConfigureAwait(false);
                         }
                         catch (Exception ex)
                         {
@@ -204,8 +210,8 @@ namespace SysWeaver.FileDatabase
                         await maxConc.WaitAsync().ConfigureAwait(false);
                         try
                         {
-                            using (var c = await cons.Alloc().ConfigureAwait(false))
-                                await ((OrmConnection)c).DeleteAsync(data).ConfigureAwait(false);
+                            await using (var c = await db.OpenAsync().ConfigureAwait(false))
+                                await c.DeleteAsync(data).ConfigureAwait(false);
                         }
                         catch (Exception ex)
                         {
@@ -460,8 +466,9 @@ namespace SysWeaver.FileDatabase
                 return false;
             if (el > 0)
                 ext = ext.Substring(1);
-            using var c = await Db.GetAsync().ConfigureAwait(false);
-            using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+            await using var c = await Db.OpenAsync().ConfigureAwait(false);
+            // MIGRATION: isolation (old: REPEATABLE READ, new DbTxMode.Default: READ COMMITTED), the row is read and then inserted / updated
+            await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
             var data = await c.FirstOrDefaultAsync<T>(x => x.FullPath == fname).ConfigureAwait(false);
             bool isNew = data == null;
             data ??= new T
@@ -499,7 +506,7 @@ namespace SysWeaver.FileDatabase
             try
             {
                 var entryFn = EntryFn;
-                using var c = await Db.GetAsync().ConfigureAwait(false);
+                await using var c = await Db.OpenAsync().ConfigureAwait(false);
                 var minTime = DateTime.UtcNow - TimeSpan.FromSeconds(15);
                 while (updates.TryDequeue(out var d))
                 {
@@ -513,12 +520,14 @@ namespace SysWeaver.FileDatabase
                             if (isDir)
                             {
                                 fname += Path.DirectorySeparatorChar;
-                                fname = fname.Replace("\\", "\\\\");
-                                await c.DeleteAllAsync<T>(x => x.FullPath.StartsWith(fname)).ConfigureAwait(false);
+                                //  MIGRATION: fixed 2026-12-01: the old code doubled the backslashes here (for a LIKE without ESCAPE), so on
+                                //  Windows a folder moved out of the watched folder kept its rows; StartsWith escapes the pattern itself
+                                //  Old SQL: upper(FullPath) LIKE UPPER(fname)% (case insensitive)
+                                await c.DeleteAsync<T>(x => Sql.Upper(x.FullPath).StartsWith(fname.ToUpper())).ConfigureAwait(false);
                             }
                             else
                             {
-                                await c.DeleteAllAsync<T>(x => x.FullPath == fname).ConfigureAwait(false);
+                                await c.DeleteAsync<T>(x => x.FullPath == fname).ConfigureAwait(false);
                             }
                             Interlocked.Increment(ref DeleteCount);
                             Interlocked.Increment(ref Cc);
@@ -564,7 +573,10 @@ namespace SysWeaver.FileDatabase
                                 }
                             }
                         }
-                        using (var tr = await c.BeginTransactionAsync().ConfigureAwait(false))
+                        // MIGRATION: isolation (old: REPEATABLE READ, new DbTxMode.Default: READ COMMITTED), the row is read and then inserted / updated.
+                        // MIGRATION: a failed UpdateAsync / InsertAsync is caught inside the transaction and CommitAsync still runs (as before): check
+                        // that the session / transaction is still usable after a failed statement
+                        await using (var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false))
                         {
                             var data = await c.FirstOrDefaultAsync<T>(x => x.FullPath == fname).ConfigureAwait(false);
                             if (data != null)
@@ -685,8 +697,77 @@ namespace SysWeaver.FileDatabase
         /// <param name="r">The request (filters, order, paging)</param>
         /// <param name="refreshRate">The refresh rate to report in the table data</param>
         /// <returns>The table data</returns>
-        public Task<TableData> GetAsTable(TableDataRequest r, int refreshRate) 
-            => Db.GetAsTableData<T>(r, refreshRate);
+        public async Task<TableData> GetAsTable(TableDataRequest r, int refreshRate)
+        {
+            //  MIGRATION: DbTableData refuses unindexed filters, caps the skip (MaxSkip), cuts text cells to MaxCellBytes and has a 10 s timeout +
+            //  EXPLAIN guard (old GetAsTableData: none of these)
+            return await DbTableData.GetAsync(Db.Table<T>(), r, o =>
+            {
+                o.RefreshRate = refreshRate;
+                o.MaxAllowedRows = 100000;
+            }).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// The rows the old DbData.GetFiltered returned when no limit was given
+        /// </summary>
+        const int DefaultRows = 1000;
+
+        /// <summary>
+        /// The request of the old DbData.GetFiltered: skip, limit and look ahead clamped exactly as before, the copy asks for limit + lookAhead
+        /// rows (and no look ahead) starting at skip
+        /// </summary>
+        static TableDataRequest GetFilteredRequest(TableDataRequest request, long maxAllowedRows, out long skip, out long limit, out long lookAhead)
+        {
+            long s = request.Row;
+            if (s < 0)
+                s = 0;
+            if (s > Int32.MaxValue)
+                s = Int32.MaxValue;
+            long l = request.MaxRowCount;
+            if (l <= 0)
+                l = DefaultRows;
+            if (l > maxAllowedRows)
+                l = maxAllowedRows;
+            long la = request.LookAheadCount;
+            if (la <= 0)
+                la = 0;
+            if (la > DefaultRows)
+                la = DefaultRows;
+            skip = s;
+            limit = l;
+            lookAhead = la;
+            return new TableDataRequest
+            {
+                Filters = request.Filters,
+                Order = request.Order,
+                Row = s,
+                MaxRowCount = l + la,
+                LookAheadCount = 0,
+                Cc = request.Cc,
+                Param = request.Param,
+                SearchIndex = request.SearchIndex,
+                SearchText = request.SearchText,
+                SearchNatural = request.SearchNatural,
+            };
+        }
+
+        /// <summary>
+        /// The rows of a request made by GetFilteredRequest
+        /// </summary>
+        async Task<List<T>> GetFilteredRows(TableDataRequest copy, long rows)
+        {
+            //  MIGRATION: DbTableData refuses unindexed filters, caps the skip (MaxSkip) and has a 10 s timeout + EXPLAIN guard (old GetFiltered:
+            //  none of these); the byte budget and the cell cut are off (old: whole rows), check that typed rows read back unchanged
+            await using var c = await Db.OpenAsync().ConfigureAwait(false);
+            var res = await DbTableData.GetTypedAsync(c, Db.Table<T>(), copy, o =>
+            {
+                o.MaxAllowedRows = rows;
+                o.MaxBytes = 0;
+                o.MaxCellBytes = int.MaxValue;
+            }).ConfigureAwait(false);
+            return res.Rows.ToList();
+        }
 
         /// <summary>
         /// Get the rows matching a table data request
@@ -695,8 +776,8 @@ namespace SysWeaver.FileDatabase
         /// <returns>The matching rows</returns>
         public async Task<List<T>> GetFiltered(TableDataRequest r)
         {
-            using var c = await Db.GetAsync().ConfigureAwait(false);
-            return (await c.GetFiltered<T>(r).ConfigureAwait(false)).ToList();
+            var copy = GetFilteredRequest(r, 100000, out _, out var limit, out var lookAhead);
+            return await GetFilteredRows(copy, limit + lookAhead).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -706,8 +787,8 @@ namespace SysWeaver.FileDatabase
         /// <returns>Result List, skip, limit, lookAhead</returns>
         public async Task<Tuple<List<T>, long, long, long>> GetFilteredWithParams(TableDataRequest r)
         {
-            using var c = await Db.GetAsync().ConfigureAwait(false);
-            var res = (await c.GetFiltered<T>(out var skip, out var limit, out var lookAhead, r).ConfigureAwait(false)).ToList();
+            var copy = GetFilteredRequest(r, 100000, out var skip, out var limit, out var lookAhead);
+            var res = await GetFilteredRows(copy, limit + lookAhead).ConfigureAwait(false);
             return Tuple.Create(res, skip, limit, lookAhead);
         }
 

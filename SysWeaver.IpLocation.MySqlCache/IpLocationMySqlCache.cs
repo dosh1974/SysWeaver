@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Reflection;
 using System.Threading.Tasks;
 using SysWeaver.Data;
 using SysWeaver.Db;
@@ -24,9 +25,9 @@ namespace SysWeaver.IpLocation.Caches
         {
             p = p ?? new IpLocationMySqlCacheParams();
             MaxDays = Math.Max(1, p.DbCachedDays);
-            var db = new MySqlDbSimpleStack(p, msg);
+            var db = LegacyStart(p, msg);
             Db = db;
-            Init(db).RunAsync();
+            Init(db, p).RunAsync();
             Cache = new FastMemCache<string, Location>(TimeSpan.FromMinutes(Math.Max(1, p.MaxMemCachedMinutes)), StringComparer.Ordinal);
             Ser = SerManager.GetText("json");
         }
@@ -35,15 +36,41 @@ namespace SysWeaver.IpLocation.Caches
         readonly FastMemCache<String, Location> Cache;
         readonly int MaxDays;
 
-        MySqlDbSimpleStack Db;
+        Database Db;
 
-        static async Task Init(MySqlDbSimpleStack db)
+        // MIGRATION: old ReadOnly = "don't create / alter tables" (writes were allowed); the new DbParams.ReadOnly is strict.
+        static Database LegacyStart(DbParams p, IMessageHost msg)
         {
-            await db.Init().ConfigureAwait(false);
-            using (var c = await db.GetAsync().ConfigureAwait(false))
+            var ro = p.ReadOnly;
+            if (!ro)
+                return Database.Start(p, msg);
+            p.ReadOnly = false;
+            var auto = p.AutoEnsure;
+            p.AutoEnsure = false;
+            var policy = p.SchemaPolicy;
+            p.SchemaPolicy = DbSchemaPolicy.ReportOnly;   // never creates or alters anything (schema, tables, columns, indices): only reports
+            try
             {
-                await db.InitTable<DbIpLocation>(c).ConfigureAwait(false);
+                return Database.Start(p, msg);
             }
+            finally
+            {
+                p.ReadOnly = ro;
+                p.AutoEnsure = auto;
+                p.SchemaPolicy = policy;
+            }
+        }
+
+        // MIGRATION: old InitTable/ValidateTable added missing columns and indices (it also altered / dropped columns: not done anymore)
+        static readonly DbSchemaPolicy LegacyPolicy = DbSchemaPolicy.AddMissing;
+
+        static async Task Init(Database db, IpLocationMySqlCacheParams p)
+        {
+            await db.Ready.ConfigureAwait(false);
+            //  InitTable<DbIpLocation>: did nothing when ReadOnly
+            if (p.ReadOnly)
+                return;
+            await db.EnsureAsync(LegacyPolicy, db.Table<DbIpLocation>()).ConfigureAwait(false);
         }
 
         /// <inheritdoc />
@@ -55,7 +82,7 @@ namespace SysWeaver.IpLocation.Caches
         async Task<Location> DbGet(string ip, Func<string, Task<Location>> getFromSource)
         {
             DbIpLocation res;
-            using (var c = await Db.GetAsync().ConfigureAwait(false))
+            await using (var c = await Db.OpenAsync().ConfigureAwait(false))
             {
                 res = await c.FirstOrDefaultAsync<DbIpLocation>(x => x.Ip == ip).ConfigureAwait(false);
                 if (res != null)
@@ -77,16 +104,20 @@ namespace SysWeaver.IpLocation.Caches
             //  The source (a remote service) is asked without a database connection or transaction: a slow source no longer holds a pooled
             //  connection and the row locks for every new address
             var data = await getFromSource(ip).ConfigureAwait(false);
-            using (var c = await Db.GetAsync().ConfigureAwait(false))
+            var json = data == null ? null : Ser.ToString(data);
+            //  A location that doesn't fit the column (DbIpLocation.MaxDataLength) is returned but not cached (it was a "Data too long" error before)
+            if (json?.Length > DbIpLocation.MaxDataLength)
+                return data;
+            await using (var c = await Db.OpenAsync().ConfigureAwait(false))
             {
-                using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
                 if (res != null)
                     await c.DeleteAsync(res).ConfigureAwait(false);
                 await c.InsertAsync(new DbIpLocation
                 {
                     Ip = ip,
                     Added = DateTime.UtcNow,
-                    Data = data == null ? null : Ser.ToString(data),
+                    Data = json,
                 }).ConfigureAwait(false);
                 await tr.CommitAsync().ConfigureAwait(false);
             }
@@ -101,9 +132,21 @@ namespace SysWeaver.IpLocation.Caches
         [WebApi("Debug/{0}")]
         [WebApiAuth(Roles.Debug)]
         [WebMenuTable(null, "Locations", "Locations", null, null)]
-        public Task<TableData> LocationTable(TableDataRequest r)
-            => 
-            DbData.GetAsTableData<DbIpLocation>(Db, r, 2000);
+        public async Task<TableData> LocationTable(TableDataRequest r)
+        {
+            //  MIGRATION: the computed Map / Flag / Address / City / AS / Source columns are served by DbTableData (ServeComputed, from the stored members).
+            //  The text cells are not cut (MaxCellBytes: Data holds up to 16384 chars of json, the computed members parse it) and the filters on indexed columns
+            //  that don't seek (Contains, EndsWith, NotEqual, NoneOf) are allowed like before (AllowUnindexed). Still new: a 10 s timeout, the EXPLAIN guard
+            //  and the cap on the skip (MaxSkip), refused requests throw DbTableDataRefusedException (old GetAsTableData: none of these, bad filters were ignored)
+            return await DbTableData.GetAsync(Db.Table<DbIpLocation>(), r, o =>
+            {
+                o.RefreshRate = 2000;
+                o.MaxAllowedRows = 100000;
+                o.AllowUnindexed = true;
+                o.MaxCellBytes = 65536;
+            }).ConfigureAwait(false);
+        }
+
 
 
 

@@ -1,8 +1,8 @@
-﻿using SimpleStack.Orm.Attributes;
-using System;
+﻿using System;
 using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
+using SysWeaver.Db;
 using SysWeaver.Compression;
 
 namespace SysWeaver.MicroService
@@ -15,37 +15,37 @@ namespace SysWeaver.MicroService
     /// <summary>
     /// A database row with the (compressed) translated text of a cached translation
     /// </summary>
-    [Alias("Translations")]
-    [PartitionByKey(nameof(Hash))]
+    [DbTable("Translations")]
+    [DbPartitionByKey(nameof(Hash))]   // MIGRATION: was [PartitionByKey(nameof(Hash))], now created with new tables only (one partition per MySqlDbParams.Partitions folder, none with fewer than 2)
     public sealed class DbTranslation
     {
         /// <summary>
         /// Time stamp when translation was performed
         /// </summary>
-        [Required]
-        [Index]
+        [DbIndex]
         public long Time { get; set; }
 
         /// <summary>
         /// The hash key used
         /// </summary>
-        [StringLength(128)]
-        [Ascii]
-        [PrimaryKey]
+        [DbLength(128)]
+        [DbText(DbTextOptions.Ascii)]
+        [DbKey]
         public String Hash { get; set; }
 
         /// <summary>
         /// The compressed translated text
         /// </summary>
-        [Required]
+        //  Stored as is: the bytes are already compressed by ToBlob (brotli, see below), the new library's default zstd compression is off
+        [DbNotNull]
+        [DbBinary(Compressor = null)]
         public Byte[] Translated { get; set; }
 
         /// <summary>
         /// Time stamp (UTC ticks) when the translation expires, <see cref="DbInput.Max"/> for a manual translation
         /// </summary>
-        [Required]
-        [Index]
-        [Default(638984160000000000L)]
+        [DbIndex]
+        [DbDefaultValue(638984160000000000L)]
         public long Expiration { get; set; }
 
         /// <summary>

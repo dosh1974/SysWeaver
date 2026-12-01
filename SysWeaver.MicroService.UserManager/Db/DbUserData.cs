@@ -1,6 +1,6 @@
 ﻿using System;
-using SimpleStack.Orm.Attributes;
 using SysWeaver.Auth;
+using SysWeaver.Db;
 
 namespace SysWeaver.MicroService.Db
 {
@@ -8,24 +8,25 @@ namespace SysWeaver.MicroService.Db
     /// <summary>
     /// Base class for the (key, value) data that is stored per user
     /// </summary>
+    /// <remarks>The composite key (UserGuid, DataKey) is declared in this class only: the old order (declaration order) is kept by the explicit key orders</remarks>
     public class DbUserDataBase
     {
         /// <summary>
         /// The guid of the user that owns this data
         /// </summary>
-        [Ascii]
-        [StringLength(AuhorizationLimits.MaxGuidLength)]
-        [PrimaryKey]
-        [Index]
+        [DbText(DbTextOptions.Ascii)]
+        [DbLength(AuhorizationLimits.MaxGuidLength)]
+        [DbKey(0)]
+        [DbIndex]
         public String UserGuid { get; set; }
 
         /// <summary>
         /// The name of the data key
         /// </summary>
-        [Ascii]
-        [StringLength(UserManagerTools.MaxDataKeyLength)]
-        [PrimaryKey]
-        [Index]
+        [DbText(DbTextOptions.Ascii)]
+        [DbLength(UserManagerTools.MaxDataKeyLength)]
+        [DbKey(1)]
+        [DbIndex]
         public String DataKey { get; set; }
 
     }
@@ -34,13 +35,14 @@ namespace SysWeaver.MicroService.Db
     /// <summary>
     /// Binary user data (serialized and compressed)
     /// </summary>
-    [Alias("UserDataT")]
-    [PartitionByKey(nameof(UserGuid))]
+    [DbTable("UserDataT")]
+    [DbPartitionByKey(nameof(UserGuid))]   // MIGRATION: was [PartitionByKey(nameof(UserGuid))], now created with new tables only (one partition per MySqlDbParams.Partitions folder, none with fewer than 2)
     public sealed class DbUserData : DbUserDataBase
     {
         /// <summary>
         /// The data, serialized and compressed
         /// </summary>
+        [DbBinary(Compressor = null)]
         public Byte[] Data { get; set; }
 
     }
@@ -49,15 +51,15 @@ namespace SysWeaver.MicroService.Db
     /// <summary>
     /// String user data (searchable)
     /// </summary>
-    [Alias("UserDataString")]
-    [PartitionByKey(nameof(UserGuid))]
+    [DbTable("UserDataString")]
+    [DbPartitionByKey(nameof(UserGuid))]   // MIGRATION: was [PartitionByKey(nameof(UserGuid))], now created with new tables only (one partition per MySqlDbParams.Partitions folder, none with fewer than 2)
     public sealed class DbUserDataString : DbUserDataBase
     {
         /// <summary>
         /// The string data (at most <see cref="UserManagerTools.MaxDataStringLength"/> characters)
         /// </summary>
-        [StringLength(UserManagerTools.MaxDataStringLength)]
-        [Index]
+        [DbLength(UserManagerTools.MaxDataStringLength)]
+        [DbIndex]
         public String Data { get; set; }
 
     }

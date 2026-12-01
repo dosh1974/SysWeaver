@@ -24,13 +24,18 @@ namespace SysWeaver.Db
     /// var data = await DbTableData.GetAsync(s, users.As&lt;DbUserAdminRow&gt;(), request, o => o.Title = "Users");
     /// </code>
     /// Big table safety (15 TB of tables), every limit is a <see cref="DbTableDataOptions"/> member:
-    /// - only conditions that can SEEK are accepted by default (filters / sorting on other columns are refused), see AllowUnindexed;
+    /// - only conditions that can SEEK are accepted by default (filters / sorting on other columns are refused), see AllowUnindexed (the table) and
+    ///   AllowUnindexedColumns (some columns); the served column props are exactly what is accepted (SeekFiltersOnly on seek only columns);
     /// - a filtered / searched request is EXPLAINed first (plan only, never run) and refused when the plan reads more than MaxEstimatedRows
     ///   rows or more than MaxPartitionsScanned partitions (<see cref="DbTableDataRefusedException"/>);
     /// - the statements have a server side time limit (MySql MAX_EXECUTION_TIME, PostgreSql statement_timeout) next to the client timeout;
     /// - the row count is a look ahead ("at least N") or the catalog estimate, COUNT(*) only on request and only below MaxEstimatedRows;
     /// - OFFSET is capped (MaxSkip), the response has a byte budget (MaxBytes / MaxCellBytes).
     /// Every refusal happens before the page is read: a refused request costs at most the EXPLAIN.
+    /// WARNING: text filters (Contains / StartsWith / EndsWith / Equals) follow the COLUMN COLLATION, TableDataFilter.CaseSensitive is
+    /// ignored. On binary collated columns (utf8mb4_bin, utf8mb4_0900_bin: tables created by the old DbSimpleStack and new MySql tables
+    /// without [DbText(DbTextOptions.CaseInsensitive)]) "al" does NOT find "Alpha" (the old GetAsTableData compared UPPER() on both sides). Use a case
+    /// insensitive collation on the members users filter on.
     /// </summary>
     /// <remarks>
     /// Filter semantics (TableDataFilter): a filter without a value (null) is ignored, filters are ANDed, a filter on a column that is not
@@ -51,13 +56,48 @@ namespace SysWeaver.Db
         /// <summary>
         /// A typed table served through its physical table (the columns of T only, [DbSensitive] members are never served)
         /// </summary>
-        public static async ValueTask<TableData> GetAsync<T>(DbSession s, DbTable<T> table, TableDataRequest request, Action<DbTableDataOptions> options = null, CancellationToken ct = default)
+        public static async ValueTask<TableData> GetAsync<T>(DbSession s, DbTable<T> table, TableDataRequest request, Action<DbTableDataOptions<T>> options = null, CancellationToken ct = default)
         {
             ArgumentNullException.ThrowIfNull(s);
             ArgumentNullException.ThrowIfNull(table);
-            var (dyn, o) = await TypedAsync(table, options, ct);
+            var (dyn, o, layout, attr) = await TypedAsync(table, options, ct);
             var (page, cols) = await GetCoreAsync(s, dyn, request, o, SensitiveOf(table.Db, dyn.Ref, table), ct);
+            MemberTypes(table, page, cols, attr);
+            if (layout != null || o.Extras != null)
+                cols = WithComputed(table, page, cols, layout, o.Extras);
+            Edit(table, cols, o.Edits);
             return page.HandleCc((request ?? DefaultRequest).Cc, cols, page.Title);
+        }
+
+        /// <summary>
+        /// A typed table page on a session of its own (opened from the table's database and closed again): the common case of an admin
+        /// page handler. Ex: <c>return await DbTableData.GetAsync(Db.Table&lt;DbItem&gt;(), r, o => o.RefreshRate = 2000);</c>
+        /// </summary>
+        public static async ValueTask<TableData> GetAsync<T>(DbTable<T> table, TableDataRequest request, Action<DbTableDataOptions<T>> options = null, CancellationToken ct = default)
+        {
+            ArgumentNullException.ThrowIfNull(table);
+            await using var s = await table.Db.OpenAsync(ct);
+            return await GetAsync(s, table, request, options, ct);
+        }
+
+        /// <summary>
+        /// A typed result (rows are T instances) on a session of its own, see <see cref="GetAsync{T}(DbTable{T}, TableDataRequest, Action{DbTableDataOptions{T}}, CancellationToken)"/>
+        /// </summary>
+        public static async ValueTask<TypedTableData<T>> GetTypedAsync<T>(DbTable<T> table, TableDataRequest request, Action<DbTableDataOptions<T>> options = null, CancellationToken ct = default)
+        {
+            ArgumentNullException.ThrowIfNull(table);
+            await using var s = await table.Db.OpenAsync(ct);
+            return await GetTypedAsync(s, table, request, options, ct);
+        }
+
+        /// <summary>
+        /// A dynamic table page on a session of its own (opened from the table's database and closed again)
+        /// </summary>
+        public static async ValueTask<TableData> GetAsync(DbDynTable table, TableDataRequest request, Action<DbTableDataOptions> options = null, CancellationToken ct = default)
+        {
+            ArgumentNullException.ThrowIfNull(table);
+            await using var s = await table.Db.OpenAsync(ct);
+            return await GetAsync(s, table, request, options, ct);
         }
 
         /// <summary>
@@ -76,33 +116,18 @@ namespace SysWeaver.Db
         /// <summary>
         /// Typed result (TypedTableData&lt;T&gt;, rows are T instances, for server side consumers)
         /// </summary>
-        public static async ValueTask<TypedTableData<T>> GetTypedAsync<T>(DbSession s, DbTable<T> table, TableDataRequest request, Action<DbTableDataOptions> options = null, CancellationToken ct = default)
+        public static async ValueTask<TypedTableData<T>> GetTypedAsync<T>(DbSession s, DbTable<T> table, TableDataRequest request, Action<DbTableDataOptions<T>> options = null, CancellationToken ct = default)
         {
             ArgumentNullException.ThrowIfNull(s);
             ArgumentNullException.ThrowIfNull(table);
-            var (dyn, o) = await TypedAsync(table, options, ct);
+            var (dyn, o, _, attr) = await TypedAsync(table, options, ct);
             var (page, cols) = await GetCoreAsync(s, dyn, request, o, SensitiveOf(table.Db, dyn.Ref, table), ct);
-            var map = table.Map;
-            var members = new DbMember[cols.Length];
-            foreach (var m in map.Members)
-                for (var i = 0; i < cols.Length; ++i)
-                    if (String.Equals(cols[i].Name, m.Column, StringComparison.OrdinalIgnoreCase))
-                        members[i] = m;
+            MemberTypes(table, page, cols, attr);
+            Edit(table, cols, o.Edits);
+            var members = MembersOf(table, cols);
             var rows = new T[page.Rows.Length];
             for (var r = 0; r < rows.Length; ++r)
-            {
-                Object row = map.Create();
-                var values = page.Rows[r].Values;
-                for (var i = 0; i < members.Length; ++i)
-                {
-                    var m = members[i];
-                    var v = values[i];
-                    if (m == null || v == null)
-                        continue;
-                    m.SetBoxed(row, ConvertTo(v, Nullable.GetUnderlyingType(m.Type) ?? m.Type));
-                }
-                rows[r] = (T)row;
-            }
+                rows[r] = Materialize(table, members, page.Rows[r].Values, false);
             var res = new TypedTableData<T> { Rows = rows, RefreshRate = page.RefreshRate };
             res.CopyFrom(page);
             return res.HandleCc((request ?? DefaultRequest).Cc, cols, page.Title);
@@ -180,19 +205,333 @@ namespace SysWeaver.Db
         /// </summary>
         internal const int MaxSearchWords = 8;
 
-        static async ValueTask<(DbDynTable, DbTableDataOptions)> TypedAsync<T>(DbTable<T> table, Action<DbTableDataOptions> options, CancellationToken ct)
+        /// <summary>
+        /// The table, the options and (when the page gets computed columns: the default column list, ServeComputed and T has computed members
+        /// TableDataTools serves) the TableDataTools columns of T
+        /// </summary>
+        static async ValueTask<(DbDynTable, DbTableDataOptions<T>, TableDataColumn[], TableDataColumn[])> TypedAsync<T>(DbTable<T> table, Action<DbTableDataOptions<T>> options, CancellationToken ct)
         {
             var dyn = await table.Db.DynTableAsync(table.Name, table.Schema, ct) ?? throw new ArgumentException(String.Concat("The table ", table.Ref.Quoted, " doesn't exist"), nameof(table));
-            var o = new DbTableDataOptions { Title = typeof(T).Name };
+            var o = new DbTableDataOptions<T> { Title = typeof(T).Name };
             options?.Invoke(o);
+            var attr = AttributeColumns<T>();
+            TableDataColumn[] layout = null;
             if (o.Columns == null)
             {
-                var names = new List<String>();
-                foreach (var m in table.Map.Members)
+                if (o.ServeComputed && attr != null && HasComputed(table, attr))
+                    layout = attr;
+                // the columns TableDataTools serves for T, in its order (the old GetAsTableData<T>: callers address columns by index; members
+                // TableDataTools doesn't serve, [TableDataIgnore] or a type it can't show, are not served either). A type TableDataTools can't
+                // describe: every mapped member in mapping order.
+                var members = new List<DbMember>(table.Map.Members);
+                if (attr != null)
+                {
+                    var rank = new Dictionary<String, int>(StringComparer.Ordinal);
+                    for (var i = 0; i < attr.Length; ++i)
+                        if (attr[i]?.Name != null)
+                            rank.TryAdd(attr[i].Name, i);
+                    members.RemoveAll(m => !rank.ContainsKey(m.Name));
+                    members.Sort((a, b) => rank[a.Name].CompareTo(rank[b.Name]));
+                }
+                var names = new List<String>(members.Count);
+                foreach (var m in members)
                     names.Add(m.Column);
                 o.Columns = names;
             }
-            return (dyn, o);
+            if (o.Removed != null)
+            {
+                // removed members: never selected (and not computed)
+                var gone = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
+                foreach (var m in table.Map.Members)
+                    if (o.Removed.Contains(m.Name))
+                        gone.Add(m.Column);
+                var kept = new List<String>(o.Columns.Count);
+                foreach (var n in o.Columns)
+                    if (!gone.Contains(n) && !o.Removed.Contains(n))
+                        kept.Add(n);
+                o.Columns = kept;
+                if (layout != null)
+                    layout = Array.FindAll(layout, c => c?.Name == null || !o.Removed.Contains(c.Name));
+            }
+            o.ColumnOverrides = WithAttributeOverrides(table, attr, o.ColumnOverrides);
+            if (o.AllowUnindexedColumns != null)
+            {
+                // member names (AllowUnindexedOn) to their column names (column names stay)
+                var allow = new HashSet<String>(o.AllowUnindexedColumns, StringComparer.OrdinalIgnoreCase);
+                foreach (var m in table.Map.Members)
+                    if (System.Linq.Enumerable.Contains(o.AllowUnindexedColumns, m.Name, StringComparer.Ordinal))
+                        allow.Add(m.Column);
+                o.AllowUnindexedColumns = allow;
+            }
+            return (dyn, o, layout, attr);
+        }
+
+        /// <summary>
+        /// True if TableDataTools serves a member of T that isn't mapped to a column (a computed [DbIgnore] getter)
+        /// </summary>
+        static bool HasComputed<T>(DbTable<T> table, TableDataColumn[] attr)
+        {
+            var mapped = MappedNames(table);
+            foreach (var c in attr)
+                if (c?.Name != null && !mapped.Contains(c.Name))
+                    return true;
+            return false;
+        }
+
+        static HashSet<String> MappedNames<T>(DbTable<T> table)
+        {
+            var mapped = new HashSet<String>(StringComparer.Ordinal);
+            foreach (var m in table.Map.Members)
+                mapped.Add(m.Name);
+            return mapped;
+        }
+
+        /// <summary>
+        /// The member of each served column (null for a column that isn't a member of the map)
+        /// </summary>
+        static DbMember[] MembersOf<T>(DbTable<T> table, TableDataColumn[] cols)
+        {
+            var members = new DbMember[cols.Length];
+            foreach (var m in table.Map.Members)
+                for (var i = 0; i < cols.Length; ++i)
+                    if (String.Equals(cols[i].Name, m.Column, StringComparison.OrdinalIgnoreCase))
+                        members[i] = m;
+            return members;
+        }
+
+        /// <summary>
+        /// A row of T from the served values (tolerant: a value that can't be converted back, ex: a cut text, leaves the member at its
+        /// default when tolerant is true)
+        /// </summary>
+        static T Materialize<T>(DbTable<T> table, DbMember[] members, Object[] values, bool tolerant)
+        {
+            Object row = table.Map.Create();
+            for (var i = 0; i < members.Length; ++i)
+            {
+                var m = members[i];
+                var v = values[i];
+                if (m == null || v == null)
+                    continue;
+                if (!tolerant)
+                {
+                    m.SetBoxed(row, ConvertTo(v, Nullable.GetUnderlyingType(m.Type) ?? m.Type));
+                    continue;
+                }
+                try
+                {
+                    m.SetBoxed(row, ConvertTo(v, Nullable.GetUnderlyingType(m.Type) ?? m.Type));
+                }
+                catch (Exception ex) when (ex is FormatException || ex is InvalidCastException || ex is OverflowException || ex is ArgumentException)
+                {
+                }
+            }
+            return (T)row;
+        }
+
+        /// <summary>
+        /// Adds the computed members of T (layout: the TableDataTools columns of T, null for none) and the extra columns of the options:
+        /// with a layout the page gets the TableDataTools order of T (stored columns at their positions, computed values from a row of T
+        /// materialized from the stored values, then the served columns TableDataTools doesn't know); extra columns follow their "after"
+        /// member, else the end. Computed and extra columns can't be sorted or filtered (they are not in the table).
+        /// </summary>
+        static TableDataColumn[] WithComputed<T>(DbTable<T> table, TableData page, TableDataColumn[] cols, TableDataColumn[] layout, List<DbTableDataExtraColumn<T>> extras)
+        {
+            var mapped = new Dictionary<String, DbMember>(StringComparer.Ordinal);
+            foreach (var m in table.Map.Members)
+                mapped.TryAdd(m.Name, m);
+            var servedIndex = new Dictionary<String, int>(StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < cols.Length; ++i)
+                servedIndex.TryAdd(cols[i].Name, i);
+            // a slot: (Kind 0 = served column index, 1 = computed member (layout index), 2 = extra column index, the member name)
+            var slots = new List<(int Kind, int Index, String Member)>(cols.Length + (layout?.Length ?? 0) + (extras?.Count ?? 0));
+            var used = new bool[cols.Length];
+            if (layout != null)
+                for (var i = 0; i < layout.Length; ++i)
+                {
+                    var name = layout[i]?.Name;
+                    if (name == null)
+                        continue;
+                    if (mapped.TryGetValue(name, out var m))
+                    {
+                        // a stored member: where it is served (not at all when sensitive)
+                        if (servedIndex.TryGetValue(m.Column, out var si) && !used[si])
+                        {
+                            used[si] = true;
+                            slots.Add((0, si, name));
+                        }
+                        continue;
+                    }
+                    slots.Add((1, i, name));
+                }
+            var members = MembersOf(table, cols);
+            for (var i = 0; i < cols.Length; ++i)
+                if (!used[i])
+                    slots.Add((0, i, members[i]?.Name ?? cols[i].Name));
+            if (extras != null)
+                for (var x = 0; x < extras.Count; ++x)
+                {
+                    var after = extras[x].After;
+                    var at = slots.Count;
+                    if (after != null)
+                        for (var k = slots.Count - 1; k >= 0; --k)
+                            if (String.Equals(slots[k].Member, after, StringComparison.Ordinal))
+                            {
+                                at = k + 1;
+                                // after the extras already placed after this member
+                                while (at < slots.Count && slots[at].Kind == 2 && String.Equals(extras[slots[at].Index].After, after, StringComparison.Ordinal))
+                                    ++at;
+                                break;
+                            }
+                    slots.Insert(at, (2, x, extras[x].Column.Name));
+                }
+            const TableDataColumnProps notInTheTable = TableDataColumnProps.CanSort | TableDataColumnProps.AnyFilters | TableDataColumnProps.AnyKey;
+            var n = slots.Count;
+            var nc = new TableDataColumn[n];
+            for (var k = 0; k < n; ++k)
+            {
+                var (kind, j, _) = slots[k];
+                if (kind == 0)
+                {
+                    nc[k] = cols[j];
+                    continue;
+                }
+                var c = (kind == 1 ? layout[j] : extras[j].Column).Clone();
+                // a computed member: like the old GetAsTableData (IsComputed, the Hide of its attributes, CanChart below); an added column
+                // keeps what the caller set, but is never sortable / filterable / a key
+                c.Props = kind == 1 ? TableDataColumnProps.IsComputed | (c.Props & TableDataColumnProps.Hide) : (c.Props & ~notInTheTable) | TableDataColumnProps.IsComputed;
+                nc[k] = c;
+            }
+            if (layout != null)
+            {
+                var hasKey = false;
+                foreach (var c in nc)
+                    if ((c.Props & TableDataColumnProps.AnyPrimaryKey) != 0)
+                        hasKey = true;
+                if (hasKey)
+                {
+                    var charts = TableDataTools.ChartTypes;
+                    for (var k = 0; k < n; ++k)
+                        if (slots[k].Kind == 1 && charts.Contains(nc[k].Type))
+                            nc[k].Props |= TableDataColumnProps.CanChart;
+                }
+            }
+            var rows = page.Rows;
+            if (rows != null && rows.Length > 0)
+            {
+                foreach (var row in rows)
+                {
+                    var v = row.Values;
+                    if (v == null || v.Length != cols.Length)
+                        continue;
+                    T obj = default;
+                    var made = false;
+                    Object[] all = null;
+                    var nv = new Object[n];
+                    for (var k = 0; k < n; ++k)
+                    {
+                        var (kind, j, _) = slots[k];
+                        if (kind == 0)
+                        {
+                            nv[k] = v[j];
+                            continue;
+                        }
+                        if (!made)
+                        {
+                            made = true;
+                            obj = Materialize(table, members, v, true);
+                            if (layout != null)
+                                all = Try(() => TableDataTools.GetValues(obj));
+                        }
+                        // a computed getter / extra value that throws on this row (it may need a member that isn't served): the cell is null
+                        nv[k] = kind == 1 ? all?[j] : Try(() => extras[j].Value(obj));
+                    }
+                    row.Values = nv;
+                }
+            }
+            page.Cols = nc;
+            return nc;
+        }
+
+        static TResult Try<TResult>(Func<TResult> f)
+        {
+            try
+            {
+                return f();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                return default;
+            }
+        }
+
+        /// <summary>
+        /// Applies the column edits of typed options (by member name, column name or extra column name) to the served columns
+        /// </summary>
+        static void Edit<T>(DbTable<T> table, TableDataColumn[] cols, List<(String Member, Action<TableDataColumn> Edit)> edits)
+        {
+            if (edits == null || cols == null)
+                return;
+            foreach (var (name, edit) in edits)
+            {
+                var column = name;
+                foreach (var m in table.Map.Members)
+                    if (String.Equals(m.Name, name, StringComparison.Ordinal))
+                    {
+                        column = m.Column;
+                        break;
+                    }
+                foreach (var c in cols)
+                    if (String.Equals(c.Name, column, StringComparison.OrdinalIgnoreCase) || String.Equals(c.Name, name, StringComparison.Ordinal))
+                    {
+                        // the sort / filter rights are the server's: an edit can narrow them, never widen them (the request checks
+                        // don't read the served props, a widened column would offer what is refused)
+                        var served = c.Props;
+                        edit(c);
+                        c.Props = Narrowed(served, c.Props);
+                        break;
+                    }
+            }
+        }
+
+        /// <summary>
+        /// The columns TableDataTools serves for T (null when it can't describe the type)
+        /// </summary>
+        static TableDataColumn[] AttributeColumns<T>()
+        {
+            try
+            {
+                var c = TableDataTools.GetCols<T>();
+                return c == null || c.Length == 0 ? null : c;
+            }
+            catch
+            {
+                // a row type TableDataTools can't describe (no public members it serves): only the catalog metadata
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// The [TableData*] attributes of the row type (title, format, description, hide / chart / sort direction flags: TableDataTools.GetCols)
+        /// as column overrides by column name, under the caller's own overrides (a caller override of a column wins). The column metadata of
+        /// a typed table is then the one TableDataTools serves for T (the old DbData.GetAsTableData&lt;T&gt;); sorting / filtering permissions
+        /// still come from the indices.
+        /// </summary>
+        static IReadOnlyDictionary<String, TableDataColumn> WithAttributeOverrides<T>(DbTable<T> table, TableDataColumn[] attr, IReadOnlyDictionary<String, TableDataColumn> callers)
+        {
+            if (attr == null)
+                return callers;
+            var byMember = new Dictionary<String, TableDataColumn>(StringComparer.Ordinal);
+            foreach (var c in attr)
+                if (c?.Name != null)
+                    byMember.TryAdd(c.Name, c);
+            var d = new Dictionary<String, TableDataColumn>(StringComparer.OrdinalIgnoreCase);
+            foreach (var m in table.Map.Members)
+                if (byMember.TryGetValue(m.Name, out var c))
+                    d[m.Column] = new TableDataColumn { Title = c.Title, Format = c.Format, Desc = c.Desc, Props = c.Props };
+            if (callers != null)
+                foreach (var kv in callers)
+                    d[kv.Key] = kv.Value;
+            return d.Count == 0 ? callers : d;
         }
 
         /// <summary>
@@ -275,6 +614,24 @@ namespace SysWeaver.Db
         }
 
         /// <summary>
+        /// The column props the server decides (from the indices and the unindexed allowances): attribute / caller overrides and column edits
+        /// never add to them
+        /// </summary>
+        const TableDataColumnProps Granted = TableDataColumnProps.CanSort | TableDataColumnProps.AnyFilters | TableDataColumnProps.SeekFiltersOnly;
+
+        /// <summary>
+        /// The props of a column after an edit: an edit may remove rights (sorting, filter flags) but never add one or lift the
+        /// SeekFiltersOnly restriction (it may add it)
+        /// </summary>
+        static TableDataColumnProps Narrowed(TableDataColumnProps served, TableDataColumnProps edited)
+        {
+            const TableDataColumnProps rights = TableDataColumnProps.CanSort | TableDataColumnProps.AnyFilters;
+            var r = served & edited & rights;
+            var restrict = r == 0 ? (TableDataColumnProps)0 : (served | edited) & TableDataColumnProps.SeekFiltersOnly;
+            return (edited & ~Granted) | r | restrict;
+        }
+
+        /// <summary>
         /// The served columns and their ordinals in the dynamic table
         /// </summary>
         static (TableDataColumn[], int[]) Columns(DbDynTable table, DbTableDataOptions o, HashSet<String> sensitive)
@@ -294,21 +651,23 @@ namespace SysWeaver.Db
                 for (var i = 0; i < all.Count; ++i)
                     if (!sensitive.Contains(all[i].Name) && !IsBig(all[i]))
                         ords.Add(i);
-            const TableDataColumnProps granted = TableDataColumnProps.CanSort | TableDataColumnProps.AnyFilters;
             var indices = SeekIndices(table);
             var cols = new TableDataColumn[ords.Count];
             for (var k = 0; k < cols.Length; ++k)
             {
                 var c = all[ords[k]];
+                // the rights are exactly what a request on this column alone is accepted with: every operation when unindexed conditions are
+                // allowed on it, else (a column that leads an index) only the conditions that seek (SeekFiltersOnly, see Conditions: Seeks)
                 var props = (TableDataColumnProps)0;
-                if (o.AllowUnindexed || Seekable(indices, c.Name, null))
+                var unindexed = o.IsUnindexedAllowed(c.Name);
+                if (unindexed || Seekable(indices, c.Name, null))
                 {
                     props |= TableDataColumnProps.CanSort | TableDataColumnProps.Filter | TableDataColumnProps.OrderFilter;
                     if (IsText(c))
                         props |= TableDataColumnProps.TextFilter;
+                    if (!unindexed)
+                        props |= TableDataColumnProps.SeekFiltersOnly;
                 }
-                if (c.PrimaryKey)
-                    props |= TableDataColumnProps.IsKey;
                 var col = new TableDataColumn
                 {
                     Name = c.Name,
@@ -322,11 +681,61 @@ namespace SysWeaver.Db
                     col.Title = ov.Title ?? col.Title;
                     col.Format = ov.Format ?? col.Format;
                     col.Desc = ov.Desc ?? col.Desc;
-                    col.Props = ov.Props == 0 ? col.Props : (col.Props & (granted | TableDataColumnProps.IsKey)) | (ov.Props & ~granted);
+                    // the rights stay the served ones; IsKey / CanChart are set below (the [TableData*] primary key numbers are kept)
+                    col.Props = (col.Props & Granted) | (ov.Props & ~(Granted | TableDataColumnProps.IsKey | TableDataColumnProps.CanChart));
                 }
                 cols[k] = col;
             }
+            KeyFlags(table, cols, indices);
             return (cols, ords.ToArray());
+        }
+
+        /// <summary>
+        /// The key flags of the old GetAsTableData (DbDataType: chart keys): the [TableData*] primary keys keep their numbers, the primary key
+        /// columns of the table that have none are numbered after them in column order (IsPrimaryKey1..7), other columns that lead an index are
+        /// IsKey, and when there is a primary key the columns of a chart type that aren't one can be charted (CanChart). More than 7
+        /// primary keys: none is flagged.
+        /// </summary>
+        static void KeyFlags(DbDynTable table, TableDataColumn[] cols, List<IReadOnlyList<String>> indices)
+        {
+            var all = table.Columns;
+            var keys = 0;
+            foreach (var col in cols)
+                if ((col.Props & TableDataColumnProps.AnyPrimaryKey) != 0)
+                    ++keys;
+            foreach (var col in cols)
+            {
+                var i = table.IndexOf(col.Name);
+                if (i < 0)
+                    continue;
+                var c = all[i];
+                if (c.PrimaryKey)
+                {
+                    if ((col.Props & TableDataColumnProps.AnyPrimaryKey) == 0 && ++keys <= 7)
+                        col.Props |= (TableDataColumnProps)(keys * (int)TableDataColumnProps.IsPrimaryKey1);
+                }
+                else if (Seekable(indices, c.Name, null))
+                    col.Props |= TableDataColumnProps.IsKey;
+            }
+            if (keys > 7)
+            {
+                foreach (var col in cols)
+                    col.Props &= ~TableDataColumnProps.AnyPrimaryKey;
+                return;
+            }
+            if (keys > 0)
+                ChartFlags(cols);
+        }
+
+        /// <summary>
+        /// CanChart on the columns of a chart type that aren't a primary key (the table has one)
+        /// </summary>
+        static void ChartFlags(TableDataColumn[] cols)
+        {
+            var charts = TableDataTools.ChartTypes;
+            foreach (var col in cols)
+                if ((col.Props & TableDataColumnProps.AnyPrimaryKey) == 0 && charts.Contains(col.Type))
+                    col.Props |= TableDataColumnProps.CanChart;
         }
 
         /// <summary>
@@ -367,6 +776,8 @@ namespace SysWeaver.Db
                 return v is String es ? Enum.Parse(t, es, true) : Enum.ToObject(t, v);
             if (t == typeof(byte[]) && v is String hs)
                 return Convert.FromHexString(hs);
+            if (t == typeof(DateOnly) && v is DateTime dt)
+                return DateOnly.FromDateTime(dt);
             return Convert.ChangeType(v, t, CultureInfo.InvariantCulture);
         }
 
@@ -375,6 +786,84 @@ namespace SysWeaver.Db
         /// <summary>
         /// A request filter value converted to the column's CLR type (no implicit casts on the server that would disable an index)
         /// </summary>
+        static bool IsInteger(Type t) => t == typeof(sbyte) || t == typeof(byte) || t == typeof(short) || t == typeof(ushort) || t == typeof(int)
+            || t == typeof(uint) || t == typeof(long) || t == typeof(ulong);
+
+        /// <summary>
+        /// The column types (and values) of a typed page as the old GetAsTableData&lt;T&gt; served them, from the member instead of the physical
+        /// column: a bool member on a TINYINT column is a Boolean (true / false, not an SByte 0 / 1), a numeric member on another numeric column
+        /// type gets its own type, an enum member keeps its TableDataTools type name (the value stays the number). The chart flag follows the
+        /// new type.
+        /// </summary>
+        static void MemberTypes<T>(DbTable<T> table, TableData page, TableDataColumn[] cols, TableDataColumn[] attr)
+        {
+            if (cols == null || cols.Length == 0)
+                return;
+            var members = MembersOf(table, cols);
+            Dictionary<String, String> attrTypes = null;
+            if (attr != null)
+            {
+                attrTypes = new Dictionary<String, String>(StringComparer.Ordinal);
+                foreach (var a in attr)
+                    if (a?.Name != null && a.Type != null)
+                        attrTypes.TryAdd(a.Name, a.Type);
+            }
+            var charts = TableDataTools.ChartTypes;
+            var hasKey = false;
+            foreach (var c in cols)
+                if ((c.Props & TableDataColumnProps.AnyPrimaryKey) != 0)
+                    hasKey = true;
+            var convert = new Type[cols.Length];
+            var any = false;
+            for (var i = 0; i < cols.Length; ++i)
+            {
+                var m = members[i];
+                if (m == null)
+                    continue;
+                var target = Nullable.GetUnderlyingType(m.Type) ?? m.Type;
+                String type = null;
+                if (target.IsEnum)
+                    type = attrTypes != null && attrTypes.TryGetValue(m.Name, out var at) ? at : null;
+                else if ((target == typeof(bool) || target.IsPrimitive || target == typeof(decimal)) && target != typeof(char) && target.FullName != cols[i].Type)
+                {
+                    type = target.FullName;
+                    convert[i] = target;
+                    any = true;
+                }
+                // a nullable member keeps the TableDataTools type name (System.Nullable`1[..], not a chart type), as the old pages
+                if (target != m.Type && attrTypes != null && attrTypes.TryGetValue(m.Name, out var nt))
+                    type = nt;
+                if (type == null || type == cols[i].Type)
+                    continue;
+                var c = cols[i];
+                c.Type = type;
+                var chart = hasKey && (c.Props & TableDataColumnProps.AnyPrimaryKey) == 0 && charts.Contains(type);
+                c.Props = chart ? c.Props | TableDataColumnProps.CanChart : c.Props & ~TableDataColumnProps.CanChart;
+            }
+            if (!any || page.Rows == null)
+                return;
+            foreach (var row in page.Rows)
+            {
+                var v = row.Values;
+                if (v == null || v.Length != cols.Length)
+                    continue;
+                for (var i = 0; i < v.Length; ++i)
+                {
+                    var t = convert[i];
+                    if (t == null || v[i] == null || v[i].GetType() == t)
+                        continue;
+                    try
+                    {
+                        v[i] = t == typeof(bool) ? Convert.ToInt64(v[i], CultureInfo.InvariantCulture) != 0 : Convert.ChangeType(v[i], t, CultureInfo.InvariantCulture);
+                    }
+                    catch (Exception ex) when (ex is FormatException || ex is InvalidCastException || ex is OverflowException)
+                    {
+                        // a stored value the member can't hold: served as stored
+                    }
+                }
+            }
+        }
+
         static Object Parse(String s, Type t, String column)
         {
             try
@@ -400,6 +889,14 @@ namespace SysWeaver.Db
                     return Guid.Parse(v);
                 if (t == typeof(byte[]))
                     return Convert.FromHexString(v);
+                // a bool member on an integer column (an old TINYINT table): served as a Boolean, filtered as 1 / 0
+                if (IsInteger(t))
+                {
+                    if (String.Equals(v, "true", StringComparison.OrdinalIgnoreCase))
+                        return Convert.ChangeType(1, t, CultureInfo.InvariantCulture);
+                    if (String.Equals(v, "false", StringComparison.OrdinalIgnoreCase))
+                        return Convert.ChangeType(0, t, CultureInfo.InvariantCulture);
+                }
                 return Convert.ChangeType(v, t, CultureInfo.InvariantCulture);
             }
             catch (Exception ex) when (ex is FormatException || ex is InvalidCastException || ex is OverflowException || ex is ArgumentException)
@@ -862,33 +1359,41 @@ namespace SysWeaver.Db
                     query = d.FullTextRewrite(null)?.Invoke(text) ?? text;
                 return q => q.Where($"{new DbRaw(before)}{query}{new DbRaw(after)}");
             }
-            // LIKE: a prefix match on the served text columns that lead an index (seeks), every word on any of them; AllowUnindexed: contains
-            // on every served text column. Without a plan check only ONE column is searched (an OR over several columns can't be bounded).
+            // LIKE: a prefix match on the served text columns that lead an index (seeks), every word on any of them; a column with unindexed
+            // conditions allowed (AllowUnindexed / AllowUnindexedColumns): contains on it, also when it isn't indexed. Without a plan check
+            // only ONE column is searched (an OR over several columns can't be bounded), unless the whole table allows unindexed conditions.
             var indices = SeekIndices(table);
             var quoted = new List<String>();
+            var contains = new List<bool>();
             foreach (var col in cols)
             {
                 var c = table.Columns[table.IndexOf(col.Name)];
                 if (!IsText(c))
                     continue;
-                if (!o.AllowUnindexed && !Seekable(indices, c.Name, null))
+                var unindexed = o.IsUnindexedAllowed(c.Name);
+                if (!unindexed && !Seekable(indices, c.Name, null))
                     continue;
                 quoted.Add(table.Col(c.Name).Quoted);
+                contains.Add(unindexed);
                 if (!planned && !o.AllowUnindexed)
                     break;
             }
             if (quoted.Count == 0)
                 throw Refuse(DbTableDataRefusal.NoSearch, String.Concat("The table ", table.Ref.Quoted, " has no searchable column (no full text index, no indexed text column)"));
-            var patterns = new String[words.Count];
-            for (var i = 0; i < patterns.Length; ++i)
+            // per word: the prefix pattern and the contains pattern
+            var prefixes = new String[words.Count];
+            var infixes = new String[words.Count];
+            for (var i = 0; i < prefixes.Length; ++i)
             {
                 var e = d.EscapeLike(words[i]);
-                patterns[i] = o.AllowUnindexed ? String.Concat("%", e, "%") : String.Concat(e, "%");
+                prefixes[i] = String.Concat(e, "%");
+                infixes[i] = String.Concat("%", e, "%");
             }
             var qs = quoted.ToArray();
+            var cs = contains.ToArray();
             return q =>
             {
-                foreach (var p in patterns)
+                for (var w = 0; w < prefixes.Length; ++w)
                 {
                     var h = new DbSqlHandler(32 * qs.Length, qs.Length, q);
                     for (var i = 0; i < qs.Length; ++i)
@@ -897,7 +1402,7 @@ namespace SysWeaver.Db
                             h.AppendLiteral(" OR ");
                         h.AppendLiteral(qs[i]);
                         h.AppendLiteral(" LIKE ");
-                        h.AppendFormatted(p);
+                        h.AppendFormatted(cs[i] ? infixes[w] : prefixes[w]);
                     }
                     q.Where(h);
                 }
@@ -997,7 +1502,7 @@ namespace SysWeaver.Db
                 names[i] = cols[i].Name;
                 served.Add(cols[i].Name);
             }
-            var title = o.Title ?? table.Name;
+            var title = o.Title ?? (o.TitleSet ? null : table.Name);
             var res = new TableData
             {
                 Title = title,
@@ -1022,8 +1527,8 @@ namespace SysWeaver.Db
                 if (c.Equality)
                     equal.Add(c.Column);
             var indices = SeekIndices(table);
-            if (!o.AllowUnindexed)
-                foreach (var c in conds)
+            foreach (var c in conds)
+                if (!o.IsUnindexedAllowed(c.Column))
                     if (!c.Seeks || !Seekable(indices, c.Column, equal))
                         throw Refuse(DbTableDataRefusal.NotIndexed, String.Concat("The filter on \"", c.Column, "\" can't use an index (allowed: Equals / AnyOf / ranges / StartsWith and their seekable inverses, on a column that leads an index or follows equality filtered index columns)"));
             var d = table.Dialect;
@@ -1031,7 +1536,7 @@ namespace SysWeaver.Db
             var explain = o.MaxEstimatedRows > 0 || o.MaxPartitionsScanned > 0 ? HookText(d, 0, 0) ?? (d.PlanMode != null ? "" : null) : null;
             var planned = explain != null && o.MaxEstimatedRows > 0;
             var search = Search(table, request, o, cols, sensitive, planned);
-            // order: only seekable columns unless AllowUnindexed
+            // order: only seekable columns unless unindexed conditions are allowed on the column (AllowUnindexed / AllowUnindexedColumns)
             var order = new List<(String Name, bool Desc)>();
             var sortScan = false;
             if (request.Order != null)
@@ -1046,7 +1551,7 @@ namespace SysWeaver.Db
                         throw Refuse(DbTableDataRefusal.NotServed, String.Concat("The column \"", n, "\" can't be sorted (not served)"));
                     if (!Seekable(indices, table.Columns[i].Name, equal))
                     {
-                        if (!o.AllowUnindexed)
+                        if (!o.IsUnindexedAllowed(table.Columns[i].Name))
                             throw Refuse(DbTableDataRefusal.NotIndexed, String.Concat("The column \"", n, "\" can't be sorted (not indexed)"));
                         sortScan = true;
                     }
@@ -1203,12 +1708,27 @@ namespace SysWeaver.Db
     /// <summary>
     /// The options of a TableData handler (<see cref="DbTableData"/>): what is served and the limits that keep a request cheap on big tables.
     /// </summary>
-    public sealed class DbTableDataOptions
+    public class DbTableDataOptions
     {
         /// <summary>
-        /// The table title (default: the row type's name for typed tables, the table name for dynamic tables)
+        /// The table title (default: the row type's name for typed tables, the table name for dynamic tables; set to null: no title)
         /// </summary>
-        public String Title { get; set; }
+        public String Title
+        {
+            get => TheTitle;
+            set
+            {
+                TheTitle = value;
+                TitleSet = true;
+            }
+        }
+
+        String TheTitle;
+
+        /// <summary>
+        /// Title was assigned (an explicit null = no title, like the old GetAsTableData with a null table name)
+        /// </summary>
+        internal bool TitleSet;
 
         /// <summary>
         /// Hard cap on rows per request, look ahead included (client requests can't exceed it; 0 or less = no cap, trusted callers only)
@@ -1221,13 +1741,52 @@ namespace SysWeaver.Db
         public long RefreshRate { get; set; } = 30_000;
 
         /// <summary>
+        /// Typed tables (GetAsync&lt;T&gt;) with the default column list: also serve the members of T that TableDataTools serves but that
+        /// are not columns (computed [DbIgnore] getters, ex: an icon or a link built from stored members), like the old GetAsTableData&lt;T&gt;.
+        /// The page then has the columns of TableDataTools.GetCols&lt;T&gt;() in that order (TableDataTools.GetColumnIndex&lt;T&gt; indices
+        /// stay valid, except after a [DbSensitive] member, which is never served). Their values come from a row of T materialized from the
+        /// stored values of the page row; they can't be sorted or filtered. Default true.
+        /// </summary>
+        public bool ServeComputed { get; set; } = true;
+
+        /// <summary>
         /// Allow filters / sorting / search that can't use an index. Default false: a filter / sort is accepted only when it can SEEK:
         /// Equals / AnyOf / ranges (LessThan .. GreaterEqual, InRange, OutsideRange) / StartsWith and their inverses that are still ranges, on
         /// the LEADING column of an index (or the next column after equality conditions on the previous ones), never Contains / EndsWith /
         /// NotEqual / NoneOf or their inverses, values converted to the column type (no implicit casts that disable the index). Full text and
         /// partial indices never count. The plan check (<see cref="MaxEstimatedRows"/>) still applies with AllowUnindexed.
+        /// Applies to the whole table (every column); <see cref="AllowUnindexedColumns"/> allows it on some columns only. Keep it off on big
+        /// tables: an unindexed condition reads the whole table (minutes on a big one) unless the plan check refuses it.
+        /// The served column props follow it: a column with unindexed conditions allowed gets every filter of its type and sorting, a column
+        /// that only seeks gets <see cref="TableDataColumnProps.SeekFiltersOnly"/> (the table UI then offers only the operations that seek),
+        /// any other column gets no sort / filter flag.
         /// </summary>
         public bool AllowUnindexed { get; set; }
+
+        /// <summary>
+        /// Allow filters / sorting / search that can't use an index on these columns only (column names, case insensitive; on a typed table
+        /// also member names, see <see cref="DbTableDataOptions{T}.AllowUnindexedOn"/>): every filter operation, sorting, and a contains
+        /// search, as <see cref="AllowUnindexed"/> does for the whole table. The other columns stay seek only. The plan check
+        /// (<see cref="MaxEstimatedRows"/>) still applies. Use it for columns of tables that are small, or for columns users always combine
+        /// with a selective seekable filter (the plan check refuses the rest). null = none (the default).
+        /// </summary>
+        public IReadOnlyCollection<String> AllowUnindexedColumns { get; set; }
+
+        /// <summary>
+        /// True if conditions that can't use an index are allowed on the column (AllowUnindexed, or the column is in AllowUnindexedColumns)
+        /// </summary>
+        public bool IsUnindexedAllowed(String column)
+        {
+            if (AllowUnindexed)
+                return true;
+            var s = AllowUnindexedColumns;
+            if (s == null || column == null)
+                return false;
+            foreach (var n in s)
+                if (String.Equals(n, column, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            return false;
+        }
 
         /// <summary>
         /// Refuse a request that reads more partitions than this (0 = no check). Checked only on tables that have more partitions: from the
@@ -1289,7 +1848,7 @@ namespace SysWeaver.Db
         /// The full text index used for TableDataRequest.SearchText (MySql FULLTEXT / PostgreSql tsvector) when the request names none
         /// (TableDataRequest.SearchIndex wins). null = the index named "FullText", else the first full text index of the table. An index that
         /// covers a sensitive column is never used. Without a full text index the search is a LIKE prefix match per word over the served text
-        /// columns that lead an index (with AllowUnindexed: contains, over every served text column; without a plan check: the first such column
+        /// columns that lead an index (with AllowUnindexed: contains, over every served text column; AllowUnindexedColumns: contains on those columns, also unindexed ones; without a plan check: the first such column
         /// only). A table with neither refuses search requests. The words of the text must all match (SearchNatural, the default: "+word*"
         /// per word in MySql boolean mode); SearchNatural = false passes the text as the server's query syntax (MySql boolean mode, PostgreSql
         /// to_tsquery): the portable grammar of Sql.Match. The server's full text rules apply (MySql innodb_ft_min_token_size, stop words).
@@ -1306,8 +1865,126 @@ namespace SysWeaver.Db
         /// <summary>
         /// Debug only: the main limits
         /// </summary>
-        public override String ToString() => String.Concat(Title ?? "(no title)", ", max ", MaxAllowedRows.ToString(), " rows, ", AllowUnindexed ? "unindexed allowed" : "seek only", ", max estimate ", MaxEstimatedRows.ToString());
+        public override String ToString() => String.Concat(Title ?? "(no title)", ", max ", MaxAllowedRows.ToString(), " rows, ", AllowUnindexed ? "unindexed allowed" : AllowUnindexedColumns?.Count > 0 ? String.Concat("unindexed allowed on ", String.Join(", ", AllowUnindexedColumns)) : "seek only", ", max estimate ", MaxEstimatedRows.ToString());
 #endif//DEBUG
+    }
+
+    /// <summary>
+    /// The options of a typed table (DbTableData.GetAsync&lt;T&gt; / GetTypedAsync&lt;T&gt;): the plain options plus column edits by member
+    /// (a lambda, no column indices) and extra columns computed from the row.
+    /// Edits run on the served columns before HandleCc: no ModifyColumns / Cols == null handling, no column indices.
+    /// Ex: <c>o => o.Hide(x => x.ClientId, r.Param != null).Format(x => x.Id, link).Add("Code", x => Encode(x.Id))</c>
+    /// </summary>
+    /// <typeparam name="T">The row type</typeparam>
+    public sealed class DbTableDataOptions<T> : DbTableDataOptions
+    {
+        internal List<(String Member, Action<TableDataColumn> Edit)> Edits;
+        internal List<DbTableDataExtraColumn<T>> Extras;
+        internal HashSet<String> Removed;
+
+        /// <summary>
+        /// Don't serve the columns of these members (never selected, ex: a fingerprint or a big blob). Computed columns are computed from
+        /// the served members only: a removed member is default there. Ex: o.Remove(x => x.Fingerprint)
+        /// </summary>
+        public DbTableDataOptions<T> Remove(params System.Linq.Expressions.Expression<Func<T, Object>>[] members)
+        {
+            ArgumentNullException.ThrowIfNull(members);
+            foreach (var m in members)
+                (Removed ??= new(StringComparer.Ordinal)).Add(DbTableDataMembers.NameOf(m));
+            return this;
+        }
+
+        /// <summary>
+        /// Allow filters / sorting / search that can't use an index on the columns of these members only (adds them to
+        /// <see cref="DbTableDataOptions.AllowUnindexedColumns"/>): every filter operation of the column type, sorting and a contains search,
+        /// the column props say so (the table UI offers them). The other columns stay seek only, the plan check
+        /// (<see cref="DbTableDataOptions.MaxEstimatedRows"/>) still applies. Ex: o.AllowUnindexedOn(x => x.Note, x => x.UserAgent)
+        /// </summary>
+        public DbTableDataOptions<T> AllowUnindexedOn(params System.Linq.Expressions.Expression<Func<T, Object>>[] members)
+        {
+            ArgumentNullException.ThrowIfNull(members);
+            var s = AllowUnindexedColumns == null ? new HashSet<String>(StringComparer.OrdinalIgnoreCase) : new HashSet<String>(AllowUnindexedColumns, StringComparer.OrdinalIgnoreCase);
+            foreach (var m in members)
+                s.Add(DbTableDataMembers.NameOf(m));
+            AllowUnindexedColumns = s;
+            return this;
+        }
+
+        /// <summary>
+        /// Edit the served column of a member (title, format, description, props). A member that isn't served (sensitive, not in
+        /// <see cref="DbTableDataOptions.Columns"/>) is ignored. The sort / filter props can be removed, never added (they are the server's,
+        /// see <see cref="DbTableDataOptions.AllowUnindexedColumns"/>). Ex: o.Column(x => x.Id, c => c.Desc = "The id")
+        /// </summary>
+        public DbTableDataOptions<T> Column(System.Linq.Expressions.Expression<Func<T, Object>> member, Action<TableDataColumn> edit)
+            => Column(DbTableDataMembers.NameOf(member), edit);
+
+        /// <summary>
+        /// Edit the served column with this name (a member name, a column name or the name of an extra column), ignored when not served
+        /// </summary>
+        public DbTableDataOptions<T> Column(String name, Action<TableDataColumn> edit)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(name);
+            ArgumentNullException.ThrowIfNull(edit);
+            (Edits ??= new()).Add((name, edit));
+            return this;
+        }
+
+        /// <summary>
+        /// Hide (or show) the column of a member (the TableDataColumnProps.Hide flag). Ex: o.Hide(x => x.ClientId, r.Param != null)
+        /// </summary>
+        public DbTableDataOptions<T> Hide(System.Linq.Expressions.Expression<Func<T, Object>> member, bool hide = true)
+            => Column(member, c => c.Props = hide ? c.Props | TableDataColumnProps.Hide : c.Props & ~TableDataColumnProps.Hide);
+
+        /// <summary>
+        /// Set the display format of the column of a member (ex: new TableDataUrlAttribute("{0}", link).Value)
+        /// </summary>
+        public DbTableDataOptions<T> Format(System.Linq.Expressions.Expression<Func<T, Object>> member, String format)
+            => Column(member, c => c.Format = format);
+
+        /// <summary>
+        /// Add a column computed from the row: a T materialized from the stored values of the page row (members that are not served stay
+        /// default). Placed after the served columns in the order added, or right after the column of a member (after). It can't be
+        /// sorted or filtered. Ex: o.Add("Code", x => CodeGen.Encode(x.Id), c => c.Format = link, after: x => x.Id)
+        /// </summary>
+        /// <typeparam name="TValue">The value type (the column's type)</typeparam>
+        /// <param name="name">The column name (unique on the page)</param>
+        /// <param name="value">The value of a row</param>
+        /// <param name="edit">Optional: title, format, description, props of the new column (the title defaults to the name)</param>
+        /// <param name="after">Optional: the member whose column the new column follows (default: at the end)</param>
+        public DbTableDataOptions<T> Add<TValue>(String name, Func<T, TValue> value, Action<TableDataColumn> edit = null, System.Linq.Expressions.Expression<Func<T, Object>> after = null)
+        {
+            ArgumentException.ThrowIfNullOrEmpty(name);
+            ArgumentNullException.ThrowIfNull(value);
+            var c = new TableDataColumn { Name = name, Title = name, Type = (Nullable.GetUnderlyingType(typeof(TValue)) ?? typeof(TValue)).FullName };
+            edit?.Invoke(c);
+            (Extras ??= new()).Add(new DbTableDataExtraColumn<T>(c, x => value(x), after == null ? null : DbTableDataMembers.NameOf(after)));
+            return this;
+        }
+    }
+
+    /// <summary>
+    /// An extra column of a typed table page (DbTableDataOptions&lt;T&gt;.Add)
+    /// </summary>
+    internal sealed record DbTableDataExtraColumn<T>(TableDataColumn Column, Func<T, Object> Value, String After);
+
+    /// <summary>
+    /// Member names from member lambdas
+    /// </summary>
+    internal static class DbTableDataMembers
+    {
+        /// <summary>
+        /// The member name of x => x.Member (boxing conversions allowed)
+        /// </summary>
+        public static String NameOf(System.Linq.Expressions.LambdaExpression e)
+        {
+            ArgumentNullException.ThrowIfNull(e);
+            var b = e.Body;
+            while (b is System.Linq.Expressions.UnaryExpression u && (u.NodeType == System.Linq.Expressions.ExpressionType.Convert || u.NodeType == System.Linq.Expressions.ExpressionType.ConvertChecked))
+                b = u.Operand;
+            if (b is System.Linq.Expressions.MemberExpression m && m.Expression is System.Linq.Expressions.ParameterExpression)
+                return m.Member.Name;
+            throw new ArgumentException(String.Concat("Expected a member of the row (x => x.Member), got ", e.Body.ToString()), nameof(e));
+        }
     }
 
     /// <summary>

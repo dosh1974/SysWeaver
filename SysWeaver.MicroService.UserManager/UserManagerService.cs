@@ -9,7 +9,6 @@ using SysWeaver.Compression;
 using SysWeaver.Db;
 using SysWeaver.Net;
 using SysWeaver.Security;
-using SimpleStack.Orm;
 using SysWeaver.Data;
 using SysWeaver.MicroService.Db;
 using SysWeaver.IsoData;
@@ -158,7 +157,7 @@ namespace SysWeaver.MicroService
             var uid = GetUid(s.Auth);
             if (uid == 0)
                 return false;
-            using var c = await DbGetAsync().ConfigureAwait(false);
+            await using var c = await DbGetAsync().ConfigureAwait(false);
             return (await GetUndoEmails(c, uid).ConfigureAwait(false)).Count > 0;
         }
 
@@ -338,7 +337,7 @@ namespace SysWeaver.MicroService
 
 
             Manager = manager;
-            var db = new MySqlDbSimpleStack(p, manager);
+            var db = LegacyStart(p, manager);
             Db = db;
             Data = DataBlob.Get("json", "br", CompEncoderLevels.Best);
 
@@ -485,10 +484,10 @@ namespace SysWeaver.MicroService
             //  The database can't be used (or isn't ready yet: the migration runs)
             if (!PiiReady.Task.IsCompletedSuccessfully)
                 return true;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
                 var now = DateTime.UtcNow;
-                await c.DeleteAllAsync<DbAction>(x => now > x.Expiration).ConfigureAwait(false);
+                await c.DeleteAsync<DbAction>(x => now > x.Expiration).ConfigureAwait(false);
             }
             return true;
         }
@@ -501,27 +500,71 @@ namespace SysWeaver.MicroService
             Interlocked.Exchange(ref PruneTask, null)?.Dispose();
             //  The password reset work that waits ends (the running sends finish)
             ResetPasswordStop.Cancel();
+            //  MIGRATION: the old stack was never disposed; the new Database is disposed where the service is (doc section 4), started from this sync Dispose
+            Db.DisposeAsync().AsTask().RunAsync();
         }
 
         readonly String HtmlLogo;
         readonly String HtmlLogoGradient;
 
         /// <summary>
+        /// Start the database. The old DbParams.ReadOnly only meant "never create or alter tables" (writes were allowed), the new one is strict (writes throw):
+        /// a read only config starts a writable database that creates nothing implicitly, and <see cref="InitTable{T}"/> skips the tables (as before).
+        /// </summary>
+        /// <param name="p">The parameters (keep their ReadOnly value: the service reads it)</param>
+        /// <param name="msg">Where to log</param>
+        /// <returns>The database (started, see <see cref="Database.Ready"/>)</returns>
+        // MIGRATION: old ReadOnly = "don't create / alter tables" (writes were allowed); the new DbParams.ReadOnly is strict.
+        static Database LegacyStart(DbParams p, IMessageHost msg)
+        {
+            var ro = p.ReadOnly;
+            if (!ro)
+                return Database.Start(p, msg);
+            p.ReadOnly = false;
+            var auto = p.AutoEnsure;
+            p.AutoEnsure = false;
+            var policy = p.SchemaPolicy;
+            p.SchemaPolicy = DbSchemaPolicy.ReportOnly;   // never creates or alters anything (schema, tables, columns, indices): only reports                 // nothing is created implicitly
+            try
+            {
+                return Database.Start(p, msg);    // snapshot
+            }
+            finally
+            {
+                p.ReadOnly = ro;                  // the service keeps reading p.ReadOnly as before
+                p.AutoEnsure = auto;
+                p.SchemaPolicy = policy;
+            }
+        }
+
+        // MIGRATION: old InitTable/ValidateTable added missing columns and indices (it also altered / dropped columns: not done anymore)
+        static readonly DbSchemaPolicy LegacyPolicy = DbSchemaPolicy.AddMissing;
+
+        /// <summary>
+        /// The old MySqlDbSimpleStack.InitTable: nothing when the service is read only, else create the default table of T if it's missing and add missing columns / indices
+        /// </summary>
+        /// <typeparam name="T">The row type</typeparam>
+        /// <param name="db">The database</param>
+        async Task InitTable<T>(Database db)
+        {
+            if (Params.ReadOnly)
+                return;
+            await db.EnsureAsync(LegacyPolicy, db.Table<T>()).ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// Init the tables that don't hold protected values (the user, e-mail and phone tables are made by <see cref="InitProtectedTables"/>, after the migration)
         /// </summary>
-        /// <remarks>db.Init must have been called (and the migration lock should be held, see <see cref="InitAndMigrate"/>)</remarks>
-        static async Task InitTables(MySqlDbSimpleStack db)
+        /// <remarks>db.Ready must have completed (and the migration lock should be held, see <see cref="InitAndMigrate"/>)</remarks>
+        async Task InitTables(Database db)
         {
-            using (var c = await db.GetAsync().ConfigureAwait(false))
-            {
-                await db.InitTable<DbToken>(c).ConfigureAwait(false);
-                await db.InitTable<DbAction>(c).ConfigureAwait(false);
-                await db.InitTable<DbAuthPassKey>(c).ConfigureAwait(false);
-                await db.InitTable<DbAuthPassword>(c).ConfigureAwait(false);
-                await db.InitTable<DbUserData>(c).ConfigureAwait(false);
-                await db.InitTable<DbUserDataString>(c).ConfigureAwait(false);
-                await db.InitTable<DbUserManagerMeta>(c).ConfigureAwait(false);
-            }
+            await InitTable<DbToken>(db).ConfigureAwait(false);
+            await InitTable<DbAction>(db).ConfigureAwait(false);
+            await InitTable<DbAuthPassKey>(db).ConfigureAwait(false);
+            await InitTable<DbAuthPassword>(db).ConfigureAwait(false);
+            await InitTable<DbUserData>(db).ConfigureAwait(false);
+            await InitTable<DbUserDataString>(db).ConfigureAwait(false);
+            await InitTable<DbUserManagerMeta>(db).ConfigureAwait(false);
         }
         /// <summary>
         /// Get the variables used by the message templates
@@ -607,7 +650,7 @@ namespace SysWeaver.MicroService
                 throw new UserDoNotExistException(userId.ToString());
             var userName = user.NickName ?? user.UserName;
             List<String> targets;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
                 targets = await GetUserComTargets(c, userId).ConfigureAwait(false);
             if (targets.Count <= 0)
                 throw new UserHaveNoComs();
@@ -707,7 +750,7 @@ namespace SysWeaver.MicroService
                 throw new UserDoNotExistException(userId.ToString());
             var userName = user.NickName ?? user.UserName;
             List<String> targets;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
                 targets = await GetUserComTargets(c, userId).ConfigureAwait(false);
             if (targets.Count <= 0)
                 throw new UserHaveNoComs();
@@ -827,7 +870,7 @@ namespace SysWeaver.MicroService
         }
 
 
-        async Task<List<String>> GetUserComTargets(OrmConnection c, long userId)
+        async Task<List<String>> GetUserComTargets(DbSession c, long userId)
         {
             List<String> targets = new List<string>();
             targets.AddRange((await GetDbEmails(c, userId).ConfigureAwait(false)).Select(x => x.Email));
@@ -879,8 +922,9 @@ namespace SysWeaver.MicroService
             var id = getIdFromData(actionData.Item2);
             if (id == 0)
                 throw new TokenExpiredException();
-            using var c = await DbGetAsync().ConfigureAwait(false);
-            using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+            await using var c = await DbGetAsync().ConfigureAwait(false);
+            //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
+            await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
             var authData = await GetDbUser(c, id).ConfigureAwait(false);
             if (authData == null)
                 throw new UserNoLongerExistException(id);
@@ -960,15 +1004,16 @@ namespace SysWeaver.MicroService
             try
             {
 
-                using var c = await DbGetAsync().ConfigureAwait(false);
-                var dp = c.DialectProvider;
-                var colName = dp.GetQuotedColumnName(nameof(DbUser.Id));
-                var tableName = dp.GetQuotedTableName(ModelDefinition<DbUser>.Definition);
-                var cmd = String.Concat("SELECT COUNT(", colName, "), MAX(", colName, ") FROM ", tableName);
-                using var reader = await c.ReaderCommandAsync(cmd).ConfigureAwait(false);
+                await using var c = await DbGetAsync().ConfigureAwait(false);
+                var tableName = Db.Table<DbUser>();
+                var colName = tableName.Col(x => x.Id);
+                await using var reader = await c.ReaderAsync($"SELECT COUNT({colName}), MAX({colName}) FROM {tableName}").ConfigureAwait(false);
                 if (await reader.ReadAsync().ConfigureAwait(false))
                 {
-                    stats = new UserStats(now, reader.GetInt64(0), Math.Max(0, reader.GetInt64(1)), null);
+                    //  Read through the ADO.NET reader: MAX on an empty table is NULL and GetInt64 throws (the catch below makes it the stats error, as before);
+                    //  DbReader.Get<long> would return 0 instead
+                    var ir = reader.Inner;
+                    stats = new UserStats(now, ir.GetInt64(0), Math.Max(0, ir.GetInt64(1)), null);
                     Interlocked.Exchange(ref Stats, stats);
                     return stats;
                 }
@@ -996,7 +1041,7 @@ namespace SysWeaver.MicroService
         /// <returns>True if at least one user account exists</returns>
         public async Task<bool> HaveAnyUser()
         {
-            using var c = await DbGetAsync().ConfigureAwait(false);
+            await using var c = await DbGetAsync().ConfigureAwait(false);
             return (await c.CountAsync<DbUser>().ConfigureAwait(false)) > 0;
         }
 
@@ -1009,7 +1054,7 @@ namespace SysWeaver.MicroService
         {
             if (uid == 0)
                 return false;
-            using var c = await DbGetAsync().ConfigureAwait(false);
+            await using var c = await DbGetAsync().ConfigureAwait(false);
             //  A row without a hash is no password (GetSaltAsync adds one for a user without a password when anyone asks for the salt)
             return IsUsablePassword(await c.FirstOrDefaultAsync<DbAuthPassword>(x => x.UserId == uid).ConfigureAwait(false));
         }
@@ -1024,7 +1069,7 @@ namespace SysWeaver.MicroService
         {
             if (uid == 0)
                 return false;
-            using var c = await DbGetAsync().ConfigureAwait(false);
+            await using var c = await DbGetAsync().ConfigureAwait(false);
             return (await GetDbEmail(c, uid).ConfigureAwait(false)) != null;
         }
 
@@ -1037,7 +1082,7 @@ namespace SysWeaver.MicroService
         {
             if (uid == 0)
                 return false;
-            using var c = await DbGetAsync().ConfigureAwait(false);
+            await using var c = await DbGetAsync().ConfigureAwait(false);
             return (await GetDbPhone(c, uid).ConfigureAwait(false)) != null;
         }
 
@@ -1066,7 +1111,7 @@ namespace SysWeaver.MicroService
         /// <param name="login">True to sign in the new user</param>
         /// <param name="beforeCommit">Optional function that is called with the connection and the new user id before the transaction is committed (to add auth methods atomically)</param>
         /// <returns>The new user</returns>
-        async Task<Authorization> CreateUser(AddUserRequest r, HttpServerRequest context, bool login, Func<OrmConnection, long, Task> beforeCommit)
+        async Task<Authorization> CreateUser(AddUserRequest r, HttpServerRequest context, bool login, Func<DbSession, long, Task> beforeCommit)
         {
             var s = context?.Session;
             if (login)
@@ -1090,9 +1135,10 @@ namespace SysWeaver.MicroService
             var tokenSet = tokens == null ? null : new HashSet<String>(tokens.Select(x => x.FastTrimToLower()), StringComparer.Ordinal);
             long id;
             Authorization auth;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
                 if (email != null)
                 {
                     var f = await FindDbEmail(c, email).ConfigureAwait(false);
@@ -1199,9 +1245,10 @@ namespace SysWeaver.MicroService
                 default:
                     throw new Exception("Unsupported identification method");
             }
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
 
                 if (email != null)
                 {
@@ -1284,7 +1331,7 @@ namespace SysWeaver.MicroService
             var user = request.Session?.Auth?.AuthContext as DbUser;
             if (user == null)
                 return null;
-            using var c = await DbGetAsync().ConfigureAwait(false);
+            await using var c = await DbGetAsync().ConfigureAwait(false);
             return await InternalTryGetUserInfo(c, user.Id, user).ConfigureAwait(false);
         }
 
@@ -1295,12 +1342,12 @@ namespace SysWeaver.MicroService
         /// <returns>The id of the user, 0 if no user was found</returns>
         public async Task<long> TryGetUser(String identifier)
         {
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
                 return await FindUser(c, identifier).ConfigureAwait(false);
         }
 
 
-        async Task<UserInfo> InternalTryGetUserInfo(OrmConnection c, long userId, DbUser user = null)
+        async Task<UserInfo> InternalTryGetUserInfo(DbSession c, long userId, DbUser user = null)
         {
             user = user ?? (await GetDbUser(c, userId).ConfigureAwait(false));
             if (user == null)
@@ -1333,7 +1380,7 @@ namespace SysWeaver.MicroService
         /// <returns>The user, null if no user was found</returns>
         public async Task<UserInfo> TryGetUserInfo(String identifier)
         {
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
                 var userId = await FindUser(c, identifier).ConfigureAwait(false);
                 if (userId == 0)
@@ -1349,7 +1396,7 @@ namespace SysWeaver.MicroService
         /// <returns>The user, null if it doesn't exist</returns>
         public async Task<UserInfo> TryGetUserInfo(long userId)
         {
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
                 return await InternalTryGetUserInfo(c, userId).ConfigureAwait(false);
         }
 
@@ -1362,7 +1409,7 @@ namespace SysWeaver.MicroService
         /// <returns>The user data, null if the user doesn't exist</returns>
         public async Task<UserData> TryGetUser(long userId, bool getTokens = false, DbUser user = null)
         {
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
                 user = user ?? (await GetDbUser(c, userId).ConfigureAwait(false));
                 if (user == null)
@@ -1433,9 +1480,10 @@ namespace SysWeaver.MicroService
             }
             Tuple<bool, String, String> res;
             DbUser user;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
                 user = await GetDbUser(c, userId).ConfigureAwait(false);
                 if (user == null)
                     return Tuple.Create(false, (String)null, (String)null);
@@ -1469,9 +1517,10 @@ namespace SysWeaver.MicroService
                 throw new Exception("Name length must be at most " + AuhorizationLimits.MaxUserNameLength + " chars");
             Tuple<bool, String> res;
             DbUser user;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
                 user = await GetDbUser(c, userId).ConfigureAwait(false);
                 if (user == null)
                     return Tuple.Create(false, (String)null);
@@ -1491,9 +1540,10 @@ namespace SysWeaver.MicroService
         {
             var userId = GetUserId(userGuid);
             DbUser user;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
                 user = await GetDbUser(c, userId).ConfigureAwait(false);
                 if (user == null)
                     return false;
@@ -1522,9 +1572,10 @@ namespace SysWeaver.MicroService
         {
             Tuple<bool, String> res;
             DbUser user;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
                 user = await GetDbUser(c, userId).ConfigureAwait(false);
                 if (user == null)
                     return Tuple.Create(false, (String)null);
@@ -1534,7 +1585,7 @@ namespace SysWeaver.MicroService
                 {
                     if (email.Email.FastToLower().FastEquals(newEmail.FastToLower()))
                         return Tuple.Create(false, email.Email);
-                    await c.DeleteAllAsync<DbEmailAddress>(x => x.UserId == userId).ConfigureAwait(false);
+                    await c.DeleteAsync<DbEmailAddress>(x => x.UserId == userId).ConfigureAwait(false);
                 }
                 res = Tuple.Create(true, email?.Email);
                 await InsertEmail(c, new DbEmailAddress
@@ -1643,7 +1694,7 @@ namespace SysWeaver.MicroService
             if (String.IsNullOrEmpty(username))
                 username = email ?? phone;
 
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
                 var fu = await FindDbUserByName(c, username).ConfigureAwait(false);
                 if (fu != null)
@@ -1965,7 +2016,7 @@ namespace SysWeaver.MicroService
         /// <param name="keep">A token to keep (ex: the one just issued), null for none</param>
         /// <param name="types">The action types</param>
         /// <returns>The number of tokens revoked</returns>
-        async Task<int> RevokeActions(OrmConnection c, String subject, String cause, String keep, params String[] types)
+        async Task<int> RevokeActions(DbSession c, String subject, String cause, String keep, params String[] types)
         {
             int n = 0;
             foreach (var type in types)
@@ -1973,13 +2024,15 @@ namespace SysWeaver.MicroService
                 //  The stored keys keep a (keyed) tag prefix, so the tokens of a subject are still found with a "starts with" query
                 var tag = StoredTagPrefix(SubjectTokens.Tag(type, subject));
                 var keepKey = keep == null ? null : ActionKey(keep);
-                var rows = await c.SelectAsync<DbAction>(x => x.Type == type && x.Token.StartsWith(tag)).ConfigureAwait(false);
+                //  MIGRATION: the old SQL was UPPER(Token) LIKE UPPER(tag)% (case insensitive), reproduced with Sql.Upper
+                var rows = await c.SelectAsync<DbAction>(x => x.Type == type && Sql.Upper(x.Token).StartsWith(tag.ToUpper())).ConfigureAwait(false);
                 foreach (var row in rows)
                 {
                     var t = row.Token;
                     if (String.Equals(t, keepKey, StringComparison.Ordinal))
                         continue;
-                    n += await c.DeleteAllAsync<DbAction>(x => x.Token == t).ConfigureAwait(false);
+                    //  Deleted rows (long, was int): at most 1 (by key)
+                    n += (int)await c.DeleteAsync<DbAction>(x => x.Token == t).ConfigureAwait(false);
                     MarkDeadKey(t, cause);
                 }
             }
@@ -1995,7 +2048,7 @@ namespace SysWeaver.MicroService
         /// <param name="evt">The event, one of <see cref="AccountEvents"/></param>
         /// <param name="keep">A token to keep (ex: the restore link just sent because of the event), null for none</param>
         /// <returns>The number of tokens revoked</returns>
-        async Task<int> RevokeOnEvent(OrmConnection c, long userId, String evt, String keep = null)
+        async Task<int> RevokeOnEvent(DbSession c, long userId, String evt, String keep = null)
         {
             int n = 0;
             var kinds = ActionTokenGroups.RevokedBy(evt);
@@ -2054,8 +2107,9 @@ namespace SysWeaver.MicroService
                 shortCode = rng.GetNumericCode(shortCodeDigits);
             }
             var d = Data.ToData(data);
-            using var c = await DbGetAsync().ConfigureAwait(false);
-            using (var tr = await c.BeginTransactionAsync().ConfigureAwait(false))
+            await using var c = await DbGetAsync().ConfigureAwait(false);
+            //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
+            await using (var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false))
             {
                 if ((subject != null) && replace)
                     await RevokeActions(c, subject, CauseReplaced, null, type).ConfigureAwait(false);
@@ -2100,7 +2154,7 @@ namespace SysWeaver.MicroService
             }
             DbAction d;
             token = token.Replace(' ', '+');
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
                 {
                     //  Only a keyed hash of the token is stored (a copy of the database has no working links)
                     var key = ActionKey(token);
@@ -2129,7 +2183,7 @@ namespace SysWeaver.MicroService
         /// <param name="context">The request (to remove a short code from the session), may be null</param>
         /// <param name="mustExist">If true (the default) a <see cref="TokenExpiredException"/> is thrown if no row was deleted</param>
         /// <exception cref="TokenExpiredException">The token row didn't exist (already used) and <paramref name="mustExist"/> is true</exception>
-        async Task DeleteAction(OrmConnection c, String token, String type, HttpServerRequest context, bool mustExist = true)
+        async Task DeleteAction(DbSession c, String token, String type, HttpServerRequest context, bool mustExist = true)
         {
 #if DEBUG
             if (!type.IsAsciiOnly())
@@ -2148,7 +2202,8 @@ namespace SysWeaver.MicroService
                 }
             }
             var key = ActionKey(token);
-            var n = await c.DeleteAllAsync<DbAction>(x => x.Token == key && x.Type == type).ConfigureAwait(false);
+            //  Deleted rows (long, was int): the same test (matched rows of a DELETE = deleted rows)
+            var n = await c.DeleteAsync<DbAction>(x => x.Token == key && x.Type == type).ConfigureAwait(false);
             if (mustExist && (n <= 0))
                 throw new TokenExpiredException();
             MarkDead(token, CauseUsed);
@@ -2288,7 +2343,7 @@ namespace SysWeaver.MicroService
             Error = UserErrors.UserDoesntExist,
         };
 
-        readonly MySqlDbSimpleStack Db;
+        readonly Database Db;
 
 
         #region Custom Data
@@ -2309,7 +2364,7 @@ namespace SysWeaver.MicroService
                 throw new Exception("Guid must be an \"identifier\", only 'a'-'z' and numbers is accepeted (no number at the first position)");
             key = key.FastToLower();
             DbUserData dbData;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
                 dbData = await c.FirstOrDefaultAsync<DbUserData>(s =>
                 {
                     s.Where(x => x.UserGuid == userGuid);
@@ -2342,8 +2397,9 @@ namespace SysWeaver.MicroService
                 UserGuid = userGuid,
                 Data = data == null ? null : Data.ToData(data),
             };
-            using (var c = await DbGetAsync().ConfigureAwait(false))
-                await c.UpdateAsync(dbData).ConfigureAwait(false);
+            //  An upsert: a new key is stored too (was an UPDATE only, old and new code, a new key was never stored)
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
+                await c.UpsertAsync(dbData).ConfigureAwait(false);
         }
 
 
@@ -2362,7 +2418,7 @@ namespace SysWeaver.MicroService
                 throw new Exception("Guid must be an \"identifier\", only 'a'-'z' and numbers is accepeted (no number at the first position)");
             key = key.FastToLower();
             DbUserDataString dbData;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
                 dbData = await c.FirstOrDefaultAsync<DbUserDataString>(s =>
                 {
                     s.Where(x => x.UserGuid == userGuid);
@@ -2394,8 +2450,9 @@ namespace SysWeaver.MicroService
                 UserGuid = userGuid,
                 Data = data,
             };
-            using (var c = await DbGetAsync().ConfigureAwait(false))
-                await c.UpdateAsync(dbData).ConfigureAwait(false);
+            //  An upsert: a new key is stored too (was an UPDATE only, old and new code, a new key was never stored)
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
+                await c.UpsertAsync(dbData).ConfigureAwait(false);
         }
 
         #endregion//Custom Data

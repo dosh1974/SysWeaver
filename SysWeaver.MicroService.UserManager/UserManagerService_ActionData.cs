@@ -104,14 +104,15 @@ namespace SysWeaver.MicroService
         /// (pending links must be requested again), then the format is stored.
         /// </summary>
         /// <param name="db">The database</param>
-        async Task UpgradeActions(MySqlDbSimpleStack db)
+        async Task UpgradeActions(Database db)
         {
-            using var c = await db.GetAsync().ConfigureAwait(false);
+            await using var c = await db.OpenAsync().ConfigureAwait(false);
             var meta = await c.FirstOrDefaultAsync<DbUserManagerMeta>(x => x.Name == ActionFormatMeta).ConfigureAwait(false);
             if (String.Equals(meta?.Value, ActionFormat, StringComparison.Ordinal))
                 return;
-            using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
-            var n = await c.DeleteAllAsync<DbAction>().ConfigureAwait(false);
+            await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+            //  Deleted rows (long, was int): only logged
+            var n = await c.DeleteAsync(db.Table<DbAction>(), x => x.AllRows()).ConfigureAwait(false);
             if (meta == null)
                 await c.InsertAsync(new DbUserManagerMeta { Name = ActionFormatMeta, Value = ActionFormat }).ConfigureAwait(false);
             else

@@ -10,7 +10,6 @@ using SysWeaver.Auth;
 using System.Collections.Generic;
 using System.Collections.Concurrent;
 using System.Linq;
-using SimpleStack.Orm;
 using SysWeaver.MicroService;
 
 namespace SysWeaver.Chat
@@ -34,9 +33,38 @@ namespace SysWeaver.Chat
             p = p ?? new MySqlChatParams();
             Storage = manager.TryGet<IUserStorageService>();
             Name = p.ProviderId ?? "MySql";
-            Db = new MySqlDbSimpleStack(p, manager);
+            P = p;
+            Db = LegacyStart(p, manager);
             InitDb(Db, p.Rooms).RunAsync();
         }
+
+        readonly MySqlChatParams P;
+
+        // MIGRATION: old ReadOnly = "don't create / alter tables" (writes were allowed); the new DbParams.ReadOnly is strict.
+        static Database LegacyStart(DbParams p, IMessageHost msg)
+        {
+            var ro = p.ReadOnly;
+            if (!ro)
+                return Database.Start(p, msg);
+            p.ReadOnly = false;
+            var auto = p.AutoEnsure;
+            p.AutoEnsure = false;
+            var policy = p.SchemaPolicy;
+            p.SchemaPolicy = DbSchemaPolicy.ReportOnly;   // never creates or alters anything (schema, tables, columns, indices): only reports
+            try
+            {
+                return Database.Start(p, msg);
+            }
+            finally
+            {
+                p.ReadOnly = ro;
+                p.AutoEnsure = auto;
+                p.SchemaPolicy = policy;
+            }
+        }
+
+        // MIGRATION: old InitTable/ValidateTable added missing columns and indices (it also altered / dropped columns: not done anymore)
+        static readonly DbSchemaPolicy LegacyPolicy = DbSchemaPolicy.AddMissing;
 
         readonly IUserStorageService Storage;
 
@@ -65,15 +93,14 @@ namespace SysWeaver.Chat
         }
 
 
-        readonly MySqlDbSimpleStack Db;
+        readonly Database Db;
 
-        async Task InitDb(MySqlDbSimpleStack db, MySqlChatRoom[] rooms)
+        async Task InitDb(Database db, MySqlChatRoom[] rooms)
         {
-            await db.Init().ConfigureAwait(false);
-            using (var c = await db.GetAsync().ConfigureAwait(false))
-            {
-                await db.InitTable<DbChatRoom>(c).ConfigureAwait(false);
-            }
+            await db.Ready.ConfigureAwait(false);
+            //  InitTable<DbChatRoom>: did nothing when ReadOnly
+            if (!P.ReadOnly)
+                await db.EnsureAsync(LegacyPolicy, db.Table<DbChatRoom>()).ConfigureAwait(false);
             foreach (var r in rooms.Nullable())
                 await InitRoom(r, true).ConfigureAwait(false);
         }
@@ -100,9 +127,17 @@ namespace SysWeaver.Chat
             using var lck = await RoomsLock.Lock().ConfigureAwait(false);
             if (rooms.TryGetValue(name, out r))
                 return true;
-            using (var con = await Db.GetAsync().ConfigureAwait(false))
+            //  MIGRATION: old CreateTableAsync (CREATE TABLE IF NOT EXISTS on the transaction's connection, MySql commits it implicitly).
+            //  EnsureAsync runs on its own session, so it must run BEFORE the transaction opens: for a new table it issues CREATE DATABASE IF NOT EXISTS,
+            //  which waits for the metadata lock held by the open transaction (the Rooms row) and fails with a command timeout after 30 s.
+            //  With LegacyPolicy it also adds missing columns / indices to an existing room table (old: only when CheckTable validated it later).
+            //  The name must now be a valid identifier (letters, digits, _ $ -)
+            if (createTable)
+                await Db.EnsureAsync(LegacyPolicy, Db.Table<DbChatMessage>(ToTableName(name))).ConfigureAwait(false);
+            await using (var con = await Db.OpenAsync().ConfigureAwait(false))
             {
-                using var tr = await con.BeginTransactionAsync().ConfigureAwait(false);
+                // MIGRATION: isolation (old: REPEATABLE READ, new DbTxMode.Default: READ COMMITTED), the room row is read and then written
+                await using var tr = await con.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
                 var t = await con.FirstOrDefaultAsync<DbChatRoom>(x => x.Name == name).ConfigureAwait(false);
                 var now = DateTime.UtcNow;
                 if (t == null)
@@ -118,8 +153,6 @@ namespace SysWeaver.Chat
                     t.Used = now;
                     await con.UpdateAsync(t, x => new { x.Used }).ConfigureAwait(false);
                 }
-                if (createTable)
-                    await con.CreateTableAsync<DbChatMessage>(false, default, ToTableName(name)).ConfigureAwait(false);
                 await tr.CommitAsync().ConfigureAwait(false);
             }
             r = new Room(room);
@@ -183,14 +216,16 @@ namespace SysWeaver.Chat
                 return limiter;
             }
 
-            public async Task<bool> CheckTable(DbSimpleStack db, OrmConnection c)
+            public async Task<bool> CheckTable(Database db, bool readOnly)
             {
                 if (HaveTable)
                     return true;
                 var name = TableName;
-                if (!await c.TableExistsAsync(name).ConfigureAwait(false))
+                if (!await db.Catalog.TableExistsAsync(name).ConfigureAwait(false))
                     return false;
-                await db.ValidateTable<DbChatMessage>(c, name).ConfigureAwait(false);
+                //  ValidateTable<DbChatMessage>(c, name): did nothing when ReadOnly
+                if (!readOnly)
+                    await db.EnsureAsync(LegacyPolicy, db.Table<DbChatMessage>(name)).ConfigureAwait(false);
                 HaveTable = true;
                 return true;
             }
@@ -211,8 +246,9 @@ namespace SysWeaver.Chat
             using var lck = await RoomsLock.Lock().ConfigureAwait(false);
             if (r.HaveTable)
                 return;
-            using (var c = await Db.GetAsync().ConfigureAwait(false))
-                await c.CreateTableAsync<DbChatMessage>(false, default, r.TableName).ConfigureAwait(false);
+            //  MIGRATION: old CreateTableAsync (CREATE TABLE IF NOT EXISTS), EnsureAsync with LegacyPolicy also adds missing columns / indices
+            //  to an existing room table
+            await Db.EnsureAsync(LegacyPolicy, Db.Table<DbChatMessage>(r.TableName)).ConfigureAwait(false);
             r.HaveTable = true;
         }
 
@@ -248,7 +284,7 @@ namespace SysWeaver.Chat
                         throw new ArgumentException("No chat room named " + providerChatId.ToQuoted(), nameof(providerChatId));
 
                     DbChatRoom d;
-                    using (var c = await Db.GetAsync().ConfigureAwait(false))
+                    await using (var c = await Db.OpenAsync().ConfigureAwait(false))
                     {
                         d = await c.FirstOrDefaultAsync<DbChatRoom>(x => x.Name == providerChatId).ConfigureAwait(false);
                         var now = DateTime.UtcNow;
@@ -326,13 +362,10 @@ namespace SysWeaver.Chat
             var table = room.TableName;
             var db = Db;
             using var lck = await room.Lock().ConfigureAwait(false);
-            using var con = await db.GetAsync().ConfigureAwait(false);
-            if (!await room.CheckTable(db, con).ConfigureAwait(false))
+            await using var con = await db.OpenAsync().ConfigureAwait(false);
+            if (!await room.CheckTable(db, P.ReadOnly).ConfigureAwait(false))
                 return true;
-            await con.DeleteAllAsync<DbChatMessage>(x =>
-            {
-                x.From(table);
-            }).ConfigureAwait(false);
+            await con.DeleteAsync(db.Table<DbChatMessage>(table), x => x.AllRows()).ConfigureAwait(false);
             Controller.ClearAllMessages(providerChatId, session, ChatScopes.Global);
             return true;
         }
@@ -346,23 +379,19 @@ namespace SysWeaver.Chat
             var table = room.TableName;
             var db = Db;
             using var lck = await room.Lock().ConfigureAwait(false);
-            using var con = await db.GetAsync().ConfigureAwait(false);
-            if (!await room.CheckTable(db, con).ConfigureAwait(false))
+            await using var con = await db.OpenAsync().ConfigureAwait(false);
+            if (!await room.CheckTable(db, P.ReadOnly).ConfigureAwait(false))
                 throw new Exception("Unknown message id #" + messageId);
-            var m = await con.FirstOrDefaultAsync<DbChatMessage>(x =>
+            var t = db.Table<DbChatMessage>(table);
+            var m = await con.FirstOrDefaultAsync(t, x =>
             {
-                x.From(table);
                 x.Where(y => y.Id == messageId);
             }).ConfigureAwait(false);
             if (m == null)
                 throw new Exception("Unknown message id #" + messageId);
             if (!CanRemoveMessage(room, auth, m))
                 throw new Exception("Not allowed to delete the chat message!");
-            await con.DeleteAllAsync<DbChatMessage>(x =>
-            {
-                x.From(table);
-                x.Where(y => y.Id == messageId);
-            }).ConfigureAwait(false);
+            await con.DeleteAsync(t, y => y.Id == messageId).ConfigureAwait(false);
             Controller.RemoveMessage(providerChatId, messageId, session, ChatScopes.Global);
             return true;
         }
@@ -373,14 +402,13 @@ namespace SysWeaver.Chat
             var room = await GetAuthenticatedRoom(providerChatId, request).ConfigureAwait(false);
             var table = room.TableName;
             var db = Db;
-            using var con = await db.GetAsync().ConfigureAwait(false);
-            if (!await room.CheckTable(db, con).ConfigureAwait(false))
+            await using var con = await db.OpenAsync().ConfigureAwait(false);
+            if (!await room.CheckTable(db, P.ReadOnly).ConfigureAwait(false))
                 return 0;
-            var m = await con.FirstOrDefaultAsync<DbChatMessage>(x =>
+            var m = await con.FirstOrDefaultAsync(db.Table<DbChatMessage>(table), x =>
             {
-                x.From(table);
-                x.OrderByDescending(y => y.Id);
-                x.Select(y => y.Id);
+                x.OrderByDesc(y => y.Id);
+                x.Columns(y => y.Id);
             }).ConfigureAwait(false);
             return m.Id;
         }
@@ -449,17 +477,17 @@ namespace SysWeaver.Chat
                 maxCount = -maxCount;
             var table = room.TableName;
             var db = Db;
-            using (var con = await db.GetAsync().ConfigureAwait(false))
+            await using (var con = await db.OpenAsync().ConfigureAwait(false))
             {
-                if (await room.CheckTable(db, con).ConfigureAwait(false))
+                if (await room.CheckTable(db, P.ReadOnly).ConfigureAwait(false))
                 {
+                    var t = db.Table<DbChatMessage>(table);
                     List<DbChatMessage> msg;
                     if (pivotId <= 0)
                     {
-                        msg = (await con.SelectAsync<DbChatMessage>(x =>
+                        msg = (await con.SelectAsync(t, x =>
                         {
-                            x.From(table);
-                            x.OrderByDescending(y => y.Id);
+                            x.OrderByDesc(y => y.Id);
                             x.Limit(maxCount);
                         }).ConfigureAwait(false)).ToList();
                         msg.Reverse();
@@ -468,20 +496,18 @@ namespace SysWeaver.Chat
                     {
                         if (reverse)
                         {
-                            msg = (await con.SelectAsync<DbChatMessage>(x =>
+                            msg = (await con.SelectAsync(t, x =>
                             {
-                                x.From(table);
                                 x.Where(y => y.Id < pivotId);
-                                x.OrderByDescending(y => y.Id);
+                                x.OrderByDesc(y => y.Id);
                                 x.Limit(maxCount);
                             }).ConfigureAwait(false)).ToList();
                             msg.Reverse();
                         }
                         else
                         {
-                            msg = (await con.SelectAsync<DbChatMessage>(x =>
+                            msg = (await con.SelectAsync(t, x =>
                             {
-                                x.From(table);
                                 x.Where(y => y.Id >= pivotId);
                                 x.OrderBy(y => y.Id);
                                 x.Limit(maxCount);
@@ -518,13 +544,12 @@ namespace SysWeaver.Chat
             var table = room.TableName;
             var db = Db;
             DbChatMessage m;
-            using (var con = await db.GetAsync().ConfigureAwait(false))
+            await using (var con = await db.OpenAsync().ConfigureAwait(false))
             {
-                if (!await room.CheckTable(db, con).ConfigureAwait(false))
+                if (!await room.CheckTable(db, P.ReadOnly).ConfigureAwait(false))
                     return null;
-                m = await con.FirstOrDefaultAsync<DbChatMessage>(x =>
+                m = await con.FirstOrDefaultAsync(db.Table<DbChatMessage>(table), x =>
                 {
-                    x.From(table);
                     x.Where(y => y.Id == messageId);
                 }).ConfigureAwait(false);
             }
@@ -560,8 +585,8 @@ namespace SysWeaver.Chat
                 Lang = message.Lang ?? request.Language,
             };
             await EnsureRoom(room).ConfigureAwait(false);
-            using (var con = await Db.GetAsync().ConfigureAwait(false))
-                m.Id = await con.InsertAsync<long, DbChatMessage>(m, table).ConfigureAwait(false);
+            await using (var con = await Db.OpenAsync().ConfigureAwait(false))
+                m.Id = await con.InsertAsync(Db.Table<DbChatMessage>(table), m).ConfigureAwait(false);
             var mm = ToMessage(m);
             Controller.PostMessage(providerChatId, mm, session, ChatScopes.Global);
             return true;

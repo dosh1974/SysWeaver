@@ -729,6 +729,85 @@ namespace SysWeaver.Data
             return data;
         }
 
+        /// <summary>
+        /// Edit the column with this name (member name), copy on write: the column is replaced by an edited clone in a copy of the columns
+        /// array, so shared (per type) columns are never changed and no <see cref="ModifyColumns{T}(T, out TableDataColumn[], int)"/> is needed.
+        /// Does nothing when the table has no columns (the client\x27s column cache is current, see HandleCc) or no such column.
+        /// Ex: t.EditColumn(nameof(RateRow.Rate), c => c.Format = fmt)
+        /// </summary>
+        /// <typeparam name="T">The table type.</typeparam>
+        /// <param name="data">The table data to manipulate</param>
+        /// <param name="name">The name of the column (member name)</param>
+        /// <param name="edit">The change (title, format, description, props, ..)</param>
+        /// <returns>The source table data</returns>
+        public static T EditColumn<T>(this T data, String name, Action<TableDataColumn> edit) where T : CommonTableData
+        {
+            var c = data.Cols;
+            if (c == null)
+                return data;
+            for (int i = 0; i < c.Length; ++i)
+            {
+                if (c[i].Name != name)
+                    continue;
+                var copy = (TableDataColumn[])c.Clone();
+                var col = c[i].Clone();
+                edit(col);
+                copy[i] = col;
+                data.Cols = copy;
+                return data;
+            }
+            return data;
+        }
+
+        /// <summary>
+        /// Edit the column of a member of the row type, copy on write (see <see cref="EditColumn{T}(T, String, Action{TableDataColumn})"/>).
+        /// Ex: t.EditColumn&lt;RateRow&gt;(x => x.Rate, c => c.Title = "Rate")
+        /// </summary>
+        /// <typeparam name="TRow">The row type</typeparam>
+        /// <param name="data">The table data to manipulate</param>
+        /// <param name="member">The member: x => x.Member</param>
+        /// <param name="edit">The change</param>
+        /// <returns>The source table data</returns>
+        public static CommonTableData EditColumn<TRow>(this CommonTableData data, Expression<Func<TRow, Object>> member, Action<TableDataColumn> edit)
+            => data.EditColumn(MemberName(member), edit);
+
+        /// <summary>
+        /// The column index of a member of the row type (in <see cref="GetCols{T}"/> and in extracted value arrays), compile time checked.
+        /// Ex: static readonly int RateColumn = TableDataTools.ColumnIndex&lt;RateRow&gt;(x => x.Rate);
+        /// </summary>
+        /// <typeparam name="TRow">The row type</typeparam>
+        /// <param name="member">The member: x => x.Member</param>
+        /// <returns>The column index or -1 if the member isn\x27t a column</returns>
+        public static int ColumnIndex<TRow>(Expression<Func<TRow, Object>> member) => GetColumnIndex<TRow>(MemberName(member));
+
+        /// <summary>
+        /// The column index of a column name in the table\x27s own columns (-1 when not found or when the table has no columns)
+        /// </summary>
+        /// <param name="data">The table data</param>
+        /// <param name="name">The column name</param>
+        /// <returns>The index or -1</returns>
+        public static int IndexOfColumn(this CommonTableData data, String name)
+        {
+            var c = data?.Cols;
+            if (c != null)
+                for (int i = 0; i < c.Length; ++i)
+                    if (c[i].Name == name)
+                        return i;
+            return -1;
+        }
+
+        static String MemberName(LambdaExpression e)
+        {
+            ArgumentNullException.ThrowIfNull(e);
+            var b = e.Body;
+            while (b is UnaryExpression u && (u.NodeType == ExpressionType.Convert || u.NodeType == ExpressionType.ConvertChecked))
+                b = u.Operand;
+            if (b is MemberExpression m && m.Expression is ParameterExpression)
+                return m.Member.Name;
+            throw new ArgumentException("Expected a member of the row (x => x.Member), got " + e.Body, nameof(e));
+        }
+
+
         #endregion //Column header
 
         #endregion //Runtime manipulation

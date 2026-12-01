@@ -106,7 +106,7 @@ namespace SysWeaver.MicroService
                 return res;
             }
             DbAction d;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
                 {
                     //  Only a keyed hash of the token is stored (a copy of the database has no working links)
                     var key = ActionKey(token);
@@ -186,7 +186,7 @@ namespace SysWeaver.MicroService
             }
             if (uid > 0)
             {
-                using var c = await DbGetAsync().ConfigureAwait(false);
+                await using var c = await DbGetAsync().ConfigureAwait(false);
                 var user = await GetDbUser(c, uid).ConfigureAwait(false);
                 if (user == null)
                 {

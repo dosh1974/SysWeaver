@@ -1,4 +1,4 @@
-﻿using SysWeaver.Db;
+﻿using SysWeaver.Db.MySql;
 
 namespace SysWeaver.Chat
 {

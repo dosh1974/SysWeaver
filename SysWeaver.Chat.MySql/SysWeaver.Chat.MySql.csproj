@@ -13,7 +13,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\SysWeaver.Chat\SysWeaver.Chat.csproj" />
-    <ProjectReference Include="..\SysWeaver.DbSimpleStack.MySql\SysWeaver.DbSimpleStack.MySql.csproj" />
+    <ProjectReference Include="..\Db\SysWeaver.Db\SysWeaver.Db.csproj" />
+    <ProjectReference Include="..\Db\SysWeaver.Db.MySql\SysWeaver.Db.MySql.csproj" />
   </ItemGroup>
 
 </Project>

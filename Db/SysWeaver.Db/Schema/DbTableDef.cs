@@ -29,6 +29,11 @@ namespace SysWeaver.Db
         public DbPartitioning Partitioning { get; init; }
         public IReadOnlyList<String> PartitionLocations { get; init; }
         /// <summary>
+        /// Why the declared partitioning was dropped for this provider (ByKey on a dialect without key partitioning), logged as a warning when
+        /// the table is created; null = nothing dropped
+        /// </summary>
+        internal String PartitionNote { get; init; }
+        /// <summary>
         /// Provider options for THIS provider only (others filtered out), ex: ENGINE=InnoDB, ROW_FORMAT=COMPRESSED
         /// </summary>
         public IReadOnlyDictionary<String, String> Options { get; init; }
@@ -197,6 +202,7 @@ namespace SysWeaver.Db
                 Indices = indices,
                 Partitioning = Partitioning,
                 PartitionLocations = PartitionLocations,
+                PartitionNote = PartitionNote,
                 Options = Options,
                 Comment = Comment,
                 Id = Id,
@@ -768,7 +774,52 @@ namespace SysWeaver.Db
                 part = o.Partitioning;
             if (part is DbNoPartitioning)
                 part = null;
-            if (part != null)
+            String partNote = null;
+            if (part is DbKeyPartitioning kp)
+            {
+                // ByKey: the members (empty = the primary key) and the count (0 = one per partition location) are resolved here, so the
+                // definition (and its interning key) holds what is created
+                IReadOnlyList<String> km = kp.Members;
+                if (km.Count == 0)
+                {
+                    if (pk.Length == 0)
+                        throw Fail(t, null, String.Concat("Table ", tableName, ": key partitioning on the primary key needs a primary key"));
+                    var l = new String[pk.Length];
+                    for (var i = 0; i < l.Length; ++i)
+                        l[i] = pk[i].Member.Name;
+                    km = l;
+                }
+                var locs = o?.PartitionLocations ?? dialect.DefaultPartitionLocations;
+                var count = kp.Count > 0 ? kp.Count : (locs?.Count ?? 0);
+                if (!dialect.KeyPartitioning)
+                {
+                    partNote = String.Concat("Table ", tableName, " of ", t.Name, ": ", provider ?? "this provider", " has no key / hash partitioning, the table is created unpartitioned");
+                    part = null;
+                }
+                else if (count < 2)
+                    part = null;
+                else
+                    part = new DbKeyPartitioning(km, count) { Scheme = kp.Scheme };
+                // the member rules are checked even when the provider drops the partitioning (a row type is shared across providers)
+                foreach (var pm in km)
+                {
+                    var m = map.Find(pm) ?? throw Fail(t, pm, String.Concat("Table ", tableName, ": partition member \"", pm, "\" is not a mapped member of ", t.Name));
+                    var col = byMember[m.Index];
+                    if (Array.IndexOf(pk, col) < 0)
+                        throw Fail(t, m.Name, String.Concat("Table ", tableName, ": the key partition member ", m.Name, " must be part of the primary key (MySql and PostgreSql require every unique key to contain the partition columns)"));
+                    foreach (var ix in indices)
+                    {
+                        if (!ix.Unique)
+                            continue;
+                        var found = false;
+                        foreach (var x in ix.Columns)
+                            found |= x.Column == col.Name;
+                        if (!found)
+                            throw Fail(t, m.Name, String.Concat("Table ", tableName, ": the unique index ", ix.Name, " must contain the key partition member ", m.Name, " (MySql and PostgreSql require every unique key to contain the partition columns)"));
+                    }
+                }
+            }
+            else if (part != null)
             {
                 foreach (var pm in part.Members)
                 {
@@ -834,6 +885,7 @@ namespace SysWeaver.Db
                 Indices = indices,
                 Partitioning = part,
                 PartitionLocations = o?.PartitionLocations,
+                PartitionNote = partNote,
                 Options = opts,
                 Comment = comment,
                 Map = map,

@@ -1,5 +1,5 @@
 using System;
-using SimpleStack.Orm.Attributes;
+using SysWeaver.Db;
 
 namespace SysWeaver.MicroService.Db
 {
@@ -8,42 +8,43 @@ namespace SysWeaver.MicroService.Db
     /// The number isn't stored in plain text: <see cref="Key"/> is the lookup hash of the normalized number and
     /// <see cref="Enc"/> the encrypted number (see <see cref="SysWeaver.Auth.DataProtection"/>).
     /// </summary>
-    [Alias("PhoneNumbers")]
-    [PartitionByKey(nameof(Key))]
+    [DbTable("PhoneNumbers")]
+    [DbPartitionByKey(nameof(Key))]   // MIGRATION: was [PartitionByKey(nameof(Key))], now created with new tables only (one partition per MySqlDbParams.Partitions folder, none with fewer than 2)
     public sealed class DbPhoneNumber : IDbProtectedValue
     {
         /// <summary>
         /// The lookup hash of the normalized phone number, lower case hex (unique)
         /// </summary>
-        [PrimaryKey]
-        [StringLength(64)]
-        [Required]
-        [Ascii]
+        [DbKey]
+        [DbLength(64)]
+        [DbNotNull]
+        [DbText(DbTextOptions.Ascii)]
         public string Key { get; set; }
 
         /// <summary>
         /// The id of the user that has the phone number
         /// </summary>
-        [Index]
-        [Required]
+        [DbIndex]
         public long UserId { get; set; }
 
         /// <summary>
         /// The random value of the row (replaced on every change)
         /// </summary>
-        [Required]
+        [DbNotNull]
+        [DbBinary(Compressor = null)]
         public byte[] Rnd { get; set; }
 
         /// <summary>
         /// The encrypted phone number
         /// </summary>
-        [Required]
+        [DbNotNull]
+        [DbBinary(Compressor = null)]
         public byte[] Enc { get; set; }
 
         /// <summary>
         /// The phone number (normalized, prefix and number separated by a space; not stored, filled when the row is read by the user manager)
         /// </summary>
-        [Ignore]
+        [DbIgnore]
         [SysWeaver.Data.TableDataPhone]
         public string Phone { get; set; }
 

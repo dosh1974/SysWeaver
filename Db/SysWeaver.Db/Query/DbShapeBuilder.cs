@@ -681,7 +681,23 @@ namespace SysWeaver.Db
                 }
                 if (paging && mode != DbSelectMode.Exists && (b.SkipSlot >= 0 || b.SkipArg != null) && b.Orders.Count == 0 && def.PrimaryKey.Count == 0)
                     throw new DbTranslationException(String.Concat("Skip on ", t.Ref.Quoted, " needs an OrderBy (stable pages)"), null);
-                if (paging && mode != DbSelectMode.Exists && def.PrimaryKey.Count > 0)
+                if (paging && mode != DbSelectMode.Exists && m.GroupBy != null)
+                {
+                    // grouped rows: a key column is neither grouped nor aggregated (ONLY_FULL_GROUP_BY / PostgreSql / SQL Server reject it in the
+                    // ORDER BY); the grouped columns identify a row, they are the stable tie break
+                    if (m.GroupByTerms != null)
+                        foreach (var gt in m.GroupByTerms)
+                        {
+                            if (gt is not DbColumnNode gc)
+                                continue;
+                            var present = false;
+                            foreach (var o in order)
+                                present |= o.Term is DbColumnNode cn && cn.Column == gc.Column;
+                            if (!present)
+                                order.Add((gt, false));
+                        }
+                }
+                else if (paging && mode != DbSelectMode.Exists && def.PrimaryKey.Count > 0)
                 {
                     var last = order.Count > 0 ? order[^1].Term as DbColumnNode : null;
                     var lastIsKey = false;

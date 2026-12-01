@@ -399,6 +399,12 @@ namespace SysWeaver.Db
         }
 
         /// <summary>
+        /// Rename a column knowing its current definition (actual, as the catalog reports it): the form of a server without RENAME COLUMN
+        /// (MySql 5.7: CHANGE COLUMN with the unchanged definition). Writing nothing means "no fix": the member stays adopted onto the old column.
+        /// </summary>
+        public virtual void RenameColumn(ref DbSqlWriter w, DbTableRef table, String from, String to, DbColumnInfo actual) => RenameColumn(ref w, table, from, to);
+
+        /// <summary>
         /// The order the SERVER sorts keys in (bulk writes are sorted in key order for deadlock avoidance, and must match the index order:
         /// SQL Server uniqueidentifier and collations sort differently from .NET)
         /// </summary>
@@ -769,6 +775,18 @@ namespace SysWeaver.Db
         /// PostgreSql: multiple statements (CREATE TABLE ... PARTITION OF ..., ALTER TABLE ... DETACH PARTITION [CONCURRENTLY], DROP TABLE).
         /// </summary>
         public abstract void Partition(ref DbSqlWriter w, DbTableDef table, DbPartitionPlan plan);
+
+        /// <summary>
+        /// True when CREATE TABLE renders key / hash partitioning (DbPartitioning.ByKey): MySql / MariaDB KEY, PostgreSql HASH.
+        /// Other dialects create such tables unpartitioned (the definition drops the partitioning and the creation logs a warning).
+        /// </summary>
+        public virtual bool KeyPartitioning => false;
+
+        /// <summary>
+        /// The database wide partition locations used when a table has no DbTableOptions.PartitionLocations (MySqlDbParams.Partitions,
+        /// PostgreSqlDbParams.Tablespaces, MsSqlDbParams.Filegroups), null = none. ByKey with Count 0 makes one partition per location.
+        /// </summary>
+        public virtual IReadOnlyList<String> DefaultPartitionLocations => null;
 
         /// <summary>
         /// Maintenance (MySql OPTIMIZE TABLE / ANALYZE TABLE, PostgreSql VACUUM (ANALYZE) - not allowed in a transaction)

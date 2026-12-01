@@ -978,6 +978,28 @@ namespace SysWeaver.Db.Generators
                         if (Named(part, n) is int v && v < 0)
                             Report(BadValue, LocationOf(part, t), String.Concat("[DbPartitionByTime] on ", t.Name, ": ", n, " can't be negative"));
                 }
+                var keyPart = typeAttrs["DbPartitionByKey"];
+                if (keyPart != null)
+                {
+                    // no members = the primary key
+                    var kNames = Strings(keyPart, null);
+                    var kms = new List<Member>();
+                    foreach (var n in kNames)
+                        if (Need(keyPart, "DbPartitionByKey", n) is Member km)
+                            kms.Add(km);
+                    if (kNames.Count == 0)
+                        kms.AddRange(keys);
+                    foreach (var km in kms)
+                    {
+                        if (keys.Count > 0 && !keys.Contains(km))
+                            Report(TableRule, LocationOf(keyPart, t), String.Concat(t.Name, ": the key partition member ", km.Name, " must be part of the primary key, add [DbKey(", keys.Count.ToString(CultureInfo.InvariantCulture), ")] to it"));
+                        foreach (var u in unique)
+                            if (!u.Value.Contains(km))
+                                Report(TableRule, LocationOf(keyPart, t), String.Concat(t.Name, ": the unique index ", u.Key != null && u.Key.Length > 0 && u.Key[0] != '\0' ? u.Key : "on " + u.Value.FirstOrDefault()?.Name, " must contain the key partition member ", km.Name));
+                    }
+                    if (Named(keyPart, "Count") is int kc && kc < 0)
+                        Report(BadValue, LocationOf(keyPart, t), String.Concat("[DbPartitionByKey] on ", t.Name, ": Count can't be negative"));
+                }
 
                 void FullText(Member m, AttributeData a)
                 {

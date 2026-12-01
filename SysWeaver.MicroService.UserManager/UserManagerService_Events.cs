@@ -10,10 +10,8 @@ using SysWeaver.Auth;
 using SysWeaver.Compression;
 using SysWeaver.Db;
 using SysWeaver.Net;
-using SimpleStack.Orm;
 using SysWeaver.Data;
 using SysWeaver.MicroService.Db;
-using SimpleStack.Orm.Expressions.Statements.Typed;
 using SysWeaver.IsoData;
 
 namespace SysWeaver.MicroService

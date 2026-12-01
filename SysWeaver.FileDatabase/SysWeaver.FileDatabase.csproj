@@ -12,7 +12,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\SysWeaver.DbSimpleStack\SysWeaver.DbSimpleStack.csproj" />
+    <ProjectReference Include="..\Db\SysWeaver.Db\SysWeaver.Db.csproj" />
+    <ProjectReference Include="..\Db\SysWeaver.Db.TableData\SysWeaver.Db.TableData.csproj" />
   </ItemGroup>
 
 </Project>

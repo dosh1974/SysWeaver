@@ -10,10 +10,8 @@ using SysWeaver.Auth;
 using SysWeaver.Compression;
 using SysWeaver.Db;
 using SysWeaver.Net;
-using SimpleStack.Orm;
 using SysWeaver.Data;
 using SysWeaver.MicroService.Db;
-using SimpleStack.Orm.Expressions.Statements.Typed;
 using SysWeaver.IsoData;
 using SysWeaver.Security;
 
@@ -78,7 +76,7 @@ namespace SysWeaver.MicroService
                 throw new HttpResponseException(400, "Enter a user id: your email address, phone number or user name");
             var code = CleanUpShortCode(request?.Code);
             long id;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
                 id = await FindUser(c, identifier).ConfigureAwait(false);
             if (id == 0)
                 return TryUnknownCode(identifier);
@@ -141,7 +139,7 @@ namespace SysWeaver.MicroService
                 throw new NoUserLoggedInException();
             var id = user.Id;
             List<String> targets;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
                 targets = await GetUserComTargets(c, id).ConfigureAwait(false);
             if (targets.Count <= 0)
                 throw new UserHaveNoComs();
@@ -185,24 +183,25 @@ namespace SysWeaver.MicroService
             if (id == 0)
                 throw new TokenExpiredException();
             String name;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
                 var user = await GetDbUser(c, id).ConfigureAwait(false);
                 if (user == null)
                     throw new UserNoLongerExistException(id);
                 await ThrowIfDisabled(c, id).ConfigureAwait(false);
                 var userGuid = MakeGuid(id);
                 name = user.UserName;
-                await c.DeleteAllAsync<DbUser>(x => x.Id == id).ConfigureAwait(false);
+                await c.DeleteAsync<DbUser>(x => x.Id == id).ConfigureAwait(false);
                 InvalidateUserList();
-                await c.DeleteAllAsync<DbEmailAddress>(x => x.UserId == id).ConfigureAwait(false);
-                await c.DeleteAllAsync<DbPhoneNumber>(x => x.UserId == id).ConfigureAwait(false);
-                await c.DeleteAllAsync<DbAuthPassKey>(x => x.UserId == id).ConfigureAwait(false);
-                await c.DeleteAllAsync<DbAuthPassword>(x => x.UserId == id).ConfigureAwait(false);
-                await c.DeleteAllAsync<DbToken>(x => x.UserId == id).ConfigureAwait(false);
-                await c.DeleteAllAsync<DbUserData>(x => x.UserGuid == userGuid).ConfigureAwait(false);
-                await c.DeleteAllAsync<DbUserDataString>(x => x.UserGuid == userGuid).ConfigureAwait(false);
+                await c.DeleteAsync<DbEmailAddress>(x => x.UserId == id).ConfigureAwait(false);
+                await c.DeleteAsync<DbPhoneNumber>(x => x.UserId == id).ConfigureAwait(false);
+                await c.DeleteAsync<DbAuthPassKey>(x => x.UserId == id).ConfigureAwait(false);
+                await c.DeleteAsync<DbAuthPassword>(x => x.UserId == id).ConfigureAwait(false);
+                await c.DeleteAsync<DbToken>(x => x.UserId == id).ConfigureAwait(false);
+                await c.DeleteAsync<DbUserData>(x => x.UserGuid == userGuid).ConfigureAwait(false);
+                await c.DeleteAsync<DbUserDataString>(x => x.UserGuid == userGuid).ConfigureAwait(false);
                 await DeleteAction(c, token, DbAction.DeleteUser, context).ConfigureAwait(false);
                 //  Every other link of the user stops working
                 await RevokeOnEvent(c, id, AccountEvents.AccountDeleted).ConfigureAwait(false);
@@ -259,8 +258,9 @@ namespace SysWeaver.MicroService
             var user = ValidatePasswordRequestData(request, context);
             if (user == null)
                 throw new AuthenticationFailedException();
-            using var c = await DbGetAsync().ConfigureAwait(false);
-            using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+            await using var c = await DbGetAsync().ConfigureAwait(false);
+            //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
+            await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
             var id = user.Id;
             var authData = await c.FirstOrDefaultAsync<DbAuthPassword>(x => x.UserId == id).ConfigureAwait(false);
             if (!ValidatePasswordRequestPassword(request, authData))
@@ -270,7 +270,7 @@ namespace SysWeaver.MicroService
             await c.UpdateAsync(authData, x => new { x.ScramSalt, x.ScramIterations, x.StoredKey, x.MustResetPassword }).ConfigureAwait(false);
             //  A password change revokes every outstanding link of the user whose meaning depends on the old state (see ActionTokenGroups)
             await RevokeOnEvent(c, id, AccountEvents.PasswordChanged).ConfigureAwait(false);
-            tr.Commit();
+            await tr.CommitAsync().ConfigureAwait(false);
             //  The other sessions of the user signed in with the old password (or may be an attacker's): signed out, this one stays
             var n = SignOutUser(context, id, "Your password was changed: sign in again", true);
             Manager.AddMessage(MessageLevels.Info, $"User #{id} changed their password, {n} other session(s) signed out");
@@ -541,7 +541,7 @@ namespace SysWeaver.MicroService
             List<String> targets;
             long id;
             DbUser user;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
                 id = await FindUser(c, identifier).ConfigureAwait(false);
                 if (id == 0)
@@ -639,9 +639,10 @@ namespace SysWeaver.MicroService
             Authorization auth;
             //  What happened, for the audit log line
             String how;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
                 //  A disabled account: its links don't work until it is enabled again (nothing is changed)
                 await ThrowIfDisabled(c, id).ConfigureAwait(false);
                 var authData = await c.FirstOrDefaultAsync<DbAuthPassword>(x => x.UserId == id).ConfigureAwait(false);
@@ -723,7 +724,7 @@ namespace SysWeaver.MicroService
             if (t.UserId > 0)
             {
                 var uid = t.UserId;
-                using var c = await DbGetAsync().ConfigureAwait(false);
+                await using var c = await DbGetAsync().ConfigureAwait(false);
                 var pwd = await c.FirstOrDefaultAsync<DbAuthPassword>(x => x.UserId == uid).ConfigureAwait(false);
                 if ((pwd != null) && pwd.MustResetPassword && IsUsablePassword(pwd))
                 {
@@ -748,7 +749,7 @@ namespace SysWeaver.MicroService
                 throw new NoUserLoggedInException();
             var id = user.Id;
             List<String> targets;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
                 targets = await GetUserComTargets(c, id).ConfigureAwait(false);
                 if (targets.Count <= 0)
@@ -798,7 +799,7 @@ namespace SysWeaver.MicroService
                 throw new NoUserLoggedInException();
             var id = user.Id;
             List<String> targets;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
                 targets = await GetUserComTargets(c, id).ConfigureAwait(false);
                 if (targets.Count <= 0)
@@ -845,12 +846,13 @@ namespace SysWeaver.MicroService
             if (id == 0)
                 throw new TokenExpiredException();
             String name;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
                 await ThrowIfDisabled(c, id).ConfigureAwait(false);
                 name = (await GetDbUser(c, id).ConfigureAwait(false))?.UserName ?? "?";
-                await c.DeleteAllAsync<DbAuthPassword>(x => x.UserId == id).ConfigureAwait(false);
+                await c.DeleteAsync<DbAuthPassword>(x => x.UserId == id).ConfigureAwait(false);
                 await DeleteAction(c, token, DbAction.DeletePassword, context).ConfigureAwait(false);
                 await RevokeOnEvent(c, id, AccountEvents.PasswordRemoved).ConfigureAwait(false);
                 await tr.CommitAsync().ConfigureAwait(false);
@@ -913,7 +915,7 @@ namespace SysWeaver.MicroService
             var am = AuthMan;
             List<String> targets;
             String existingEmail;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
                 //var authData = await c.FirstOrDefaultAsync<DbAuthPassword>(x => x.UserId == userId).ConfigureAwait(false);
                 targets = await GetUserComTargets(c, userId).ConfigureAwait(false);
@@ -970,7 +972,7 @@ namespace SysWeaver.MicroService
             am.ValidateEmailAddress(newEmail);
             var userId = user.Id;
             List<String> targets;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
                 var authData = await c.FirstOrDefaultAsync<DbAuthPassword>(x => x.UserId == userId).ConfigureAwait(false);
                 if (!ValidatePasswordRequestPassword(request, authData))
@@ -1034,7 +1036,7 @@ namespace SysWeaver.MicroService
             var am = AuthMan;
             if (am == null)
                 throw new Exception("Email not supported!");
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
                 var authData = await c.FirstOrDefaultAsync<DbAuthPassword>(x => x.UserId == userId).ConfigureAwait(false);
                 if (!ValidatePasswordRequestPassword(request, authData))
@@ -1065,10 +1067,11 @@ namespace SysWeaver.MicroService
                     "[Link]", link
                 );
             }).ConfigureAwait(false);
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
-                await c.DeleteAllAsync<DbEmailAddress>(x => x.UserId == userId).ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+                await c.DeleteAsync<DbEmailAddress>(x => x.UserId == userId).ConfigureAwait(false);
                 //  The links that depend on the removed address stop working, except the restore link just sent to it
                 await RevokeOnEvent(c, userId, AccountEvents.EmailRemoved, tokens.Item1).ConfigureAwait(false);
                 await tr.CommitAsync().ConfigureAwait(false);
@@ -1102,9 +1105,10 @@ namespace SysWeaver.MicroService
             String noticeName, noticeLanguage;
             //  The account before the change, for the undo link in the notice
             String oldUserName, oldNickName, oldPhone;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
                 var user = await GetDbUser(c, userId).ConfigureAwait(false);
                 if (user == null)
                     throw new UserNoLongerExistException(userId);
@@ -1242,7 +1246,7 @@ namespace SysWeaver.MicroService
             am.ValidatePhoneNumber(ref newPhone);
             var id = user.Id;
             List<String> targets;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
                 var authData = await c.FirstOrDefaultAsync<DbAuthPassword>(x => x.UserId == id).ConfigureAwait(false);
                 if (!ValidatePasswordRequestPassword(request, authData))
@@ -1306,7 +1310,7 @@ namespace SysWeaver.MicroService
             var am = AuthMan;
             if (am == null)
                 throw new Exception("Phone not supported!");
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
                 var authData = await c.FirstOrDefaultAsync<DbAuthPassword>(x => x.UserId == userId).ConfigureAwait(false);
                 if (!ValidatePasswordRequestPassword(request, authData))
@@ -1337,10 +1341,11 @@ namespace SysWeaver.MicroService
                     "[Link]", link
                 );
             }).ConfigureAwait(false);
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
-                await c.DeleteAllAsync<DbPhoneNumber>(x => x.UserId == userId).ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+                await c.DeleteAsync<DbPhoneNumber>(x => x.UserId == userId).ConfigureAwait(false);
                 //  The links that depend on the removed number stop working, except the restore link just sent to it
                 await RevokeOnEvent(c, userId, AccountEvents.PhoneRemoved, tokens.Item1).ConfigureAwait(false);
                 await tr.CommitAsync().ConfigureAwait(false);
@@ -1370,9 +1375,10 @@ namespace SysWeaver.MicroService
             var userId = data.UserId;
             var newPhone = data.Phone;
             String existingPhone = null;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
                 var user = await GetDbUser(c, userId).ConfigureAwait(false);
                 if (user == null)
                     throw new UserNoLongerExistException(userId);

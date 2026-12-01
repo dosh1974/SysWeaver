@@ -388,6 +388,9 @@ namespace SysWeaver.Db
         {
             var t = m.Table;
             var k = m.KeepFirst.Value;
+            // a server known to lack window functions (MySql 5.7, MariaDB before 10.2): a usage error before anything is sent
+            if (!Caps.WindowFunctions && Caps.ServerVersion != null)
+                throw new DbUsageException(String.Concat("KeepFirst is not supported by this server (", Caps.ServerVersion.ToString(), "): it needs window functions (ROW_NUMBER)"), DbUsageRule.NotSupportedByProvider);
             w.Append("SELECT ");
             WriteKeyList(ref w, t, null);
             w.Append(", ROW_NUMBER() OVER (");

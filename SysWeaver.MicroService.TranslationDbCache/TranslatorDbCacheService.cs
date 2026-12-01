@@ -5,6 +5,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
+using System.Reflection;
 using System.Threading.Tasks;
 using SysWeaver.Compression;
 using SysWeaver.Data;
@@ -43,7 +44,7 @@ namespace SysWeaver.MicroService
             MaxRandomMask = MaxRandom.MaxMask();
 
             T = manager.Get<IInternalTranslator>(p.TranslatorInstance);
-            var db = new MySqlDbSimpleStack(p, manager);
+            var db = LegacyStart(p, manager);
             Db = db;
             Init(db, p).RunAsync();
             PruneTask = new PeriodicTask(Prune, 60000);
@@ -70,9 +71,9 @@ namespace SysWeaver.MicroService
             {
                 //  Keep entries longer than the cache expiration, will re-use id's more frequent and probably lead to better db performance
                 var now = DateTime.UtcNow.Ticks;
-                using var c = await Db.GetAsync().ConfigureAwait(false);
-                await c.DeleteAllAsync<DbTranslation>(x => x.Expiration < now).ConfigureAwait(false);
-                await c.DeleteAllAsync<DbInput>(x => x.Expiration < now).ConfigureAwait(false);
+                await using var c = await Db.OpenAsync().ConfigureAwait(false);
+                await c.DeleteAsync<DbTranslation>(x => x.Expiration < now).ConfigureAwait(false);
+                await c.DeleteAsync<DbInput>(x => x.Expiration < now).ConfigureAwait(false);
                 return true;
             }
         }
@@ -92,19 +93,46 @@ namespace SysWeaver.MicroService
             PruneTask.Dispose();
         }
 
-        async Task Init(MySqlDbSimpleStack db, TranslatorDbCacheParams p)
+        // MIGRATION: old ReadOnly = "don't create / alter tables" (writes were allowed); the new DbParams.ReadOnly is strict.
+        static Database LegacyStart(DbParams p, IMessageHost msg)
         {
-            await db.Init().ConfigureAwait(false);
-            using (var c = await db.GetAsync().ConfigureAwait(false))
+            var ro = p.ReadOnly;
+            if (!ro)
+                return Database.Start(p, msg);
+            p.ReadOnly = false;
+            var auto = p.AutoEnsure;
+            p.AutoEnsure = false;
+            var policy = p.SchemaPolicy;
+            p.SchemaPolicy = DbSchemaPolicy.ReportOnly;   // never creates or alters anything (schema, tables, columns, indices): only reports
+            try
             {
-                await db.InitTable<DbTranslation>(c).ConfigureAwait(false);
-                await db.InitTable<DbInput>(c).ConfigureAwait(false);
-                await db.ValidateTable<DbTranslation>(c).ConfigureAwait(false);
-                await db.ValidateTable<DbInput>(c).ConfigureAwait(false);
+                return Database.Start(p, msg);
+            }
+            finally
+            {
+                p.ReadOnly = ro;
+                p.AutoEnsure = auto;
+                p.SchemaPolicy = policy;
             }
         }
 
-        readonly MySqlDbSimpleStack Db;
+        // MIGRATION: old InitTable/ValidateTable added missing columns and indices (it also altered / dropped columns: not done anymore)
+        static readonly DbSchemaPolicy LegacyPolicy = DbSchemaPolicy.AddMissing;
+
+        async Task Init(Database db, TranslatorDbCacheParams p)
+        {
+            await db.Ready.ConfigureAwait(false);
+            //  InitTable / ValidateTable did nothing when ReadOnly
+            if (p.ReadOnly)
+                return;
+            await db.EnsureAsync(LegacyPolicy, db.Table<DbTranslation>()).ConfigureAwait(false);
+            await db.EnsureAsync(LegacyPolicy, db.Table<DbInput>()).ConfigureAwait(false);
+            //  The old ValidateTable calls (the tables are already ensured with this policy: cached, nothing is read again)
+            await db.EnsureAsync(LegacyPolicy, db.Table<DbTranslation>()).ConfigureAwait(false);
+            await db.EnsureAsync(LegacyPolicy, db.Table<DbInput>()).ConfigureAwait(false);
+        }
+
+        readonly Database Db;
 
         readonly long[] DbCacheDurations = new long[3];
 
@@ -112,6 +140,11 @@ namespace SysWeaver.MicroService
 
 
         readonly FastMemCache<String, String>[] MemCaches = new FastMemCache<string, string>[3];
+
+        /// <summary>
+        /// One build / edit of a translation (by hash) at a time in this process: a waiter finds the fresh row instead of translating again
+        /// </summary>
+        readonly AsyncObjectLock<String> HashLocks = new AsyncObjectLock<String>(StringComparer.Ordinal);
 
 
         static String GetFrom(string from)
@@ -149,6 +182,7 @@ namespace SysWeaver.MicroService
             }
             return res;
         }
+
 
         #region ITranslator
 
@@ -351,7 +385,10 @@ namespace SysWeaver.MicroService
             if (text.FastStartsWith(TranslationTools.NoTranslatePrefix))
                 return text.Substring(TranslationTools.NoTranslatePrefixLength);
             serviceName = (serviceName ?? EnvInfo.AppName).LimitLength(Auth.AuhorizationLimits.MaxUserNameLength, "");
-            using var c = await Db.GetAsync().ConfigureAwait(false);
+            //  The same translation isn't requested twice at once (3 retention mem caches, Translate / TranslateMultiple / TranslateOne): the
+            //  second caller waits here and then reads the row the first one stored
+            using var hashLock = await HashLocks.LockAsync(hash).ConfigureAwait(false);
+            await using var c = await Db.OpenAsync().ConfigureAwait(false);
             var res = await c.FirstOrDefaultAsync<DbTranslation>(x => x.Hash == hash).ConfigureAwait(false);
             if (res != null)
             {
@@ -360,7 +397,7 @@ namespace SysWeaver.MicroService
                     Interlocked.Increment(ref DbCacheCount);
                     var data = DbTranslation.FromBlob(res.Translated);
                     if (RebuildInputs)
-                        await c.Upsert(new DbInput
+                        await c.UpsertAsync(new DbInput
                         {
                             Hash = hash,
                             From = from,
@@ -412,8 +449,8 @@ namespace SysWeaver.MicroService
             res.Expiration = exp;
             try
             {
-                await c.Upsert(res).ConfigureAwait(false);
-                await c.Upsert(new DbInput
+                await c.UpsertAsync(res).ConfigureAwait(false);
+                await c.UpsertAsync(new DbInput
                 {
                     Hash = hash,
                     From = from,
@@ -470,7 +507,16 @@ namespace SysWeaver.MicroService
         [WebMenuTable(null, "Data/Translator/{0}", "Cached translations", "Translations stored in the database cache", null, 3)]
         public async Task<TableData> TranslationsTable(TableDataRequest r)
         {
-            return await DbData.GetAsTableData<DbInput>(Db, r).ConfigureAwait(false);
+            //  MIGRATION: the computed IsManual column is served by DbTableData (ServeComputed). The text cells are not cut and the filters on indexed columns that
+            //  don't seek (Contains, EndsWith, NotEqual, NoneOf) are allowed like before (AllowUnindexed). Still new: a 10 s timeout, the EXPLAIN guard and the cap on
+            //  the skip (MaxSkip), refused requests throw DbTableDataRefusedException (old GetAsTableData: none of these, bad filters were ignored)
+            return await DbTableData.GetAsync(Db.Table<DbInput>(), r, o =>
+            {
+                o.RefreshRate = 30000;
+                o.MaxAllowedRows = 100000;
+                o.AllowUnindexed = true;
+                o.MaxCellBytes = 65536;
+            }).ConfigureAwait(false);
         }
 
 
@@ -485,7 +531,7 @@ namespace SysWeaver.MicroService
         {
             DbInput inp;
             DbTranslation tr;
-            using (var db = await Db.GetAsync().ConfigureAwait(false))
+            await using (var db = await Db.OpenAsync().ConfigureAwait(false))
             {
                 inp = await db.FirstOrDefaultAsync<DbInput>(x => x.Hash == key).ConfigureAwait(false);
                 if (inp == null)
@@ -532,9 +578,17 @@ namespace SysWeaver.MicroService
             var text = r.NewTranslation?.Trim();
             if (String.IsNullOrEmpty(text))
                 throw new Exception("Text may not be empty!");
-            using var db = await Db.GetAsync().ConfigureAwait(false);
-            using var dbt = await db.BeginTransactionAsync().ConfigureAwait(false);
-            var inp = await db.FirstOrDefaultAsync<DbInput>(x => x.Hash == key).ConfigureAwait(false);
+            //  Concurrent edits of one translation: one at a time (the lock in this process, the locking read across processes); the next
+            //  one sees the changed translation and fails with "The translation have changed" (was: a snapshot conflict on MariaDB, last
+            //  writer wins on MySql)
+            using var hashLock = await HashLocks.LockAsync(key ?? "").ConfigureAwait(false);
+            await using var db = await Db.OpenAsync().ConfigureAwait(false);
+            await using var dbt = await db.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+            var inp = await db.FirstOrDefaultAsync<DbInput>(q =>
+            {
+                q.Where(x => x.Hash == key);
+                q.Lock();
+            }).ConfigureAwait(false);
             if (inp == null)
                 throw HttpResponseException.Gone("Can't set the translation " + (key ?? "").ToQuoted() + ": it was not found (it may have been deleted or expired), refresh the table");
             var tr = await db.FirstOrDefaultAsync<DbTranslation>(x => x.Hash == key).ConfigureAwait(false);
@@ -550,8 +604,8 @@ namespace SysWeaver.MicroService
             inp.Expiration = DbInput.Max;
             inp.User = context.Session.Auth?.Username ?? inp.User;
             tr.Expiration = DbInput.Max;
-            await db.Upsert(inp).ConfigureAwait(false);
-            await db.Upsert(tr).ConfigureAwait(false);
+            await db.UpsertAsync(inp).ConfigureAwait(false);
+            await db.UpsertAsync(tr).ConfigureAwait(false);
             await dbt.CommitAsync().ConfigureAwait(false);
             foreach (var x in MemCaches)
                 x.Remove(key);
@@ -572,10 +626,10 @@ namespace SysWeaver.MicroService
         [WebApiAudit("Translation")]
         public async Task<bool> DeleteTranslation(String key, HttpServerRequest context)
         {
-            using var db = await Db.GetAsync().ConfigureAwait(false);
-            using var dbt = await db.BeginTransactionAsync().ConfigureAwait(false);
-            await db.DeleteAllAsync<DbInput>(x => x.Hash == key).ConfigureAwait(false);
-            await db.DeleteAllAsync<DbTranslation>(x => x.Hash == key).ConfigureAwait(false);
+            await using var db = await Db.OpenAsync().ConfigureAwait(false);
+            await using var dbt = await db.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+            await db.DeleteAsync<DbInput>(x => x.Hash == key).ConfigureAwait(false);
+            await db.DeleteAsync<DbTranslation>(x => x.Hash == key).ConfigureAwait(false);
             await dbt.CommitAsync().ConfigureAwait(false);
             foreach (var x in MemCaches)
                 x.Remove(key);

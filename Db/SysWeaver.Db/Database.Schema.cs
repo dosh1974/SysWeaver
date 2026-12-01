@@ -627,6 +627,8 @@ namespace SysWeaver.Db
                                     FixSql = createSql, Applied = true, Note = "created",
                                 });
                                 Msg?.AddMessage(String.Concat(TheLogPrefix, "Created table ", t.DeclaredRef.Quoted), MessageLevels.Info);
+                                if (t.DeclaredDef.PartitionNote != null)
+                                    Msg?.AddMessage(String.Concat(TheLogPrefix, t.DeclaredDef.PartitionNote), MessageLevels.Warning);
                             }
                         }
                         else
@@ -933,7 +935,7 @@ namespace SysWeaver.Db
                     var allowed = p.AddColumns;
                     var note = "policy: AddColumns is off";
                     if (allowed && w.CanAlter && !c.Nullable && c.Default == null && c.DefaultKind == DbDefaultKind.None && !c.Identity && c.Computed == null
-                        && !await IsEmptyAsync(s, tref, ct))
+                        && !(p.AddNotNullWithImplicitDefault && Dialect.Caps.AddColumnImplicitDefault) && !await IsEmptyAsync(s, tref, ct))
                     {
                         allowed = false;
                         note = "a NOT NULL column on a table with rows needs [DbDefaultValue] or [DbDefault]";
@@ -944,11 +946,15 @@ namespace SysWeaver.Db
                 matched.Add(a.Name);
                 if (renamedFrom != null)
                 {
-                    var fix = Render(Dialect, (ref DbSqlWriter x) => Dialect.RenameColumn(ref x, tref, renamedFrom, c.Name));
+                    var actual = a;
+                    var fix = Render(Dialect, (ref DbSqlWriter x) => Dialect.RenameColumn(ref x, tref, renamedFrom, c.Name, actual));
+                    // no fix (MySql 5.7 for a column it can't rename without restating more than the catalog reports): adopted, nothing to apply
+                    var noFix = String.IsNullOrEmpty(fix);
                     var issue = new DbSchemaIssue
                     {
                         Table = tref, Kind = DbIssueKind.Renamed, Compat = DbCompat.Compatible, Severity = DbIssueSeverity.Info, Object = c.Name, Column = c.Name,
-                        Expected = c.Name, Actual = renamedFrom, FixSql = w.IsView ? null : fix, Note = "adopted onto the old column",
+                        Expected = c.Name, Actual = renamedFrom, FixSql = w.IsView || noFix ? null : fix,
+                        Note = noFix ? "adopted onto the old column (this server can't rename it in place: rename it by hand)" : "adopted onto the old column",
                     };
                     await Fix(issue, p.RenameColumns, "policy: RenameColumns is off");
                 }
@@ -988,9 +994,13 @@ namespace SysWeaver.Db
                 if (r.TextCompat != DbCompat.Compatible)
                 {
                     var fix = DdlText((ref DbSqlWriter x, DbDialect d) => d.AlterColumn(ref x, fixDef, c, a));
+                    // a key column whose character set can't store every character (latin1 / utf8mb3 tables of other services) is only a
+                    // warning: reads are exact and values it can't store are rejected before a write (the adopted type is not Unicode); a key
+                    // whose case rules differ is still an Error (declare [DbText(CaseInsensitive)] / the collation on the member)
+                    var textError = p.LossyIsError || (isKey && r.CollationDiffers);
                     var issue = new DbSchemaIssue
                     {
-                        Table = tref, Kind = DbIssueKind.ColumnCollation, Compat = r.TextCompat, Severity = SeverityOf(r.TextCompat, lossyError), Object = c.Name, Column = c.Name,
+                        Table = tref, Kind = DbIssueKind.ColumnCollation, Compat = r.TextCompat, Severity = SeverityOf(r.TextCompat, textError), Object = c.Name, Column = c.Name,
                         Expected = c.Type.Collation ?? c.Type.Text.ToString(), Actual = String.Concat(a.CharSet, " ", a.Collation), FixSql = fix,
                         Note = r.NotUnicode ? "the character set can't store every character (4 byte characters / emoji fail)" : "comparisons differ (case / accent / pad rules)",
                     };

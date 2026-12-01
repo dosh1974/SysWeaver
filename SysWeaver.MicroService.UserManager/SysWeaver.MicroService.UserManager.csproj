@@ -13,7 +13,8 @@
 
 	<ItemGroup>
 	  <ProjectReference Include="..\SysWeaver.Common\SysWeaver.Common.csproj" />
-	  <ProjectReference Include="..\SysWeaver.DbSimpleStack.MySql\SysWeaver.DbSimpleStack.MySql.csproj" />
+	  <ProjectReference Include="..\Db\SysWeaver.Db\SysWeaver.Db.csproj" />
+	  <ProjectReference Include="..\Db\SysWeaver.Db.MySql\SysWeaver.Db.MySql.csproj" />
 	  <ProjectReference Include="..\SysWeaver.HttpServer\SysWeaver.HttpServer.csproj" />
 	  <ProjectReference Include="..\SysWeaver.MicroService.Auth\SysWeaver.MicroService.Auth.csproj" />
 	  <ProjectReference Include="..\SysWeaver.MicroServices.ServiceManager\SysWeaver.MicroServices.ServiceManager.csproj" />

@@ -1,47 +1,45 @@
-﻿using SimpleStack.Orm.Attributes;
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using SysWeaver.Db;
 
 namespace SysWeaver.Chat.MySql
 {
 
-    [Alias("Rooms")]
-    [PartitionByKey(nameof(Id))]
+    [DbTable("Rooms")]
+    [DbPartitionByKey(nameof(Id))]   // MIGRATION: was [PartitionByKey(nameof(Id))], now created with new tables only (one partition per MySqlDbParams.Partitions folder, none with fewer than 2)
     class DbChatRoom
     {
         /// <summary>
         /// Unqiue chat id
         /// </summary>
-        [PrimaryKey]
-        [AutoIncrement]
+        [DbKey]
+        [DbAutoIncrement]
         public long Id { get; set; }
 
         /// <summary>
         /// Name of the room
         /// </summary>
-        [Ascii]
-        [Required]
-        [Index]
-        [StringLength(64)]
+        [DbText(DbTextOptions.Ascii)]
+        [DbNotNull]
+        [DbIndex]
+        [DbLength(64)]
         public String Name { get; set; }
 
         /// <summary>
         /// When the room was created
         /// </summary>
-        [Required]
-        [Index]
-        [Default("1974-11-18")]
+        [DbIndex]
+        [DbDefaultValue("1974-11-18")] // MIGRATION: old [Default("1974-11-18")], check the adopted default (old DATETIME default '1974-11-18 00:00:00')
         public DateTime Created { get; set; }
 
         /// <summary>
         /// When the room was used
         /// </summary>
-        [Required]
-        [Index]
-        [Default("1974-11-18")]
+        [DbIndex]
+        [DbDefaultValue("1974-11-18")] // MIGRATION: old [Default("1974-11-18")], check the adopted default (old DATETIME default '1974-11-18 00:00:00')
         public DateTime Used { get; set; }
 
 

@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using SimpleStack.Orm;
 using SysWeaver.Auth;
 using SysWeaver.Db;
 using SysWeaver.MicroService.Db;
@@ -51,10 +50,10 @@ namespace SysWeaver.MicroService
         /// </summary>
         /// <returns>An open connection, the caller must dispose it</returns>
         /// <exception cref="Exception">The database can't be used (see the log)</exception>
-        async Task<OrmConnection> DbGetAsync()
+        async Task<DbSession> DbGetAsync()
         {
             await PiiReady.Task.ConfigureAwait(false);
-            return await Db.GetAsync().ConfigureAwait(false);
+            return await Db.OpenAsync().ConfigureAwait(false);
         }
 
         #region Values
@@ -150,10 +149,10 @@ namespace SysWeaver.MicroService
 
         #region Database helpers
 
-        async Task<DbUser> GetDbUser(OrmConnection c, long id)
+        async Task<DbUser> GetDbUser(DbSession c, long id)
             => Unprotect(await c.FirstOrDefaultAsync<DbUser>(x => x.Id == id).ConfigureAwait(false));
 
-        async Task<DbUser> FindDbUserByName(OrmConnection c, String userName)
+        async Task<DbUser> FindDbUserByName(DbSession c, String userName)
         {
             if (String.IsNullOrEmpty(userName))
                 return null;
@@ -161,13 +160,13 @@ namespace SysWeaver.MicroService
             return Unprotect(await c.FirstOrDefaultAsync<DbUser>(x => x.NameKey == k).ConfigureAwait(false));
         }
 
-        async Task<DbEmailAddress> GetDbEmail(OrmConnection c, long userId)
+        async Task<DbEmailAddress> GetDbEmail(DbSession c, long userId)
             => Unprotect(await c.FirstOrDefaultAsync<DbEmailAddress>(x => x.UserId == userId).ConfigureAwait(false));
 
-        async Task<List<DbEmailAddress>> GetDbEmails(OrmConnection c, long userId)
+        async Task<List<DbEmailAddress>> GetDbEmails(DbSession c, long userId)
             => (await c.SelectAsync<DbEmailAddress>(x => x.UserId == userId).ConfigureAwait(false)).Select(Unprotect).ToList();
 
-        async Task<DbEmailAddress> FindDbEmail(OrmConnection c, String email)
+        async Task<DbEmailAddress> FindDbEmail(DbSession c, String email)
         {
             if (String.IsNullOrEmpty(email))
                 return null;
@@ -175,13 +174,13 @@ namespace SysWeaver.MicroService
             return Unprotect(await c.FirstOrDefaultAsync<DbEmailAddress>(x => x.Key == k).ConfigureAwait(false));
         }
 
-        async Task<DbPhoneNumber> GetDbPhone(OrmConnection c, long userId)
+        async Task<DbPhoneNumber> GetDbPhone(DbSession c, long userId)
             => Unprotect(await c.FirstOrDefaultAsync<DbPhoneNumber>(x => x.UserId == userId).ConfigureAwait(false));
 
-        async Task<List<DbPhoneNumber>> GetDbPhones(OrmConnection c, long userId)
+        async Task<List<DbPhoneNumber>> GetDbPhones(DbSession c, long userId)
             => (await c.SelectAsync<DbPhoneNumber>(x => x.UserId == userId).ConfigureAwait(false)).Select(Unprotect).ToList();
 
-        async Task<DbPhoneNumber> FindDbPhone(OrmConnection c, String phone)
+        async Task<DbPhoneNumber> FindDbPhone(DbSession c, String phone)
         {
             if (String.IsNullOrEmpty(phone))
                 return null;
@@ -189,24 +188,24 @@ namespace SysWeaver.MicroService
             return Unprotect(await c.FirstOrDefaultAsync<DbPhoneNumber>(x => x.Key == k).ConfigureAwait(false));
         }
 
-        Task<int> InsertEmail(OrmConnection c, DbEmailAddress row) => c.InsertAsync(Protect(row));
+        ValueTask<long> InsertEmail(DbSession c, DbEmailAddress row) => c.InsertAsync(Protect(row));
 
-        Task<int> InsertPhone(OrmConnection c, DbPhoneNumber row)
+        ValueTask<long> InsertPhone(DbSession c, DbPhoneNumber row)
         {
             InvalidateUserList();
             return c.InsertAsync(Protect(row));
         }
 
-        Task<long> InsertUser(OrmConnection c, DbUser user)
+        ValueTask<long> InsertUser(DbSession c, DbUser user)
         {
             InvalidateUserList();
-            return c.InsertAsync<long, DbUser>(Protect(user));
+            return c.InsertAsync(Protect(user));
         }
 
         /// <summary>
         /// Store a changed user name and / or nick name of a user (both are encrypted again with a new random value)
         /// </summary>
-        Task<int> UpdateUserNames(OrmConnection c, DbUser user)
+        ValueTask<bool> UpdateUserNames(DbSession c, DbUser user)
         {
             Protect(user);
             InvalidateUserList();
@@ -248,8 +247,8 @@ namespace SysWeaver.MicroService
             if ((l != null) && (l.Item1 > now))
                 return l.Item2;
             var phones = new Dictionary<long, String>();
-            using (var c = await DbGetAsync().ConfigureAwait(false))
-                foreach (var x in await c.SelectAsync<DbPhoneNumber>().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
+                foreach (var x in await c.SelectAsync(Db.Table<DbPhoneNumber>()).ConfigureAwait(false))
                 {
                     var p = Unprotect(x)?.Phone;
                     if (!String.IsNullOrEmpty(p))
@@ -274,8 +273,8 @@ namespace SysWeaver.MicroService
             if (!noCache && (l != null) && (l.Item1 > now))
                 return l.Item2;
             List<DbUser> users;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
-                users = (await c.SelectAsync<DbUser>().ConfigureAwait(false)).Select(Unprotect).ToList();
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
+                users = (await c.SelectAsync(Db.Table<DbUser>()).ConfigureAwait(false)).Select(Unprotect).ToList();
             Interlocked.Exchange(ref UserList, Tuple.Create(Environment.TickCount64 + UserListCacheMs, users));
             return users;
         }
@@ -300,19 +299,20 @@ namespace SysWeaver.MicroService
         /// </summary>
         /// <param name="db">The database</param>
         /// <exception cref="Exception">The database can't be used (another secret, a failed migration, an old database in read only mode)</exception>
-        async Task PrepareProtectedData(MySqlDbSimpleStack db)
+        async Task PrepareProtectedData(Database db)
         {
             var p = Params;
             var dp = GetDataProtection();
             Pii = dp;
             var fingerprint = dp.Fingerprint;
-            using var c = await db.GetAsync().ConfigureAwait(false);
+            await using var c = await db.OpenAsync().ConfigureAwait(false);
             var stored = (await c.FirstOrDefaultAsync<DbUserManagerMeta>(x => x.Name == FingerprintMeta).ConfigureAwait(false))?.Value;
             if ((stored != null) && !String.Equals(stored, fingerprint, StringComparison.Ordinal))
                 throw new Exception($"The data protection secret (fingerprint {fingerprint}) isn't the one used for this user database (fingerprint {stored}): set {nameof(UserManagerParams)}.{nameof(UserManagerParams.DataProtectionSecret)} to the secret that was used, or restore the key value store of this application");
-            var usersT = TableName<DbUser>(c);
-            var emailsT = TableName<DbEmailAddress>(c);
-            var phonesT = TableName<DbPhoneNumber>(c);
+            //  Only the names: the raw migration statements below use them as plain identifiers (no typed use of these tables before InitProtectedTables)
+            var usersT = db.Table<DbUser>().Name;
+            var emailsT = db.Table<DbEmailAddress>().Name;
+            var phonesT = db.Table<DbPhoneNumber>().Name;
             var oldUsers = await IsOldFormat(c, usersT, nameof(DbUser.UserName)).ConfigureAwait(false);
             var oldEmails = await IsOldFormat(c, emailsT, nameof(DbEmailAddress.Email)).ConfigureAwait(false) || await TableExists(c, emailsT + OldTableSuffix).ConfigureAwait(false);
             var oldPhones = await IsOldFormat(c, phonesT, nameof(DbPhoneNumber.Phone)).ConfigureAwait(false) || await TableExists(c, phonesT + OldTableSuffix).ConfigureAwait(false);
@@ -324,6 +324,7 @@ namespace SysWeaver.MicroService
                 //  No fingerprint: a new database, an old (plain text) one or a protected one without a stored fingerprint, any protected data must decrypt with this secret
                 if (!migrate && (await TableExists(c, usersT).ConfigureAwait(false)))
                 {
+                    //  MIGRATION: the first typed use of the users table (adopts it, before InitProtectedTables ensured it; no migration in this branch)
                     var any = await c.FirstOrDefaultAsync<DbUser>(x => x.Id > 0).ConfigureAwait(false);
                     if ((any != null) && (dp.TryDecrypt(KindUserName, any.Rnd, any.NameEnc) == null))
                         throw new Exception($"The user database is protected with another data protection secret than this one (fingerprint {fingerprint}): set {nameof(UserManagerParams)}.{nameof(UserManagerParams.DataProtectionSecret)} to the secret that was used");
@@ -341,7 +342,7 @@ namespace SysWeaver.MicroService
                 if (oldPhones)
                     await MigrateValues<DbPhoneNumber>(db, c, phonesT, nameof(DbPhoneNumber.Phone), (v, uid) => Protect(new DbPhoneNumber { Phone = v, UserId = uid })).ConfigureAwait(false);
             }
-            await InitProtectedTables(db, c).ConfigureAwait(false);
+            await InitProtectedTables(db).ConfigureAwait(false);
             if (migrate)
                 Manager.AddMessage("The user database was migrated, the plain text user names, e-mail addresses and phone numbers are removed", MessageLevels.Info);
             else
@@ -391,13 +392,13 @@ namespace SysWeaver.MicroService
             }
         }
 
-        async Task RenormalizePhones(OrmConnection c)
+        async Task RenormalizePhones(DbSession c)
         {
             var meta = await c.FirstOrDefaultAsync<DbUserManagerMeta>(x => x.Name == PhoneFormatMeta).ConfigureAwait(false);
             if (String.Equals(meta?.Value, PhoneFormat, StringComparison.Ordinal))
                 return;
             int changed = 0, kept = 0;
-            foreach (var row in await c.SelectAsync<DbPhoneNumber>().ConfigureAwait(false))
+            foreach (var row in await c.SelectAsync(Db.Table<DbPhoneNumber>()).ConfigureAwait(false))
             {
                 var oldKey = row.Key;
                 var old = Unprotect(row)?.Phone;
@@ -417,7 +418,7 @@ namespace SysWeaver.MicroService
                     continue;
                 }
                 await InsertPhone(c, new DbPhoneNumber { Phone = n, UserId = row.UserId }).ConfigureAwait(false);
-                await c.DeleteAllAsync<DbPhoneNumber>(x => x.Key == oldKey).ConfigureAwait(false);
+                await c.DeleteAsync<DbPhoneNumber>(x => x.Key == oldKey).ConfigureAwait(false);
                 ++changed;
             }
             if (meta == null)
@@ -434,31 +435,25 @@ namespace SysWeaver.MicroService
         /// <summary>
         /// Init (create or validate) the tables with protected values
         /// </summary>
-        static async Task InitProtectedTables(MySqlDbSimpleStack db, OrmConnection c)
+        async Task InitProtectedTables(Database db)
         {
-            await db.InitTable<DbUser>(c).ConfigureAwait(false);
-            await db.InitTable<DbEmailAddress>(c).ConfigureAwait(false);
-            await db.InitTable<DbPhoneNumber>(c).ConfigureAwait(false);
+            await InitTable<DbUser>(db).ConfigureAwait(false);
+            await InitTable<DbEmailAddress>(db).ConfigureAwait(false);
+            await InitTable<DbPhoneNumber>(db).ConfigureAwait(false);
         }
-
-        static String TableName<T>(OrmConnection c)
-            => c.DialectProvider.NamingStrategy.GetTableName(ModelDefinition<T>.Definition.ModelName);
-
-        static String Q(OrmConnection c, String table) => c.DialectProvider.GetQuotedTableName(table);
-
-        static String QC(OrmConnection c, String column) => c.DialectProvider.GetQuotedColumnName(column);
 
         /// <summary>
         /// Get the column names of a table, null if the table doesn't exist
         /// </summary>
-        static async Task<HashSet<String>> GetColumns(OrmConnection c, String table)
+        static async Task<HashSet<String>> GetColumns(DbSession c, String table)
         {
             try
             {
                 var cols = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
-                using var r = await c.ReaderCommandAsync("SHOW COLUMNS FROM " + Q(c, table)).ConfigureAwait(false);
+                //  MIGRATION: a missing table is detected by the exception (as before): check the failed statement leaves the session usable and isn't logged as an error
+                await using var r = await c.ReaderAsync($"SHOW COLUMNS FROM {new DbIdentifier(table)}").ConfigureAwait(false);
                 while (await r.ReadAsync().ConfigureAwait(false))
-                    cols.Add(r.GetString(0));
+                    cols.Add(r.Inner.GetString(0));
                 return cols;
             }
             catch
@@ -467,44 +462,52 @@ namespace SysWeaver.MicroService
             }
         }
 
-        static async Task<bool> TableExists(OrmConnection c, String table) => (await GetColumns(c, table).ConfigureAwait(false)) != null;
+        static async Task<bool> TableExists(DbSession c, String table) => (await GetColumns(c, table).ConfigureAwait(false)) != null;
 
-        static async Task<bool> IsOldFormat(OrmConnection c, String table, String plainColumn)
+        static async Task<bool> IsOldFormat(DbSession c, String table, String plainColumn)
             => (await GetColumns(c, table).ConfigureAwait(false))?.Contains(plainColumn) ?? false;
 
         /// <summary>
         /// Migrate the users table in place (the ids are kept, other tables refer to them): add the protected columns (nullable), fill them in batches,
         /// check that every row is filled, then <see cref="InitProtectedTables"/> drops the plain text columns and adds the indexes / constraints of the model.
         /// </summary>
-        async Task MigrateUsers(MySqlDbSimpleStack db, OrmConnection c, String table)
+        async Task MigrateUsers(Database db, DbSession c, String table)
         {
-            var t = Q(c, table);
+            //  Raw statements on the plain names (DbIdentifier: quoted, never bound / adopted as a typed table), before the first typed use of the users table
+            var t = new DbIdentifier(table);
             var cols = await GetColumns(c, table).ConfigureAwait(false);
-            var keyCol = QC(c, nameof(DbUser.NameKey));
+            var keyCol = new DbIdentifier(nameof(DbUser.NameKey));
             async Task Add(String name, String type)
             {
                 if (!cols.Contains(name))
-                    await c.CommandAsync(String.Concat("ALTER TABLE ", t, " ADD COLUMN ", QC(c, name), " ", type)).ConfigureAwait(false);
+                    await c.ExecuteAsync($"ALTER TABLE {t} ADD COLUMN {new DbIdentifier(name)} {new DbRaw(type)}").ConfigureAwait(false);
             }
             await Add(nameof(DbUser.Rnd), "BLOB NULL").ConfigureAwait(false);
             await Add(nameof(DbUser.NameKey), "VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL").ConfigureAwait(false);
             await Add(nameof(DbUser.NameEnc), "BLOB NULL").ConfigureAwait(false);
             await Add(nameof(DbUser.NickEnc), "BLOB NULL").ConfigureAwait(false);
-            var idCol = QC(c, nameof(DbUser.Id));
-            var select = String.Concat("SELECT ", idCol, ", ", QC(c, nameof(DbUser.UserName)), ", ", QC(c, nameof(DbUser.NickName)), " FROM ", t, " WHERE ", keyCol, " IS NULL ORDER BY ", idCol, " LIMIT ", MigrateBatch.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            var update = String.Concat("UPDATE ", t, " SET ", QC(c, nameof(DbUser.Rnd)), "=@p0, ", keyCol, "=@p1, ", QC(c, nameof(DbUser.NameEnc)), "=@p2, ", QC(c, nameof(DbUser.NickEnc)), "=@p3 WHERE ", idCol, "=@p4");
+            var idCol = new DbIdentifier(nameof(DbUser.Id));
+            var userNameCol = new DbIdentifier(nameof(DbUser.UserName));
+            var nickNameCol = new DbIdentifier(nameof(DbUser.NickName));
+            var rndCol = new DbIdentifier(nameof(DbUser.Rnd));
+            var nameEncCol = new DbIdentifier(nameof(DbUser.NameEnc));
+            var nickEncCol = new DbIdentifier(nameof(DbUser.NickEnc));
+            //  The batch size is a literal in the text (as before)
+            var limit = new DbRaw(MigrateBatch.ToString(System.Globalization.CultureInfo.InvariantCulture));
             long count = 0;
             for (; ; )
             {
                 var rows = new List<DbUser>();
-                using (var r = await c.ReaderCommandAsync(select).ConfigureAwait(false))
+                await using (var r = await c.ReaderAsync($"SELECT {idCol}, {userNameCol}, {nickNameCol} FROM {t} WHERE {keyCol} IS NULL ORDER BY {idCol} LIMIT {limit}").ConfigureAwait(false))
                 {
+                    //  Read through the ADO.NET reader: the same NULL handling as before
+                    var ir = r.Inner;
                     while (await r.ReadAsync().ConfigureAwait(false))
                         rows.Add(new DbUser
                         {
-                            Id = r.GetInt64(0),
-                            UserName = r.IsDBNull(1) ? "" : r.GetString(1),
-                            NickName = r.IsDBNull(2) ? null : r.GetString(2),
+                            Id = ir.GetInt64(0),
+                            UserName = ir.IsDBNull(1) ? "" : ir.GetString(1),
+                            NickName = ir.IsDBNull(2) ? null : ir.GetString(2),
                         });
                 }
                 if (rows.Count == 0)
@@ -512,26 +515,28 @@ namespace SysWeaver.MicroService
                 foreach (var u in rows)
                 {
                     Protect(u);
-                    await c.CommandAsync(update, u.Rnd, u.NameKey, u.NameEnc, (Object)u.NickEnc ?? DBNull.Value, u.Id).ConfigureAwait(false);
+                    //  MIGRATION: a null NickEnc is sent as a NULL parameter (was DBNull.Value), the byte[] values are raw parameters (not compressed)
+                    await c.ExecuteAsync($"UPDATE {t} SET {rndCol}={u.Rnd}, {keyCol}={u.NameKey}, {nameEncCol}={u.NameEnc}, {nickEncCol}={u.NickEnc} WHERE {idCol}={u.Id}").ConfigureAwait(false);
                     ++count;
                 }
             }
             //  Every row must be converted before the plain text columns are dropped
-            var left = Convert.ToInt64(await c.ScaleCommandAsync(String.Concat("SELECT COUNT(*) FROM ", t, " WHERE ", keyCol, " IS NULL")).ConfigureAwait(false));
+            var left = (await c.QueryScalarAsync<long?>($"SELECT COUNT(*) FROM {t} WHERE {keyCol} IS NULL").ConfigureAwait(false)) ?? 0;
             if (left != 0)
                 throw new Exception($"{left} user(s) could not be migrated");
             //  Verify a sample: decrypts to the stored plain text
-            using (var r = await c.ReaderCommandAsync(String.Concat("SELECT ", QC(c, nameof(DbUser.UserName)), ", ", QC(c, nameof(DbUser.Rnd)), ", ", QC(c, nameof(DbUser.NameEnc)), " FROM ", t, " LIMIT 10")).ConfigureAwait(false))
+            await using (var r = await c.ReaderAsync($"SELECT {userNameCol}, {rndCol}, {nameEncCol} FROM {t} LIMIT 10").ConfigureAwait(false))
             {
+                var ir = r.Inner;
                 while (await r.ReadAsync().ConfigureAwait(false))
                 {
-                    var plain = r.IsDBNull(0) ? "" : r.GetString(0);
-                    if (Pii.Decrypt(KindUserName, (Byte[])r.GetValue(1), (Byte[])r.GetValue(2)) != plain)
+                    var plain = ir.IsDBNull(0) ? "" : ir.GetString(0);
+                    if (Pii.Decrypt(KindUserName, (Byte[])ir.GetValue(1), (Byte[])ir.GetValue(2)) != plain)
                         throw new Exception("The migrated user names don't match");
                 }
             }
             //  The plain text columns are dropped by the table validation (InitProtectedTables), done explicitly here so they are gone even if the validation is off
-            await c.CommandAsync(String.Concat("ALTER TABLE ", t, " DROP COLUMN ", QC(c, nameof(DbUser.UserName)), ", DROP COLUMN ", QC(c, nameof(DbUser.NickName)))).ConfigureAwait(false);
+            await c.ExecuteAsync($"ALTER TABLE {t} DROP COLUMN {userNameCol}, DROP COLUMN {nickNameCol}").ConfigureAwait(false);
             Manager.AddMessage(MessageLevels.Info, $"Migrated {count} user(s)");
         }
 
@@ -540,26 +545,32 @@ namespace SysWeaver.MicroService
         /// made, the rows are converted and inserted (rows that are already there are skipped, so it can continue after an interruption), every old row
         /// is checked to be in the new table, then the old table is dropped.
         /// </summary>
-        async Task MigrateValues<T>(MySqlDbSimpleStack db, OrmConnection c, String table, String plainColumn, Func<String, long, T> make) where T : class, IDbProtectedValue, new()
+        async Task MigrateValues<T>(Database db, DbSession c, String table, String plainColumn, Func<String, long, T> make) where T : class, IDbProtectedValue, new()
         {
             var old = table + OldTableSuffix;
+            //  Raw statements on the plain names (DbIdentifier: quoted, never bound / adopted as a typed table)
+            var oldT = new DbIdentifier(old);
             if (!await TableExists(c, old).ConfigureAwait(false))
-                await c.CommandAsync(String.Concat("RENAME TABLE ", Q(c, table), " TO ", Q(c, old))).ConfigureAwait(false);
-            await db.InitTable<T>(c).ConfigureAwait(false);
-            var newT = Q(c, table);
-            var keyCol = QC(c, nameof(IDbProtectedValue.Key));
-            var plain = QC(c, plainColumn);
-            var uidCol = QC(c, nameof(IDbProtectedValue.UserId));
+                await c.ExecuteAsync($"RENAME TABLE {new DbIdentifier(table)} TO {oldT}").ConfigureAwait(false);
+            await InitTable<T>(db).ConfigureAwait(false);
+            var newT = new DbIdentifier(table);
+            var keyCol = new DbIdentifier(nameof(IDbProtectedValue.Key));
+            var plain = new DbIdentifier(plainColumn);
+            var uidCol = new DbIdentifier(nameof(IDbProtectedValue.UserId));
+            //  The batch size and offset are literals in the text (as before)
+            var limit = new DbRaw(MigrateBatch.ToString(System.Globalization.CultureInfo.InvariantCulture));
             long offset = 0;
             long count = 0;
             long total = 0;
             for (; ; )
             {
                 var rows = new List<Tuple<String, long>>();
-                using (var r = await c.ReaderCommandAsync(String.Concat("SELECT ", plain, ", ", uidCol, " FROM ", Q(c, old), " ORDER BY ", plain, " LIMIT ", MigrateBatch.ToString(System.Globalization.CultureInfo.InvariantCulture), " OFFSET ", offset.ToString(System.Globalization.CultureInfo.InvariantCulture))).ConfigureAwait(false))
+                await using (var r = await c.ReaderAsync($"SELECT {plain}, {uidCol} FROM {oldT} ORDER BY {plain} LIMIT {limit} OFFSET {new DbRaw(offset.ToString(System.Globalization.CultureInfo.InvariantCulture))}").ConfigureAwait(false))
                 {
+                    //  Read through the ADO.NET reader: the same NULL handling as before
+                    var ir = r.Inner;
                     while (await r.ReadAsync().ConfigureAwait(false))
-                        rows.Add(Tuple.Create(r.GetString(0), r.GetInt64(1)));
+                        rows.Add(Tuple.Create(ir.GetString(0), ir.GetInt64(1)));
                 }
                 if (rows.Count == 0)
                     break;
@@ -568,8 +579,8 @@ namespace SysWeaver.MicroService
                 {
                     ++total;
                     var row = make(x.Item1, x.Item2);
-                    var exists = await c.ScaleCommandAsync(String.Concat("SELECT COUNT(*) FROM ", newT, " WHERE ", keyCol, "=@p0"), row.Key).ConfigureAwait(false);
-                    if (Convert.ToInt64(exists) != 0)
+                    var exists = await c.QueryScalarAsync<long?>($"SELECT COUNT(*) FROM {newT} WHERE {keyCol}={row.Key}").ConfigureAwait(false);
+                    if ((exists ?? 0) != 0)
                         continue;
                     await c.InsertAsync(row).ConfigureAwait(false);
                     ++count;
@@ -580,22 +591,23 @@ namespace SysWeaver.MicroService
             for (; ; )
             {
                 var keys = new List<String>();
-                using (var r = await c.ReaderCommandAsync(String.Concat("SELECT ", plain, ", ", uidCol, " FROM ", Q(c, old), " ORDER BY ", plain, " LIMIT ", MigrateBatch.ToString(System.Globalization.CultureInfo.InvariantCulture), " OFFSET ", offset.ToString(System.Globalization.CultureInfo.InvariantCulture))).ConfigureAwait(false))
+                await using (var r = await c.ReaderAsync($"SELECT {plain}, {uidCol} FROM {oldT} ORDER BY {plain} LIMIT {limit} OFFSET {new DbRaw(offset.ToString(System.Globalization.CultureInfo.InvariantCulture))}").ConfigureAwait(false))
                 {
+                    var ir = r.Inner;
                     while (await r.ReadAsync().ConfigureAwait(false))
-                        keys.Add(make(r.GetString(0), r.GetInt64(1)).Key);
+                        keys.Add(make(ir.GetString(0), ir.GetInt64(1)).Key);
                 }
                 if (keys.Count == 0)
                     break;
                 offset += keys.Count;
                 foreach (var k in keys)
                 {
-                    var n = Convert.ToInt64(await c.ScaleCommandAsync(String.Concat("SELECT COUNT(*) FROM ", newT, " WHERE ", keyCol, "=@p0"), k).ConfigureAwait(false));
+                    var n = (await c.QueryScalarAsync<long?>($"SELECT COUNT(*) FROM {newT} WHERE {keyCol}={k}").ConfigureAwait(false)) ?? 0;
                     if (n != 1)
                         throw new Exception($"The migration of {table} failed, a value is missing in the new table (the old table {old} is kept)");
                 }
             }
-            await c.CommandAsync("DROP TABLE " + Q(c, old)).ConfigureAwait(false);
+            await c.ExecuteAsync($"DROP TABLE {oldT}").ConfigureAwait(false);
             Manager.AddMessage(MessageLevels.Info, $"Migrated {table}: {count} row(s) converted ({total} in the old table)");
         }
 

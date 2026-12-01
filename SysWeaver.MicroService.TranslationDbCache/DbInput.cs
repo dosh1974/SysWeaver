@@ -1,15 +1,15 @@
-﻿using SimpleStack.Orm.Attributes;
-using System;
+﻿using System;
 using System.Text;
 using SysWeaver.Data;
+using SysWeaver.Db;
 
 namespace SysWeaver.MicroService
 {
     /// <summary>
     /// A database row with the input (and translated text) of a cached translation
     /// </summary>
-    [Alias("Inputs")]
-    [PartitionByKey(nameof(Hash))]
+    [DbTable("Inputs")]
+    [DbPartitionByKey(nameof(Hash))]   // MIGRATION: was [PartitionByKey(nameof(Hash))], now created with new tables only (one partition per MySqlDbParams.Partitions folder, none with fewer than 2)
     public sealed class DbInput
     {
         /// <summary>
@@ -34,23 +34,22 @@ namespace SysWeaver.MicroService
         /// <summary>
         /// Time stamp when translation was performed (not valid if done manually)
         /// </summary>
-        [Required]
-        [Index]
+        [DbIndex]
         public long Time { get; set; }
 
         /// <summary>
         /// True if this translation was done manually
         /// </summary>
-        [Ignore]
+        [DbIgnore]
         public bool IsManual => Expiration >= Max;
 
         /// <summary>
         /// The language of the input text
         /// </summary>
-        [Index]
-        [StringLength(8)]
-        [Ascii]
-        [Required]
+        [DbIndex]
+        [DbLength(8)]
+        [DbText(DbTextOptions.Ascii)]
+        [DbNotNull]
         [TableDataIsoLanguage]
         public String From { get; set; }
 
@@ -58,19 +57,19 @@ namespace SysWeaver.MicroService
         /// The text to translate.
         /// Text is truncated to at most 768 chars.
         /// </summary>
-        [Index]
-        [StringLength(MaxTextLen)]
-        [Required]
+        [DbIndex]
+        [DbLength(MaxTextLen)]
+        [DbNotNull]
         [TableDataText(60)]
         public String Text { get; set; }
 
         /// <summary>
         /// The language to translate to
         /// </summary>
-        [Index]
-        [StringLength(8)]
-        [Ascii]
-        [Required]
+        [DbIndex]
+        [DbLength(8)]
+        [DbText(DbTextOptions.Ascii)]
+        [DbNotNull]
         [TableDataIsoLanguage]
         public String To { get; set; }
 
@@ -78,18 +77,18 @@ namespace SysWeaver.MicroService
         /// The translated text.
         /// Text is truncated to at most 768 chars.
         /// </summary>
-        [Index]
-        [StringLength(MaxTranslatedLen)]
-        [Required]
+        [DbIndex]
+        [DbLength(MaxTranslatedLen)]
+        [DbNotNull]
         [TableDataText(60)]
         public String Translated { get; set; }
 
         /// <summary>
         /// The hash key used
         /// </summary>
-        [StringLength(128)]
-        [Ascii]
-        [PrimaryKey]
+        [DbLength(128)]
+        [DbText(DbTextOptions.Ascii)]
+        [DbKey]
         //  Remove is final (G47, declared, never guessed from the words), Edit is not
         [TableDataActionsFull(new[] { TableDataActionFlags.None, TableDataActionFlags.Final },
             "Edit", "Click to edit the translated text", "&../translator/Edit.html?id={0}", "../icons/edit.svg", "", "", "",
@@ -102,8 +101,8 @@ namespace SysWeaver.MicroService
         /// The context used for the translation.
         /// Text is truncated to at most 768 chars.
         /// </summary>
-        [Index]
-        [StringLength(MaxContextLen)]
+        [DbIndex]
+        [DbLength(MaxContextLen)]
         [TableDataText(120)]
         public String Context{ get; set; }
 
@@ -111,32 +110,30 @@ namespace SysWeaver.MicroService
         /// <summary>
         /// Time stamp (UTC ticks) when the translation expires, <see cref="Max"/> for a manual translation (never expires)
         /// </summary>
-        [Required]
-        [Index]
-        [Default(638984160000000000L)]
+        [DbIndex]
+        [DbDefaultValue(638984160000000000L)]
         public long Expiration { get; set; }
 
 
         /// <summary>
         /// The content type specified (a <c>TranslationContentTypes</c> value)
         /// </summary>
-        [Required]
-        [Index]
-        [Default((Byte)0)]
+        [DbIndex]
+        [DbDefaultValue((Byte)0)]
         public Byte ContentType { get; set; }
 
         /// <summary>
         /// The name of the service that requested the translation
         /// </summary>
-        [StringLength(Auth.AuhorizationLimits.MaxUserNameLength)]
-        [Index]
+        [DbLength(Auth.AuhorizationLimits.MaxUserNameLength)]
+        [DbIndex]
         public String Service { get; set; }
 
         /// <summary>
         /// The name of the user that requested the translation (or manually changed it)
         /// </summary>
-        [StringLength(Auth.AuhorizationLimits.MaxUserNameLength)]
-        [Index]
+        [DbLength(Auth.AuhorizationLimits.MaxUserNameLength)]
+        [DbIndex]
         public String User { get; set; }
 
     }

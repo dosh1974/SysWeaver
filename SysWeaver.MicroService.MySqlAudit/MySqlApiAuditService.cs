@@ -1,5 +1,4 @@
-﻿using SimpleStack.Orm;
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
@@ -33,9 +32,45 @@ namespace SysWeaver.MicroService
         {
             p = p ?? new MySqlApiAuditParams();
             Manager = manager;
-            Db = new MySqlDbSimpleStack(p, manager);
-            InitDb(Db).RunAsync();
+            Db = LegacyStart(p, manager);
+            InitDb(Db, p).RunAsync();
             WriteTask = new PeriodicTask(WriteData, 100);
+        }
+
+        // MIGRATION: old ReadOnly = "don't create / alter tables" (writes were allowed); the new DbParams.ReadOnly is strict.
+        static Database LegacyStart(DbParams p, IMessageHost msg)
+        {
+            var ro = p.ReadOnly;
+            if (!ro)
+                return Database.Start(p, msg);
+            p.ReadOnly = false;
+            var auto = p.AutoEnsure;
+            p.AutoEnsure = false;
+            var policy = p.SchemaPolicy;
+            p.SchemaPolicy = DbSchemaPolicy.ReportOnly;   // never creates or alters anything (schema, tables, columns, indices): only reports
+            try
+            {
+                return Database.Start(p, msg);
+            }
+            finally
+            {
+                p.ReadOnly = ro;
+                p.AutoEnsure = auto;
+                p.SchemaPolicy = policy;
+            }
+        }
+
+        // MIGRATION: old InitTable/ValidateTable added missing columns and indices (it also altered / dropped columns: not done anymore)
+        static readonly DbSchemaPolicy LegacyPolicy = DbSchemaPolicy.AddMissing;
+
+        /// <summary>
+        /// Was c.InsertAsync(call). MIGRATION: a new call has End = default(DateTime) (0001-01-01 was stored); the typed insert of SysWeaver.Db rejects
+        /// a default DateTime, so this is the same INSERT as raw SQL (every column, values as parameters; raw values aren't validated).
+        /// </summary>
+        static async ValueTask InsertCall(DbSession c, DbAuditApiCall x)
+        {
+            var t = c.Db.Table<DbAuditApiCall>();
+            await c.ExecuteAsync($"INSERT INTO {t} ({t.Col(y => y.Id)},{t.Col(y => y.Api)},{t.Col(y => y.Group)},{t.Col(y => y.State)},{t.Col(y => y.Begin)},{t.Col(y => y.End)},{t.Col(y => y.Input)},{t.Col(y => y.Output)},{t.Col(y => y.UserName)},{t.Col(y => y.UserGuid)},{t.Col(y => y.Session)},{t.Col(y => y.ClientId)}) VALUES ({x.Id},{x.Api},{x.Group},{x.State},{x.Begin},{x.End},{x.Input},{x.Output},{x.UserName},{x.UserGuid},{x.Session},{x.ClientId})").ConfigureAwait(false);
         }
 
         /// <summary>
@@ -71,7 +106,7 @@ namespace SysWeaver.MicroService
         /// <summary>
         /// Get the id of the client of a call (the client row is created or counted)
         /// </summary>
-        async Task<long> GetClient(OrmConnection c, Temp t, Dictionary<(String, String, String, String, String), BatchClient> batch)
+        async Task<long> GetClient(DbSession c, Temp t, Dictionary<(String, String, String, String, String), BatchClient> batch)
         {
             var ua = (t.UserAgent ?? "").LimitLength(768, "");
             var key = (t.Ip, t.Language, t.TimeZone, ua, t.DeviceId);
@@ -105,7 +140,7 @@ namespace SysWeaver.MicroService
             };
             if (client == null)
             {
-                nd.Id = await c.InsertAsync<long, DbAuditApiClient>(nd).ConfigureAwait(false);
+                nd.Id = await c.InsertAsync(nd).ConfigureAwait(false);
                 batch[key] = new BatchClient { Row = nd };
                 return nd.Id;
             }
@@ -133,7 +168,7 @@ namespace SysWeaver.MicroService
         /// <summary>
         /// Write the counted client rows of a batch (one update per client row, keys that share a row share the entry)
         /// </summary>
-        static async Task WriteClients(OrmConnection c, Dictionary<(String, String, String, String, String), BatchClient> batch)
+        static async Task WriteClients(DbSession c, Dictionary<(String, String, String, String, String), BatchClient> batch)
         {
             foreach (var x in batch.Values.Distinct())
                 if (x.Changed)
@@ -167,9 +202,11 @@ namespace SysWeaver.MicroService
                 Dictionary<long, DbAuditApiCall> calls = new Dictionary<long, DbAuditApiCall>(count);
                 List<DbAuditApiCall> orderedCalls = new List<DbAuditApiCall>(count);
                 var ser = JsonSer;
-                using (var c = await Db.GetAsync().ConfigureAwait(false))
+                await using (var c = await Db.OpenAsync().ConfigureAwait(false))
                 {
-                    using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+                    // MIGRATION: isolation (old: REPEATABLE READ, new DbTxMode.Default: READ COMMITTED), the client rows are read (GetClient) and
+                    // then written (counted) in this transaction
+                    await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
                     var clients = new Dictionary<(String, String, String, String, String), BatchClient>();
                     for (int i = 0; i < count; ++ i)
                     {
@@ -228,7 +265,7 @@ namespace SysWeaver.MicroService
                         }
                         else
                         {
-                            await c.InsertAsync(oc).ConfigureAwait(false);
+                            await InsertCall(c, oc).ConfigureAwait(false);
                         }
                     }
                     await tr.CommitAsync().ConfigureAwait(false);   
@@ -237,14 +274,14 @@ namespace SysWeaver.MicroService
             }
         }
 
-        static async Task InitDb(MySqlDbSimpleStack db)
+        static async Task InitDb(Database db, MySqlApiAuditParams p)
         {
-            await db.Init().ConfigureAwait(false);
-            using (var c = await db.GetAsync().ConfigureAwait(false))
-            {
-                await db.InitTable<DbAuditApiCall>(c).ConfigureAwait(false);
-                await db.InitTable<DbAuditApiClient>(c).ConfigureAwait(false);
-            }
+            await db.Ready.ConfigureAwait(false);
+            //  InitTable did nothing when ReadOnly
+            if (p.ReadOnly)
+                return;
+            await db.EnsureAsync(LegacyPolicy, db.Table<DbAuditApiCall>()).ConfigureAwait(false);
+            await db.EnsureAsync(LegacyPolicy, db.Table<DbAuditApiClient>()).ConfigureAwait(false);
         }
 
         sealed class Temp
@@ -319,7 +356,7 @@ namespace SysWeaver.MicroService
             Calls.Enqueue(new Temp(2, id, ex, r?.Session.Auth));
         }
 
-        readonly MySqlDbSimpleStack Db;
+        readonly Database Db;
 
         const String AuditAuth = Roles.Admin + ",Ops";
 
@@ -340,9 +377,6 @@ namespace SysWeaver.MicroService
             n.Add(filters[c]);
             filters = n.ToArray();
         }
-
-        static readonly int Col_DbAuditApiCall_ClientId = TableDataTools.GetColumnIndex<DbAuditApiCall>(nameof(DbAuditApiCall.ClientId));
-        static readonly int Col_DbAuditApiClient_Id = TableDataTools.GetColumnIndex<DbAuditApiClient>(nameof(DbAuditApiClient.Id));
 
         /// <summary>
         /// Show all auditable API calls made
@@ -366,11 +400,15 @@ namespace SysWeaver.MicroService
                 });
                 RemoveAllButLast(ref r.Filters, nameof(DbAuditApiCall.ClientId));
             }
-            var ret = await Db.GetAsTableData<DbAuditApiCall>(r, 2000).ConfigureAwait(false);
-            if (r.Param != null)
-                if (ret.ModifyColumns(out var cols))
-                    cols[Col_DbAuditApiCall_ClientId].Props |= TableDataColumnProps.Hide;
-            return ret;
+            //  MIGRATION: DbTableData refuses unindexed filters, caps the skip (MaxSkip), cuts text cells to MaxCellBytes and has a 10 s timeout +
+            //  EXPLAIN guard (old GetAsTableData: none of these). No AllowUnindexed (table or column): every stored column is indexed, the column
+            //  props make the UI offer only the seeking filters (no Contains / EndsWith / NotEqual / NoneOf on this big table)
+            return await DbTableData.GetAsync(Db.Table<DbAuditApiCall>(), r, o =>
+            {
+                o.RefreshRate = 2000;
+                o.MaxAllowedRows = 100000;
+                o.Hide(x => x.ClientId, r.Param != null);
+            }).ConfigureAwait(false);
         }
 
 
@@ -396,11 +434,15 @@ namespace SysWeaver.MicroService
                 });
                 RemoveAllButLast(ref r.Filters, nameof(DbAuditApiClient.Id));
             }
-            var ret = await Db.GetAsTableData<DbAuditApiClient>(r, 2000).ConfigureAwait(false);
-            if (r.Param != null)
-                if (ret.ModifyColumns(out var cols))
-                    cols[Col_DbAuditApiClient_Id].Props |= TableDataColumnProps.Hide;
-            return ret;
+            //  MIGRATION: DbTableData refuses unindexed filters, caps the skip (MaxSkip), cuts text cells to MaxCellBytes and has a 10 s timeout +
+            //  EXPLAIN guard (old GetAsTableData: none of these). No AllowUnindexed: LastId / FirstId (Last / First are indexed and sort the
+            //  same way) and UserAgent (up to 4096 chars) would scan the whole client table, the UI offers no filter / sort on them
+            return await DbTableData.GetAsync(Db.Table<DbAuditApiClient>(), r, o =>
+            {
+                o.RefreshRate = 2000;
+                o.MaxAllowedRows = 100000;
+                o.Hide(x => x.Id, r.Param != null);
+            }).ConfigureAwait(false);
         }
 
     }

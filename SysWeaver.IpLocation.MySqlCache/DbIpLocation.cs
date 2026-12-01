@@ -1,7 +1,7 @@
-﻿using SimpleStack.Orm.Attributes;
-using System;
+﻿using System;
 using System.Globalization;
 using SysWeaver.Data;
+using SysWeaver.Db;
 using SysWeaver.Net;
 using SysWeaver.Serialization;
 
@@ -10,31 +10,35 @@ namespace SysWeaver.IpLocation.Caches
     /// <summary>
     /// A cached ip location (a row in the database)
     /// </summary>
-    [Alias("IpLocations")]
-    [PartitionByKey(nameof(Ip))]
+    [DbTable("IpLocations")]
+    [DbPartitionByKey(nameof(Ip))]   // MIGRATION: was [PartitionByKey(nameof(Ip))], now created with new tables only (one partition per MySqlDbParams.Partitions folder, none with fewer than 2)
     public sealed class DbIpLocation
     {
         /// <summary>
         /// Geo located IP address
         /// </summary>
-        [PrimaryKey]
-        [Required]
-        [Ascii]
-        [StringLength(40)]
+        [DbKey]
+        [DbNotNull]
+        [DbText(DbTextOptions.Ascii)]
+        [DbLength(40)]
         [TableDataIp]
         public String Ip { get; set; }
 
         /// <summary>
         /// When it was added to the cache
         /// </summary>
-        [Required]
-        [Index]
+        [DbIndex]
         public DateTime Added { get; set; }
+
+        /// <summary>
+        /// The max length of <see cref="Data"/> (a longer location is not cached)
+        /// </summary>
+        public const int MaxDataLength = 16384;
 
         /// <summary>
         /// The location as json, null if no location was found for the ip address
         /// </summary>
-        [StringLength(16384)]
+        [DbLength(MaxDataLength)]
         [TableDataOrder(100)]
         [TableDataJson]
         public String Data { get; set; }
@@ -43,7 +47,7 @@ namespace SysWeaver.IpLocation.Caches
         /// The position as "latitude,longitude" (used to show a map image)
         /// </summary>
         [TableDataGoogleMapsPlaceImage]
-        [Ignore]
+        [DbIgnore]
         public String Map
         {
             get
@@ -58,14 +62,14 @@ namespace SysWeaver.IpLocation.Caches
         /// <summary>
         /// The ISO country code (shown as a flag)
         /// </summary>
-        [Ignore]
+        [DbIgnore]
         [TableDataIsoCountry]
         public String Flag => Loc?.IsoCountry;
 
         /// <summary>
         /// Address
         /// </summary>
-        [Ignore]
+        [DbIgnore]
         [TableDataText(60)]
         public String Address => Loc?.Address;
 
@@ -73,7 +77,7 @@ namespace SysWeaver.IpLocation.Caches
         /// <summary>
         /// City
         /// </summary>
-        [Ignore]
+        [DbIgnore]
         [TableDataText(60)]
         public String City => Loc?.City;
 
@@ -81,13 +85,13 @@ namespace SysWeaver.IpLocation.Caches
         /// <summary>
         /// What Autonomous System provided this information
         /// </summary>
-        [Ignore]
+        [DbIgnore]
         public String AS => Loc?.AutonomousSystem;
 
         /// <summary>
         /// What source provided this information
         /// </summary>
-        [Ignore]
+        [DbIgnore]
         public String Source => Loc?.Source;
 
 

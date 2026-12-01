@@ -745,13 +745,13 @@ namespace SysWeaver.Db
         public abstract DbPartitioning Create();
     }
 
-    // Only time RANGE partitioning is created (no hash / key partitioning attributes). Existing hash / key partitioned tables are adopted
-    // as they are (_docs/04_Partitioning.md).
+    // Time RANGE partitioning (maintained) and fixed KEY / HASH partitioning (created with the table only). Existing tables partitioned
+    // another way are adopted as they are (_docs/04_Partitioning.md).
 
     /// <summary>
     /// Time based RANGE partitioning on a DateTime (or integer epoch) member, with automatic creation of future partitions and optional retention.
     /// Ex: [DbPartitionByTime(nameof(Time), DbTimeInterval.Month, Ahead = 3, Keep = 24)]. With an overflow partition (MySql pmax / PostgreSql
-    /// DEFAULT) on every provider, see DbPartitioning.ByTime. The only partitioning kind that is created.
+    /// DEFAULT) on every provider, see DbPartitioning.ByTime. The only maintained partitioning kind (see also DbPartitionByKey).
     /// </summary>
     [DbSupport(DbTargets.MsSql, DbSupportLevel.Partial, "overflow: false can not reject rows above the last range")]
     [DbSupport(DbTargets.Sqlite, DbSupportLevel.None, "no partitioning")]
@@ -774,6 +774,33 @@ namespace SysWeaver.Db
         /// </summary>
         public int Keep { get; set; }
         public override DbPartitioning Create() => DbPartitioning.ByTime(Member, Interval, Ahead, Keep);
+    }
+
+    /// <summary>
+    /// A fixed number of hash partitions on the members (no members = the primary key), created with the table, see DbPartitioning.ByKey.
+    /// MySql / MariaDB: PARTITION BY KEY(cols) PARTITIONS n (DATA DIRECTORY per partition from the partition locations), PostgreSql: PARTITION BY
+    /// HASH with n child tables. Count = 0 (default): one partition per partition location (MySqlDbParams.Partitions / PostgreSqlDbParams.Tablespaces /
+    /// DbTableOptions.PartitionLocations), NOT partitioned when there are fewer than 2. Existing tables are never repartitioned.
+    /// Ex: [DbPartitionByKey(nameof(MemberId))]
+    /// </summary>
+    [DbSupport(DbTargets.MsSql, DbSupportLevel.None, "no hash partitioning: the table is created unpartitioned")]
+    [DbSupport(DbTargets.Sqlite, DbSupportLevel.None, "no partitioning: the table is created unpartitioned")]
+    [DbSupport(DbTargets.Oracle | DbTargets.Db2, DbSupportLevel.None, "not implemented: the table is created unpartitioned")]
+    public sealed class DbPartitionByKeyAttribute : DbPartitionAttribute
+    {
+        public DbPartitionByKeyAttribute(params String[] members)
+        {
+            Members = members ?? [];
+        }
+        /// <summary>
+        /// The member names (empty = the primary key)
+        /// </summary>
+        public readonly String[] Members;
+        /// <summary>
+        /// The number of partitions, 0 = one per partition location (not partitioned with fewer than 2 locations)
+        /// </summary>
+        public int Count { get; set; }
+        public override DbPartitioning Create() => DbPartitioning.ByKey(Members, Count);
     }
 
     #endregion//Partitioning

@@ -1,6 +1,6 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
-using SimpleStack.Orm;
 using SysWeaver.Auth;
 using SysWeaver.Db;
 using SysWeaver.MicroService.Db;
@@ -97,16 +97,18 @@ namespace SysWeaver.MicroService
         /// Init the database: the tables, the protected values and the one time upgrades of an old database (see <see cref="UpgradePasswords"/> and <see cref="UpgradeActions"/>)
         /// </summary>
         /// <param name="db">The database</param>
-        async Task InitAndMigrate(MySqlDbSimpleStack db)
+        async Task InitAndMigrate(Database db)
         {
             try
             {
-                await db.Init().ConfigureAwait(false);
+                await db.Ready.ConfigureAwait(false);
                 //  Several services may share the user database (ex: Hypnos client, system and management servers):
                 //  only one at a time validates the tables and migrates (the others wait, then see the migrated database)
-                using var migrationLock = await AcquireMigrationLock(db).ConfigureAwait(false);
+                await using var migrationLock = await AcquireMigrationLock(db).ConfigureAwait(false);
                 if (!Params.ReadOnly)
+                {
                     await UpgradePasswords(db).ConfigureAwait(false);
+                }
                 await InitTables(db).ConfigureAwait(false);
                 //  The protected values (user names, e-mail addresses, phone numbers): checks the secret and migrates an old database, opens the gate (DbGetAsync)
                 await PrepareProtectedData(db).ConfigureAwait(false);
@@ -132,18 +134,20 @@ namespace SysWeaver.MicroService
         /// are deleted (those users choose a new password with "forgot password"), then the column is dropped.
         /// </summary>
         /// <param name="db">The database</param>
-        async Task UpgradePasswords(MySqlDbSimpleStack db)
+        async Task UpgradePasswords(Database db)
         {
-            using var c = await db.GetAsync().ConfigureAwait(false);
-            var t = TableName<DbAuthPassword>(c);
+            await using var c = await db.OpenAsync().ConfigureAwait(false);
+            //  Only the name: raw statements on the plain name (DbIdentifier), before the first typed use of the table (InitTables)
+            var t = db.Table<DbAuthPassword>().Name;
             var cols = await GetColumns(c, t).ConfigureAwait(false);
             if ((cols == null) || !cols.Contains(OldPasswordColumn))
                 return;
-            var pwd = QC(c, OldPasswordColumn);
-            var n = Convert.ToInt64(await c.ScaleCommandAsync(String.Concat("SELECT COUNT(*) FROM ", Q(c, t), " WHERE ", pwd, " <> ''")).ConfigureAwait(false));
+            var pwd = new DbIdentifier(OldPasswordColumn);
+            var qt = new DbIdentifier(t);
+            var n = (await c.QueryScalarAsync<long?>($"SELECT COUNT(*) FROM {qt} WHERE {pwd} <> ''").ConfigureAwait(false)) ?? 0;
             if (n > 0)
-                await c.CommandAsync(String.Concat("DELETE FROM ", Q(c, t), " WHERE ", pwd, " <> ''")).ConfigureAwait(false);
-            await c.CommandAsync(String.Concat("ALTER TABLE ", Q(c, t), " DROP COLUMN ", pwd)).ConfigureAwait(false);
+                await c.ExecuteAsync($"DELETE FROM {qt} WHERE {pwd} <> ''").ConfigureAwait(false);
+            await c.ExecuteAsync($"ALTER TABLE {qt} DROP COLUMN {pwd}").ConfigureAwait(false);
             Manager.AddMessage(MessageLevels.Warning, $"Deleted {n} password(s) stored in an old format: those users must choose a new password (\"forgot password\")");
         }
 
@@ -190,7 +194,7 @@ namespace SysWeaver.MicroService
                 return null;
             if (String.IsNullOrEmpty(userName))
                 return null;
-            using var c = await DbGetAsync().ConfigureAwait(false);
+            await using var c = await DbGetAsync().ConfigureAwait(false);
             var id = await FindUser(c, userName).ConfigureAwait(false);
             if (id == 0)
                 return null;

@@ -1,6 +1,6 @@
 using System;
-using SimpleStack.Orm.Attributes;
 using SysWeaver.Data;
+using SysWeaver.Db;
 
 namespace SysWeaver.MicroService.Db
 {
@@ -9,42 +9,43 @@ namespace SysWeaver.MicroService.Db
     /// The address isn't stored in plain text: <see cref="Key"/> is the lookup hash of the normalized (trimmed, lower case) address and
     /// <see cref="IDbProtectedValue.Enc"/> the encrypted address (see <see cref="SysWeaver.Auth.DataProtection"/>).
     /// </summary>
-    [Alias("Emails")]
-    [PartitionByKey(nameof(Key))]
+    [DbTable("Emails")]
+    [DbPartitionByKey(nameof(Key))]   // MIGRATION: was [PartitionByKey(nameof(Key))], now created with new tables only (one partition per MySqlDbParams.Partitions folder, none with fewer than 2)
     public sealed class DbEmailAddress : IDbProtectedValue
     {
         /// <summary>
         /// The lookup hash of the normalized e-mail address, lower case hex (unique)
         /// </summary>
-        [PrimaryKey]
-        [StringLength(64)]
-        [Required]
-        [Ascii]
+        [DbKey]
+        [DbLength(64)]
+        [DbNotNull]
+        [DbText(DbTextOptions.Ascii)]
         public string Key { get; set; }
 
         /// <summary>
         /// The id of the user that has the address
         /// </summary>
-        [Index]
-        [Required]
+        [DbIndex]
         public long UserId { get; set; }
 
         /// <summary>
         /// The random value of the row (replaced on every change)
         /// </summary>
-        [Required]
+        [DbNotNull]
+        [DbBinary(Compressor = null)]
         public byte[] Rnd { get; set; }
 
         /// <summary>
         /// The encrypted e-mail address (original casing)
         /// </summary>
-        [Required]
+        [DbNotNull]
+        [DbBinary(Compressor = null)]
         public byte[] Enc { get; set; }
 
         /// <summary>
         /// The e-mail address (not stored, filled when the row is read by the user manager)
         /// </summary>
-        [Ignore]
+        [DbIgnore]
         public string Email { get; set; }
 
         String IDbProtectedValue.Value { get => Email; set => Email = value; }

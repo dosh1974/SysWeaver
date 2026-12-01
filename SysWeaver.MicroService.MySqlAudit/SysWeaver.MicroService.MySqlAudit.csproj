@@ -12,7 +12,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\SysWeaver.DbSimpleStack.MySql\SysWeaver.DbSimpleStack.MySql.csproj" />
+    <ProjectReference Include="..\Db\SysWeaver.Db\SysWeaver.Db.csproj" />
+    <ProjectReference Include="..\Db\SysWeaver.Db.MySql\SysWeaver.Db.MySql.csproj" />
+    <ProjectReference Include="..\Db\SysWeaver.Db.TableData\SysWeaver.Db.TableData.csproj" />
     <ProjectReference Include="..\SysWeaver.MicroServices.ServiceManager\SysWeaver.MicroServices.ServiceManager.csproj" />
   </ItemGroup>
 

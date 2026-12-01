@@ -336,6 +336,11 @@ namespace SysWeaver.Db
         /// </summary>
         public bool InstantAddColumn { get; init; }
         /// <summary>
+        /// ADD COLUMN of a NOT NULL column without a default fills the existing rows with the type's implicit value (MySql, MariaDB: 0, '',
+        /// false), see <see cref="DbSchemaPolicy.AddNotNullWithImplicitDefault"/>
+        /// </summary>
+        public bool AddColumnImplicitDefault { get; init; }
+        /// <summary>
         /// Window functions (ROW_NUMBER ...) exist: needed by KeepFirst.
         /// </summary>
         public bool WindowFunctions { get; init; }
@@ -366,6 +371,12 @@ namespace SysWeaver.Db
         /// Table names are case insensitive (MySql on Windows / lower_case_table_names=1, PostgreSql quoted names are case sensitive)
         /// </summary>
         public bool CaseInsensitiveTableNames { get; init; }
+
+        /// <summary>
+        /// The server version the profile was made for (null: an offline default profile). A dialect renders the forms of older servers from
+        /// it where they differ (MySql before 8.0: VALUES() upserts, LOCK IN SHARE MODE, no 0900 collations, ...)
+        /// </summary>
+        public Version ServerVersion { get; init; }
     }
 }
 

@@ -77,6 +77,8 @@
         IsReadOnly: 4096,
         WordWrap: 8192,
         NoTitle: 16384,
+        /** Restricts the filter flags to the operations that seek an index (Ops.Seeks), Not only on the order operations (Ops.CanInvert). */
+        SeekFiltersOnly: 32768,
         AnyFilters: 8 | 16 | 32,
         AnyKey: 1792 | 128,
     });
@@ -88,11 +90,45 @@
     const Ops = {
         Equals: 0, NotEqual: 1, LessThan: 2, GreaterThan: 3, LessEqual: 4, GreaterEqual: 5, Contains: 6, StartsWith: 7, EndsWith: 8,
         AnyOf: 9, NoneOf: 10, InRange: 11, OutsideRange: 12, Count: 13,
-        /** @type {number[]} Default operation preference: the first one the column allows. */
-        DefaultOrders: [6, 0, 3],
+        /** @type {number[]} Default operation preference: the first one the column allows (Starts with: text columns that only seek). */
+        DefaultOrders: [6, 7, 0, 3],
         /** @type {number[]} The column prop needed by each operation. */
         Props: [Props.Filter, Props.Filter, Props.OrderFilter, Props.OrderFilter, Props.OrderFilter, Props.OrderFilter,
             Props.TextFilter, Props.TextFilter, Props.TextFilter, Props.Filter, Props.Filter, Props.OrderFilter, Props.OrderFilter],
+        /** @type {boolean[]} The operations a column with Props.SeekFiltersOnly allows (they can seek an index): not NotEqual, Contains, EndsWith, NoneOf. */
+        Seeks: [true, false, true, true, true, true, false, true, false, true, false, true, true],
+        /**
+         * True if a column with these props allows the operation (its filter flag, and SeekFiltersOnly: one that seeks).
+         * @param {number} p The column props.
+         * @param {number} op The operation.
+         * @returns {boolean}
+         */
+        Allowed: (p, op) => op >= 0 && op < 13 && (p & Ops.Props[op]) !== 0 && ((p & Props.SeekFiltersOnly) === 0 || Ops.Seeks[op]),
+        /**
+         * True if a filter with the operation may be inverted ("Not") on a column with these props: always, except on SeekFiltersOnly
+         * columns where only the order operations (their inverse is still a range) may.
+         * @param {number} p The column props.
+         * @param {number} op The operation.
+         * @returns {boolean}
+         */
+        CanInvert: (p, op) => (p & Props.AnyFilters) !== 0 && ((p & Props.SeekFiltersOnly) === 0 || Ops.Props[op] === Props.OrderFilter),
+        /**
+         * The operation if the column allows it, else the column's default operation (-1: none).
+         * @param {number} p The column props.
+         * @param {number} op The wanted operation.
+         * @returns {number}
+         */
+        Fit: (p, op) => {
+            if (Ops.Allowed(p, op))
+                return op;
+            const d = Ops.DefaultOrders.find(x => Ops.Allowed(p, x));
+            if (d !== undefined)
+                return d;
+            for (let x = 0; x < 13; ++x)
+                if (Ops.Allowed(p, x))
+                    return x;
+            return -1;
+        },
         /** @type {string[]} Short names (select options, value placeholders). */
         Names: [
             _TF("Equals", "Short name of a filter operation that allow values to pass through that equals a reference value"),
@@ -3792,11 +3828,9 @@
                 const f = s.Filters[si][vi] || new Filter(c.Name);
                 opSel.replaceChildren();
                 for (let oi = 0; oi < Ops.Count; ++oi)
-                    if ((p & Ops.Props[oi]) !== 0)
+                    if (Ops.Allowed(p, oi))
                         opSel.append(el("option", { value: String(oi), text: Ops.Names[oi], title: Ops.Descriptions[oi] + "\n" + rawHint }));
-                let op = f.Op;
-                if (op < 0 || (p & Ops.Props[op]) === 0)
-                    op = Ops.DefaultOrders.find(x => (p & Ops.Props[x]) !== 0) ?? Ops.Props.findIndex(x => (p & x) !== 0);
+                const op = Ops.Fit(p, f.Op);
                 opSel.value = String(op);
                 val.value = f.Value || "";
                 val.placeholder = Ops.Names[op];
@@ -3805,7 +3839,8 @@
                     val.setAttribute("list", list);
                 else
                     val.removeAttribute("list");
-                inv.checked = !!f.Invert;
+                inv.checked = !!f.Invert && Ops.CanInvert(p, op);
+                inv.disabled = !Ops.CanInvert(p, op);
                 cs.checked = !!f.CaseSensitive;
                 csRow.hidden = (p & Props.TextFilter) === 0;
             };
@@ -3815,7 +3850,13 @@
                 vi = +colSel.value;
                 load();
             });
-            opSel.addEventListener("change", () => val.placeholder = Ops.Names[+opSel.value]);
+            opSel.addEventListener("change", () => {
+                val.placeholder = Ops.Names[+opSel.value];
+                //  (a column that only seeks: Not only on the order operations)
+                inv.disabled = !Ops.CanInvert(t.Vis[vi].Col.Props, +opSel.value);
+                if (inv.disabled)
+                    inv.checked = false;
+            });
             const had = !!(s.Filters[si][vi] && s.Filters[si][vi].Value !== "");
             const field = (id, text, ctl) => el("div.sw-table-fe-row", null, el("label.sw-table-flabel", { text, attrs: { for: id } }), ctl);
             const body = el("div.sw-table-fe",
@@ -3859,7 +3900,7 @@
             else {
                 f.Op = +opSel.value;
                 f.Value = val.value;
-                f.Invert = inv.checked;
+                f.Invert = inv.checked && !inv.disabled;
                 f.CaseSensitive = !csRow.hidden && cs.checked;
             }
             t.BuildFilters();
@@ -4067,10 +4108,11 @@
                         const label = v.Col.Title || v.Col.Name;
                         const sel = el("select.sw-table-fop", { attrs: { autocomplete: "off", "aria-label": _T("Filter operation of {0}", label, "Accessible name of the select with the filter operation of a table column, {0} is the column title") } });
                         for (let oi = 0; oi < Ops.Count; ++oi)
-                            if ((p & Ops.Props[oi]) !== 0)
+                            if (Ops.Allowed(p, oi))
                                 sel.append(el("option", { value: String(oi), text: Ops.Names[oi], title: Ops.Descriptions[oi] + "\n" + rawHint }));
-                        if (f.Op < 0 || (p & Ops.Props[f.Op]) === 0)
-                            f.Op = Ops.DefaultOrders.find(x => (p & Ops.Props[x]) !== 0) ?? Ops.Props.findIndex(x => (p & x) !== 0);
+                        f.Op = Ops.Fit(p, f.Op);
+                        if (!Ops.CanInvert(p, f.Op))
+                            f.Invert = false;
                         sel.value = String(f.Op);
                         const id = "swfs" + si + "_" + vi + "_" + Math.random().toString(36).substring(2, 7);
                         const input = el("input.sw-table-fval", {
@@ -4080,6 +4122,7 @@
                         sel.addEventListener("change", () => {
                             f.Op = +sel.value;
                             input.placeholder = Ops.Names[f.Op];
+                            t.SyncInvert(inv, p, f);
                             if (f.Value !== "")
                                 t.Changed();
                             else
@@ -4103,7 +4146,7 @@
                                 commit();
                             }
                         });
-                        const inv = t.FlagButton(_TF("Not", "Short text of the toggle button of a data table column filter that keeps the rows that do NOT match the filter (inverts it)"), true, () => f.Invert, x => f.Invert = x, f,
+                        const inv = t.FlagButton(_TF("Not", "Short text of the toggle button of a data table column filter that keeps the rows that do NOT match the filter (inverts it)"), Ops.CanInvert(p, f.Op), () => f.Invert, x => f.Invert = x, f,
                             _TF("Not is on: showing the rows that do NOT match this filter.", "Tool tip of the pressed Not toggle button of a data table column filter (the filter is inverted)") + "\n" + _TF("Show the rows that match instead.", "Second line of the tool tip of the pressed Not toggle button of a data table column filter"),
                             _TF("Not is off: showing the rows that match this filter.", "Tool tip of the Not toggle button of a data table column filter when it is not pressed") + "\n" + _TF("Show the rows that do NOT match instead.", "Second line of the tool tip of the Not toggle button of a data table column filter when it is not pressed"));
                         const flags = [inv];
@@ -8494,12 +8537,13 @@
                     //  Operation
                     const sel = el("select.sw-table-fop", { disabled: !any, attrs: { autocomplete: "off", "aria-label": _T("Filter operation of {0}", label, "Accessible name of the select with the filter operation of a table column, {0} is the column title") } });
                     for (let oi = 0; oi < Ops.Count; ++oi) {
-                        const ok = (p & Ops.Props[oi]) !== 0;
+                        const ok = Ops.Allowed(p, oi);
                         sel.append(el("option", { value: String(oi), text: Ops.Names[oi], disabled: !ok, title: ok ? Ops.Descriptions[oi] + "\n" + rawHint : null }));
                     }
                     if (any) {
-                        if (f.Op < 0 || f.Op >= Ops.Count || sel.options[f.Op].disabled)
-                            f.Op = Ops.DefaultOrders.find(x => !sel.options[x].disabled) ?? Ops.Props.findIndex(x => (p & x) !== 0);
+                        f.Op = Ops.Fit(p, f.Op);
+                        if (!Ops.CanInvert(p, f.Op))
+                            f.Invert = false;
                         sel.value = String(f.Op);
                     }
                     //  Value
@@ -8510,6 +8554,7 @@
                     sel.addEventListener("change", () => {
                         f.Op = +sel.value;
                         input.placeholder = Ops.Names[f.Op];
+                        t.SyncInvert(inv, p, f);
                         if (f.Value !== "")
                             t.Changed();
                         else
@@ -8542,7 +8587,7 @@
                         }
                     });
                     //  Flags
-                    const inv = t.FlagButton(_TF("Not", "Short text of the toggle button of a data table column filter that keeps the rows that do NOT match the filter (inverts it)"), any, () => f.Invert, x => f.Invert = x, f,
+                    const inv = t.FlagButton(_TF("Not", "Short text of the toggle button of a data table column filter that keeps the rows that do NOT match the filter (inverts it)"), any && Ops.CanInvert(p, f.Op), () => f.Invert, x => f.Invert = x, f,
                         _TF("Not is on: showing the rows that do NOT match this filter.", "Tool tip of the pressed Not toggle button of a data table column filter (the filter is inverted)") + "\n" + _TF("Show the rows that match instead.", "Second line of the tool tip of the pressed Not toggle button of a data table column filter"),
                         _TF("Not is off: showing the rows that match this filter.", "Tool tip of the Not toggle button of a data table column filter when it is not pressed") + "\n" + _TF("Show the rows that do NOT match instead.", "Second line of the tool tip of the Not toggle button of a data table column filter when it is not pressed"));
                     const cs = t.FlagButton(_TF("Match case", "Short text of the toggle button of a data table column text filter that makes it case sensitive (upper and lower case letters must match)"), (p & Props.TextFilter) !== 0, () => f.CaseSensitive, x => f.CaseSensitive = x, f,
@@ -8562,6 +8607,22 @@
             });
             t.FilterBody.replaceChildren(...rows);
             t.ShowFilters();
+        }
+
+        /**
+         * Enable the "Not" button of a filter for its operation (a column with Props.SeekFiltersOnly: only the order operations can be
+         * inverted, Ops.CanInvert); a filter that can't be inverted is not inverted any more.
+         * @param {HTMLButtonElement} b The Not button (FlagButton).
+         * @param {number} p The column props.
+         * @param {Filter} f The filter.
+         */
+        SyncInvert(b, p, f) {
+            const ok = Ops.CanInvert(p, f.Op);
+            b.disabled = !ok;
+            if (!ok && f.Invert) {
+                f.Invert = false;
+                b.SwUpdate();
+            }
         }
 
         /**
@@ -8701,7 +8762,7 @@
             const t = this;
             const f = t.State.Filters[0][vi];
             const p = t.Vis[vi].Col.Props;
-            if ((p & Ops.Props[op]) !== 0)
+            if (Ops.Allowed(p, op))
                 f.Op = op;
             f.Value = value === null || value === undefined ? "" : String(value);
             f.Invert = false;
@@ -9184,12 +9245,16 @@
                 const sv = String(raw ?? "");
                 const short = sv.length > 32 ? sv.substring(0, 29) + "..." : sv;
                 const fi = [];
+                //  (only the operations the column allows: a column that only seeks has no Everything but / Containing)
                 if (p & Props.Filter) {
                     fi.push({ Text: _T('Only "{0}"', short, "Menu item on a table cell that filters the table to rows with this value, {0} is the value"), Icon: "filter", OnClick: () => t.FilterBy(vi, sv, Ops.Equals) });
-                    fi.push({ Text: _T('Everything but "{0}"', short, "Menu item on a table cell that filters the table to rows without this value, {0} is the value"), Icon: "filter", OnClick: () => t.FilterBy(vi, sv, Ops.NotEqual) });
+                    if (Ops.Allowed(p, Ops.NotEqual))
+                        fi.push({ Text: _T('Everything but "{0}"', short, "Menu item on a table cell that filters the table to rows without this value, {0} is the value"), Icon: "filter", OnClick: () => t.FilterBy(vi, sv, Ops.NotEqual) });
                 }
-                else if (p & Props.TextFilter)
+                else if (Ops.Allowed(p, Ops.Contains))
                     fi.push({ Text: _T('Containing "{0}"', short, "Menu item on a table cell that filters the table to rows that contain this text, {0} is the text"), Icon: "filter", OnClick: () => t.FilterBy(vi, sv, Ops.Contains) });
+                else if (Ops.Allowed(p, Ops.StartsWith))
+                    fi.push({ Text: _T('Starting with "{0}"', short, "Menu item on a table cell that filters the table to rows whose text starts with this text, {0} is the text"), Icon: "filter", OnClick: () => t.FilterBy(vi, sv, Ops.StartsWith) });
                 else if (p & Props.OrderFilter) {
                     fi.push({ Text: _T('At least "{0}"', short, "Menu item on a table cell that filters the table to rows with a value greater or equal to this value, {0} is the value"), Icon: "filter", OnClick: () => t.FilterBy(vi, sv, Ops.GreaterEqual) });
                     fi.push({ Text: _T('At most "{0}"', short, "Menu item on a table cell that filters the table to rows with a value less or equal to this value, {0} is the value"), Icon: "filter", OnClick: () => t.FilterBy(vi, sv, Ops.LessEqual) });

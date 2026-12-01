@@ -20,7 +20,7 @@ namespace SysWeaver.MicroService
             var uid = GetOwnUid(auth);
             if (uid == 0)
                 return null;
-            using var c = await DbGetAsync().ConfigureAwait(false);
+            await using var c = await DbGetAsync().ConfigureAwait(false);
             var user = await GetDbUser(c, uid).ConfigureAwait(false);
             if (user == null)
                 return null;

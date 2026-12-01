@@ -1,44 +1,45 @@
 ﻿using System;
-using SimpleStack.Orm.Attributes;
+using SysWeaver.Db;
 
 namespace SysWeaver.MicroService.Db
 {
     /// <summary>
     /// A pending action (a link or code that was sent to a user), the table is cleaned of expired actions at start
     /// </summary>
-    [Alias("Actions")]
-    [PartitionByKey(nameof(Token))]
+    [DbTable("Actions")]
+    [DbPartitionByKey(nameof(Token))]   // MIGRATION: was [PartitionByKey(nameof(Token))], now created with new tables only (one partition per MySqlDbParams.Partitions folder, none with fewer than 2)
     public sealed class DbAction
     {
         /// <summary>
         /// The stored key of the action token (the key): a keyed hash of the token, never the token itself (see UserManagerService.ActionKey),
         /// so a copy of the database has no working links
         /// </summary>
-        [PrimaryKey]
-        [StringLength(48)]
-        [Required]
-        [Ascii]
+        [DbKey]
+        [DbLength(48)]
+        [DbNotNull]
+        [DbText(DbTextOptions.Ascii)]
         public string Token { get; set; }
 
         /// <summary>
         /// The type of action (one of the constants of this class)
         /// </summary>
-        [StringLength(8)]
-        [Required]
-        [Ascii]
+        [DbLength(8)]
+        [DbNotNull]
+        [DbText(DbTextOptions.Ascii)]
         public string Type { get; set; }
 
         /// <summary>
         /// When the action expires (UTC)
         /// </summary>
-        [Index]
-        [Required]
+        // MIGRATION: default(DateTime) is rejected on write now (old: stored 0001-01-01); set by every AddAction caller
+        [DbIndex]
         public DateTime Expiration { get; set; }
 
         /// <summary>
         /// The data of the action (depends on <see cref="Type"/>), encrypted and bound to <see cref="Token"/> and <see cref="Type"/> (see UserManagerService.ProtectActionData)
         /// </summary>
-        [Required]
+        [DbNotNull]
+        [DbBinary(Compressor = null)]
         public byte[] Data { get; set; }
 
 

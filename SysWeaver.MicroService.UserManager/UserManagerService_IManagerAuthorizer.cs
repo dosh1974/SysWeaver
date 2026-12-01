@@ -10,10 +10,8 @@ using SysWeaver.Auth;
 using SysWeaver.Compression;
 using SysWeaver.Db;
 using SysWeaver.Net;
-using SimpleStack.Orm;
 using SysWeaver.Data;
 using SysWeaver.MicroService.Db;
-using SimpleStack.Orm.Expressions.Statements.Typed;
 using SysWeaver.IsoData;
 
 namespace SysWeaver.MicroService
@@ -83,7 +81,7 @@ namespace SysWeaver.MicroService
 
         #pragma warning restore CS0649
 
-        async Task<long> FindUser(OrmConnection c, String identifier)
+        async Task<long> FindUser(DbSession c, String identifier)
         {
             var user = await FindDbUserByName(c, identifier).ConfigureAwait(false);
             if (user != null)
@@ -105,7 +103,7 @@ namespace SysWeaver.MicroService
         }
 
 
-        async Task<Authorization> InternalAuthUser(OrmConnection c, long userId)
+        async Task<Authorization> InternalAuthUser(DbSession c, long userId)
         {
             var user = await GetDbUser(c, userId).ConfigureAwait(false);
             if (user == null)
@@ -158,7 +156,7 @@ namespace SysWeaver.MicroService
             if (id == 0)
                 return null;
             Authorization a;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
                 a = await InternalAuthUser(c, id).ConfigureAwait(false);
             if (a == null)
                 return null;
@@ -175,7 +173,7 @@ namespace SysWeaver.MicroService
             if (LoginUnavailable)
                 return null;
             Authorization a;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
                 var id = await FindUser(c, userName).ConfigureAwait(false);
                 if (id == 0)
@@ -219,8 +217,9 @@ namespace SysWeaver.MicroService
         {
             if (LoginUnavailable)
                 return null;
-            using var c = await DbGetAsync().ConfigureAwait(false);
-            using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+            await using var c = await DbGetAsync().ConfigureAwait(false);
+            //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
+            await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
             var id = await FindUser(c, userName).ConfigureAwait(false);
             if (id == 0)
                 return null;
@@ -249,7 +248,7 @@ namespace SysWeaver.MicroService
             }
             auth.LastUsed = DateTime.UtcNow;
             await c.UpdateAsync(auth, x => new { x.LastUsed }).ConfigureAwait(false);
-            tr.Commit();
+            await tr.CommitAsync().ConfigureAwait(false);
             return a;
         }
 
@@ -262,8 +261,9 @@ namespace SysWeaver.MicroService
         {
             if (LoginUnavailable)
                 return null;
-            using var c = await DbGetAsync().ConfigureAwait(false);
-            using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+            await using var c = await DbGetAsync().ConfigureAwait(false);
+            //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
+            await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
             var id = String.IsNullOrEmpty(userName) ? 0 : await FindUser(c, userName).ConfigureAwait(false);
             if (id == 0)
                 return null;

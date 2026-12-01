@@ -134,10 +134,10 @@ namespace SysWeaver.Db.MySql
             q.Text(" ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION").End();
         }
 
-        static void IndicesSql(Query q, String schema, List<String> names, int start, int count, bool mariaDb)
+        static void IndicesSql(Query q, String schema, List<String> names, int start, int count, bool noExpressions)
         {
-            // MariaDB has no functional indexes (and no STATISTICS.EXPRESSION column)
-            q.Text(mariaDb
+            // MariaDB and MySql before 8.0.13 have no functional indexes (and no STATISTICS.EXPRESSION column)
+            q.Text(noExpressions
                 ? "SELECT s.TABLE_NAME, s.INDEX_NAME, s.NON_UNIQUE, s.SEQ_IN_INDEX, s.COLUMN_NAME, s.COLLATION, s.SUB_PART, s.INDEX_TYPE, NULL"
                 : "SELECT s.TABLE_NAME, s.INDEX_NAME, s.NON_UNIQUE, s.SEQ_IN_INDEX, s.COLUMN_NAME, s.COLLATION, s.SUB_PART, s.INDEX_TYPE, s.EXPRESSION");
             q.Text(" FROM information_schema.STATISTICS s WHERE s.TABLE_SCHEMA = ").Param(schema).Text(" AND s.TABLE_NAME ").In(names, start, count);
@@ -208,12 +208,18 @@ namespace SysWeaver.Db.MySql
             }
         }
 
-        // MariaDB has no information_schema_stats_expiry (its information_schema reads the engine statistics directly)
-        static ValueTask SetStatsExpiryAsync(DbSession s, DbDialect d, CancellationToken ct) => s == null || d is MySqlDialect { IsMariaDb: true } ? ValueTask.CompletedTask : s.SetSessionAsync("information_schema_stats_expiry", "31536000", ct);
+        // MariaDB and MySql before 8.0.3 have no information_schema_stats_expiry (their information_schema reads the engine statistics directly)
+        static ValueTask SetStatsExpiryAsync(DbSession s, DbDialect d, CancellationToken ct) => s == null || d is MySqlDialect { HasStatsExpiry: false } ? ValueTask.CompletedTask : s.SetSessionAsync("information_schema_stats_expiry", "31536000", ct);
 
         #endregion//Execution
 
         #region Field helpers
+
+        /// <summary>
+        /// MySql before 8.0.30 and older MariaDB name the 3 byte UTF-8 character set "utf8": utf8mb3 (it is no full Unicode, the adoption
+        /// rules treat a plain "UTF8" as the full PostgreSql encoding)
+        /// </summary>
+        internal static String Utf8mb3(String charSet) => String.Equals(charSet, "utf8", StringComparison.OrdinalIgnoreCase) ? "utf8mb3" : charSet;
 
         static String Str(DbDataReader r, int i)
         {
@@ -373,7 +379,7 @@ namespace SysWeaver.Db.MySql
                 var q = new Query();
                 TablesSql(q, schema, names, start, count, stats);
                 ColumnsSql(q, schema, names, start, count);
-                IndicesSql(q, schema, names, start, count, mariaDb);
+                IndicesSql(q, schema, names, start, count, !(d is MySqlDialect { HasIndexExpressions: true }));
                 PartitionsSql(q, schema, names, start, count, stats);
                 TriggersSql(q, schema, names, start, count);
                 if (mariaDb)
@@ -448,7 +454,7 @@ namespace SysWeaver.Db.MySql
                     NumPrecision = NLong(r, 8),
                     NumScale = NLong(r, 9),
                     TimePrecision = NLong(r, 10),
-                    CharSet = Str(r, 11),
+                    CharSet = Utf8mb3(Str(r, 11)),
                     Collation = Str(r, 12),
                     Extra = Str(r, 13),
                     Generation = Str(r, 14),

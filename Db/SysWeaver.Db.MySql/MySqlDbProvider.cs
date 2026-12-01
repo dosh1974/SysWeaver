@@ -157,6 +157,7 @@ namespace SysWeaver.Db.MySql
             FunctionalIndices = true,
             CheckConstraints = true,
             InstantAddColumn = true,
+            AddColumnImplicitDefault = true,
             WindowFunctions = true,
             Cte = true,
             SkipLocked = true,
@@ -177,6 +178,12 @@ namespace SysWeaver.Db.MySql
         /// The MariaDB 11.4 profile (the offline profile of the MariaDb provider)
         /// </summary>
         static DbCapabilities DefaultMaria => MariaProfile ??= Profile(DbServerFlavor.MariaDb, new Version(11, 4, 5), 2, false, 0, 0);
+
+        /// <summary>
+        /// The profile of a MySql server version with the default server settings (innodb_autoinc_lock_mode 2, local_infile off,
+        /// lower_case_table_names 0): offline rendering of an older server's forms, ex: DbFake.Start(script, new MySqlDbProvider(), Profile(new Version(5, 7, 15)))
+        /// </summary>
+        public static DbCapabilities Profile(Version version, bool mariaDb = false) => Profile(mariaDb ? DbServerFlavor.MariaDb : DbServerFlavor.MySql, version ?? throw new ArgumentNullException(nameof(version)), 2, false, 0, 0);
 
         /// <summary>
         /// The profile of a probed server: the 8.4 profile adjusted by flavor / version and the probed variables
@@ -222,7 +229,9 @@ namespace SysWeaver.Db.MySql
                 AlterColumnNeedsRebuild = true,
                 // MariaDB with innodb_snapshot_isolation (10.6.18, 10.11.8, 11.4.2, 11.6.2+; turned on by the prologue): Snapshot detects write
                 // conflicts (error 1020, Serialization)
-                Deviations = maria && SnapshotIsolation(v) ? d.Deviations & ~DbDeviations.SnapshotWriteConflictsUndetected : d.Deviations,
+                // MySql before 8.0: utf8mb4_bin is PAD SPACE ('a' = 'a  '): TrailingSpacesIgnored
+                Deviations = (maria && SnapshotIsolation(v) ? d.Deviations & ~DbDeviations.SnapshotWriteConflictsUndetected : d.Deviations)
+                    | (!maria && !At(8, 0) ? DbDeviations.TrailingSpacesIgnored : 0),
                 TransactionalDdl = false,
                 InsertReturning = maria && At(10, 5),
                 UpdateReturning = false,
@@ -240,12 +249,14 @@ namespace SysWeaver.Db.MySql
                 IncludeColumns = false,
                 CheckConstraints = maria ? At(10, 2, 1) : At(8, 0, 16),
                 InstantAddColumn = maria ? At(10, 3, 2) : At(8, 0, 29),
+                AddColumnImplicitDefault = true,
                 WindowFunctions = maria ? At(10, 2) : At(8, 0),
                 Cte = maria ? At(10, 2, 1) : At(8, 0),
                 SkipLocked = maria ? At(10, 6) : At(8, 0, 1),
                 AnyValue = !maria && At(5, 7),
                 MaxStatementBytes = maxPacket > 0 ? maxPacket : d.MaxStatementBytes,
                 CaseInsensitiveTableNames = lowerCaseNames != 0,
+                ServerVersion = v,
             };
         }
 
@@ -637,7 +648,8 @@ namespace SysWeaver.Db.MySql
                 };
                 if (ForMariaDb && flavor != DbServerFlavor.MariaDb)
                     throw new DbUsageException(String.Concat("The MariaDb provider connected to ", info.ToText(), " on ", ServerText, ": use DbParams.Provider = \"MySql\" for MySQL servers"), DbUsageRule.UnknownProvider);
-                dialect = CreateDialect(caps, p);
+                // the probed flavor decides the forms (a MariaDB before 10.5 has no InsertReturning, CreateDialect would take it for MySql)
+                dialect = new MySqlDialect(caps, m, ForMariaDb || flavor == DbServerFlavor.MariaDb);
                 if (flavor == DbServerFlavor.MariaDb ? version < new Version(10, 6) : version < new Version(8, 0))
                     msg?.AddMessage(String.Concat("[", Name, "] ", info.ToText(), " is older than the supported versions (MySql 8.0+, MariaDB 10.6+): some statements may fail"), MessageLevels.Warning);
                 if (!ForMariaDb && flavor == DbServerFlavor.MariaDb)
@@ -679,7 +691,7 @@ namespace SysWeaver.Db.MySql
             var source = BuildSource(BuildConnectionString(p, true), true);
             try
             {
-                await VerifyPrologueAsync(source, p, info.Flavor == DbServerFlavor.MariaDb, ct);
+                await VerifyPrologueAsync(source, p, info.Flavor == DbServerFlavor.MariaDb || (info.Version.Major > 0 && info.Version < new Version(5, 7, 20)), ct);
             }
             catch
             {
@@ -699,12 +711,12 @@ namespace SysWeaver.Db.MySql
         /// <summary>
         /// Open one connection of the final data source (the callback applies the prologue) and read the session values back
         /// </summary>
-        async ValueTask VerifyPrologueAsync(MySqlDataSource source, DbParams p, bool mariaDb, CancellationToken ct)
+        async ValueTask VerifyPrologueAsync(MySqlDataSource source, DbParams p, bool txReadOnly, CancellationToken ct)
         {
             await using var con = await source.OpenConnectionAsync(ct);
             await using var cmd = con.CreateCommand();
-            // MariaDB before 11.1 only has tx_read_only (MySql 8 removed it)
-            cmd.CommandText = mariaDb
+            // MariaDB before 11.1 and MySql before 5.7.20 only have tx_read_only (MySql 8 removed it)
+            cmd.CommandText = txReadOnly
                 ? "SELECT @@SESSION.sql_mode, @@SESSION.time_zone, @@SESSION.innodb_lock_wait_timeout, @@SESSION.tx_read_only"
                 : "SELECT @@SESSION.sql_mode, @@SESSION.time_zone, @@SESSION.innodb_lock_wait_timeout, @@SESSION.transaction_read_only";
             String mode = null, zone = null, wait = null, ro = null;
@@ -986,6 +998,10 @@ namespace SysWeaver.Db.MySql
                     var k = ClassifyCode((int)m.ErrorCode);
                     if (k != DbErrorKind.Unknown)
                         return k;
+                    // MySql 5.7 ER_FILSORT_ABORT wraps a MAX_EXECUTION_TIME / KILL QUERY interrupt during a filesort ("Sort aborted: Query execution
+                    // was interrupted, maximum statement execution time exceeded"); 8.0 reports 3024. Other 1028 causes (sort memory) stay Unknown.
+                    if ((int)m.ErrorCode == 1028 && m.Message.Contains("interrupted", StringComparison.OrdinalIgnoreCase))
+                        return DbErrorKind.CommandTimeout;
                     // MariaDB ER_CONSTRAINT_FAILED of a column level CHECK ("CONSTRAINT `t.c` failed for ..."): the json_valid check the
                     // server adds to a JSON (LONGTEXT) column, the layer declares no other column checks
                     if ((int)m.ErrorCode == 4025 && m.Message.StartsWith("CONSTRAINT `", StringComparison.Ordinal) && m.Message.IndexOf('.', 12) is var dot and > 0

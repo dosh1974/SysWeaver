@@ -3,8 +3,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
-using SimpleStack.Orm;
 using SysWeaver.Auth;
+using SysWeaver.Db;
 using SysWeaver.MicroService.Db;
 using SysWeaver.Net;
 using SysWeaver.Translation;
@@ -65,7 +65,7 @@ namespace SysWeaver.MicroService
         /// <summary>
         /// True if an administrator disabled the account (<see cref="DisableUser"/>).
         /// </summary>
-        async Task<bool> IsDisabled(OrmConnection c, long userId)
+        async Task<bool> IsDisabled(DbSession c, long userId)
         {
             if (userId <= 0)
                 return false;
@@ -77,7 +77,7 @@ namespace SysWeaver.MicroService
         /// Refuse an account action (a reset message, a link) of a disabled account: <see cref="UserDisabledException"/> (423, "This account is disabled ...").
         /// A disabled account can't sign in in any way, so it gets no password reset message and its links don't work until it is enabled again.
         /// </summary>
-        async Task ThrowIfDisabled(OrmConnection c, long userId)
+        async Task ThrowIfDisabled(DbSession c, long userId)
         {
             if (await IsDisabled(c, userId).ConfigureAwait(false))
                 throw new UserDisabledException();
@@ -87,7 +87,7 @@ namespace SysWeaver.MicroService
         /// The exception for a user that has no authorization any more (<see cref="InternalAuthUser"/> returned null): disabled
         /// (<see cref="UserDisabledException"/>), else gone (<see cref="UserNoLongerExistException"/>).
         /// </summary>
-        async Task<Exception> NoAuthException(OrmConnection c, long userId)
+        async Task<Exception> NoAuthException(DbSession c, long userId)
             => await IsDisabled(c, userId).ConfigureAwait(false) ? new UserDisabledException() : new UserNoLongerExistException(userId);
 
         /// <summary>
@@ -116,7 +116,7 @@ namespace SysWeaver.MicroService
             public bool ResetLocksOut => HasPassword && (PassKeys <= 0) && (Reachable <= 0);
         }
 
-        async Task<UserAccess> GetUserAccess(OrmConnection c, long userId)
+        async Task<UserAccess> GetUserAccess(DbSession c, long userId)
         {
             var user = userId <= 0 ? null : await GetDbUser(c, userId).ConfigureAwait(false);
             if (user == null)
@@ -191,7 +191,7 @@ namespace SysWeaver.MicroService
         /// <summary>
         /// Find a user of the admin APIs by user name, e-mail address or phone number.
         /// </summary>
-        async Task<UserAccess> AdminFind(OrmConnection c, String user)
+        async Task<UserAccess> AdminFind(DbSession c, String user)
         {
             user = user?.Trim();
             if (String.IsNullOrEmpty(user) || (user.Length > 256))
@@ -222,7 +222,7 @@ namespace SysWeaver.MicroService
         /// <param name="userId">The account</param>
         /// <param name="userName">The name of the account (for the reason)</param>
         /// <param name="what">What would be done, ex: "disable"</param>
-        static async Task RefuseMorePowerfulAccount(OrmConnection c, HttpServerRequest context, long userId, String userName, String what)
+        static async Task RefuseMorePowerfulAccount(DbSession c, HttpServerRequest context, long userId, String userName, String what)
         {
             var tokens = (await c.SelectAsync<DbToken>(x => x.UserId == userId).ConfigureAwait(false))
                 .Select(x => x.Token)
@@ -256,9 +256,10 @@ namespace SysWeaver.MicroService
         {
             String name;
             long uid;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
                 var a = await AdminFind(c, r?.User).ConfigureAwait(false);
                 name = a.User.UserName;
                 await RefuseMorePowerfulAccount(c, context, a.User.Id, name, "unlock").ConfigureAwait(false);
@@ -296,9 +297,10 @@ namespace SysWeaver.MicroService
         public async Task<AdminUserResult> DisableUser(AdminUserRequest r, HttpServerRequest context)
         {
             DbUser user;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
                 var a = await AdminFind(c, r?.User).ConfigureAwait(false);
                 user = a.User;
                 RefuseOwnAccount(context, user, "disable");
@@ -332,16 +334,17 @@ namespace SysWeaver.MicroService
         public async Task<AdminUserResult> EnableUser(AdminUserRequest r, HttpServerRequest context)
         {
             DbUser user;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
                 var a = await AdminFind(c, r?.User).ConfigureAwait(false);
                 user = a.User;
                 await RefuseMorePowerfulAccount(c, context, user.Id, user.UserName, "enable").ConfigureAwait(false);
                 if (!a.Disabled)
                     throw HttpResponseException.AlreadyDone(String.Concat(user.UserName, " is not disabled"));
                 var dt = DisabledToken(user.Id);
-                await c.DeleteAllAsync<DbToken>(x => x.Token == dt).ConfigureAwait(false);
+                await c.DeleteAsync<DbToken>(x => x.Token == dt).ConfigureAwait(false);
                 await tr.CommitAsync().ConfigureAwait(false);
             }
             var by = LogActor(context);
@@ -368,9 +371,10 @@ namespace SysWeaver.MicroService
         public async Task<AdminUserResult> AdminDeleteUser(AdminUserRequest r, HttpServerRequest context)
         {
             DbUser user;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
                 var a = await AdminFind(c, r?.User).ConfigureAwait(false);
                 user = a.User;
                 RefuseOwnAccount(context, user, "delete");
@@ -395,18 +399,18 @@ namespace SysWeaver.MicroService
         /// <summary>
         /// Remove every row of a user (in the caller's transaction) and revoke all its links.
         /// </summary>
-        async Task DeleteUserRows(OrmConnection c, long id)
+        async Task DeleteUserRows(DbSession c, long id)
         {
             var userGuid = MakeGuid(id);
-            await c.DeleteAllAsync<DbUser>(x => x.Id == id).ConfigureAwait(false);
+            await c.DeleteAsync<DbUser>(x => x.Id == id).ConfigureAwait(false);
             InvalidateUserList();
-            await c.DeleteAllAsync<DbEmailAddress>(x => x.UserId == id).ConfigureAwait(false);
-            await c.DeleteAllAsync<DbPhoneNumber>(x => x.UserId == id).ConfigureAwait(false);
-            await c.DeleteAllAsync<DbAuthPassKey>(x => x.UserId == id).ConfigureAwait(false);
-            await c.DeleteAllAsync<DbAuthPassword>(x => x.UserId == id).ConfigureAwait(false);
-            await c.DeleteAllAsync<DbToken>(x => x.UserId == id).ConfigureAwait(false);
-            await c.DeleteAllAsync<DbUserData>(x => x.UserGuid == userGuid).ConfigureAwait(false);
-            await c.DeleteAllAsync<DbUserDataString>(x => x.UserGuid == userGuid).ConfigureAwait(false);
+            await c.DeleteAsync<DbEmailAddress>(x => x.UserId == id).ConfigureAwait(false);
+            await c.DeleteAsync<DbPhoneNumber>(x => x.UserId == id).ConfigureAwait(false);
+            await c.DeleteAsync<DbAuthPassKey>(x => x.UserId == id).ConfigureAwait(false);
+            await c.DeleteAsync<DbAuthPassword>(x => x.UserId == id).ConfigureAwait(false);
+            await c.DeleteAsync<DbToken>(x => x.UserId == id).ConfigureAwait(false);
+            await c.DeleteAsync<DbUserData>(x => x.UserGuid == userGuid).ConfigureAwait(false);
+            await c.DeleteAsync<DbUserDataString>(x => x.UserGuid == userGuid).ConfigureAwait(false);
             //  Every link of the user stops working
             await RevokeOnEvent(c, id, AccountEvents.AccountDeleted).ConfigureAwait(false);
         }
@@ -424,7 +428,7 @@ namespace SysWeaver.MicroService
         {
             var user = context.Session.Auth.AuthContext as DbUser ?? throw new NoUserLoggedInException();
             List<String> res = new List<string>();
-            using var c = await DbGetAsync().ConfigureAwait(false);
+            await using var c = await DbGetAsync().ConfigureAwait(false);
             foreach (var t in await GetUserComTargets(c, user.Id).ConfigureAwait(false))
             {
                 foreach (var com in Coms)
@@ -484,7 +488,7 @@ namespace SysWeaver.MicroService
             var id = UserRowTokenId(token);
             if (id <= 0)
                 throw new HttpResponseException(403, "This row is no longer valid: refresh the list and try again");
-            using var c = await DbGetAsync().ConfigureAwait(false);
+            await using var c = await DbGetAsync().ConfigureAwait(false);
             var u = await GetDbUser(c, id).ConfigureAwait(false);
             return u?.UserName ?? throw HttpResponseException.Gone("The user no longer exists: refresh the list", 404);
         }

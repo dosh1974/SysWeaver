@@ -10,10 +10,8 @@ using SysWeaver.Auth;
 using SysWeaver.Compression;
 using SysWeaver.Db;
 using SysWeaver.Net;
-using SimpleStack.Orm;
 using SysWeaver.Data;
 using SysWeaver.MicroService.Db;
-using SimpleStack.Orm.Expressions.Statements.Typed;
 using SysWeaver.IsoData;
 
 namespace SysWeaver.MicroService
@@ -173,7 +171,7 @@ namespace SysWeaver.MicroService
             userIdentifier = userIdentifier?.Trim();
             if (String.IsNullOrEmpty(userIdentifier))
                 return res;
-            using var c = await DbGetAsync().ConfigureAwait(false);
+            await using var c = await DbGetAsync().ConfigureAwait(false);
             var userId = await FindUser(c, userIdentifier).ConfigureAwait(false);
             var a = await GetUserAccess(c, userId).ConfigureAwait(false);
             if (a == null)
@@ -208,9 +206,10 @@ namespace SysWeaver.MicroService
         {
             var res = new ForcePasswordResetResult();
             DbUser user;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
                 if (userId <= 0)
                     userId = String.IsNullOrEmpty(userIdentifier) ? 0 : await FindUser(c, userIdentifier).ConfigureAwait(false);
                 user = userId <= 0 ? null : await GetDbUser(c, userId).ConfigureAwait(false);
@@ -351,7 +350,7 @@ namespace SysWeaver.MicroService
             var ii = Array.FindIndex(cols, x => x?.Name == nameof(DbUserAdminRow.Id));
             if (ii >= 0)
             {
-                using var c = await DbGetAsync().ConfigureAwait(false);
+                await using var c = await DbGetAsync().ConfigureAwait(false);
                 foreach (var row in ret.Rows ?? [])
                 {
                     var v = row?.Values;
@@ -414,9 +413,10 @@ namespace SysWeaver.MicroService
                     continue;
                 //  x.Item1 is the stored key of the action (already an ActionKey), so it's deleted as is (DeleteAction takes the token and hashes it)
                 var key = x.Item1;
-                int n;
-                using (var c = await DbGetAsync().ConfigureAwait(false))
-                    n = await c.DeleteAllAsync<DbAction>(y => y.Token == key && y.Type == DbAction.CreateUser).ConfigureAwait(false);
+                //  Deleted rows (long, was int): the same test (matched rows of a DELETE = deleted rows)
+                long n;
+                await using (var c = await DbGetAsync().ConfigureAwait(false))
+                    n = await c.DeleteAsync<DbAction>(y => y.Token == key && y.Type == DbAction.CreateUser).ConfigureAwait(false);
                 if (n <= 0)
                     break;
                 MarkDeadKey(key, CauseUsed);
@@ -439,7 +439,7 @@ namespace SysWeaver.MicroService
         {
             var now = DateTime.UtcNow;
             List<DbAction> actions;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
                 actions = (await c.SelectAsync<DbAction>(x => x.Type == DbAction.CreateUser && x.Expiration > now).ConfigureAwait(false)).ToList();
             var res = new List<Tuple<String, PendingInvitation>>(actions.Count);
             foreach (var x in actions.OrderByDescending(x => x.Expiration))

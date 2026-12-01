@@ -1,9 +1,10 @@
-using Dapper;
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Threading.Tasks;
 using SysWeaver.Data;
+using SysWeaver.Db;
 using SysWeaver.Net;
 
 namespace SysWeaver.MicroService
@@ -116,22 +117,89 @@ namespace SysWeaver.MicroService
         bool NeedClient;
 
         /// <summary>
-        /// The parameters
+        /// The parameter values, in the order of <see cref="Add(object)"/> (the index is in the placeholder token)
         /// </summary>
-        public readonly DynamicParameters Params = new();
+        public readonly List<Object> Params = new();
 
-        int ParamCount;
+        /// <summary>
+        /// Starts and ends a placeholder token in the SQL text: the token is ParamMark + the index of the value + ParamMark (a control char that
+        /// is never in the SQL text written by this class, all values are parameters)
+        /// </summary>
+        const char ParamMark = '\u0001';
 
         /// <summary>
         /// Add a parameter
         /// </summary>
         /// <param name="value">The value</param>
-        /// <returns>The SQL of the parameter</returns>
+        /// <returns>The SQL of the parameter (a placeholder token, replaced by a parameter when the statement is executed)</returns>
         public String Add(Object value)
         {
-            var name = "a" + ParamCount++;
-            Params.Add(name, value);
-            return "@" + name;
+            var index = Params.Count;
+            Params.Add(value);
+            return String.Concat(ParamMark.ToString(), index.ToString(System.Globalization.CultureInfo.InvariantCulture), ParamMark.ToString());
+        }
+
+        /// <summary>
+        /// Run a query built with this instance (the text with the placeholder tokens of <see cref="Add(object)"/>), the rows are mapped to T by
+        /// column name.
+        /// Was Dapper's QueryAsync with DynamicParameters (@aN, arrays expanded to IN lists by Dapper): the text pieces and the values are
+        /// appended to a <see cref="DbSqlHandler"/> (a value is a parameter, a String[] / double[] / DateTime[] an IN list: the text before it
+        /// ends with "IN ", the library writes the parentheses, as Dapper did for "IN @aN").
+        /// </summary>
+        /// <typeparam name="T">The row type</typeparam>
+        /// <param name="s">The session</param>
+        /// <param name="sql">The SQL text</param>
+        /// <returns>The rows</returns>
+        public ValueTask<List<T>> QueryAsync<T>(DbSession s, String sql)
+        {
+            var parts = sql.Split(ParamMark);
+            //  parts: literal, index, literal, index, ..., literal
+            var holes = parts.Length >> 1;
+            var literalLength = 0;
+            for (int i = 0; i < parts.Length; i += 2)
+                literalLength += parts[i].Length;
+            var h = new DbSqlHandler(literalLength, holes, s);
+            for (int i = 0; i < parts.Length; ++i)
+            {
+                if ((i & 1) == 0)
+                {
+                    if (parts[i].Length > 0)
+                        h.AppendLiteral(parts[i]);
+                    continue;
+                }
+                var value = Params[int.Parse(parts[i], System.Globalization.CultureInfo.InvariantCulture)];
+                switch (value)
+                {
+                    case null:
+                        //  Dapper sent a null value as NULL
+                        h.AppendFormatted<String>((String)null);
+                        break;
+                    case String v:
+                        h.AppendFormatted<String>(v);
+                        break;
+                    case double v:
+                        h.AppendFormatted<double>(v);
+                        break;
+                    case long v:
+                        h.AppendFormatted<long>(v);
+                        break;
+                    case DateTime v:
+                        h.AppendFormatted<DateTime>(v);
+                        break;
+                    case String[] v:
+                        h.AppendFormatted<String[]>(v);
+                        break;
+                    case double[] v:
+                        h.AppendFormatted<double[]>(v);
+                        break;
+                    case DateTime[] v:
+                        h.AppendFormatted<DateTime[]>(v);
+                        break;
+                    default:
+                        throw new ArgumentException("A parameter of type " + (value?.GetType().FullName ?? "null") + " is not supported", nameof(sql));
+                }
+            }
+            return s.QueryAsync<T>(h);
         }
 
         /// <summary>
@@ -337,8 +405,11 @@ namespace SysWeaver.MicroService
     {
         public long Id { get; set; }
         public DateTime Begin { get; set; }
+        // MIGRATION: a CASE expression (NULL or the DATETIME column): Dapper read it as DateTime?, check the mapping (and that 0001-01-01 values read)
         public DateTime? End { get; set; }
+        // MIGRATION: TIMESTAMPDIFF(...)/1000.0 is a DECIMAL expression, Dapper converted it to double? implicitly: check the mapping of DECIMAL -> double?
         public double? Duration { get; set; }
+        // MIGRATION: c.State is the TINYINT column of the byte member (old schema: check signed / unsigned), Dapper converted it to byte implicitly
         public byte State { get; set; }
         public String Api { get; set; }
         public String Group { get; set; }

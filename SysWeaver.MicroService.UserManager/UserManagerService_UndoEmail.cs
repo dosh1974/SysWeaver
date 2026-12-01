@@ -4,11 +4,11 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Web;
 using SysWeaver.Auth;
+using SysWeaver.Db;
 using SysWeaver.MicroService.Db;
 using SysWeaver.Net;
 using SysWeaver.Security;
 using SysWeaver.Data;
-using SimpleStack.Orm;
 
 namespace SysWeaver.MicroService
 {
@@ -80,10 +80,11 @@ namespace SysWeaver.MicroService
         /// <summary>
         /// The live undo links of a user (<see cref="DbAction.UndoEmail"/>) with their data
         /// </summary>
-        async Task<List<Tuple<DbAction, InternalUndoEmailData>>> GetUndoEmails(OrmConnection c, long userId)
+        async Task<List<Tuple<DbAction, InternalUndoEmailData>>> GetUndoEmails(DbSession c, long userId)
         {
             var tag = StoredTagPrefix(SubjectTokens.Tag(DbAction.UndoEmail, UserSubject(userId, UndoVariant)));
-            var rows = await c.SelectAsync<DbAction>(x => x.Type == DbAction.UndoEmail && x.Token.StartsWith(tag)).ConfigureAwait(false);
+            //  MIGRATION: the old SQL was UPPER(Token) LIKE UPPER(tag)% (case insensitive), reproduced with Sql.Upper
+            var rows = await c.SelectAsync<DbAction>(x => x.Type == DbAction.UndoEmail && Sql.Upper(x.Token).StartsWith(tag.ToUpper())).ConfigureAwait(false);
             var now = DateTime.UtcNow;
             var res = new List<Tuple<DbAction, InternalUndoEmailData>>();
             foreach (var row in rows)
@@ -130,7 +131,7 @@ namespace SysWeaver.MicroService
         /// <param name="session">The session</param>
         /// <param name="userId">The signed in user</param>
         /// <returns>A test per change: true if the session may end its undo link</returns>
-        async Task<Func<InternalUndoEmailData, bool>> KeepEmailProof(OrmConnection c, HttpSession session, long userId)
+        async Task<Func<InternalUndoEmailData, bool>> KeepEmailProof(DbSession c, HttpSession session, long userId)
         {
             var passKey = session.SignInPassKey;
             var key = passKey == null ? null : await c.FirstOrDefaultAsync<DbAuthPassKey>(x => x.UserId == userId && x.CredentialId == passKey).ConfigureAwait(false);
@@ -152,7 +153,7 @@ namespace SysWeaver.MicroService
             if (user == null)
                 return null;
             var userId = user.Id;
-            using var c = await DbGetAsync().ConfigureAwait(false);
+            await using var c = await DbGetAsync().ConfigureAwait(false);
             var undos = await GetUndoEmails(c, userId).ConfigureAwait(false);
             var may = await KeepEmailProof(c, context.Session, userId).ConfigureAwait(false);
             return new EmailUndoState
@@ -187,9 +188,10 @@ namespace SysWeaver.MicroService
             var userId = user.Id;
             int ended = 0;
             int live;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
                 var undos = await GetUndoEmails(c, userId).ConfigureAwait(false);
                 live = undos.Count;
                 if (live == 0)
@@ -201,7 +203,8 @@ namespace SysWeaver.MicroService
                 foreach (var x in keep)
                 {
                     var t = x.Item1.Token;
-                    ended += await c.DeleteAllAsync<DbAction>(r => r.Token == t).ConfigureAwait(false);
+                    //  Deleted rows (long, was int): at most 1 (by key), counted and returned as before
+                    ended += (int)await c.DeleteAsync<DbAction>(r => r.Token == t).ConfigureAwait(false);
                 }
                 await tr.CommitAsync().ConfigureAwait(false);
                 foreach (var x in keep)
@@ -244,9 +247,10 @@ namespace SysWeaver.MicroService
             String currentPhone = null;
             bool phoneRestored = false;
             int passKeys = 0;
-            using (var c = await DbGetAsync().ConfigureAwait(false))
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
                 var user = await GetDbUser(c, userId).ConfigureAwait(false);
                 if (user == null)
                     throw new UserNoLongerExistException(userId);
@@ -303,7 +307,8 @@ namespace SysWeaver.MicroService
                 }
                 //  The passkeys made after (or shortly before) the change
                 var since = data.Changed - UndoPassKeyWindow;
-                passKeys = await c.DeleteAllAsync<DbAuthPassKey>(x => x.UserId == userId && x.Created >= since).ConfigureAwait(false);
+                //  Deleted rows (long, was int): only logged
+                passKeys = (int)await c.DeleteAsync<DbAuthPassKey>(x => x.UserId == userId && x.Created >= since).ConfigureAwait(false);
                 //  The password stops working (the one who changed the address knows it): no hash, a new one must be chosen
                 var pwd = await c.FirstOrDefaultAsync<DbAuthPassword>(x => x.UserId == userId).ConfigureAwait(false);
                 if (pwd != null)

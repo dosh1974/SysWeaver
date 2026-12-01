@@ -1,5 +1,5 @@
 ﻿using System;
-using SysWeaver.Db;
+using SysWeaver.Db.MySql;
 
 namespace SysWeaver.MicroService
 {

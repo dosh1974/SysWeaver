@@ -6,13 +6,14 @@ using System.Threading.Tasks;
 namespace SysWeaver.Db
 {
     /// <summary>
-    /// Provider neutral partitioning model, see _docs/04_Partitioning.md. The layer creates TIME / STEP RANGE partitioning only (the retention use case);
-    /// it never creates Hash / Key / List / explicit ranges or sub partitions. Existing tables partitioned another way are adopted and
+    /// Provider neutral partitioning model, see _docs/04_Partitioning.md. The layer creates TIME / STEP RANGE partitioning (the retention use case)
+    /// and fixed KEY / HASH partitioning (ByKey, created with the table only); it never creates List / explicit ranges or sub partitions. Existing tables partitioned another way are adopted and
     /// read / written normally (DbPartitionState reports their scheme), maintenance skips them.
     ///
     ///                       MySql                                         PostgreSql
     ///  ByTime(col, ...)     PARTITION BY RANGE COLUMNS(col) / RANGE(expr)  PARTITION BY RANGE (col) + child tables per interval
     ///  ByStep(col, ...)     PARTITION BY RANGE COLUMNS(col)                PARTITION BY RANGE (col) + child tables per step
+    ///  ByKey(cols, n)       PARTITION BY KEY(cols) PARTITIONS n             PARTITION BY HASH (cols) + n child tables (MODULUS n)
     ///
     /// Rules enforced at definition time (both providers, <see cref="DbDefinitionException"/>): partition columns are part of the PK and every
     /// unique index, no foreign keys.
@@ -60,6 +61,24 @@ namespace SysWeaver.Db
         public static DbPartitioning ByStep(String member, long step, int ahead = 2, int keep = 0, bool overflow = true) => new DbRangePartitioning(member, null, step, ahead, keep, overflow);
 
         /// <summary>
+        /// A fixed number of hash partitions on the members (spreads rows and IO, e.g. over several disks), created WITH the table and never
+        /// maintained (no ranges, nothing expires):
+        /// - MySql / MariaDB: PARTITION BY KEY(cols) PARTITIONS n, with (PARTITION p0 DATA DIRECTORY = '..', ...) when locations exist
+        /// - PostgreSql: PARTITION BY HASH (cols) and n child tables {table}_p0 .. FOR VALUES WITH (MODULUS n, REMAINDER i), tablespaces round robin
+        /// - SQL Server / SQLite: not supported, the table is created unpartitioned (a warning is logged)
+        /// count: the number of partitions; 0 = the number of partition locations (DbTableOptions.PartitionLocations, else MySqlDbParams.Partitions /
+        /// PostgreSqlDbParams.Tablespaces), and NOT partitioned when that is less than 2 (so setups without locations get plain tables).
+        /// members: code member names, empty = the primary key. They must be part of the primary key and of every unique index.
+        /// An existing table is never repartitioned: an unpartitioned one is adopted as is (an Info in the schema report).
+        /// </summary>
+        public static DbPartitioning ByKey(IReadOnlyList<String> members, int count = 0) => new DbKeyPartitioning(members, count);
+
+        /// <summary>
+        /// A fixed number of hash partitions on the primary key, see <see cref="ByKey(IReadOnlyList{String}, int)"/>
+        /// </summary>
+        public static DbPartitioning ByKey(int count = 0) => new DbKeyPartitioning(null, count);
+
+        /// <summary>
         /// A canonical text of the settings (definition interning: equal settings = equal key)
         /// </summary>
         internal abstract String Key { get; }
@@ -71,20 +90,20 @@ namespace SysWeaver.Db
     }
 
     /// <summary>
-    /// Partitioning kinds. The layer creates only Range (ByTime / ByStep); the other kinds appear in DbPartitionState of adopted tables.
+    /// Partitioning kinds. The layer creates Range (ByTime / ByStep) and Key (ByKey: MySql KEY, reported as Hash on PostgreSql); List appears in DbPartitionState of adopted tables only.
     /// </summary>
     public enum DbPartitionKind
     {
         /// <summary>
-        /// RANGE partitioning (the only kind the layer creates)
+        /// RANGE partitioning (ByTime / ByStep)
         /// </summary>
         Range,
         /// <summary>
-        /// HASH (adopted tables only)
+        /// HASH (PostgreSql ByKey tables, adopted MySql HASH tables)
         /// </summary>
         Hash,
         /// <summary>
-        /// MySql KEY (adopted tables only)
+        /// MySql KEY (ByKey on MySql / MariaDB)
         /// </summary>
         Key,
         /// <summary>
@@ -680,6 +699,48 @@ namespace SysWeaver.Db
         /// Debug only: none
         /// </summary>
         public override String ToString() => "Not partitioned";
+#endif//DEBUG
+    }
+
+    /// <summary>
+    /// A fixed number of hash partitions (ByKey): MySql KEY, PostgreSql HASH. Never maintained.
+    /// </summary>
+    internal sealed class DbKeyPartitioning : DbPartitioning
+    {
+        public DbKeyPartitioning(IReadOnlyList<String> members, int count)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(count);
+            if (members != null)
+                foreach (var m in members)
+                    ArgumentException.ThrowIfNullOrEmpty(m, nameof(members));
+            TheMembers = members == null || members.Count == 0 ? Array.Empty<String>() : System.Linq.Enumerable.ToArray(members);
+            Count = count;
+        }
+
+        readonly String[] TheMembers;
+
+        /// <summary>
+        /// The number of partitions (0 = the number of partition locations, resolved when the definition is built)
+        /// </summary>
+        public readonly int Count;
+
+        /// <summary>
+        /// MySql renders KEY, PostgreSql HASH (both hash the column values)
+        /// </summary>
+        public override DbPartitionKind Kind => DbPartitionKind.Key;
+
+        /// <summary>
+        /// The member names (empty = the primary key, a built definition always has the resolved members)
+        /// </summary>
+        public override IReadOnlyList<String> Members => TheMembers;
+
+        internal override String Key => String.Concat("key|", String.Join(",", TheMembers), "|", Count.ToString(System.Globalization.CultureInfo.InvariantCulture), "|", Scheme);
+
+#if DEBUG
+        /// <summary>
+        /// Debug only: members and count
+        /// </summary>
+        public override String ToString() => String.Concat("Key on ", TheMembers.Length == 0 ? "the primary key" : String.Join(", ", TheMembers), ", ", Count == 0 ? "one per location" : Count.ToString() + " partitions");
 #endif//DEBUG
     }
 

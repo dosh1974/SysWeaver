@@ -22,6 +22,12 @@ namespace SysWeaver.Db.PostgreSql
         readonly String CICollation;
         readonly String[] Tablespaces;
 
+        /// <summary> PostgreSqlDbParams.Tablespaces (ByKey with Count 0: one partition per tablespace) </summary>
+        public override IReadOnlyList<String> DefaultPartitionLocations => Tablespaces == null || Tablespaces.Length == 0 ? null : Tablespaces;
+
+        /// <summary> PARTITION BY HASH (PostgreSql 11+) </summary>
+        public override bool KeyPartitioning => true;
+
         int MaxIdentifier => Caps.MaxIdentifierLength > 0 ? Caps.MaxIdentifierLength : 63;
 
         /// <summary>
@@ -1506,6 +1512,18 @@ namespace SysWeaver.Db.PostgreSql
                 QuoteIdentifier(ref w, table.ByMember[table.Map.Find(rp.Member).Index].Name.AsSpan());
                 w.Append(')');
             }
+            var kp = table.Partitioning as DbKeyPartitioning;
+            if (kp != null)
+            {
+                w.Append(" PARTITION BY HASH (");
+                for (var i = 0; i < kp.Members.Count; ++i)
+                {
+                    if (i > 0)
+                        w.Append(", ");
+                    QuoteIdentifier(ref w, table.ByMember[table.Map.Find(kp.Members[i]).Index].Name.AsSpan());
+                }
+                w.Append(')');
+            }
             if (table.Options != null)
             {
                 var any = false;
@@ -1541,6 +1559,25 @@ namespace SysWeaver.Db.PostgreSql
                 }
                 if (rp.Overflow)
                     ChildOf(ref w, table, "pmax", null, null, Location(table, i), ifNotExists);
+            }
+            if (kp != null)
+            {
+                // CREATE TABLE "s"."t_p0" PARTITION OF "s"."t" FOR VALUES WITH (MODULUS 4, REMAINDER 0) [TABLESPACE "x"], tablespaces round robin
+                var n = kp.Count.ToString(CultureInfo.InvariantCulture);
+                for (var i = 0; i < kp.Count; ++i)
+                {
+                    w.StatementEnd();
+                    w.Append(ifNotExists ? "CREATE TABLE IF NOT EXISTS " : "CREATE TABLE ");
+                    w.Table(Child(table.Ref, String.Concat("p", i.ToString(CultureInfo.InvariantCulture))));
+                    w.Append(" PARTITION OF ");
+                    w.Table(table.Ref);
+                    w.Append(" FOR VALUES WITH (MODULUS ");
+                    w.Append(n);
+                    w.Append(", REMAINDER ");
+                    w.Append(i.ToString(CultureInfo.InvariantCulture));
+                    w.Append(')');
+                    Tablespace(ref w, Location(table, i));
+                }
             }
             if (table.Comment != null)
             {

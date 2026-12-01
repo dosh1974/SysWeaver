@@ -192,14 +192,15 @@ namespace SysWeaver.Db
                 if (options == null && e.DefaultOptions)
                     return (DbTable<T>)e;
                 NewBinding<T>(name, options, schema, out var nd);
-                if (ReferenceEquals(nd, e.Def))
+                // the DECLARED definitions are compared: Def is the adopted one once the table was used (actual types), never the interned declared one
+                if (ReferenceEquals(nd, e.DeclaredDef))
                     return (DbTable<T>)e;
                 throw new DbDefinitionException(String.Concat("Table ", e.Ref.Quoted, " of ", typeof(T).Name, " was bound before with a different definition (use table.With(...) for a variant)"), typeof(T));
             }
             CheckSpelling(schema, name);
             var t = NewBinding<T>(name, options, schema, out _);
             var added = (DbTable<T>)Bindings.GetOrAdd(key, t);
-            if (!ReferenceEquals(added, t) && !ReferenceEquals(added.Def, t.Def))
+            if (!ReferenceEquals(added, t) && !ReferenceEquals(added.DeclaredDef, t.DeclaredDef))
                 throw new DbDefinitionException(String.Concat("Table ", t.Ref.Quoted, " of ", typeof(T).Name, " was bound concurrently with a different definition"), typeof(T));
             return added;
         }

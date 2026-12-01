@@ -4,7 +4,6 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using SimpleStack.Orm;
 using SysWeaver.Auth;
 using SysWeaver.Db;
 using SysWeaver.Net;
@@ -20,14 +19,16 @@ namespace SysWeaver.MicroService
         /// <summary>
         /// A MySQL named lock (held by its own connection, released on dispose or when the connection closes)
         /// </summary>
-        sealed class MigrationLock : IDisposable
+        /// <remarks>The lock lives on one session that stays open for the whole init. After GET_LOCK the session's <see cref="DbSession.Connection"/> was touched,
+        /// so disposing the session does a full connection reset (a pooled connection never keeps the lock).</remarks>
+        sealed class MigrationLock : IAsyncDisposable
         {
-            public MigrationLock(OrmConnection c, String name)
+            public MigrationLock(DbSession c, String name)
             {
                 C = c;
                 Name = name;
             }
-            OrmConnection C;
+            DbSession C;
             readonly String Name;
 
             public async Task ReleaseAsync()
@@ -38,20 +39,21 @@ namespace SysWeaver.MicroService
                 C = null;
                 try
                 {
-                    using var r = await c.ReaderCommandAsync("SELECT RELEASE_LOCK('" + Name + "')").ConfigureAwait(false);
+                    await using var r = await c.ReaderAsync($"SELECT RELEASE_LOCK({Name})").ConfigureAwait(false);
                 }
                 catch
                 {
                 }
-                c.Dispose();
+                await c.DisposeAsync().ConfigureAwait(false);
             }
 
-            public void Dispose()
+            public async ValueTask DisposeAsync()
             {
                 var c = C;
                 C = null;
-                //  Closing the connection releases the lock
-                c?.Dispose();
+                //  Closing the connection releases the lock (the session does a full connection reset, see AcquireMigrationLock)
+                if (c != null)
+                    await c.DisposeAsync().ConfigureAwait(false);
             }
         }
 
@@ -61,22 +63,28 @@ namespace SysWeaver.MicroService
         /// <param name="db">The database</param>
         /// <returns>The lock, dispose (or release) it when done</returns>
         /// <exception cref="Exception">The lock couldn't be acquired</exception>
-        async Task<MigrationLock> AcquireMigrationLock(MySqlDbSimpleStack db)
+        async Task<MigrationLock> AcquireMigrationLock(Database db)
         {
-            var schema = db.P?.Schema ?? "";
+            var schema = db.Params?.Schema ?? "";
             var name = "SwUM." + schema;
             //  MySQL lock names are at most 64 chars, and only safe chars are used in the statement
             if ((name.Length > 64) || !IsSafeLockName(name))
                 name = "SwUM." + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(schema)), 0, 16);
-            var c = await db.GetAsync().ConfigureAwait(false);
+            var c = await db.OpenAsync().ConfigureAwait(false);
             try
             {
                 for (int i = 0; ; ++i)
                 {
-                    using (var r = await c.ReaderCommandAsync("SELECT GET_LOCK('" + name + "', 60)").ConfigureAwait(false))
+                    //  MIGRATION: the lock name is a parameter now (was a validated literal in the text, same value)
+                    await using (var r = await c.ReaderAsync($"SELECT GET_LOCK({name}, 60)").ConfigureAwait(false))
                     {
-                        if (await r.ReadAsync().ConfigureAwait(false) && !r.IsDBNull(0) && (Convert.ToInt64(r.GetValue(0)) == 1))
+                        if (await r.ReadAsync().ConfigureAwait(false) && (r.Get<long?>(0) == 1))
+                        {
+                            //  MIGRATION: the session holds server state (the named lock): touching Connection makes its clean up a full connection reset,
+                            //  so a pooled connection never keeps the lock after the session is disposed
+                            _ = c.Connection;
                             return new MigrationLock(c, name);
+                        }
                     }
                     if (i >= 14)
                         throw new Exception("Timed out waiting for the migration lock of the user database (another service is migrating it?)");
@@ -86,7 +94,7 @@ namespace SysWeaver.MicroService
             }
             catch
             {
-                c.Dispose();
+                await c.DisposeAsync().ConfigureAwait(false);
                 throw;
             }
         }

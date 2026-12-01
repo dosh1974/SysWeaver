@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using SysWeaver.Auth;
 using SysWeaver.Net;
-using SimpleStack.Orm;
+using SysWeaver.Db;
 using SysWeaver.MicroService.Db;
 
 namespace SysWeaver.MicroService
@@ -130,13 +130,13 @@ namespace SysWeaver.MicroService
         {
             if (credentialId == null)
                 return null;
-            using var c = await DbGetAsync().ConfigureAwait(false);
+            await using var c = await DbGetAsync().ConfigureAwait(false);
             return ToData(await c.FirstOrDefaultAsync<DbAuthPassKey>(x => x.CredentialId == credentialId).ConfigureAwait(false));
         }
 
         async Task<IReadOnlyList<PassKeyData>> GetPassKeys(long userId)
         {
-            using var c = await DbGetAsync().ConfigureAwait(false);
+            await using var c = await DbGetAsync().ConfigureAwait(false);
             return (await c.SelectAsync<DbAuthPassKey>(x => x.UserId == userId).ConfigureAwait(false)).Select(ToData).ToList();
         }
 
@@ -155,7 +155,7 @@ namespace SysWeaver.MicroService
             var userId = GetOwnUid(user);
             if (userId == 0)
                 return false;
-            using var c = await DbGetAsync().ConfigureAwait(false);
+            await using var c = await DbGetAsync().ConfigureAwait(false);
             return (await c.FirstOrDefaultAsync<DbAuthPassKey>(x => x.UserId == userId).ConfigureAwait(false)) != null;
         }
 
@@ -168,7 +168,7 @@ namespace SysWeaver.MicroService
         {
             if (LoginUnavailable)
                 return null;
-            using var c = await DbGetAsync().ConfigureAwait(false);
+            await using var c = await DbGetAsync().ConfigureAwait(false);
             var uid = await FindUser(c, identifier).ConfigureAwait(false);
             if (uid == 0)
                 return null;
@@ -182,7 +182,7 @@ namespace SysWeaver.MicroService
             if (uid == 0)
                 return false;
             deviceId = deviceId.LimitLength(64, "");
-            using var c = await DbGetAsync().ConfigureAwait(false);
+            await using var c = await DbGetAsync().ConfigureAwait(false);
             return (await c.FirstOrDefaultAsync<DbAuthPassKey>(x => (x.DeviceId == deviceId) && (x.UserId == uid)).ConfigureAwait(false)) != null;
         }
 
@@ -191,8 +191,9 @@ namespace SysWeaver.MicroService
         {
             if (LoginUnavailable)
                 return null;
-            using var c = await DbGetAsync().ConfigureAwait(false);
-            using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+            await using var c = await DbGetAsync().ConfigureAwait(false);
+            //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
+            await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
             var p = await c.FirstOrDefaultAsync<DbAuthPassKey>(x => x.CredentialId == credentialId).ConfigureAwait(false);
             if (p == null)
                 return null;
@@ -213,8 +214,9 @@ namespace SysWeaver.MicroService
             var uid = GetOwnUid(user);
             if (uid == 0)
                 throw new NoUserLoggedInException();
-            using var c = await DbGetAsync().ConfigureAwait(false);
-            using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+            await using var c = await DbGetAsync().ConfigureAwait(false);
+            //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
+            await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
             await c.InsertAsync(ToDb(credential, uid, DateTime.UtcNow)).ConfigureAwait(false);
             //  A credential was added: the links whose meaning depends on the old state stop working (see ActionTokenGroups)
             await RevokeOnEvent(c, uid, AccountEvents.PassKeyAdded).ConfigureAwait(false);
@@ -254,7 +256,7 @@ namespace SysWeaver.MicroService
             => TokenResult(async () =>
             {
                 var id = (await GetPassKeyTokenAction(token, (HttpServerRequest)context).ConfigureAwait(false)).Item2.UserId;
-                using var c = await DbGetAsync().ConfigureAwait(false);
+                await using var c = await DbGetAsync().ConfigureAwait(false);
                 return (await InternalAuthUser(c, id).ConfigureAwait(false)) ?? throw await NoAuthException(c, id).ConfigureAwait(false);
             });
 
@@ -265,8 +267,9 @@ namespace SysWeaver.MicroService
                 var hc = (HttpServerRequest)context;
                 var action = await GetPassKeyTokenAction(token, hc).ConfigureAwait(false);
                 var id = action.Item2.UserId;
-                using var c = await DbGetAsync().ConfigureAwait(false);
-                using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+                await using var c = await DbGetAsync().ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
                 var auth = (await InternalAuthUser(c, id).ConfigureAwait(false)) ?? throw await NoAuthException(c, id).ConfigureAwait(false);
                 await c.InsertAsync(ToDb(credential, id, DateTime.UtcNow)).ConfigureAwait(false);
                 await DeleteAction(c, action.Item1, action.Item3, hc).ConfigureAwait(false);
@@ -315,7 +318,7 @@ namespace SysWeaver.MicroService
             var uid = GetOwnUid(user);
             if (uid == 0)
                 throw new NoUserLoggedInException();
-            using var c = await DbGetAsync().ConfigureAwait(false);
+            await using var c = await DbGetAsync().ConfigureAwait(false);
             var p = await c.FirstOrDefaultAsync<DbAuthPassKey>(x => (x.CredentialId == credentialId) && (x.UserId == uid)).ConfigureAwait(false);
             if (p == null)
                 return false;
@@ -330,8 +333,9 @@ namespace SysWeaver.MicroService
             var uid = GetOwnUid(user);
             if (uid == 0)
                 throw new NoUserLoggedInException();
-            using var c = await DbGetAsync().ConfigureAwait(false);
-            using var tr = await c.BeginTransactionAsync().ConfigureAwait(false);
+            await using var c = await DbGetAsync().ConfigureAwait(false);
+            //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
+            await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
             var p = await c.FirstOrDefaultAsync<DbAuthPassKey>(x => (x.CredentialId == credentialId) && (x.UserId == uid)).ConfigureAwait(false);
             if (p == null)
                 return PassKeyDeleteResults.NotFound;
@@ -343,7 +347,7 @@ namespace SysWeaver.MicroService
                 if (!hasPwd)
                     return PassKeyDeleteResults.LastSignInMethod;
             }
-            await c.DeleteAllAsync<DbAuthPassKey>(x => (x.CredentialId == credentialId) && (x.UserId == uid)).ConfigureAwait(false);
+            await c.DeleteAsync<DbAuthPassKey>(x => (x.CredentialId == credentialId) && (x.UserId == uid)).ConfigureAwait(false);
             //  A credential was removed: the links whose meaning depends on the old state stop working (see ActionTokenGroups)
             await RevokeOnEvent(c, uid, AccountEvents.PassKeyRemoved).ConfigureAwait(false);
             await tr.CommitAsync().ConfigureAwait(false);

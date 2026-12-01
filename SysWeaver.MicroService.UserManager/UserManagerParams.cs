@@ -1,6 +1,6 @@
 using System;
 using SysWeaver.Auth;
-using SysWeaver.Db;
+using SysWeaver.Db.MySql;
 
 
 namespace SysWeaver.MicroService

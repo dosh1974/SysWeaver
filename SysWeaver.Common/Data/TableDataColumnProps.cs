@@ -107,6 +107,16 @@ namespace SysWeaver.Data
         /// </summary>
         NoTitle = 16384,
 
+        /// <summary>
+        /// A restriction of the filter flags (a server that can only accept the filters that seek an index, ex: SysWeaver.Db DbTableData on a
+        /// big table): of the operations <see cref="Filter"/>, <see cref="TextFilter"/> and <see cref="OrderFilter"/> allow, only Equals,
+        /// AnyOf, StartsWith, LessThan, LessEqual, GreaterThan, GreaterEqual, InRange and OutsideRange are accepted (never NotEqual, NoneOf,
+        /// Contains or EndsWith), and Invert only on the order operations (LessThan .. GreaterEqual, InRange, OutsideRange: their inverse is
+        /// still a range). Without the flag (the default, in memory TableData) every operation of the filter flags is accepted, inverted or not.
+        /// Clients that don't know the flag offer more than the server accepts (the server refuses those requests), as before the flag.
+        /// </summary>
+        SeekFiltersOnly = 32768,
+
 
         //  Computed
         /// <summary>

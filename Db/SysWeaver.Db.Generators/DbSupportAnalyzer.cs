@@ -321,7 +321,7 @@ namespace SysWeaver.Db.Generators
                         continue;
                     if (a.AttributeClass.Name == "DbFullTextAttribute")
                         fullText = true;
-                    if (a.AttributeClass.Name == "DbPartitionByTimeAttribute")
+                    if (a.AttributeClass.Name == "DbPartitionByTimeAttribute" || a.AttributeClass.Name == "DbPartitionByKeyAttribute")
                         partition = a;
                 }
                 if (partition == null)
