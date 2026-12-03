@@ -14,8 +14,9 @@ namespace SysWeaver.Data
     /// <para>"done": the text the web client shows after the action succeeded (the result note in the row and the announcement), instead of
     /// its generic "&lt;text&gt;: done (&lt;row&gt;)", ex: "{2} must choose a new password at the next sign in". An empty string (or null) means
     /// the generic text. A done text that the request's own outcome carries still wins.</para>
-    /// <para>The encoded format has an 8th part per button, "final": "final" when the button's <see cref="TableDataActionFlags"/> include
-    /// <see cref="TableDataActionFlags.Final"/> (the action ends or removes the row's item, ex: Delete, Kill, Withdraw invitation), else empty. Every button of
+    /// <para>The encoded format has an 8th part per button, the flags: "final" when the button's <see cref="TableDataActionFlags"/> include
+    /// <see cref="TableDataActionFlags.Final"/> (the action ends or removes the row's item, ex: Delete, Kill, Withdraw invitation), "main" when they include
+    /// <see cref="TableDataActionFlags.Main"/> (a main action of the row), "final,main" for both, else empty. Every button of
     /// this attribute has the part, so the web client knows what each action does from the server and never guesses it from the words (G47);
     /// set the flags with <see cref="TableDataActionsFullAttribute(TableDataActionFlags[], String[])"/>. Actions without the part (<see cref="TableDataActionsAttribute"/>,
     /// <see cref="TableDataActionsExAttribute"/>) are not final: the table re-reads the row after them, as it always did.</para>
@@ -40,6 +41,21 @@ namespace SysWeaver.Data
         /// </summary>
         public const String FinalPart = "final";
 
+        /// <summary>
+        /// The flag in the 8th part of a button that is a main action of its row (<see cref="TableDataActionFlags.Main"/>), after "final" (comma separated) when both apply.
+        /// </summary>
+        public const String MainPart = "main";
+
+        /// <summary>
+        /// The encoded flags (the 8th part) of a button.
+        /// </summary>
+        static String FlagsPart(TableDataActionFlags f)
+        {
+            var final = (f & TableDataActionFlags.Final) != 0;
+            var main = (f & TableDataActionFlags.Main) != 0;
+            return final ? (main ? FinalPart + "," + MainPart : FinalPart) : (main ? MainPart : "");
+        }
+
         static object[] Parse(TableDataActionFlags[] flags, String[] buttons)
         {
             List<object> res = new List<object>();
@@ -53,8 +69,8 @@ namespace SysWeaver.Data
                     throw new ArgumentException("There are more action flags (" + fl + ") than buttons (" + (bl / StringsPerButton) + ")", nameof(flags));
                 for (int i = 0, b = 0; i < bl; i += StringsPerButton, ++b)
                 {
-                    var final = (b < fl) && ((flags[b] & TableDataActionFlags.Final) != 0);
-                    res.Add(String.Join('|', buttons[i] ?? "", buttons[i + 1] ?? "", buttons[i + 2] ?? "", buttons[i + 3] ?? "", buttons[i + 4] ?? "", buttons[i + 5] ?? "", buttons[i + 6] ?? "", final ? FinalPart : ""));
+                    var f = b < fl ? flags[b] : TableDataActionFlags.None;
+                    res.Add(String.Join('|', buttons[i] ?? "", buttons[i + 1] ?? "", buttons[i + 2] ?? "", buttons[i + 3] ?? "", buttons[i + 4] ?? "", buttons[i + 5] ?? "", buttons[i + 6] ?? "", FlagsPart(f)));
                 }
             }
             else if (fl > 0)

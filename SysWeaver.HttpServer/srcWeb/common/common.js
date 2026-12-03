@@ -346,6 +346,22 @@ window.Sw.Sources["core/kernel.js"] = "common/common.js";
         Delay: ms => new Promise(resolve => setTimeout(resolve, ms)),
 
         /**
+         * Yield to the other tasks of the page (a new task, like Delay(0)), without a timer: a message to itself. Browsers throttle the timers
+         * of a hidden page (another tab, a minimized window): Chrome runs them at most once a second, once a minute after 5 minutes hidden,
+         * so Delay(1) in a loop can take a minute there. Message events aren't throttled: use Yield in loops that must keep running in the
+         * background (the session's message poll, polling the GPU).
+         * @returns {Promise<void>}
+         */
+        Yield: () => new Promise(resolve => {
+            const c = new MessageChannel();
+            c.port1.onmessage = () => {
+                c.port1.close();
+                resolve();
+            };
+            c.port2.postMessage(0);
+        }),
+
+        /**
          * Wait for the first of one or more events on a target.
          * @param {EventTarget} target - Element, window, document or any EventTarget.
          * @param {string|string[]} names - Event name(s).
@@ -7626,7 +7642,9 @@ window.Sw.Sources["core/session.js"] = "common/common.js";
                     Cc: verifying ? 0 : cc,
                     MessageTypes: Array.from(serverEvents.keys()),
                 });
-                await Sw.Util.Delay(1);
+                //  (a new task: a subscription change / termination made meanwhile is seen below; not a timer: a hidden page's timers run
+                //  once a minute, and every server message to it waited that long)
+                await Sw.Util.Yield();
                 if (!isTerm(term))
                     break;
                 if (masterAbort.signal.aborted) {
@@ -17672,6 +17690,8 @@ window.Sw.Sources["ui/base.js"] = "common/common.js";
         pin: '<path d="M9 4h6l-1 6 3 3H7l3-3z"/><path d="M12 13v8"/>',
         server: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/>',
         refresh: '<path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v4h-4"/>',
+        //  (a new random value: a new address, a generated password / key)
+        dice: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 8h.01M12 12h.01M16 16h.01" stroke-width="2.5"/>',
         //  Design v2 line set additions (shell chrome, tables, dashboards, editors; 24 grid, drawn with the 1.75 stroke of svg.sw-icon)
         grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>',
         cpu: '<rect x="6" y="6" width="12" height="12" rx="1.5"/><rect x="9.5" y="9.5" width="5" height="5"/><path d="M9 2.5v3M15 2.5v3M9 18.5v3M15 18.5v3M2.5 9h3M2.5 15h3M18.5 9h3M18.5 15h3"/>',
@@ -38733,7 +38753,9 @@ window.Sw.Sources["ui/cells.js"] = "common/common.js";
      * - final (TableDataActionsFullAttribute with TableDataActionFlags.Final): "final" = the action ends or removes the row's item (Delete,
      *   Kill, Withdraw ...), "" = it does not (the server declared it). The button gets data-sw-final="true" / "false"; without the part (an
      *   older format, TableDataActions / Ex) it has no data-sw-final and a data table treats the action as not final (the original re-read the
-     *   row after every action). It is never guessed from the words of the text or tool tip (G47, Admin N53).
+     *   row after every action). It is never guessed from the words of the text or tool tip (G47, Admin N53). The part holds the declared
+     *   flags comma separated: "main" (TableDataActionFlags.Main) = a main action of the row, the button gets data-sw-main="true" (a data
+     *   table shows the first usable main action as the row's button and lists all actions in the row menu), ex: "final,main".
      * @param {HTMLElement} e The cell. @param {*} value The value. @param {string[]} formats The format arguments. @param {*} nextValue The next value.
      * @param {string|false} flash Flash class. @param {string} type The C# type. @param {function} onRefresh Refresh callback.
      * @returns {HTMLElement|undefined} The cell.
@@ -38767,8 +38789,13 @@ window.Sw.Sources["ui/cells.js"] = "common/common.js";
                 d.Done = sfa(p[6], args);
             //  Final or not, as the server declared it (C# TableDataActionFlags.Final, the 8th part: "final" / ""); undefined = not declared
             //  (an older format). Never guessed from the words (G47, Admin N53)
-            if (p.length > 7)
-                d.Final = p[7].trim().toLowerCase() === "final";
+            if (p.length > 7) {
+                const flags = p[7].toLowerCase().split(",").map(x => x.trim());
+                d.Final = flags.includes("final");
+                //  A main action of the row (C# TableDataActionFlags.Main): the row's button when it can be used
+                if (flags.includes("main"))
+                    d.Main = true;
+            }
             //  The same request as a Toggle switch of the row (it shows the state and toggles it): one control for one setting
             if (d.Link && toggleOfRow(e, d.Link))
                 continue;
@@ -38779,7 +38806,7 @@ window.Sw.Sources["ui/cells.js"] = "common/common.js";
             const title = na
                 ? _TF("Not possible for this item (a system process that cannot be stopped)", "Tool tip of a disabled table cell action (ex: Kill on the Idle or System process)")
                 : d.Title;
-            const b = el("button.sw-cell-action", { type: "button", title: title || null, attrs: { "aria-label": d.Text || d.Title || null, "data-sw-done": d.Done || null, "data-sw-final": d.Final === undefined ? null : String(d.Final) } },
+            const b = el("button.sw-cell-action", { type: "button", title: title || null, attrs: { "aria-label": d.Text || d.Title || null, "data-sw-done": d.Done || null, "data-sw-final": d.Final === undefined ? null : String(d.Final), "data-sw-main": d.Main ? "true" : null } },
                 d.Image ? Icon(d.Image) : null, d.Text ? el("span", { text: d.Text }) : null);
             //  A destructive action (the server's "final" flag): a card styles it as such
             if (d.Final === true)

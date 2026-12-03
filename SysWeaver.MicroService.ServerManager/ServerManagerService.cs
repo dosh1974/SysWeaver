@@ -300,7 +300,9 @@ namespace SysWeaver.MicroService
             var folder = await Syncer.AddManagedFolder(v).ConfigureAwait(false);
             var currentRepo = new BackupFileRepo("Current_" + f.Name, folder, this);
             var masterRepo = f.MasterConfig ? new BackupFileRepo("Master_" + f.Name, Path.GetDirectoryName(folder), this) : null;
-            if (!Services.TryAdd(f.Name.FastToLower(), new SmServiceInfo(f, v, p, currentRepo, masterRepo, bak)))
+            var info = new SmServiceInfo(f, v, p, currentRepo, masterRepo, bak);
+            LoadBrandStamps(info);
+            if (!Services.TryAdd(f.Name.FastToLower(), info))
             {
                 Syncer.RemoveManagedFolder(v);
                 throw new Exception("Must have a unique name! " + f.Name);
@@ -354,7 +356,8 @@ namespace SysWeaver.MicroService
         /// <inheritdoc />
         public String[] OnlyForPrefixes { get; } =
         [
-            "ServerManager/Data/"
+            "ServerManager/Data/",
+            "ServerManager/Brand/",
         ];
 
         /// <inheritdoc />
@@ -367,7 +370,9 @@ namespace SysWeaver.MicroService
             if (lurl.Length != 4)
                 return null;
             using var _ = PerfMon.Track(nameof(Handler));
-            var serviceName = lurl[2];
+            //  "ServerManager/Brand/[service]/icon.svg" (or logo.svg): the cached icon and logo of a service (see ServerManagerService.Site)
+            var isBrand = lurl[1].FastEquals("Brand");
+            var serviceName = isBrand ? Uri.UnescapeDataString(lurl[2]) : lurl[2];
             SmServiceInfo info;
             try
             {
@@ -381,6 +386,8 @@ namespace SysWeaver.MicroService
             var name = lurl[3];
             if (!IsPlainFileName(name))
                 return null;
+            if (isBrand)
+                return BrandHandler(info, name);
             var folder = info.Syncher.DiscFolder;
             folder = Path.GetDirectoryName(folder);
             var file = new FileInfo(Path.Combine(folder, name));
@@ -568,6 +575,8 @@ namespace SysWeaver.MicroService
                 return null;
             //  The folder content changed (the persisted executable name is kept)
             InvalidateExe(info);
+            //  The manifest of the new version is read again (the web site may have changed)
+            info.SiteKey = null;
             //  Uploaded files never have the execute permission on Linux (versions uploaded before it was added on upload)
             EnsureExecutables(path);
             var res = await RunVerb(info, "start", VerbTimeout).ConfigureAwait(false);
@@ -806,6 +815,8 @@ namespace SysWeaver.MicroService
                     Interlocked.Exchange(ref i.Status, ServiceStatus.NotInstalled);
                 }
             }).ConfigureAwait(false);
+            //  The web sites (manifest changes) and their icon / logo, in the background (DNS look ups and downloads)
+            UpdateSites(s).RunAsync();
 
             try
             {
@@ -1889,9 +1900,9 @@ namespace SysWeaver.MicroService
         [WebApiAuth]
         [WebApiRequestCache(4)]
         public SmServiceDetail GetDetail(String serviceName, HttpServerRequest context)
-            => InternalGetDetail(Validate(serviceName, context));
+            => InternalGetDetail(Validate(serviceName, context), context);
 
-        SmServiceDetail InternalGetDetail(SmServiceInfo info)
+        SmServiceDetail InternalGetDetail(SmServiceInfo info, HttpServerRequest context)
         {
             var data = Syncer.GetManagedFolders(info.Service.Name).ToList();
             var discFolder = info.Syncher.DiscFolder;
@@ -1910,7 +1921,7 @@ namespace SysWeaver.MicroService
             SmFileInfo[] masterConfigs = null;
             if (info.Service.MasterConfig)
                 masterConfigs = GetConfigs(masterFolder, "*").Select(x => GetFileInfo(Path.Combine(masterFolder, x))).OrderByDescending(x => x.LastModified).ToArray();
-            var detail = new SmServiceDetail(info, data, exeName, logFile, configs, masterConfigs, GetExecutables(info, exe), info.Exe?.Manual ?? false);
+            var detail = new SmServiceDetail(info, data, GetRequestHost(context), exeName, logFile, configs, masterConfigs, GetExecutables(info, exe), info.Exe?.Manual ?? false);
             detail.MemUsagePercent = GetMemUsagePercent(MemInfo, detail.MemUsage);
             return detail;
         }
@@ -1936,7 +1947,8 @@ namespace SysWeaver.MicroService
                     continue;
                 s.Add(i);
             }
-            return s.Convert(info => new SmServiceBrief(info, Syncer.GetManagedFolders(info.Syncher.Name).ToList()));
+            var host = GetRequestHost(context);
+            return s.Convert(info => new SmServiceBrief(info, Syncer.GetManagedFolders(info.Syncher.Name).ToList(), host));
         }
 
         const string AuditGroup = "ServerManager";
@@ -1953,7 +1965,7 @@ namespace SysWeaver.MicroService
             //  Every session: the cached tables of the other users' sessions are stale too (AS7-12)
             context.Server.InvalidateCacheEverywhere();
             Interlocked.Exchange(ref info.Status, await CheckServiceStatus(info).ConfigureAwait(false));
-            return InternalGetDetail(info);
+            return InternalGetDetail(info, context);
         }
 
         #region Verbs
@@ -2079,12 +2091,13 @@ namespace SysWeaver.MicroService
             //  Every session: the cached tables of the other users' sessions are stale too (AS7-12)
             context.Server.InvalidateCacheEverywhere();
             Interlocked.Exchange(ref info.Status, await CheckServiceStatus(info).ConfigureAwait(false));
-            return InternalGetDetail(info);
+            return InternalGetDetail(info, context);
 
         }
 
         /// <summary>
-        /// All managed services as a table (administrators also get the action buttons for each service)
+        /// All managed services as a table, with the row actions Stop, Start and Restart (the services the caller may see are the ones it may manage),
+        /// administrators also get Remove
         /// </summary>
         /// <param name="r">Table request: paging, sorting and filtering</param>
         /// <param name="context">Automatically populated by the request handler, don't use</param>
@@ -2095,10 +2108,11 @@ namespace SysWeaver.MicroService
         public TableData ServicesTable(TableDataRequest r, HttpServerRequest context)
         {
             var d = GetServices(context);
+            var ss = Services;
+            bool isSm(SmServiceBrief x) => ss.TryGetValue(x.Name.FastToLower(), out var i) && ((i.Process?.Id ?? 0) == EnvInfo.ProcessId);
             if (!context.Session.IsValid(Auth.AuthTools.AdminAuth))
-                return TableDataTools.Get(r, 5000, d);
-            return TableDataTools.Get(r, 5000, d.Convert(x => new SmServiceBriefActions(x)));
-
+                return TableDataTools.Get(r, 5000, d.Convert(x => new SmServiceBriefVerbs(x, isSm(x))));
+            return TableDataTools.Get(r, 5000, d.Convert(x => new SmServiceBriefActions(x, isSm(x))));
         }
 
 

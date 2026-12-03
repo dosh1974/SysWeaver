@@ -2590,7 +2590,9 @@
      * - final (TableDataActionsFullAttribute with TableDataActionFlags.Final): "final" = the action ends or removes the row's item (Delete,
      *   Kill, Withdraw ...), "" = it does not (the server declared it). The button gets data-sw-final="true" / "false"; without the part (an
      *   older format, TableDataActions / Ex) it has no data-sw-final and a data table treats the action as not final (the original re-read the
-     *   row after every action). It is never guessed from the words of the text or tool tip (G47, Admin N53).
+     *   row after every action). It is never guessed from the words of the text or tool tip (G47, Admin N53). The part holds the declared
+     *   flags comma separated: "main" (TableDataActionFlags.Main) = a main action of the row, the button gets data-sw-main="true" (a data
+     *   table shows the first usable main action as the row's button and lists all actions in the row menu), ex: "final,main".
      * @param {HTMLElement} e The cell. @param {*} value The value. @param {string[]} formats The format arguments. @param {*} nextValue The next value.
      * @param {string|false} flash Flash class. @param {string} type The C# type. @param {function} onRefresh Refresh callback.
      * @returns {HTMLElement|undefined} The cell.
@@ -2624,8 +2626,13 @@
                 d.Done = sfa(p[6], args);
             //  Final or not, as the server declared it (C# TableDataActionFlags.Final, the 8th part: "final" / ""); undefined = not declared
             //  (an older format). Never guessed from the words (G47, Admin N53)
-            if (p.length > 7)
-                d.Final = p[7].trim().toLowerCase() === "final";
+            if (p.length > 7) {
+                const flags = p[7].toLowerCase().split(",").map(x => x.trim());
+                d.Final = flags.includes("final");
+                //  A main action of the row (C# TableDataActionFlags.Main): the row's button when it can be used
+                if (flags.includes("main"))
+                    d.Main = true;
+            }
             //  The same request as a Toggle switch of the row (it shows the state and toggles it): one control for one setting
             if (d.Link && toggleOfRow(e, d.Link))
                 continue;
@@ -2636,7 +2643,7 @@
             const title = na
                 ? _TF("Not possible for this item (a system process that cannot be stopped)", "Tool tip of a disabled table cell action (ex: Kill on the Idle or System process)")
                 : d.Title;
-            const b = el("button.sw-cell-action", { type: "button", title: title || null, attrs: { "aria-label": d.Text || d.Title || null, "data-sw-done": d.Done || null, "data-sw-final": d.Final === undefined ? null : String(d.Final) } },
+            const b = el("button.sw-cell-action", { type: "button", title: title || null, attrs: { "aria-label": d.Text || d.Title || null, "data-sw-done": d.Done || null, "data-sw-final": d.Final === undefined ? null : String(d.Final), "data-sw-main": d.Main ? "true" : null } },
                 d.Image ? Icon(d.Image) : null, d.Text ? el("span", { text: d.Text }) : null);
             //  A destructive action (the server's "final" flag): a card styles it as such
             if (d.Final === true)

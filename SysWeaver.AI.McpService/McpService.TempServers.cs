@@ -343,11 +343,54 @@ namespace SysWeaver.AI
         /// <param name="onlyForAuths">Optional set of auth tokens, if non null only methods that requires one of the tokens are exposed</param>
         /// <param name="instructions">Optional instructions reported to MCP clients, null to use McpParams.Instructions</param>
         /// <param name="session">Optional session to bind the server to (see <see cref="CreateTempServer(object[], string, IReadOnlySet{string}, string, HttpSession)"/>)</param>
+        /// <param name="guid">Optional guid (the address "mcp_{guid}") to use instead of a random one, ex: one the caller saved so the user's MCP clients keep
+        /// their configuration: 16 .. 64 chars of A-Z, a-z, 0-9, '-' and '_' (see <see cref="NewTempServerGuid"/>). A running server of the same user at that
+        /// address is replaced; one of another user is an error.</param>
+        /// <param name="apiKey">Optional API key to use instead of a random one (16 .. 256 chars, no white space, see <see cref="NewTempServerApiKey"/>), ex: one the caller saved;
+        /// the key of another running server is an error</param>
         /// <returns>The guid, API key and url of the server</returns>
-        public McpTempServerInfo CreateTempServer(Object[] instancesOrTypeNames, bool webApis, bool aiTools, String userGuid, IReadOnlySet<String> onlyForAuths = null, String instructions = null, HttpSession session = null)
+        /// <exception cref="ArgumentException">An invalid guid or API key</exception>
+        /// <exception cref="InvalidOperationException">The guid or API key is used by a server of another user</exception>
+        public McpTempServerInfo CreateTempServer(Object[] instancesOrTypeNames, bool webApis, bool aiTools, String userGuid, IReadOnlySet<String> onlyForAuths = null, String instructions = null, HttpSession session = null, String guid = null, String apiKey = null)
         {
             var none = new HashSet<String>(StringComparer.Ordinal);
-            return CreateTempServerFrom(instancesOrTypeNames.Nullable().Select(x => new TempServerSource(x, webApis ? null : none, null, aiTools)), userGuid, onlyForAuths, instructions, null, session);
+            return CreateTempServerFrom(instancesOrTypeNames.Nullable().Select(x => new TempServerSource(x, webApis ? null : none, null, aiTools)), userGuid, onlyForAuths, instructions, null, session, guid, apiKey);
+        }
+
+        /// <summary>
+        /// A new random guid for a temporary server's address (as <see cref="CreateTempServer(object[], bool, bool, string, IReadOnlySet{string}, string, HttpSession, string, string)"/> makes one),
+        /// for callers that keep the address of a user's server
+        /// </summary>
+        /// <returns>The guid (url safe)</returns>
+        public static String NewTempServerGuid() => NewUrlGuid();
+
+        /// <summary>
+        /// A new random API key for a temporary server (as <see cref="CreateTempServer(object[], bool, bool, string, IReadOnlySet{string}, string, HttpSession, string, string)"/> makes one),
+        /// for callers that keep the key of a user's server
+        /// </summary>
+        /// <returns>The API key</returns>
+        public static String NewTempServerApiKey() => SecureRng.GetHashGuid24();
+
+        /// <summary>A guid a caller may give a temporary server: url safe, 16 .. 64 chars</summary>
+        static bool IsValidTempGuid(String guid)
+        {
+            if ((guid == null) || (guid.Length < 16) || (guid.Length > 64))
+                return false;
+            foreach (var c in guid)
+                if (!(Char.IsAsciiLetterOrDigit(c) || (c == '-') || (c == '_')))
+                    return false;
+            return true;
+        }
+
+        /// <summary>An API key a caller may give a temporary server: 16 .. 256 chars, no white space or control chars</summary>
+        static bool IsValidTempApiKey(String key)
+        {
+            if ((key == null) || (key.Length < 16) || (key.Length > 256))
+                return false;
+            foreach (var c in key)
+                if (Char.IsWhiteSpace(c) || Char.IsControl(c))
+                    return false;
+            return true;
         }
 
         /// <summary>
@@ -390,8 +433,10 @@ namespace SysWeaver.AI
         /// <param name="instructions">Optional instructions reported to MCP clients, null to use McpParams.Instructions</param>
         /// <param name="warnings">Optional warnings found before (they are kept with the server), null for none</param>
         /// <param name="session">Optional session to bind the server to (see <see cref="CreateTempServer(object[], string, IReadOnlySet{string}, string, HttpSession)"/>)</param>
+        /// <param name="wantGuid">Optional guid to use (null for a random one), see <see cref="CreateTempServer(object[], bool, bool, string, IReadOnlySet{string}, string, HttpSession, string, string)"/></param>
+        /// <param name="wantKey">Optional API key to use (null for a random one)</param>
         /// <returns>The guid, API key and url of the server</returns>
-        McpTempServerInfo CreateTempServerFrom(IEnumerable<TempServerSource> sources, String userGuid, IReadOnlySet<String> onlyForAuths, String instructions, List<String> warnings, HttpSession session)
+        McpTempServerInfo CreateTempServerFrom(IEnumerable<TempServerSource> sources, String userGuid, IReadOnlySet<String> onlyForAuths, String instructions, List<String> warnings, HttpSession session, String wantGuid = null, String wantKey = null)
         {
             if ((session != null) && !String.Equals(session.Auth?.Guid, userGuid, StringComparison.Ordinal))
                 throw new InvalidOperationException("The session to bind the temporary MCP server to doesn't have the user " + userGuid.ToQuoted());
@@ -399,7 +444,33 @@ namespace SysWeaver.AI
             if (IsTemp)
                 throw new InvalidOperationException("A temporary MCP server can't create temporary servers");
             var p = Params;
-            var guid = NewUrlGuid();
+            //  A given address / key (a caller that keeps them for its user): valid, and not another user's; the same user's server there is replaced
+            if (wantGuid != null)
+            {
+                wantGuid = wantGuid.Trim();
+                if (!IsValidTempGuid(wantGuid))
+                    throw new ArgumentException("A temporary MCP server guid must be 16 .. 64 chars of A-Z, a-z, 0-9, '-' and '_'", nameof(wantGuid));
+                var old = TryGetTempServer(wantGuid);
+                if (old != null)
+                {
+                    if (!String.Equals(old.UserGuid, userGuid, StringComparison.Ordinal))
+                        throw new InvalidOperationException("The address of the temporary MCP server is in use");
+                    RemoveTemp(wantGuid, "replaced by a new server at the same address");
+                }
+            }
+            if (wantKey != null)
+            {
+                wantKey = wantKey.Trim();
+                if (!IsValidTempApiKey(wantKey))
+                    throw new ArgumentException("A temporary MCP server API key must be 16 .. 256 chars without white space", nameof(wantKey));
+                if (TempApiKeys.TryGetValue(wantKey, out var other))
+                {
+                    if (!String.Equals(other.UserGuid, userGuid, StringComparison.Ordinal))
+                        throw new InvalidOperationException("The API key is in use by another temporary MCP server");
+                    RemoveTemp(other.Guid, "replaced by a new server with the same API key");
+                }
+            }
+            var guid = wantGuid ?? NewUrlGuid();
             var url = TempUrlPrefix + guid;
             var token = TempAuthPrefix + guid;
             var service = new McpService(null, new McpParams
@@ -457,13 +528,24 @@ namespace SysWeaver.AI
             }
             //  The keep alive tool, so that an agent can keep the server while it's idle
             service.AddAiTools(new McpTempServerTools(this, guid), null, token, null);
-            var key = SecureRng.GetHashGuid24();
+            var key = wantKey ?? SecureRng.GetHashGuid24();
             var temp = new TempServer(service, guid, userGuid, key, token, services.ToArray(), warnings.ToArray());
+            //  (a given address / key taken meanwhile by a concurrent create: an error, not an overwrite)
+            if (!TempServers.TryAdd(guid, temp))
+            {
+                service.Dispose();
+                throw new InvalidOperationException("The address of the temporary MCP server is in use");
+            }
             //  Bound before the API key works, so no tool can run as the API key session
             if (session != null)
                 temp.Bind(this, session);
-            TempServers[guid] = temp;
-            TempApiKeys[key] = temp;
+            if (!TempApiKeys.TryAdd(key, temp))
+            {
+                temp.Unbind();
+                TempServers.TryRemove(new KeyValuePair<String, TempServer>(guid, temp));
+                service.Dispose();
+                throw new InvalidOperationException("The API key is in use by another temporary MCP server");
+            }
             lock (TempServers)
             {
                 if (Volatile.Read(ref IsDisposed) != 0)

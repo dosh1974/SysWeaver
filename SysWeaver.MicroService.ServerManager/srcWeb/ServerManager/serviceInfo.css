@@ -163,3 +163,29 @@ body.ViewOnly {
     user-select: text;
     -webkit-user-select: text;
 }
+
+/* ===== Web site (SmServiceBrief.Address, Icon, SmServiceDetail.Logo) ===== */
+
+/* The service icon before the page title (serviceInfo.js UpdateSite: --si-icon, survives the title text being replaced) */
+.sw-ph-title.si-has-icon {
+    padding-inline-start: 1.35em;
+    background: var(--si-icon) left center / 1.05em 1.05em no-repeat;
+}
+
+.si-site {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sw-space-3) var(--sw-space-6);
+}
+
+.si-logo {
+    max-width: min(100%, 20rem);
+    max-height: 5rem;
+    object-fit: contain;
+}
+
+.si-address {
+    color: var(--sw-text-accent);
+    overflow-wrap: anywhere;
+}

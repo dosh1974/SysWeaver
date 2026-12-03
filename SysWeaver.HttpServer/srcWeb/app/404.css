@@ -1,0 +1,81 @@
+/*
+ * Styles of the 404 page (app/404.html, a server template served with the status 404 for a missing html page, see HttpServerBase.Set404).
+ * Linked after ../common/theme.css and ../sw/ui.css (the urls of the page are relative to the site root, it has a base element).
+ * The same layout as the Welcome page: the logo, a heading, the url that wasn't found, a message and a large "Home" button, centered on a
+ * solid panel (main.sw-weave-panel) on the brand weave (body.sw-weave). Uses the Sw tokens (--sw-*): the theme of the user applies (sw/theme.js).
+ */
+
+.NotFound {
+    position: absolute;
+    left: 50%;
+    top: 42%;
+    transform: translate(-50%, -42%);
+    width: min(calc(100% - 32px), 60ch);
+    box-sizing: border-box;
+    padding: clamp(16px, 4vh, 40px) clamp(16px, 4vw, 48px);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.8em;
+    text-align: center;
+}
+
+/* The app logo (logo.svg, 4:3, an app may point --sw-brand-logo of ui/tokens.css at another file), smaller than on the Welcome page. */
+.NotFound img.Logo {
+    --size: min(40vw, 28vh, 100%);
+    content: var(--sw-brand-logo, url("../logo.svg"));
+    display: block;
+    width: var(--size);
+    height: auto;
+    max-width: var(--size);
+    max-height: var(--size);
+    margin-bottom: calc(var(--size) * 0.1);
+}
+
+.NotFound h1 {
+    margin: 0;
+    font-size: clamp(1.5rem, 3vw, 2.2rem);
+    color: var(--sw-fg);
+}
+
+/* The url that wasn't found: all of it, wrapped anywhere. */
+.NotFound p.Url {
+    margin: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+
+    .NotFound p.Url code {
+        font-family: var(--sw-mono);
+        font-size: var(--sw-mono-size);
+        padding: 2px 6px;
+        border-radius: 4px;
+        background: var(--sw-bg-inset);
+        color: var(--sw-text-2);
+    }
+
+.NotFound p.Lead {
+    margin: 0;
+    font-size: 1.1em;
+    color: var(--sw-text-2);
+}
+
+/* In a frame of the same site (the application shell, html.NotFoundInFrame set by 404.js) there is no Home button: the shell's menu goes
+   to another page. Hidden from everyone (also from screen readers and the keyboard). */
+.NotFoundInFrame .NotFound a.Home {
+    display: none;
+}
+
+/* The large primary "Home" button (a link to the site root). */
+.NotFound a.Home {
+    min-width: min(100%, 12em);
+    min-height: calc(var(--sw-control-h) * 1.25);
+    margin-top: 0.4em;
+    padding: 0 2em;
+    font-size: 1.2em;
+    font-weight: 600;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}

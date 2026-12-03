@@ -303,6 +303,22 @@
         Delay: ms => new Promise(resolve => setTimeout(resolve, ms)),
 
         /**
+         * Yield to the other tasks of the page (a new task, like Delay(0)), without a timer: a message to itself. Browsers throttle the timers
+         * of a hidden page (another tab, a minimized window): Chrome runs them at most once a second, once a minute after 5 minutes hidden,
+         * so Delay(1) in a loop can take a minute there. Message events aren't throttled: use Yield in loops that must keep running in the
+         * background (the session's message poll, polling the GPU).
+         * @returns {Promise<void>}
+         */
+        Yield: () => new Promise(resolve => {
+            const c = new MessageChannel();
+            c.port1.onmessage = () => {
+                c.port1.close();
+                resolve();
+            };
+            c.port2.postMessage(0);
+        }),
+
+        /**
          * Wait for the first of one or more events on a target.
          * @param {EventTarget} target - Element, window, document or any EventTarget.
          * @param {string|string[]} names - Event name(s).

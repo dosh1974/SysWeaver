@@ -70,13 +70,19 @@ namespace SysWeaver.MicroService
         /// </summary>
         public bool IsSm;
 
+        /// <summary>
+        /// The logo of the service (its "logo.svg", cached by the server manager so it is shown while the service is offline), null if it has none
+        /// </summary>
+        public String Logo;
+
         public SmServiceDetail()
         {
         }
 
-        internal SmServiceDetail(SmServiceInfo info, IReadOnlyList<FolderSyncService.ManagedFolderData> data, String exeName, SmFileInfo log, SmFileInfo[] configs, SmFileInfo[] masterConfigs, SmExecutable[] executables = null, bool exeManual = false) : base(info, data)
+        internal SmServiceDetail(SmServiceInfo info, IReadOnlyList<FolderSyncService.ManagedFolderData> data, String requestHost, String exeName, SmFileInfo log, SmFileInfo[] configs, SmFileInfo[] masterConfigs, SmExecutable[] executables = null, bool exeManual = false) : base(info, data, requestHost)
         {
             Executables = executables;
+            Logo = ServerManagerService.GetLogoUrl(info);
             ExeManual = exeManual;
             var p = info.Process;
             var m = p?.Metrics;

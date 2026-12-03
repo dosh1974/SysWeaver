@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="${@NotFound.Lang}" data-sw-no-session xmlns="http://www.w3.org/1999/xhtml">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="robots" content="noindex" />
+    <!-- The page is served at the url that wasn't found (any folder depth): every link is relative to the site root -->
+    <base href="${@NotFound.Root}" />
+    <title>${#NotFound.Title} - ${#EnvInfo.AppDisplayName}</title>
+    <link rel="icon" type="image/x-icon" href="favicon.ico" sizes="any">
+    <link rel="icon" type="image/svg+xml" href="icon.svg">
+    <link rel="stylesheet" href="common/theme.css">
+    <link rel="stylesheet" href="sw/ui.css">
+    <link rel="stylesheet" href="app/404.css">
+    <link rel="stylesheet" href="app/app.css">
+    <!-- Synchronous on purpose, so nothing flashes before the body is drawn: the theme of the user (sw/session.js without messaging,
+         data-sw-no-session, and the theme engine sw/theme.js) and, in a frame of the same site (the application shell), no Home button -->
+    <script src="sw/session.js"></script>
+    <script src="sw/theme.js"></script>
+    <script src="app/404.js"></script>
+</head>
+<!-- SwWeb:no-page-header (the stand-alone page of a 404 for an html page, served by the server with the status 404, see HttpServerBase.Set404) -->
+<body class="sw-root sw-weave">
+    <main class="NotFound sw-weave-panel">
+        <img draggable="false" class="Logo" src="logo.svg" width="512" height="384" alt="${@EnvInfo.AppDisplayName}" />
+        <h1 translate="no">${#NotFound.Title}</h1>
+        <p class="Url" translate="no"><code>${#NotFound.Url}</code></p>
+        <p class="Lead" translate="no">${#NotFound.Message}</p>
+        <a class="sw-button sw-primary Home" href="./" translate="no">${#NotFound.Home}</a>
+    </main>
+</body>
+</html>

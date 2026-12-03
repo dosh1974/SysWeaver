@@ -130,8 +130,31 @@ class SmServiceInfo {
         });
         if (!t.ViewOnly)
             t.BuildServiceButtons();
+        //  The web site of the service (SmServiceBrief.Address, from its service manifest): the first header action, shown when there is one
+        el.Open = new Sw.Button({
+            Text: _TF("Open site", "Text of a button that opens the web site of a managed service in a new tab"),
+            Title: _TF("Open the web site of the service in a new tab", "Tool tip of a button that opens the web site of a managed service"),
+            Icon: "external",
+            OnClick: () => {
+                const a = t.Data && t.Data.Address;
+                if (a)
+                    window.open(a, "_blank", "noopener");
+            },
+        });
+        el.Open.E.hidden = true;
+        t.Page.Header.ActionsE.prepend(el.Open.E);
+        t.Page.Header.ActionsE.hidden = false;
+        //  The logo and the address (hidden without both)
+        el.Logo = Sw.el("img.si-logo", { alt: "", attrs: { "aria-hidden": "true" } });
+        el.Logo.hidden = true;
+        el.Address = Sw.el("a.si-address", { target: "_blank", rel: "noopener" });
+        el.Site = Sw.Card({
+            Title: _TF("Web site", "Title of the card of the service page that shows the logo and the web address of the service"),
+            Span: 12, Body: Sw.el("div.si-site", null, el.Logo, el.Address),
+        });
+        el.Site.E.hidden = true;
 
-        el.Facts = Sw.Facts({ Label: _TF("Service", "Accessible name of the service facts strip") });
+        el.Facts =Sw.Facts({ Label: _TF("Service", "Accessible name of the service facts strip") });
         el.Pid = el.Facts.Add({ Label: _TF("Process ID", "Label of the service process id in the facts strip"), Value: "", Title: _TF("The operating system id of the running service process", "Tool tip of the service process id in the facts strip of the service info page") });
         el.Exe = el.Facts.Add({
             Label: _TF("Executable", "Label of the service executable in the facts strip"), Value: "",
@@ -172,7 +195,7 @@ class SmServiceInfo {
 
         t.Page.Add(el.Facts,
             Sw.Grid({ Label: _TF("Resource use", "Accessible name of the KPI tiles of the service page"), Content: [el.Cpu, el.Mem] }),
-            Sw.Grid({ Content: [el.Files, el.Configs, el.Master, el.Versions] }));
+            Sw.Grid({ Content: [el.Site, el.Files, el.Configs, el.Master, el.Versions] }));
         t.Located = located;
     }
 
@@ -543,6 +566,7 @@ class SmServiceInfo {
         const status = d.Status;
         const kind = SmStateKinds[status] || "error";
         t.Page.Header.SetStatus({ Text: status, Kind: kind, Dot: true });
+        t.UpdateSite();
         const noProc = d.ProcId === 0;
         el.Pid.Set(noProc ? "-" : String(d.ProcId));
         el.Exe.Set(d.ExeName ? (d.ExeManual ? d.ExeName : _T("{0} (auto)", d.ExeName, "Value of the executable fact when the executable was detected automatically.{0} is replaced with the file name")) : "-");
@@ -602,6 +626,47 @@ class SmServiceInfo {
         }
         t.UpdateVersions(d.Versions || []);
         t.UpdateButtons();
+    }
+
+    /**
+     * Show the web site of the service: the "Open site" button and the address (SmServiceBrief.Address), its icon by the title (Icon) and its
+     * logo (SmServiceDetail.Logo; both are cached by the server, so they show while the service is offline). Only changed values are set.
+     */
+    UpdateSite() {
+        const t = this;
+        const d = t.Data;
+        const el = t.El;
+        const addr = d.Address || "";
+        const icon = d.Icon || "";
+        const logo = d.Logo || "";
+        el.Open.E.hidden = !addr || t.ViewOnly;
+        if (addr)
+            el.Open.SetTitle(SmShared.Lines(_TF("Open the web site of the service in a new tab", "Tool tip of a button that opens the web site of a managed service"), "", addr));
+        if (el.Address.getAttribute("href") !== addr) {
+            el.Address.textContent = addr;
+            if (addr)
+                el.Address.href = addr;
+            else
+                el.Address.removeAttribute("href");
+        }
+        const title = t.Page.Header.TitleE;
+        if (title.SmIcon !== icon) {
+            title.SmIcon = icon;
+            title.classList.toggle("si-has-icon", !!icon);
+            if (icon)
+                title.style.setProperty("--si-icon", "url(\"" + icon.replace(/["\\]/g, "\\$&") + "\")");
+            else
+                title.style.removeProperty("--si-icon");
+        }
+        if (el.Logo.SmSrc !== logo) {
+            el.Logo.SmSrc = logo;
+            el.Logo.hidden = !logo;
+            if (logo)
+                el.Logo.src = logo;
+            else
+                el.Logo.removeAttribute("src");
+        }
+        el.Site.E.hidden = !addr && !logo;
     }
 
     /**

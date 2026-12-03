@@ -1,0 +1,34 @@
+/*
+ * cards.css - the styles of the card templates of auth/cards.html (loaded once per page by Sw.Table with the card file).
+ *  - user: the head is one line of four parts, centred on each other: the picture, the name (with the addresses and the domain under
+ *    it), the kind of the account (.auth-user-kind, its tag) and the actions menu (the table
+ *    adds .sw-table-cardkebab after it). The head never wraps, so the name takes the room left and runs on more lines when it is long,
+ *    the tag keeps its size.
+ *  - user: an API key (its kind tag is the "ApiKey" one of data-sw-match) has no invitation, passkeys or password: those facts
+ *    (.auth-user-fact) are left out of its card.
+ */
+
+.auth-user-lead {
+    flex-wrap: nowrap;
+    align-items: center;
+}
+
+    .auth-user-lead > .auth-user-kind {
+        flex: none;
+        display: flex;
+        white-space: nowrap;
+    }
+
+    /* (the menu follows the tag closely, the free room is the name's; centred like the others, its size doesn't make the head taller) */
+    .auth-user-lead > .sw-table-cardkebab {
+        margin-block: -6px;
+    }
+
+    .auth-user-lead > .auth-user-kind + .sw-table-cardkebab {
+        margin-inline-start: calc(var(--sw-space-1) - var(--sw-space-3));
+    }
+
+
+.sw-card:has(.auth-user-kind > [data-when="ApiKey"]) .auth-user-fact {
+    display: none;
+}

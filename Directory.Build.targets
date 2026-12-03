@@ -1,0 +1,41 @@
+<Project>
+
+  <!--
+    Incremental EmbedLocal (the Compress / SvgOpt steps that turn srcWeb / srcData into the embedded web / data files).
+
+    A project opts in with:
+      <Target Name="EmbedLocal" BeforeTargets="BeforeBuild" DependsOnTargets="EmbedLocalInputs" Inputs="$(EmbedLocalInputsFile)" Outputs="$(EmbedLocalStamp)">
+        ... Exec steps ...
+        <Touch Files="$(EmbedLocalStamp)" AlwaysCreate="true" />
+      </Target>
+
+    EmbedLocalInputs writes the full path and modified time of every input to EmbedLocalInputsFile, only when it changed,
+    so the steps run when a file is added, removed, renamed or modified (also when restored with an older time).
+    Inputs (wildcards): everything in srcWeb and srcData (except the generated .opt folders), the tools and the project file.
+    The item groups in a skipped EmbedLocal target are still evaluated (MSBuild output inference), so the embedded resources are always added.
+    Clean / Rebuild deletes the stamp (FileWrites), so they run the steps. Build with -p:EmbedLocalForce=true to run them anyway.
+    A deleted web / data folder (ex: VsClean, which also deletes obj and with it the stamp) runs the steps.
+    Not detected: single output files deleted by hand, use Rebuild or EmbedLocalForce.
+  -->
+  <Target Name="EmbedLocalInputs">
+    <PropertyGroup>
+      <EmbedLocalStamp>$(IntermediateOutputPath)EmbedLocal.stamp</EmbedLocalStamp>
+      <EmbedLocalInputsFile>$(IntermediateOutputPath)EmbedLocal.inputs.txt</EmbedLocalInputsFile>
+      <_EmbedLocalTools>$(MSBuildThisFileDirectory)_tools\</_EmbedLocalTools>
+    </PropertyGroup>
+    <ItemGroup>
+      <_EmbedLocalInput Include="srcWeb\**\*;srcData\**\*" Exclude="srcWeb\**\.opt\**;srcData\**\.opt\**" />
+      <_EmbedLocalInput Include="$(_EmbedLocalTools)compress\*.dll;$(_EmbedLocalTools)compress\*.exe;$(_EmbedLocalTools)svg_opt\*.dll;$(_EmbedLocalTools)svg_opt\*.exe" />
+      <_EmbedLocalInput Include="$(MSBuildProjectFullPath)" />
+    </ItemGroup>
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <WriteLinesToFile File="$(EmbedLocalInputsFile)" Lines="@(_EmbedLocalInput->'%(FullPath)|%(ModifiedTime)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <Delete Files="$(EmbedLocalStamp)" Condition="'$(EmbedLocalForce)' == 'true'" />
+    <!-- Outputs deleted (ex: by VsClean, same rule: web next to srcWeb, data next to srcData) -->
+    <Delete Files="$(EmbedLocalStamp)" Condition="(Exists('srcWeb') And !Exists('web')) Or (Exists('srcData') And !Exists('data'))" />
+    <ItemGroup>
+      <FileWrites Include="$(EmbedLocalStamp);$(EmbedLocalInputsFile)" />
+    </ItemGroup>
+  </Target>
+
+</Project>

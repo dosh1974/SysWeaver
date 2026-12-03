@@ -128,7 +128,8 @@ namespace SysWeaver.Data
         /// confirm = the confirmation question (empty = the renderer decides, "-" = never ask),
         /// visible = empty for always visible, else the action is hidden on a row when the formatted text is empty, "0", "false" or "no".
         /// done = the text shown after the action succeeded (empty = the generic text), set by <see cref="TableDataActionsFullAttribute"/>.
-        /// final = "final" when the action ends or removes the row's item (Delete, Kill, Withdraw ...), else empty; set by <see cref="TableDataActionsFullAttribute"/> (<see cref="TableDataActionFlags.Final"/>). Without the part the action is not final.
+        /// final = the declared flags, comma separated: "final" when the action ends or removes the row's item (Delete, Kill, Withdraw ...), "main" for a main action of the row (the button of a row with a menu), else empty;
+        /// set by <see cref="TableDataActionsFullAttribute"/> (<see cref="TableDataActionFlags.Final"/>, <see cref="TableDataActionFlags.Main"/>). Without the part the action is neither.
         /// {0} is the value (its first part when it is a comma separated string).
         /// {1} is the next value.
         /// Optionally {2} to {x} are the following comma separated parts of the value (ex: "token,who": {0} = token, {2} = who).

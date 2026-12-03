@@ -19,6 +19,13 @@ namespace SysWeaver.Data
         /// in its place, muted and without actions, until the user refreshes, and does not offer the action again.
         /// </summary>
         Final = 1,
+        /// <summary>
+        /// A main action of the row (ex: Stop and Start of a service): when a row has two or more actions the web table shows the first main action that can
+        /// be used on the row (its link is not empty on that row), else the first main action (disabled), as the button next to the row menu, even when it
+        /// looks destructive, and the row menu then lists all the row's actions (the button is a shortcut, the menu is the same on every row).
+        /// Give several actions this flag to let the row's state pick the button, ex: Stop on a running service, Start on a stopped one.
+        /// </summary>
+        Main = 2,
     }
 
 

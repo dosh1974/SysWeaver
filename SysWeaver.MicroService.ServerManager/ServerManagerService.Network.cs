@@ -546,7 +546,8 @@ namespace SysWeaver.MicroService
         {
             static String E(String s) => MarkdownReportException.Escape(s);
             var sb = new StringBuilder();
-            sb.Append("Possible intruder (backdoor, trojan etc): ").Append(E(a.Ip))
+            //  The address links to the information about it (owner, location, abuse contact), the page of the "Look up IP" action
+            sb.Append("Possible intruder (backdoor, trojan etc): [").Append(E(a.Ip)).Append("](").Append(IpInfoUrl(a.Ip)).Append(')')
                 .Append(" has ").Append(a.Connections).Append(a.Connections == 1 ? " established connection" : " established connections")
                 .Append(" for ").Append(FormatAge(a.OldestAge)).Append("\n\n");
             sb.Append("- **Location:** ").Append(String.IsNullOrEmpty(a.Location) ? "unknown" : E(a.Location)).Append('\n');
@@ -558,6 +559,12 @@ namespace SysWeaver.MicroService
             sb.Append("\nAllow the address, the port or the country if it's expected.");
             return sb.ToString();
         }
+
+        /// <summary>
+        /// The url of the information about an address (the page of <see cref="ProblemAction.LookupIp"/> and of a click on an address in a table)
+        /// </summary>
+        static String IpInfoUrl(String ip)
+            => String.Concat(SysWeaver.Data.TableDataConsts.ExternalInfoRoot, "ip/", Uri.EscapeDataString(ip));
 
         static String FormatAge(TimeSpan t)
         {
@@ -610,7 +617,8 @@ namespace SysWeaver.MicroService
         }
 
         /// <summary>
-        /// The actions of an intruder alert on the problems page: "Allow IP", "Allow port" (up to two ports) and "Allow country"
+        /// The actions of an intruder alert on the problems page, in this order: "Look up IP", "Kill process" (when the connections have a process),
+        /// "Allow port" (up to two ports, as many as fit), "Allow country" and "Allow IP" (at most <see cref="ServiceManager.MaxProblemActions"/>)
         /// </summary>
         /// <param name="system">The system of the problem</param>
         /// <param name="source">The source of the problem</param>
@@ -625,19 +633,25 @@ namespace SysWeaver.MicroService
             var ip = i.Ip;
             var list = new List<ProblemAction>
             {
-                new ProblemAction("Allow IP", String.Concat("Allow ", ip, ": connections with it are never flagged"), String.Concat("../ServerManager/AllowIp?\"", ip, "\""), null,
-                    String.Concat("Allow ", ip, "? Connections with it will never be flagged as an intruder")),
                 ProblemAction.LookupIp(ip),
             };
+            if (!String.IsNullOrEmpty(a?.Processes))
+            {
+                //  (the confirmation: the question, then the explanation after a line break; no ',', '|' or ';')
+                list.Add(new ProblemAction("Kill process", String.Concat("Kill the processes that have the connections with ", ip, ": ", a.Processes), String.Concat("../ServerManager/KillIntruderProcesses?\"", ip, "\""), null,
+                    String.Concat("Kill the processes connected to ", ip, "?\nWARNING! The processes (", a.Processes, ") are ended at once without shutting down: work in progress is lost. Only do this if the connection is not expected.")));
+            }
+            var country = (a != null) && (a.Country.Length > 0);
             if (a != null)
             {
-                foreach (var port in a.Ports.Take(2))
+                var portRoom = Math.Min(2, ServiceManager.MaxProblemActions - list.Count - (country ? 1 : 0) - 1);
+                foreach (var port in a.Ports.Take(Math.Max(0, portRoom)))
                 {
                     var ps = port.ToString(CultureInfo.InvariantCulture);
                     list.Add(new ProblemAction("Allow port " + ps, String.Concat("Allow port ", ps, ": connections on it are never flagged"), "../ServerManager/AllowPort?" + ps, null,
                         String.Concat("Allow port ", ps, "? Connections on it will never be flagged as an intruder (from any address)")));
                 }
-                if (a.Country.Length > 0)
+                if (country)
                 {
                     var name = SmIpInfo.CountryNameOf(a.Country);
                     var what = name.Length > 0 ? String.Concat(name, " (", a.Country, ")") : a.Country;
@@ -645,7 +659,58 @@ namespace SysWeaver.MicroService
                         String.Concat("Allow ", what, "? Its addresses will never be flagged as an intruder")));
                 }
             }
+            list.Add(new ProblemAction("Allow IP", String.Concat("Allow ", ip, ": connections with it are never flagged"), String.Concat("../ServerManager/AllowIp?\"", ip, "\""), null,
+                String.Concat("Allow ", ip, "? Connections with it will never be flagged as an intruder")));
             return list;
+        }
+
+        /// <summary>
+        /// Kill the processes that have established connections with a flagged address (an intruder alert, see the problems).
+        /// The idle and system processes and the server manager itself are never killed.
+        /// </summary>
+        /// <param name="ip">The flagged address</param>
+        /// <param name="context">The request</param>
+        /// <returns>The processes that were killed, ex: "evil.exe (#1234)"</returns>
+        /// <exception cref="HttpResponseException">409 (already done): the address has no connections with a process any more; 403: none of the processes may be killed</exception>
+        [WebApi]
+        [WebApiAuth(Roles.Admin)]
+        [WebApiAudit(AuditGroup)]
+        public String KillIntruderProcesses(String ip, HttpServerRequest context)
+        {
+            ip = ip?.Trim() ?? "";
+            if (!NetCurrent.External.TryGetValue(ip, out var conns))
+                throw HttpResponseException.AlreadyDone(String.Concat(ip, " has no connections any more"));
+            var procs = conns.Select(x => x.Row).Where(x => x.ProcessId > 0).GroupBy(x => x.ProcessId).Select(x => x.First()).ToList();
+            if (procs.Count == 0)
+                throw HttpResponseException.AlreadyDone(String.Concat("The connections with ", ip, " have no process (they may have ended)"));
+            List<String> killed = new();
+            List<String> refused = new();
+            foreach (var r in procs)
+            {
+                var what = String.Concat(String.IsNullOrEmpty(r.ProcessName) ? "?" : r.ProcessName, " (#", r.ProcessId.ToString(CultureInfo.InvariantCulture), ")");
+                if (!SmProcessKillToken.CanKill(r.ProcessId, r.ProcessName))
+                {
+                    refused.Add(what);
+                    continue;
+                }
+                try
+                {
+                    using var h = System.Diagnostics.Process.GetProcessById(r.ProcessId);
+                    Manager.AddMessage(String.Concat(LogPrefix, "Killing process ", what, " connected to the flagged address ", ip), MessageLevels.Warning);
+                    h.Kill(true);
+                    killed.Add(what);
+                }
+                catch (ArgumentException)
+                {
+                    //  Already ended
+                }
+            }
+            context.Server.InvalidateCacheEverywhere();
+            if (killed.Count > 0)
+                return String.Join(", ", killed);
+            if (refused.Count > 0)
+                throw new HttpResponseException(403, String.Concat("These processes can't be killed (a system process or the server manager itself): ", String.Join(", ", refused)));
+            throw HttpResponseException.AlreadyDone(String.Concat("The processes connected to ", ip, " have already ended"));
         }
 
         #endregion//Intruders

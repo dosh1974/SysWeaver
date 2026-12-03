@@ -6,6 +6,19 @@
     --sw-card-min: 18rem;
 }
 
+/* The service tile: its icon (${+Icon}), else the first letter of its name (.sw-if-empty, removed when there is an icon) */
+.sm-card-letter {
+    display: block;
+    width: 100%;
+    font-size: 0;
+    line-height: 2.5rem;
+    text-align: center;
+}
+
+    .sm-card-letter::first-letter {
+        font-size: var(--sw-text-lg);
+    }
+
 .sm-card-used {
     flex: none;
     font-family: var(--sw-head);
@@ -13,3 +26,20 @@
     font-variant-numeric: tabular-nums;
 }
 
+
+/* The web address of a service: the whole row of the facts, on one line (cut with an ellipsis, the link's tool tip has it all) */
+.sw-card-rich > .sw-facts > .sm-card-address {
+    grid-column: 1 / -1;
+    min-width: 0;
+}
+
+    .sw-card-rich > .sw-facts > .sm-card-address dd {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+        .sw-card-rich > .sw-facts > .sm-card-address dd, .sw-card-rich > .sw-facts > .sm-card-address dd * {
+            white-space: nowrap;
+            overflow-wrap: normal;
+        }

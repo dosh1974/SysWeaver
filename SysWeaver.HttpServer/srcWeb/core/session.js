@@ -644,7 +644,9 @@
                     Cc: verifying ? 0 : cc,
                     MessageTypes: Array.from(serverEvents.keys()),
                 });
-                await Sw.Util.Delay(1);
+                //  (a new task: a subscription change / termination made meanwhile is seen below; not a timer: a hidden page's timers run
+                //  once a minute, and every server message to it waited that long)
+                await Sw.Util.Yield();
                 if (!isTerm(term))
                     break;
                 if (masterAbort.signal.aborted) {

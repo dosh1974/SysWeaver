@@ -54,7 +54,7 @@
     <template id="service">
         <article class="sw-card sw-card-rich sw-tone-3">
             <header class="sw-card-lead">
-                <span class="sw-card-tile sw-card-mono" aria-hidden="true" translate="no">${^Name}</span>
+                <span class="sw-card-tile sm-card-svcicon" data-v="${Icon}" inert aria-hidden="true" translate="no"><span class="sw-if-empty sm-card-letter">${^Name}</span>${+Icon}</span>
                 <div class="sw-card-lead-text">
                     <h3>${+Name}</h3>
                     <div class="sw-card-sub">${Machine}</div>
@@ -79,6 +79,7 @@
                 <div><dt data-translation_context="Label on the card of a managed service: when the current version was uploaded">Uploaded</dt><dd>${+Uploaded}</dd></div>
                 <div><dt data-translation_context="Label on the card of a managed service: the user that uploaded the current version">By</dt><dd>${User}</dd></div>
             <div><dt data-translation_context="Label on the card of a managed service: the roles that may manage it">Roles</dt><dd>${+Auth}</dd></div>
+                <div class="sm-card-address"><dt data-translation_context="Label on the card of a managed service: the web address of the service (opens in a new tab)">Address</dt><dd>${+Address}</dd></div>
             </dl>
             <footer class="sw-card-foot" data-sw-optional>${+Actions}</footer>
         </article>

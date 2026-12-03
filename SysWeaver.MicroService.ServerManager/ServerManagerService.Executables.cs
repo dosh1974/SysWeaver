@@ -753,7 +753,7 @@ namespace SysWeaver.MicroService
             Interlocked.Exchange(ref info.Status, await CheckServiceStatus(info).ConfigureAwait(false));
             //  Every session: the cached tables of the other users' sessions are stale too (AS7-12)
             context.Server.InvalidateCacheEverywhere();
-            return InternalGetDetail(info);
+            return InternalGetDetail(info, context);
         }
 
         #region Self update

@@ -1002,7 +1002,8 @@
             .map(b => {
                 const text = shown ? b.textContent.trim() || b.getAttribute("aria-label") : b.getAttribute("aria-label") || b.textContent.trim();
                 return {
-                    Text: text, Title: b.title || null, Disabled: b.disabled,
+                    //  (an action that is not possible on this row, Sw.Cells: aria-disabled with the reason as the tool tip, is a disabled item)
+                    Text: text, Title: b.title || null, Disabled: b.disabled || b.getAttribute("aria-disabled") === "true",
                     //  (the button's icon: the line glyph it is drawn as, else its icon class / url)
                     Icon: b.SwIcon || (b.querySelector(":scope > .sw-icon-mask") || {}).SwIconClass || null,
                     Danger: b.classList.contains("sw-cell-action-danger") || b.classList.contains("sw-cell-action-final")
@@ -7077,17 +7078,21 @@
                 //  one that isn't destructive, sw-table-actfirst, and this button for the others, CardActions; a row with one action
                 //  shows that one, sw-table-actone)
                 const acts = Array.from(td.querySelectorAll(":scope > button.sw-cell-action")).filter(b => !b.hidden && b.style.display !== "none");
+                const usable = b => !b.disabled && b.getAttribute("aria-disabled") !== "true";
+                //  (the server's main actions, C# TableDataActionFlags.Main, ex: Stop / Start of a service: the first one that can be used, else
+                //  the first one, even when it looks destructive; the row menu then lists all the actions, the same menu on every row)
+                const mains = acts.length > 1 ? acts.filter(b => b.getAttribute("data-sw-main") === "true") : [];
                 //  (a safe action that can be used now: a disabled one only when no other safe one can)
-                const safe = acts.length > 1 ? acts.filter(b => !b.classList.contains("sw-cell-action-danger") && !b.classList.contains("sw-cell-action-final")) : [];
-                const first = safe.find(b => !b.disabled && b.getAttribute("aria-disabled") !== "true") || safe[0] || null;
+                const safe = acts.length > 1 && !mains.length ? acts.filter(b => !b.classList.contains("sw-cell-action-danger") && !b.classList.contains("sw-cell-action-final")) : [];
+                const first = mains.length ? (mains.find(usable) || mains[0]) : (safe.find(usable) || safe[0] || null);
                 for (const b of acts)
                     b.classList.toggle("sw-table-actfirst", b === first);
                 td.classList.toggle("sw-table-actone", acts.length === 1);
                 //  (named with the row, TIP-2; the tool tip says what the menu holds, the main action left out, TIP-1)
                 const actName = b => (b.textContent || b.getAttribute("aria-label") || "").trim();
                 //  (the grid's row menu lists the actions the row doesn't show as a button; the cards' heading menu, the narrow and touch
-                //  layouts list them all)
-                const skipShown = () => this.E.classList.contains("sw-table-actmenu") && !this.E.classList.contains("sw-table-cards") && !this.E.classList.contains("sw-table-narrow");
+                //  layouts list them all; so does the grid's menu of a row with main actions)
+                const skipShown = () => !mains.length && this.E.classList.contains("sw-table-actmenu") && !this.E.classList.contains("sw-table-cards") && !this.E.classList.contains("sw-table-narrow");
                 const nameMenu = () => {
                     const others = acts.filter(b => !skipShown() || b !== first).map(actName).filter(Boolean);
                     const rowName = this.RowName(td.parentElement);

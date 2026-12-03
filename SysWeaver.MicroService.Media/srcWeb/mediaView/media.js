@@ -58,8 +58,12 @@
         Muted: () => Prefs.Read(Prefs.MuteKey) === "true",
         /** @returns {boolean} True if the user chose loop. */
         Loop: () => Prefs.Read(Prefs.LoopKey) === "true",
-        /** @returns {number} The chosen volume (default 0.25). */
+        /** @returns {boolean} True on a mobile device: the player has no volume control, the sound plays at 100 % and the device keys set it. */
+        FixedVolume: () => Sw.Layout && (typeof Sw.Layout.Mobile === "boolean") ? Sw.Layout.Mobile : Sw.Platform.IsMobileDevice,
+        /** @returns {number} The chosen volume (default 0.25), 1 when FixedVolume. */
         Volume: () => {
+            if (Prefs.FixedVolume())
+                return 1;
             const v = parseFloat(Prefs.Read(Prefs.VolumeKey) ?? "0.25");
             return isNaN(v) ? 0.25 : v;
         },
@@ -1665,7 +1669,8 @@
                     Prefs.SetMuted(false);
                     return player.UnMute();
                 });
-                for (const v of [1, 0.75, 0.5, 0.25]) {
+                //  No volume buttons on a mobile device (always 100 %, the device keys set it)
+                for (const v of Prefs.FixedVolume() ? [] : [1, 0.75, 0.5, 0.25]) {
                     const pct = Math.round(v * 100);
                     add(_T("VOL: {0}%", pct, "Media player button text, sets the volume. {0} is the volume in percent"),
                         _T("Set the volume to {0}%", pct, "Media player button tool tip. {0} is the volume in percent"),
