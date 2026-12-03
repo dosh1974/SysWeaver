@@ -192,8 +192,8 @@ namespace SysWeaver.MicroService
             if (LoginUnavailable)
                 return null;
             await using var c = await DbGetAsync().ConfigureAwait(false);
-            //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
-            await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+            //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Snapshot keeps REPEATABLE READ): this transaction reads, then writes based on what it read
+            await using var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
             var p = await c.FirstOrDefaultAsync<DbAuthPassKey>(x => x.CredentialId == credentialId).ConfigureAwait(false);
             if (p == null)
                 return null;
@@ -215,8 +215,8 @@ namespace SysWeaver.MicroService
             if (uid == 0)
                 throw new NoUserLoggedInException();
             await using var c = await DbGetAsync().ConfigureAwait(false);
-            //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
-            await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+            //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Snapshot keeps REPEATABLE READ): this transaction reads, then writes based on what it read
+            await using var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
             await c.InsertAsync(ToDb(credential, uid, DateTime.UtcNow)).ConfigureAwait(false);
             //  A credential was added: the links whose meaning depends on the old state stop working (see ActionTokenGroups)
             await RevokeOnEvent(c, uid, AccountEvents.PassKeyAdded).ConfigureAwait(false);
@@ -268,8 +268,8 @@ namespace SysWeaver.MicroService
                 var action = await GetPassKeyTokenAction(token, hc).ConfigureAwait(false);
                 var id = action.Item2.UserId;
                 await using var c = await DbGetAsync().ConfigureAwait(false);
-                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
-                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Snapshot keeps REPEATABLE READ): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
                 var auth = (await InternalAuthUser(c, id).ConfigureAwait(false)) ?? throw await NoAuthException(c, id).ConfigureAwait(false);
                 await c.InsertAsync(ToDb(credential, id, DateTime.UtcNow)).ConfigureAwait(false);
                 await DeleteAction(c, action.Item1, action.Item3, hc).ConfigureAwait(false);
@@ -334,8 +334,8 @@ namespace SysWeaver.MicroService
             if (uid == 0)
                 throw new NoUserLoggedInException();
             await using var c = await DbGetAsync().ConfigureAwait(false);
-            //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
-            await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+            //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Snapshot keeps REPEATABLE READ): this transaction reads, then writes based on what it read
+            await using var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
             var p = await c.FirstOrDefaultAsync<DbAuthPassKey>(x => (x.CredentialId == credentialId) && (x.UserId == uid)).ConfigureAwait(false);
             if (p == null)
                 return PassKeyDeleteResults.NotFound;

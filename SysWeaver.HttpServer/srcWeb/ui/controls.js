@@ -86,7 +86,7 @@
             Kind: { Type: Str, Check: v => /^(primary|accent|ghost|danger|danger-solid|error|secondary|link|success|ok|warning)$/.test(v) ? "" : '"' + v + '" is no kind (primary, accent, ghost, danger, danger-solid; default secondary).' },
             Pressable: "boolean", Pressed: "boolean", AutoToggle: "boolean", Repeat: "boolean", Disabled: "boolean|string", Class: Str,
             Type: Str, IconRight: "boolean", Menu: "array|function", MenuOptions: "object", Copy: "any", Done: "boolean|string",
-            Shortcut: Str, OnClick: "function", Saves: "boolean", Leave: "boolean", Working: "boolean", Submit: "boolean", Hidden: "boolean",
+            Shortcut: Str, OnClick: "function", Saves: "boolean", Leave: "boolean|string", Working: "boolean", Submit: "boolean", Hidden: "boolean",
             $Check: o => [
                 o.Pressed !== undefined && !o.Pressable ? 'Pressed without Pressable: the button is no toggle, Pressed is ignored.' : "",
                 o.Repeat && o.Menu ? "Repeat and Menu collide: a held press repeats, the menu never opens." : "",
@@ -117,7 +117,7 @@
             Type: { Type: Str, Check: v => /^(text|password|email|search|url|tel|number)$/.test(v) ? "" : '"' + v + '" is no type (text, password, email, search, url, tel).' },
             Multiline: "boolean", Rows: "number", Clear: "boolean", Reveal: "boolean", Icon: Str, MaxLength: "number", AutoComplete: Str,
             InputMode: Str, SpellCheck: "boolean", Width: Str, ReadOnly: "boolean", Mono: "boolean", OnInput: "function", OnEnter: "function",
-            Draft: "string|object|boolean", Saves: "boolean", Leave: "boolean", Copy: "boolean|string", EscapeReverts: "boolean",
+            Draft: "string|object|boolean", Saves: "boolean", Leave: "boolean|string", Copy: "boolean|string", EscapeReverts: "boolean",
         }, ValueOpts, {
             $Check: o => [
                 o.Reveal && o.Type !== "password" ? 'Reveal works only with Type: "password".' : "",
@@ -403,8 +403,9 @@
      */
     function userEdit(t, v, sc, quiet) {
         const changed = !sameValue(v, t.Base);
-        //  (not user data: a type-to-confirm word, a filter; the dialog's dirty check reads Changed: UX guide POP-6)
-        const noData = !!(t.O && t.O.Dirty === false) || !!(t.E && t.E.closest && t.E.closest("[data-sw-nodirty]")) || !!(t.Input && t.Input.hasAttribute && t.Input.hasAttribute("data-sw-nodirty"));
+        //  (not user data: a type-to-confirm word, a filter, credentials (Sw.Page.IsLosable); the dialog's dirty check reads Changed: UX guide POP-6)
+        const noData = !!(t.O && t.O.Dirty === false) || !!(t.E && t.E.closest && t.E.closest("[data-sw-nodirty]")) || !!(t.Input && t.Input.hasAttribute && t.Input.hasAttribute("data-sw-nodirty")) ||
+            !!(t.Input && Sw.Page && typeof Sw.Page.IsLosable === "function" && Sw.Page.IsLosable(t.Input));
         //  The user's change (User: true): only these count as edits / "newer edits"; code writes (Set, .value) never come here
         t.UserEdited = true;
         if (!quiet)
@@ -878,7 +879,8 @@
      * OnClick(button, event, { Signal }): if it returns a promise (or starts Sw.Net requests / fetch without returning them: a developer
      * warning says to return it) the button is busy until it settles; Signal is an AbortSignal fired by Abort() (a dialog Cancel) and when
      * the page is left, and requests started in OnClick without a signal use it. A busy state of more than 2 s shows the elapsed time in
-     * the tool tip and makes leaving the page ask "<name> may not finish." (Leave: false opts out). While a dialog opened by the click
+     * the tool tip; leaving the page asks only when the work is lost with it: Leave: true ("<name> may not finish.") or its kind, Leave:
+     * "upload" / "export" / "download" / "save" / "local" (a server request, a sign in, waiting for the person never ask). While a dialog opened by the click
      * waits for the user the button is not busy (no spinner). Saves (default: true for Kind "primary"): when the action ends without an
      * error the edited controls of its card / form are clean again (SAF-10). The busy state: (repeated clicks are absorbed, aria-busy, a
      * spinner after 250 ms in place of the icon or over the label (the width stays) announced "Working…", then "<name>: done" unless the

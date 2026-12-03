@@ -132,12 +132,13 @@ namespace SysWeaver.Chat
             //  which waits for the metadata lock held by the open transaction (the Rooms row) and fails with a command timeout after 30 s.
             //  With LegacyPolicy it also adds missing columns / indices to an existing room table (old: only when CheckTable validated it later).
             //  The name must now be a valid identifier (letters, digits, _ $ -)
+            //  An explicit policy overrides the ReportOnly of LegacyStart: a read only database never gets DDL
             if (createTable)
-                await Db.EnsureAsync(LegacyPolicy, Db.Table<DbChatMessage>(ToTableName(name))).ConfigureAwait(false);
+                await Db.EnsureAsync(P.ReadOnly ? DbSchemaPolicy.ReportOnly : LegacyPolicy, Db.Table<DbChatMessage>(ToTableName(name))).ConfigureAwait(false);
             await using (var con = await Db.OpenAsync().ConfigureAwait(false))
             {
-                // MIGRATION: isolation (old: REPEATABLE READ, new DbTxMode.Default: READ COMMITTED), the room row is read and then written
-                await using var tr = await con.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+                // MIGRATION: isolation (old: REPEATABLE READ, new DbTxMode.Snapshot: REPEATABLE READ too), the room row is read and then written
+                await using var tr = await con.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
                 var t = await con.FirstOrDefaultAsync<DbChatRoom>(x => x.Name == name).ConfigureAwait(false);
                 var now = DateTime.UtcNow;
                 if (t == null)
@@ -248,7 +249,7 @@ namespace SysWeaver.Chat
                 return;
             //  MIGRATION: old CreateTableAsync (CREATE TABLE IF NOT EXISTS), EnsureAsync with LegacyPolicy also adds missing columns / indices
             //  to an existing room table
-            await Db.EnsureAsync(LegacyPolicy, Db.Table<DbChatMessage>(r.TableName)).ConfigureAwait(false);
+            await Db.EnsureAsync(P.ReadOnly ? DbSchemaPolicy.ReportOnly : LegacyPolicy, Db.Table<DbChatMessage>(r.TableName)).ConfigureAwait(false);
             r.HaveTable = true;
         }
 

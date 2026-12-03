@@ -7,33 +7,50 @@
  *    server's fixed policy, leak check) and get the configuration line "user : $s1$iterations$salt$storedKey" (a SCRAM verifier of
  *    b64(sha256(password|salt)), see ScramVerifier in Scram.cs, PBKDF2 parameters from Api/debug/simpleAuth/GetVerifierParams) with the
  *    per user salt of Api/debug/simpleAuth/GetAuthSalt; copy button.
- *  - keyManMain (auth/KeyMan.html, menu Admin/KeyMan): the API keys ("name:key") with their tokens and allowed addresses, masked by
- *    default with a per key "Show the key" toggle: copy, download a credentials file "<name>_<AppName>.txt", edit the tokens
- *    (SetApiKeyTokens: at least one, each "service" or "service_<scope>"), edit the allowed client addresses (SetApiKeyAddresses,
- *    empty = any address), remove (confirmed), create (dialog: name of letters, digits, '_', '-' and the tokens, prefilled with the
- *    default of ApiKeysSupported; the new key is copied to the clipboard). The copy announcement and tool tips never show the
- *    secret ('The API key "name"'; only a create shows a toast), and that toast is closed when the key is removed.
- *    The list refreshes every 30 s (unchanged items are kept). This page reloads on user changes (it doesn't call IgnoreUserChanges).
- *  - userManMain (auth/UserMan.html, menu Admin/UserMan "Built-in users"): a Sw.PageLayout "fill" page with the tabs "Users" (the data table
- *    Api/debug/simpleAuth/UsersTable: every user with its type Config / File / Stored / ApiKey, created time, sessions and passkeys; the stored
- *    users have the row actions "Change tokens" (the client action "!simpleAuthTokens:<name>:<tokens>", Sw.Cells.ClientActions: the tokens
- *    dialog, SetStoredUserTokens) and "Remove" (RemoveStoredUserRow with the row token), hidden when the user has tokens the caller doesn't have;
- *    the API keys have "Change tokens" ("!simpleAuthKeyTokens:<name>:<tokens>", the API key tokens dialog, SetApiKeyTokens) and "Remove"
- *    (RemoveApiKeyRow with the row token) when the caller may manage API keys)
+ *  - keyManMain (auth/KeyMan.html, menu Admin/KeyMan "API keys", only for an API key manager that can't open the Accounts page; the others
+ *    manage the keys on the Accounts page): a Sw.PageLayout "fill" page with the data table Api/simpleAuth/ApiKeysTable (the card
+ *    "apikey" of auth/cards.html): every key with its tokens, allowed addresses, created time, creator and the creator's address, and sessions;
+ *    never the key itself. Row actions: "Copy key", "Copy basic authentication value", "Copy authorization header" and "Show key" (client actions
+ *    "!simpleAuthKeyCopy:<name>" / "!simpleAuthKeyCopyBasic:<name>" / "!simpleAuthKeyCopyHeader:<name>" / "!simpleAuthKeyShow:<name>",
+ *    they read the "name:key" with GetApiKey; Show is a dialog with the key, Copy and Download a credentials file "<name>_<AppName>.txt"),
+ *    "Change tokens" ("!simpleAuthKeyTokens:<name>:<tokens>", SetApiKeyTokens: at least one, each "service" or "service_<scope>"), "Allowed
+ *    addresses" ("!simpleAuthKeyAddresses:<name>:<addresses>", SetApiKeyAddresses, empty = any address) and "Remove" (RemoveApiKeyRow with the
+ *    row token, confirmed). Header action "Create API key" (dialog: name of letters, digits, '_', '-' and the tokens, prefilled with the
+ *    default of ApiKeysSupported; the new key is copied to the clipboard). The copy announcement and tool tips never show the secret
+ *    ('The API key "name"'; only a create shows a toast).
+ *  - userManMain (auth/UserMan.html, menu Admin/UserMan "Accounts"; for a user manager or an API key manager, StoredUsersSupported /
+ *    ApiKeysSupported): a Sw.PageLayout "fill" page with the tabs "Accounts" (the data table Api/debug/simpleAuth/UsersTable: every user and
+ *    API key with its kind Config / File / Stored / ApiKey (a tag with the kind's icon and colour), created time, sessions and passkeys; the
+ *    card "user" of auth/cards.html shows the user picture and the kind under the name; the stored users have the row actions "Change tokens"
+ *    (the client action "!simpleAuthTokens:<name>:<tokens>", Sw.Cells.ClientActions: the tokens dialog, SetStoredUserTokens) and "Remove"
+ *    (RemoveStoredUserRow with the row token), hidden when the user has tokens the caller doesn't have; the API keys have "Copy key", "Change
+ *    tokens", "Show key", "Allowed addresses" (the client actions of keyManMain, registerKeyActions) and "Remove" (RemoveApiKeyRow with the
+ *    row token) when the caller may manage API keys)
  *    and "Invitations" (Api/debug/simpleAuth/InvitesTable, row action Remove; only when InvitesSupported > 0, made when shown, the count as the
- *    tab badge). Header actions: "Add user" (dialog: the user line "username : $s1$..." of the Generate password hash page, the tokens and an
+ *    tab badge). Header actions: "Create API key" (an API key manager: the create dialog of keyManMain), "Add user" (dialog: the user line "username : $s1$..." of the Generate password hash page, the tokens and an
  *    optional domain) and "Invite user" (a dialog with an optional forced user name, the tokens and the domain; the tokens and the domain are
  *    remembered in the session storage, a Reset icon button clears them; CreateInvite returns a token, the link
  *    "<site>/auth/accept.html?t=<token>" is copied to the clipboard).
  *  - acceptMain (auth/accept.html?t=<token>): accept an invitation (GetInviteInfo): a user name (read only when forced), the domain and the
  *    tokens (read only, when there are any) and a new password (policy, generator, leak check); AcceptInvite gets the SCRAM verifier (never
- *    the password) and signs the new user in.
+ *    the password) and signs the new user in. When the invitation allows passkeys (GetInviteInfo Passkeys), the passkey service runs
+ *    (Sw.AuthUi.LoadPassKeys) and the browser supports them, a Password / Passkey choice is shown: with Passkey there is no password field,
+ *    CheckInvite checks the invitation and the name, then Sw.PassKey.NewAccount("<token>:<name>") creates the passkey and the passkey service
+ *    adds the user without a password and signs it in.
+ *  - myPasswordMain (auth/MyPassword.html, menu User/AddMyPassword "Add a password" or User/MyPassword "Change password", only for a signed in built-in user): the new password with
+ *    "Change password" ("Add password" without one; enabled once it follows the rules) and "Remove password" (with a password; enabled with a
+ *    passkey; confirmed). Either button then confirms who the user is: with a passkey (Sw.PassKey.Verify, the proof of the passkey service;
+ *    a user that forgot its password, or has none: then the browser prompt opens at once) or in a dialog with the current password (its SCRAM
+ *    stored key, made with the salt and iterations of the current verifier) and "Use a passkey". GetOwnPassword gives the state and the SCRAM
+ *    parameters, the new password is sent as a verifier (SetOwnPassword, RemoveOwnPassword). The other sessions of the user are signed out,
+ *    this one stays signed in; the page then shows the new state.
  *
  * Loading: classic `defer` scripts ../sw/core.js, ../sw/ui.js, Auth.js, AuthUi.js (MicroService.Auth, same auth/
- * folder at runtime), SimpleAuth.js (UserMan.html also ../edit/Edit.js and ../explore/table.js for Sw.Table). Styles: Auth.css, SimpleAuth.css.
+ * folder at runtime), SimpleAuth.js (UserMan.html and KeyMan.html also ../edit/Edit.js and ../explore/table.js for Sw.Table). Styles: Auth.css, SimpleAuth.css.
  * Server: Api/debug/simpleAuth/{GetAuthSalt, GetVerifierParams, GetPasswordPolicy, UsersTable, InvitesTable, RemoveInvite}, Api/simpleAuth/{ApiKeysSupported,
- * AppInfo, GetApiKeys, AddApiKey, RemoveApiKey, RemoveApiKeyRow, SetApiKeyAddresses, SetApiKeyTokens, StoredUsersSupported, AddStoredUser, RemoveStoredUserRow,
- * SetStoredUserTokens, InvitesSupported, CreateInvite, GetInviteInfo, AcceptInvite}.
+ * AppInfo, GetApiKeys, GetApiKey, ApiKeysTable, AddApiKey, RemoveApiKey, RemoveApiKeyRow, SetApiKeyAddresses, SetApiKeyTokens, StoredUsersSupported, AddStoredUser, RemoveStoredUserRow,
+ * SetStoredUserTokens, InvitesSupported, CreateInvite, GetInviteInfo, CheckInvite, AcceptInvite, GetOwnPassword, SetOwnPassword, RemoveOwnPassword};
+ * the passkey service (auth/Passkey.js) for a new user with a passkey.
  */
 (function () {
     "use strict";
@@ -368,7 +385,10 @@
             }))
             return false;
         try {
-            return !!(await Sw.Net.Send(keyApi("RemoveApiKey"), name, post));
+            const ok = !!(await Sw.Net.Send(keyApi("RemoveApiKey"), name, post));
+            if (ok)
+                closeCopyToast(name);
+            return ok;
         }
         catch (e) {
             Sw.Fail(e.message || String(e));
@@ -414,6 +434,34 @@
     }
 
     /**
+     * The value of a basic authorization header made from a key: the key is "name:key", the user and password of basic authentication.
+     * @param {string} kv "name:key".
+     * @returns {string} "Basic [Base64(name:key)]" (UTF-8 then base64).
+     */
+    const basicValue = kv => "Basic " + btoa(Array.from(new TextEncoder().encode(kv), b => String.fromCharCode(b)).join(""));
+
+    /**
+     * Copy a value made from a key to the clipboard: the basic authentication value or the authorization header (as on the MCP debug page).
+     * The announcement names the key, never the secret (the copy button confirms in place).
+     * @param {string} kv "name:key".
+     * @param {boolean} header True: the http header "Authorization: Basic ...", else the value "Basic ...".
+     * @returns {Promise<boolean>} True when copied.
+     */
+    async function copyKeyAuth(kv, header) {
+        const name = kv.substring(0, kv.indexOf(":"));
+        const value = basicValue(kv);
+        const ok = await Sw.Clipboard.Copy(header ? "Authorization: " + value : value, {
+            Toast: false,
+            What: header
+                ? _T('The authorization header of the API key "{0}"', name, "What was copied, in the announcement after the http authorization header of an API key was copied (the key itself is never read out). {0} is the name of the key")
+                : _T('The basic authentication value of the API key "{0}"', name, "What was copied, in the announcement after the basic authentication value (Basic and the base64 encoded key) of an API key was copied (the key itself is never read out). {0} is the name of the key"),
+        });
+        if (!ok)
+            Sw.Fail(_TF("Failed to copy to the clipboard.", "Error message when a value made from an API key could not be copied to the clipboard"), null, true);
+        return ok;
+    }
+
+    /**
      * The reason of the disabled Create key button.
      * @returns {string} The text.
      */
@@ -450,18 +498,18 @@
     const tokensText = v => normTokens(v).join(", ") || _TF("none", "Shown instead of the tokens of a stored user that has no tokens (any signed in user pages only)");
 
     /**
-     * The problem with the tokens of an API key (SimpleAuthorizer.NormalizeApiKeyTokens): at least one, each "service" or "service_<scope>"
-     * (scope: letters, digits, '_', '-', '.'), at most 64 chars.
+     * The problem with the tokens of an API key (SimpleAuthorizer.NormalizeApiKeyTokens): at least one, each "service", "service_<scope>"
+     * (scope: letters, digits, '_', '-', '.') or "*" (any signed in user), at most 64 chars.
      * @param {string} v The typed list.
      * @returns {string|null} The reason, null if valid.
      */
     function apiKeyTokensError(v) {
         const t = normTokens(v);
         if (!t.length)
-            return _TF("An API key needs at least one token: \"service\" or \"service_\" followed by a scope.", "Message at the tokens field of an API key when it is empty (service and service_ are literal token names, not translated)");
+            return _TF("An API key needs at least one token: \"service\", \"service_\" followed by a scope, or \"*\".", "Message at the tokens field of an API key when it is empty (service, service_ and * are literal token names, not translated)");
         for (const x of t)
-            if ((x.length > maxTokenLength) || !/^service(_[a-z0-9_.-]+)?$/.test(x))
-                return _T("\"{0}\" isn't allowed: a token is \"service\", or \"service_\" followed by letters, digits, \"_\", \"-\" or \".\".", x, "Message at the tokens field of an API key when a token is invalid, {0} is the invalid token (service and service_ are literal token names, not translated)");
+            if ((x.length > maxTokenLength) || !/^(\*|service(_[a-z0-9_.-]+)?)$/.test(x))
+                return _T("\"{0}\" isn't allowed: a token is \"service\", \"service_\" followed by letters, digits, \"_\", \"-\" or \".\", or \"*\" (any signed in user).", x, "Message at the tokens field of an API key when a token is invalid, {0} is the invalid token (service, service_ and * are literal token names, not translated)");
         return null;
     }
 
@@ -730,13 +778,112 @@
     }
 
     /**
-     * auth/KeyMan.html: manage the API keys.
+     * The "name:key" of an API key (GetApiKey: the API keys table never has the keys).
+     * @param {string} name The name of the key.
+     * @returns {Promise<string|null>} "name:key", null if it could not be read (a fail toast says why).
+     */
+    async function getApiKey(name) {
+        try {
+            const kv = await Sw.Net.Send(keyApi("GetApiKey"), name, post);
+            if (kv)
+                return String(kv);
+        }
+        catch (e) {
+            Sw.Fail(e.message || String(e));
+        }
+        return null;
+    }
+
+    /** @type {Promise<string[]>|null} [EnvInfo.AppName, EnvInfo.AppDisplayName] (AppInfo, read once). */
+    let appInfo = null;
+
+    /**
+     * Download a credentials file "<name>_<AppName>.txt" of an API key.
+     * @param {string} kv "name:key".
      * @returns {Promise<void>}
      */
-    async function keyManMain() {
-        /** The title of KeyMan.html (translated by the server). */
-        const docTitle = document.title;
-        await U.Page("IconKey", async page => {
+    async function downloadKey(kv) {
+        appInfo = appInfo || Sw.Net.Get(keyApi("AppInfo")).then(x => x || ["", ""], () => ["", ""]);
+        const app = await appInfo;
+        const href = window.location.href;
+        const i = href.indexOf("/auth/");
+        const baseUrl = i < 0 ? Sw.Url.Root : href.substring(0, i);
+        const name = kv.substring(0, kv.indexOf(":"));
+        Sw.Net.DownloadText(name + "_" + app[0] + ".txt", "# API credentials for accessing the " + app[1] + " service at " + baseUrl + "\n\n" + kv + "\n");
+    }
+
+    /**
+     * The "Show key" dialog of an API key: the key in clear text, with Copy and Download (a credentials file).
+     * @param {string} kv "name:key".
+     * @returns {Promise<void>}
+     */
+    async function showApiKey(kv) {
+        const name = kv.substring(0, kv.indexOf(":"));
+        const d = Sw.Dialog.Open({
+            Title: _T("Key of \"{0}\"", name, "Title of the dialog that shows an API key in clear text, {0} is the name of the key"),
+            Content: el("div.auth-dialog", null,
+                el("p.sw-dialog-text", { text: _TF("Anyone who has the key can call this service with it: keep it as safe as a password.", "Text of the dialog that shows an API key in clear text") }),
+                el("div.auth-item-line.sw-mono.auth-key", { text: kv })),
+            Buttons: [
+                {
+                    Text: _TF("Download", "The text of a button that downloads a credentials file with an API key"),
+                    Title: _TF("Download a credentials file, ready to use (it holds the key as plain text: keep the file as safe as a password)", "The tool tip description of a button that when pressed will download an API-key in a text file"),
+                    Icon: "IconDownload", Close: false,
+                    OnClick: () => downloadKey(kv),
+                },
+                {
+                    Text: _TF("Copy", "The text of a button that copies an API key to the clipboard"),
+                    Title: _T("Copy the key of \"{0}\" to the clipboard", name, "The tool tip description of a button that when pressed will copy an API-key to the clipboard. {0} is replaced with the name of the API-key (the key itself is never shown in the tool tip)"),
+                    Icon: "IconCopy", Close: false,
+                    OnClick: () => copyKey(kv),
+                },
+                { Text: _TF("Close", "The text of a button that closes the dialog that shows an API key"), Kind: "primary", Value: false },
+            ],
+        });
+        await d.Result;
+    }
+
+    /**
+     * The client actions of the API key rows (KeyMan.html and the Accounts page): "!simpleAuthKeyCopy:<name>", "!simpleAuthKeyCopyBasic:<name>", "!simpleAuthKeyCopyHeader:<name>", "!simpleAuthKeyShow:<name>"
+     * (they read the key with GetApiKey), "!simpleAuthKeyTokens:<name>:<tokens>" and "!simpleAuthKeyAddresses:<name>:<addresses>".
+     */
+    function registerKeyActions() {
+        //  The kinds of the accounts in the Type column (C# SimpleAuthorizer TypeLooks labels): the same words as the cards (cards.html)
+        Object.assign(Sw.Cells.TagWords, {
+            "Configuration": _TF("Configuration", "Kind of an account, on its card and in the Type column of the accounts table: a user of the service configuration"),
+            "User file": _TF("User file", "Kind of an account, on its card and in the Type column of the accounts table: a user of the user file"),
+            "User": _TF("User", "Kind of an account, on its card and in the Type column of the accounts table: a user added on this page or by an invitation"),
+            "API key": _TF("API key", "Kind of an account, on its card and in the Type column of the accounts table: an API key"),
+        });
+        const keyAction = run => async arg => {
+            let name = arg;
+            try {
+                name = decodeURIComponent(arg);
+            }
+            catch {
+            }
+            const kv = await getApiKey(name);
+            if (kv)
+                await run(kv);
+            return false;
+        };
+        Sw.Cells.ClientActions.simpleAuthKeyCopy = keyAction(kv => copyKey(kv));
+        Sw.Cells.ClientActions.simpleAuthKeyCopyBasic = keyAction(kv => copyKeyAuth(kv, false));
+        Sw.Cells.ClientActions.simpleAuthKeyCopyHeader = keyAction(kv => copyKeyAuth(kv, true));
+        Sw.Cells.ClientActions.simpleAuthKeyShow = keyAction(showApiKey);
+        Sw.Cells.ClientActions.simpleAuthKeyTokens = tokensAction(editApiKeyTokens);
+        Sw.Cells.ClientActions.simpleAuthKeyAddresses = tokensAction(editApiKeyAddresses);
+    }
+
+    /**
+     * auth/KeyMan.html: the API keys in a data table (ApiKeysTable, the card "apikey" of auth/cards.html) with the row actions Copy key, Show key
+     * (dialog with Copy and Download), Change tokens, Allowed addresses (client actions of this page, they read the key with GetApiKey) and
+     * Remove (RemoveApiKeyRow); the page header has Create API key.
+     * @returns {Promise<void>}
+     */
+    function keyManMain() {
+        registerKeyActions();
+        return Sw.Page.Main(async () => {
             //  Not allowed for this role: the shared "not allowed" state (names the user and the role), not a toast
             let denied = false;
             const notAllowed = e => {
@@ -744,180 +891,43 @@
                 Sw.Page.ShowNotAllowed({ Error: e });
             };
             const defaultTokens = await isApiKeysSupported(notAllowed);
-            if (!defaultTokens) {
-                if (!denied)
-                    page.SetIcon("IconWarning");
+            if (!defaultTokens || denied)
                 return;
-            }
-            const appName = (await Sw.Net.Get(keyApi("AppInfo"))) || ["", ""];
-            const href = window.location.href;
-            const baseUrl = href.substring(0, href.indexOf("/auth/"));
-            const list = el("ul.auth-list.auth-keys", { attrs: { "aria-live": "polite" } });
-            page.Box.append(list);
-            const create = U.Button(el("div"), {
-                Text: _TF("Create new key", "The text of a button that when pressed will show a dialog where the user can enter information about a new API key"),
-                Title: _TF("Enter a service name and create a new API key", "The tool tip description of a button that when pressed will show a dialog where the user can enter information about a new API key"),
-                Icon: "IconAdd", Kind: "primary",
-                OnClick: async () => {
-                    if (await createApiKey(defaultTokens))
-                        await rebuild();
-                },
+            const page = Sw.PageLayout({
+                Main: "main.auth-users",
+                Type: "fill",
+                Compact: false,
+                Title: _TF("API keys", "The title of a table containing all API keys available on a server"),
+                Description: _TF("Keys that let services and scripts call this service. Anyone who has a key can call it, so keep keys as safe as passwords.", "One line description below the title of the API key management page"),
             });
-            toolPage(page, _TF("API keys", "The title of a table containing all API keys available on a server"),
-                _TF("Keys that let services and scripts call this service. Anyone who has a key can call it, so keep keys as safe as passwords.", "One line description below the title of the API key management page"), [create.E]);
-            //  Opened alone, the tab keeps the page's own title ("API key management"; the heading says "API keys"). In the app shell the heading and the title are the menu item's name.
-            if (!Sw.Page.IsEmbedded && docTitle)
-                document.title = docTitle;
-            /** @type {Map<string, HTMLElement>} "name:key\ntokens\naddresses" -> list item. */
-            const items = new Map();
-            let timer = 0;
-
-            /**
-             * A list item of a key.
-             * @param {{Name:string, Key:string, Tokens:string, Addresses:string}} k The key (GetApiKeys): Key is "name:key", Addresses "" = any address.
-             * @returns {HTMLLIElement}
-             */
-            function item(k) {
-                const kv = String(k.Key || "");
-                const i = kv.indexOf(":");
-                const name = kv.substring(0, i);
-                const addresses = k.Addresses || "";
-                const row = U.Buttons(null);
-                const secret = kv.substring(i + 1);
-                const tokenLine = el("div.auth-item-line.auth-key-tokens", {
-                    text: _TF("Tokens", "Label before the tokens of an API key or a user in a list") + ": " + tokensText(k.Tokens),
-                });
-                const addrLine = el("div.auth-item-line.auth-key-addresses", {
-                    text: _TF("Allowed from", "Label before the allowed client addresses of an API key") + ": " +
-                        (addresses || _TF("any address", "Shown when an API key may be used from any client address")),
-                });
-                //  The key is masked until revealed (people looking at the screen, screen sharing)
-                //  (the dots are hidden from screen readers, which hear "Key hidden" instead of two dozen bullets)
-                const masked = () => [
-                    el("span", { text: "•".repeat(Math.min(24, Math.max(8, secret.length))), attrs: { "aria-hidden": "true" } }),
-                    el("span.sw-sr-only", { text: _TF("Key hidden", "Screen reader text of a masked API key (shown as dots until Show the key is pressed)") })];
-                const keyLine = el("div.auth-item-line.sw-mono.auth-key.auth-key-masked", null, ...masked());
-                const li = el("li.auth-item", null,
-                    el("div.auth-item-name", { text: name, title: _TF("This is typically the name of the service that will use this API key", "The tool tip description of a column that contains the names (identifiers) of API keys available on a server") }),
-                    keyLine,
-                    tokenLine,
-                    addrLine,
-                    row);
-                const reveal = U.Button(row, {
-                    Icon: "eye", Small: true, Pressable: true, Pressed: false,
-                    Title: _T("Show the key of \"{0}\"", name, "The tool tip description of a toggle button that shows (or hides again) an API key that is masked by default. {0} is replaced with the name of the API-key"),
-                    OnClick: b => {
-                        const show = b.Pressed;
-                        keyLine.textContent = show ? secret : "•".repeat(8);
-                        if (!show)
-                            keyLine.replaceChildren(...masked());
-                        keyLine.classList.toggle("auth-key-masked", !show);
-                        b.SetIcon(show ? "eyeOff" : "eye");
-                    },
-                });
-                reveal.E.setAttribute("aria-label", _T("Show the key of \"{0}\"", name, "Accessible name of a toggle button that shows an API key that is masked by default, {0} is the name of the key"));
-                U.Button(row, {
-                    Icon: "IconCopy", Small: true,
-                    Title: _T("Copy the key of \"{0}\" to the clipboard", name, "The tool tip description of a button that when pressed will copy an API-key to the clipboard. {0} is replaced with the name of the API-key (the key itself is never shown in the tool tip)"),
-                    OnClick: () => copyKey(kv),
-                });
-                const download = U.Button(row, {
-                    Icon: "IconDownload", Small: true,
-                    Title: _TF("Download a credentials file, ready to use (it holds the key as plain text: keep the file as safe as a password)", "The tool tip description of a button that when pressed will download an API-key in a text file"),
-                    OnClick: () => Sw.Net.DownloadText(name + "_" + appName[0] + ".txt", "# API credentials for accessing the " + appName[1] + " service at " + baseUrl + "\n\n" + kv + "\n"),
-                });
-                //  (the name says which key, as Show / Copy / Remove; the plain text warning stays in the tool tip)
-                download.E.setAttribute("aria-label", _T("Download the credentials file of \"{0}\"", name, "Accessible name of the button that downloads the credentials file of an API key. {0} is the name of the key"));
-                U.Button(row, {
-                    Icon: "IconLock", Small: true,
-                    Title: _T("Change the tokens of \"{0}\"", name, "The tool tip description of a button that edits the tokens (what the key may reach) of an API key. {0} is the name of the key"),
-                    OnClick: async () => {
-                        if (await editApiKeyTokens(name, k.Tokens))
-                            await rebuild();
-                    },
-                });
-                U.Button(row, {
-                    Icon: "IconEdit", Small: true,
-                    Title: _T("Change the allowed addresses of \"{0}\"", name, "The tool tip description of a button that edits the client addresses an API key may be used from. {0} is the name of the key"),
-                    OnClick: async () => {
-                        if (await editApiKeyAddresses(name, addresses))
-                            await rebuild();
-                    },
-                });
-                U.Button(row, {
-                    Icon: "IconRemove", Small: true, Kind: "danger", Class: "auth-remove-key",
-                    Title: _T("Remove the key for \"{0}\"", name, "The tool tip description of a button that when pressed will remove an API-key from a service. {0} is replaced with the name (identifier) of the API-key that will be removed"),
-                    OnClick: async () => {
-                        if (await removeApiKey(name)) {
-                            closeCopyToast(name);
-                            //  The focus goes to the same button of the next key, else the previous one, else Create new key (FOC-1)
-                            const next = li.nextElementSibling || li.previousElementSibling;
-                            const nextKey = next ? [...items].find(([, x]) => x === next)?.[0] : null;
-                            await rebuild();
-                            const target = (nextKey && items.get(nextKey)?.querySelector(".auth-remove-key")) || create.E;
-                            target.focus();
-                        }
-                    },
-                });
-                return li;
-            }
-
-            /**
-             * Refresh the list (unchanged items are kept), then again in 30 s.
-             * @returns {Promise<void>}
-             */
-            async function rebuild() {
-                clearTimeout(timer);
-                try {
-                    /** @type {Array<{Name:string, Key:string, Tokens:string, Addresses:string}>} */
-                    const keys = (await Sw.Net.Get(keyApi("GetApiKeys"))) ?? [];
-                    //  Allowed again after a refusal (the role came back): the page starts over (the not allowed state goes)
-                    if (denied) {
-                        window.location.reload();
+            let table = null;
+            page.Header.AddAction(new Sw.Button({
+                Text: _TF("Create API key", "The text of a button that when pressed will show a dialog where the user can enter information about a new API key"),
+                Title: _TF("Enter a service name and create a new API key", "The tool tip description of a button that when pressed will show a dialog where the user can enter information about a new API key"),
+                Icon: "plus", Kind: "primary",
+                OnClick: async () => {
+                    if (!await createApiKey(defaultTokens))
                         return;
-                    }
-                    //  An item is rebuilt when its key, its tokens or its addresses changed (the map key holds all of them)
-                    const idOf = k => [k.Key, k.Tokens || "", k.Addresses || ""].join("\n");
-                    const want = new Set(keys.map(idOf));
-                    for (const [k, li] of items)
-                        if (!want.has(k)) {
-                            li.remove();
-                            items.delete(k);
-                        }
-                    let prev = null;
-                    for (const k of keys) {
-                        const id = idOf(k);
-                        let li = items.get(id);
-                        if (!li) {
-                            li = item(k);
-                            items.set(id, li);
-                        }
-                        if (prev ? prev.nextSibling !== li : list.firstChild !== li)
-                            prev ? prev.after(li) : list.prepend(li);
-                        prev = li;
-                    }
-                    list.querySelector(".auth-empty")?.remove();
-                    if (keys.length === 0)
-                        list.append(el("li.auth-empty", null, Sw.StateView({
-                            Icon: "key",
-                            Title: _TF("No API keys", "Text shown when there are no API keys"),
-                            Text: _TF("Create a key for each service or script that calls this service.", "Text below \"No API keys\" on the API key management page"),
-                        }).E));
-                }
-                catch (e) {
-                    //  The role was taken away meanwhile (or only listing is refused): the shared state (once, not a toast every 30 s);
-                    //  the refresh goes on every 30 s
-                    if (Sw.Access && Sw.Access.IsDenied(e)) {
-                        if (!denied)
-                            notAllowed(e);
-                    }
-                    else
-                        Sw.Fail(e.message || String(e));
-                }
-                timer = setTimeout(rebuild, 30000);
-            }
-            await rebuild();
-        }, { KeepUserChanges: true, Class: "auth-wide" });
+                    if (table && table.Changed)
+                        table.Changed(true);
+                    else if (table && table.UpdateNow)
+                        table.UpdateNow();
+                },
+            }));
+            const host = el("div.sw-fill.auth-users-table");
+            page.Add(host);
+            table = await Sw.Table.Create({
+                Url: "../Api/simpleAuth/ApiKeysTable",
+                Element: host,
+                Page: true,
+                Header: false,
+                CardTitle: "Name",
+                Name: _TF("API keys", "The title of a table containing all API keys available on a server"),
+                EmptyTitle: _TF("No API keys", "Text shown when there are no API keys"),
+                EmptyText: _TF("Create a key for each service or script that calls this service.", "Text below \"No API keys\" on the API key management page"),
+            });
+            return table;
+        }, { Loading: true });
     }
 
     // ------------------------------------------------------------------ stored users
@@ -1299,32 +1309,51 @@
     }
 
     /**
-     * auth/UserMan.html ("Built-in users"): the users of the simple authorizer (UsersTable: the users of the configuration, the user file, the stored
-     * users and the API keys, with their type, created time, sessions and passkeys; the stored users have the row actions Change tokens and
-     * Remove) and, when invitations are enabled, the active invitations (InvitesTable, with the row action Remove) on a second tab. The page
-     * header has Add user and Invite user.
+     * A quiet support check of the Accounts page (no toast): the answer, or the error.
+     * @param {string} name The method (Api/simpleAuth/<name>).
+     * @returns {Promise<{Value: *, Error: *}>}
+     */
+    async function supportOf(name) {
+        try {
+            return { Value: await Sw.Net.Get(keyApi(name)), Error: null };
+        }
+        catch (e) {
+            return { Value: null, Error: e };
+        }
+    }
+
+    /**
+     * auth/UserMan.html ("Accounts"): the users and API keys of the simple authorizer (UsersTable: the users of the configuration, the user file,
+     * the stored users and the API keys, with their type, created time, sessions and passkeys; the stored users have the row actions Change tokens
+     * and Remove, the API keys Copy key, Change tokens, Show key, Allowed addresses and Remove) and, when invitations are enabled, the active
+     * invitations (InvitesTable, with the row action Remove) on a second tab. The page header has Create API key (an API key manager), Add user
+     * and Invite user (a user manager). Opens for a user manager or an API key manager (StoredUsersSupported / ApiKeysSupported).
      * @returns {Promise<void>}
      */
     function userManMain() {
         Sw.Cells.ClientActions.simpleAuthTokens = tokensAction(editStoredUserTokens);
-        Sw.Cells.ClientActions.simpleAuthKeyTokens = tokensAction(editApiKeyTokens);
+        registerKeyActions();
         return Sw.Page.Main(async () => {
-            let denied = false;
-            const notAllowed = e => {
-                denied = true;
-                Sw.Page.ShowNotAllowed({ Error: e });
-            };
-            if (!await isStoredUsersSupported(notAllowed))
+            const [usersOk, keysOk] = await Promise.all([supportOf("StoredUsersSupported"), supportOf("ApiKeysSupported")]);
+            const canUsers = !!usersOk.Value;
+            const keyTokens = keysOk.Value ? String(keysOk.Value) : "";
+            if (!canUsers && !keyTokens) {
+                //  Not allowed for this role: the shared "not allowed" state (names the user and the role), not a toast
+                const err = usersOk.Error || keysOk.Error;
+                if (err && Sw.Access && Sw.Access.IsDenied(err))
+                    Sw.Page.ShowNotAllowed({ Error: err });
+                else
+                    Sw.Fail(_TF("Can't manage users or API keys for this service!", "An error message that is displayed if the back end service doesn't allow managing users or API keys") + (err ? "\n" + Sw.ErrorMessage(err) : ""), 20000);
                 return;
-            if (denied)
-                return;
+            }
             //  Invitations (InvitesSupported: the minutes a link can be used, 0 = disabled)
             let inviteMinutes = 0;
-            try {
-                inviteMinutes = (await Sw.Net.Get(keyApi("InvitesSupported"))) | 0;
-            }
-            catch {
-            }
+            if (canUsers)
+                try {
+                    inviteMinutes = (await Sw.Net.Get(keyApi("InvitesSupported"))) | 0;
+                }
+                catch {
+                }
             const keptTab = Sw.History ? Sw.History.Get("SimpleAuthUsersTab", null) : null;
             const startTab = keptTab === "invitations" || keptTab === "users" ? keptTab
                 : (new URLSearchParams(location.search).get("tab") === "invitations" ? "invitations" : "users");
@@ -1332,8 +1361,8 @@
                 Main: "main.auth-users",
                 Type: "fill",
                 Compact: false,
-                Title: _TF("Built-in users", "Title of the page with the users of the service (configuration, user file, stored users and API keys)"),
-                Description: _TF("The users of the service. Users added here or by an invitation can be changed and removed, the users of the configuration and the user file can't.", "Description of the built-in users page"),
+                Title: _TF("Accounts", "Title of the page with the accounts of the service: its users (configuration, user file, stored users) and its API keys"),
+                Description: _TF("The users and API keys of the service. Users added here or by an invitation, and API keys, can be changed and removed; the users of the configuration and the user file can't.", "Description of the accounts page"),
             });
             let usersTable = null;
             const refreshUsers = () => {
@@ -1344,15 +1373,26 @@
             };
             /** @type {function():void} Refresh the invitations (the table when shown, and the tab badge). */
             let refreshInvites = () => { };
-            page.Header.AddAction(new Sw.Button({
-                Text: _TF("Add user", "The text of a button that when pressed will show a dialog where an administrator adds a stored user"),
-                Title: _TF("Add a user with a line from the Generate password hash page", "The tool tip description of the button that opens the add user dialog"),
-                Icon: "plus", Kind: inviteMinutes > 0 ? "secondary" : "primary",
-                OnClick: async () => {
-                    if (await addStoredUser())
-                        refreshUsers();
-                },
-            }));
+            if (keyTokens)
+                page.Header.AddAction(new Sw.Button({
+                    Text: _TF("Create API key", "The text of a button on the accounts page that shows a dialog where the user enters a service name and creates a new API key"),
+                    Title: _TF("Enter a service name and create a new API key", "The tool tip description of a button that when pressed will show a dialog where the user can enter information about a new API key"),
+                    Icon: "key", Kind: canUsers ? "secondary" : "primary",
+                    OnClick: async () => {
+                        if (await createApiKey(keyTokens))
+                            refreshUsers();
+                    },
+                }));
+            if (canUsers)
+                page.Header.AddAction(new Sw.Button({
+                    Text: _TF("Add user", "The text of a button that when pressed will show a dialog where an administrator adds a stored user"),
+                    Title: _TF("Add a user with a line from the Generate password hash page", "The tool tip description of the button that opens the add user dialog"),
+                    Icon: "plus", Kind: inviteMinutes > 0 ? "secondary" : "primary",
+                    OnClick: async () => {
+                        if (await addStoredUser())
+                            refreshUsers();
+                    },
+                }));
             if (inviteMinutes > 0)
                 page.Header.AddAction(new Sw.Button({
                     Text: _TF("Invite user", "The text of a button that when pressed will show a dialog where an administrator creates an invitation link for a new user"),
@@ -1370,9 +1410,10 @@
                 Page: true,
                 Header: false,
                 CardTitle: "Name",
-                Name: _TF("Users", "Tab of the built-in users page with the users"),
-                EmptyTitle: _TF("No users", "Title of the empty users table of the built-in users page"),
-                EmptyText: _TF("Add a user, or invite one.", "Text of the empty users table of the built-in users page"),
+                Name: _TF("Accounts", "Tab of the accounts page with the users and API keys"),
+                EmptyTitle: _TF("No accounts", "Title of the empty accounts table of the accounts page"),
+                EmptyText: canUsers ? _TF("Add a user, or invite one.", "Text of the empty users table of the Accounts page (the users and API keys of the service)")
+                    : _TF("Create a key for each service or script that calls this service.", "Text below \"No API keys\" on the API key management page"),
             });
             if (inviteMinutes <= 0) {
                 page.Add(usersHost);
@@ -1385,7 +1426,7 @@
             let invShow = 0;
             const tabs = new Sw.Tabs({
                 Class: "auth-users-tabs sw-fill",
-                Label: _TF("Users and invitations", "Accessible name of the tabs of the built-in users page"),
+                Label: _TF("Accounts and invitations", "Accessible name of the tabs of the accounts page"),
                 OnSelect: async tab => {
                     if (Sw.History)
                         Sw.History.Set("SimpleAuthUsersTab", tab.Id);
@@ -1409,9 +1450,9 @@
                         Page: true,
                         Header: false,
                         CardTitle: "ForcedName",
-                        Name: _TF("Invitations", "Tab of the built-in users page with the active invitations"),
-                        EmptyTitle: _TF("No active invitations", "Title of the empty invitations table of the built-in users page"),
-                        EmptyText: _T("Invitations show up here until they are used, removed or expire (after {0}).", inviteDuration(inviteMinutes), "Text of the empty invitations table of the built-in users page, {0} is how long an invitation can be used, ex: 4 hours"),
+                        Name: _TF("Invitations", "Tab of the Accounts page (the users and API keys of the service) with the active invitations"),
+                        EmptyTitle: _TF("No active invitations", "Title of the empty invitations table of the Accounts page (the users and API keys of the service)"),
+                        EmptyText: _T("Invitations show up here until they are used, removed or expire (after {0}).", inviteDuration(inviteMinutes), "Text of the empty invitations table of the Accounts page (the users and API keys of the service), {0} is how long an invitation can be used, ex: 4 hours"),
                     });
                     if (show !== invShow || invTable) {
                         made?.Destroy?.();
@@ -1422,10 +1463,10 @@
                     invTable = made;
                 },
             });
-            const usersTab = tabs.Add({ Id: "users", Title: _TF("Users", "Tab of the built-in users page with the users"), Icon: "user", Content: usersHost });
+            const usersTab = tabs.Add({ Id: "users", Title: _TF("Accounts", "Tab of the accounts page with the users and API keys"), Icon: "users", Content: usersHost });
             const invTab = tabs.Add({
-                Id: "invitations", Title: _TF("Invitations", "Tab of the built-in users page with the active invitations"), Icon: "mail",
-                Tip: _TF("Invitation links that were not used yet: remove one to make its link stop working", "Tool tip of the invitations tab of the built-in users page"),
+                Id: "invitations", Title: _TF("Invitations", "Tab of the Accounts page (the users and API keys of the service) with the active invitations"), Icon: "mail",
+                Tip: _TF("Invitation links that were not used yet: remove one to make its link stop working", "Tool tip of the invitations tab of the Accounts page (the users and API keys of the service)"),
                 Content: invHost, Select: false,
             });
             page.Add(tabs.E);
@@ -1520,7 +1561,9 @@
             const info = await Sw.Net.Send(keyApi("GetInviteInfo"), token, post);
             const policy = info.PasswordPolicy || null;
             const forced = A.Trim(info.ForcedName || "");
-            U.Text(page, _TF("You are invited to create a user. Choose a user name and a password to finish.", "Text at the top of the accept invitation page"), { NoCopy: true });
+            U.Text(page, info.Passkeys
+                ? _TF("You are invited to create a user. Choose a user name, and a password or a passkey to finish.", "Text at the top of the accept invitation page when the new user may sign in with a passkey instead of a password")
+                : _TF("You are invited to create a user. Choose a user name and a password to finish.", "Text at the top of the accept invitation page"), { NoCopy: true });
             const nameOpts = {
                 Label: _TF("User name", "The label of the user name field of the accept invitation page"),
                 Placeholder: _TF("Choose a user name", "The place holder text of the user name field of the accept invitation page"),
@@ -1542,6 +1585,25 @@
                     el("div.auth-invite-pills", { attrs: { role: "list", "aria-labelledby": "auth-invite-tokens-label" } },
                         ...tokens.map(t => el("span.sw-tag", { text: t, attrs: { role: "listitem" } })))));
             }
+            //  A passkey instead of a password: the invitation allows it, the passkey service runs and the browser supports passkeys
+            let P = null;
+            if (info.Passkeys && U.LoadPassKeys && await U.LoadPassKeys()) {
+                P = U.PassKeys();
+                if (P && ((P.IsSupported && !P.IsSupported()) || (P.IsAvailable && !(await P.IsAvailable()))))
+                    P = null;
+            }
+            /** @type {boolean} The user signs in with a passkey (no password). */
+            let usePasskey = false;
+            const seg = P ? new U.Segments(page, {
+                Label: _TF("How the new user signs in", "Accessible name of the choice between a password and a passkey on the accept invitation page"),
+                OnChange: i => setMode(i === 1),
+            }) : null;
+            if (seg) {
+                seg.Add(_TF("Password", "Text of the choice on the accept invitation page: the new user signs in with a password"), "IconLock",
+                    _TF("Choose a password to sign in with", "Tool tip of the password choice on the accept invitation page"));
+                seg.Add(_TF("Passkey", "Text of the choice on the accept invitation page: the new user signs in with a passkey instead of a password"), "IconUsePasskey",
+                    _TF("Sign in with a passkey on this device, a phone or a security key, no password (you can add one later on the My password page)", "Tool tip of the passkey choice on the accept invitation page"));
+            }
             const pwd = new U.Field(page, {
                 Label: _TF("Password", "The label of a user input field where the user should enter a new password"),
                 Placeholder: _TF("Enter a new password", "Placeholder text for an input box where the user should enter a new password"),
@@ -1552,13 +1614,33 @@
                 OnInput: () => update(pwd),
             });
             const rules = U.Rules ? new U.Rules(page, policy, pwd) : null;
+            const keyNote = P ? U.Text(page, _TF("Your browser asks you to create a passkey for the new user: on this device, a phone or a security key. You sign in with it, no password is needed.", "Text of the accept invitation page when the new user signs in with a passkey"), { NoCopy: true }) : null;
+            if (keyNote)
+                keyNote.hidden = true;
             const status = new U.Status(page);
             const row = U.Buttons(page);
+            const pwdText = _TF("Create user", "Text of the button of the accept invitation page that creates the user (and signs in)");
             const button = U.Button(row, {
-                Text: _TF("Create user", "Text of the button of the accept invitation page that creates the user (and signs in)"),
+                Text: pwdText,
                 Title: _TF("Create the user and sign in", "Tool tip of the button of the accept invitation page"),
                 Icon: "IconAdd", Submit: true,
             }, page);
+            /**
+             * Switch between a password and a passkey: the password field and its rules show only for a password.
+             * @param {boolean} key True for a passkey.
+             */
+            function setMode(key) {
+                usePasskey = !!key;
+                pwd.E.hidden = usePasskey;
+                if (rules && (rules.Slot || rules.E))
+                    (rules.Slot || rules.E).hidden = usePasskey;
+                if (keyNote)
+                    keyNote.hidden = !usePasskey;
+                button.SetText(usePasskey ? _TF("Create user with passkey", "Text of the button of the accept invitation page that creates the user with a passkey (and signs in)") : pwdText);
+                button.SetIcon(usePasskey ? "IconUsePasskey" : "IconAdd");
+                status.Set("");
+                update();
+            }
             /** Fields the user has typed in (their problems show). */
             const touched = new Set();
             let done = false;
@@ -1572,6 +1654,8 @@
                 const ne = forced ? null : userNameError(name.Get(), true);
                 if (ne)
                     return { Error: ne, Field: name };
+                if (usePasskey)
+                    return null;
                 if (!p)
                     return { Error: _TF("Enter a password that follows the rules below.", "Reason of the disabled button of the accept invitation page while no password is entered"), Field: pwd };
                 const pe = A.CheckPolicy(p, policy);
@@ -1592,10 +1676,48 @@
                 pwd.SetInvalid && pwd.SetInvalid(!!r && r.Field === pwd && touched.has(pwd));
                 if (r && touched.has(r.Field))
                     status.Set(r.Error, r.Field === pwd && !A.Trim(pwd.Get() || "") ? null : "error");
-                else if (!r)
+                else if (!r && !usePasskey)
                     status.Leak(A.Trim(pwd.Get() || ""));
                 else
                     status.Set("");
+            }
+            /**
+             * Create the user with a passkey: the name and the invitation are checked first (CheckInvite: the passkey ceremony can't say why it
+             * failed), then the browser creates the passkey and the passkey service adds the user without a password and signs it in.
+             * The passkey token is the invitation token, followed by ':' and the chosen name (SimpleAuthorizer.CreateUserWithPassKey).
+             * @param {string} user The chosen (or forced) name.
+             * @returns {Promise<void>}
+             */
+            async function createWithPasskey(user) {
+                const failed = _TF("Failed to create the user.", "Error message of the accept invitation page when the user couldn't be created");
+                try {
+                    user = await Sw.Net.Send(keyApi("CheckInvite"), { Token: token, Name: forced ? null : user }, post) || user;
+                }
+                catch (e) {
+                    status.Set(typeof Sw.Net.Message === "function" ? String(Sw.Net.Message(failed, e)) : failed + " " + Sw.ErrorMessage(e), "error");
+                    return;
+                }
+                status.Set(_TF("Create your passkey ..", "Message on the accept invitation page while the browser asks the user to create a passkey"), "info");
+                let res = null;
+                try {
+                    res = await P.NewAccount(forced ? token : token + ":" + user).Run();
+                }
+                catch (e) {
+                    res = { Error: P.Errors.VerificationFailed, Message: Sw.ErrorMessage(e) };
+                }
+                if (res && res.Error == 0) {
+                    done = true;
+                    button.SetDisabled(true, _TF("The user was created", "Reason of the disabled button of the accept invitation page after the user was created"));
+                    status.Set(_T("Welcome {0}, your user was created and you are signed in.", user, "Message on the accept invitation page when the user was created and signed in, {0} is the user name"), "ok");
+                    page.SetBusy(true);
+                    await A.StartPage();
+                    return;
+                }
+                if (res && res.Error == P.Errors.Cancelled) {
+                    status.Set("");
+                    return;
+                }
+                status.Set(P.ErrorText(res), "error", { Title: res?.Message || "" });
             }
             page.OnSubmit = async () => {
                 touched.add(name);
@@ -1604,6 +1726,10 @@
                 if (problem())
                     return;
                 const user = forced || A.Trim(name.Get());
+                if (usePasskey) {
+                    await createWithPasskey(user);
+                    return;
+                }
                 status.Set(_TF("Creating the user..", "Message on the accept invitation page while the user is created"), "info");
                 try {
                     const salt = await Sw.Net.Send(dbgApi("GetAuthSalt"), user, post);
@@ -1635,10 +1761,275 @@
         }, { Dialog: false });
     }
 
+    // ------------------------------------------------------------------ my password
+
+    /**
+     * The proof of the current password for SetOwnPassword / RemoveOwnPassword: its SCRAM stored key, made with the salt and the iterations of
+     * the current verifier (GetOwnPassword); the server compares it with the stored verifier. The password never leaves the page.
+     * @param {string} password The current password (trimmed).
+     * @param {{AuthSalt:string, Salt:string, CurrentIterations:number, Binding:string}} info GetOwnPassword.
+     * @returns {Promise<string>} The base64 stored key.
+     */
+    async function currentProof(password, info) {
+        const hash = await A.PasswordHash(password, info.AuthSalt);
+        const salted = await A.Pbkdf2(Sw.Util.Utf8Encode(hash + "|" + (info.Binding || "")), Sw.Util.Base64Decode(info.Salt), info.CurrentIterations | 0);
+        return Sw.Util.Base64Encode(Sw.Util.Sha256Sync(A.Hmac256(salted, Sw.Util.Utf8Encode("Client Key"))));
+    }
+
+    /**
+     * auth/MyPassword.html (menu User/AddMyPassword "Add a password" or User/MyPassword "Change password", only for a signed in built-in (stored) user): the new password, and the buttons
+     * "Change password" (or "Add password" without one; enabled once the new password follows the rules) and "Remove password" (only with a
+     * password, enabled when the user has a passkey). Either button first confirms who the user is (confirmIdentity): with one of its passkeys
+     * (a user that forgot its password, or has none) or with its current password. Only SCRAM values are sent (the current one's stored key or
+     * the passkey proof, the new one's verifier). The other sessions of the user are signed out, this one stays signed in; the page then shows
+     * the new state.
+     * @returns {Promise<void>}
+     */
+    async function myPasswordMain() {
+        await U.Page("IconLock", async page => {
+            /** @type {{Name:string, HasPassword:boolean, PassKeys:number, AuthSalt:string, Salt:string, CurrentIterations:number, Iterations:number, Binding:string, PasswordPolicy:object}} */
+            const info = await Sw.Net.Send(keyApi("GetOwnPassword"), null, post);
+            const policy = info.PasswordPolicy || null;
+            const has = !!info.HasPassword;
+            const keys = info.PassKeys | 0;
+            //  The passkey check: the service runs and the browser can use passkeys (the challenge is fetched now, so the browser prompt
+            //  opens right from the click, as Safari requires)
+            let P = null;
+            if (keys > 0 && U.LoadPassKeys && await U.LoadPassKeys()) {
+                P = U.PassKeys();
+                if (P && ((P.IsSupported && !P.IsSupported()) || (P.IsAvailable && !(await P.IsAvailable())) || !P.Verify))
+                    P = null;
+            }
+            let verify = P ? P.Verify() : null;
+            verify?.Fetch().catch(() => { });
+            U.Text(page, has
+                ? (keys > 0
+                    ? _T("You sign in with your password or one of your passkeys ({0}). Forgot your password? Choose a new one and confirm with a passkey.", keys, "Text of the My password page of a user with a password and passkeys, {0} is the number of passkeys")
+                    : _TF("You sign in with your password.", "Text of the My password page of a user with a password and no passkeys"))
+                : _T("You have no password: you sign in with your passkeys ({0}). Add a password to sign in without a passkey too.", keys, "Text of the My password page of a user without a password, {0} is the number of passkeys"), { NoCopy: true });
+            const pwd = new U.Field(page, {
+                Label: has ? _TF("New password", "The label of the field of the My password page where the user enters the new password")
+                    : _TF("Password", "The label of a user input field where the user should enter a new password"),
+                Placeholder: _TF("Enter a new password", "Placeholder text for an input box where the user should enter a new password"),
+                Type: "password", AutoComplete: "new-password", Name: "new-password",
+                Generate: policy || true,
+                MinLength: A.Limits(policy).Min,
+                LabelExtra: U.InfoButton(A.PolicyText(policy)).E,
+                OnInput: () => update(pwd),
+            });
+            const rules = U.Rules ? new U.Rules(page, policy, pwd) : null;
+            const status = new U.Status(page);
+            const row = U.Buttons(page);
+            const button = U.Button(row, {
+                Text: has ? _TF("Change password", "Text of the button of the My password page that changes the password")
+                    : _TF("Add password", "Text of the button of the My password page that adds a password to a user that signs in with passkeys"),
+                Icon: "IconLock", Submit: true,
+            }, page);
+            const remove = has ? U.Button(row, {
+                Text: _TF("Remove password", "Text of the button of the My password page that removes the password (the user then signs in with passkeys only)"),
+                Title: _TF("Remove your password: you sign in with your passkeys only", "Tool tip of the Remove password button of the My password page"),
+                Icon: "IconRemove", Kind: "ghost",
+                OnClick: () => page.Run(removePassword, remove),
+            }) : null;
+            /** Fields the user has typed in (their problems show). */
+            const touched = new Set();
+            let done = false;
+            /**
+             * The problem of the new password (null when it is valid).
+             * @returns {string|null}
+             */
+            const problem = () => {
+                const p = A.Trim(pwd.Get() || "");
+                rules?.Update(p);
+                if (!p)
+                    return _TF("Enter a password that follows the rules below.", "Reason of the disabled button of the accept invitation page while no password is entered");
+                return A.CheckPolicy(p, policy) || null;
+            };
+            /**
+             * Validate: the buttons are disabled with their reason, the problem shows once the field was typed in.
+             * @param {object} [f] The field that changed.
+             */
+            function update(f) {
+                if (done)
+                    return;
+                if (f)
+                    touched.add(f);
+                const r = problem();
+                button.SetDisabled(!!r, r || undefined);
+                remove?.SetDisabled(keys <= 0, keys <= 0 ? _TF("Add a passkey first: without a password and a passkey you couldn't sign in", "Reason of the disabled Remove password button of the My password page when the user has no passkey") : undefined);
+                pwd.SetInvalid && pwd.SetInvalid(!!r && touched.has(pwd));
+                if (r && touched.has(pwd))
+                    status.Set(r, A.Trim(pwd.Get() || "") ? "error" : null);
+                else if (!r)
+                    status.Leak(A.Trim(pwd.Get() || ""));
+                else
+                    status.Set("");
+            }
+            /**
+             * Confirm who the user is: with a passkey (the passkey service's verify ceremony) or the current password (its SCRAM stored key).
+             * Without a password it is the passkey prompt at once; else a dialog with the current password and (with a usable passkey) "Use a passkey".
+             * @param {string} action The verb of the action, the text of the dialog's button (ex: "Change password").
+             * @returns {Promise<{Current?:string, PassKeyProof?:string}|null>} The proof, null when cancelled or failed (the reason is shown).
+             */
+            async function confirmIdentity(action) {
+                /**
+                 * The passkey check.
+                 * @returns {Promise<{PassKeyProof:string}|string|null>} The proof, the reason of a failure, or null when cancelled.
+                 */
+                const byPasskey = async () => {
+                    let res;
+                    try {
+                        res = await verify.Run();
+                    }
+                    catch (e) {
+                        res = { Error: P.Errors.VerificationFailed, Message: Sw.ErrorMessage(e) };
+                    }
+                    //  a challenge is used once: the next try gets a new one
+                    verify = P.Verify();
+                    verify.Fetch().catch(() => { });
+                    if (res && res.Error == 0 && res.Proof)
+                        return { PassKeyProof: res.Proof };
+                    if (res && res.Error == P.Errors.Cancelled)
+                        return null;
+                    return P.ErrorText(res) || _TF("The passkey check failed.", "Error of the My password page when the passkey check failed");
+                };
+                if (!has) {
+                    if (!P) {
+                        status.Set(_TF("Passkeys can't be used in this browser: sign in to this page on a device with your passkey.", "Error of the My password page when a user without a password can't use a passkey in this browser"), "error");
+                        return null;
+                    }
+                    status.Set(_TF("Confirm it is you with your passkey..", "Message of the My password page while the browser asks for a passkey"), "info");
+                    const r = await byPasskey();
+                    if (r && typeof r === "object")
+                        return r;
+                    status.Set(r || "", r ? "error" : null);
+                    return null;
+                }
+                const cur = new Sw.TextBox({
+                    Label: _TF("Current password", "The label of the field of the confirm identity dialog of the My password page where the user enters the current password"),
+                    Type: "password", AutoComplete: "current-password",
+                });
+                const err = el("p.sw-dialog-error", { attrs: { role: "alert" } });
+                const content = el("div", {},
+                    el("p.sw-dialog-text", {
+                        text: P
+                            ? _TF("Confirm it is you: enter your current password, or use one of your passkeys if you forgot it.", "Text of the confirm identity dialog of the My password page when the user has a passkey")
+                            : _TF("Confirm it is you: enter your current password.", "Text of the confirm identity dialog of the My password page"),
+                    }),
+                    cur.E, err);
+                const buttons = [];
+                if (P)
+                    buttons.push({
+                        Text: _TF("Use a passkey", "Button of the confirm identity dialog of the My password page: confirm with a passkey instead of the password"),
+                        Icon: "IconUsePasskey", Kind: "ghost",
+                        OnClick: async close => {
+                            err.textContent = "";
+                            const r = await byPasskey();
+                            if (r && typeof r === "object") {
+                                close(r);
+                                return true;
+                            }
+                            //  a failure shows its reason in the error line; a cancelled browser prompt keeps the dialog open as it was
+                            err.textContent = r || "";
+                            //  SwWeb:allow ux-fbk-5 (the reason is in the error line above, a cancel needs none)
+                            return false;
+                        },
+                    });
+                /**
+                 * Is a current password entered (else the reason shows).
+                 * @returns {boolean}
+                 */
+                const entered = () => {
+                    if (A.Trim(cur.Get() || ""))
+                        return true;
+                    err.textContent = _TF("Enter your current password.", "Reason on the My password page while the current password is empty");
+                    cur.Focus();
+                    return false;
+                };
+                buttons.push({ Text: _TF("Cancel", "The text of a button on a dialog that when pressed will close the dialog without performing the action"), Value: null });
+                buttons.push({ Text: action, Kind: "primary", Icon: "IconLock", Value: "pwd", OnClick: () => entered() });
+                const v = await Sw.Dialog.Show({
+                    Title: _TF("Confirm it is you", "Title of the confirm identity dialog of the My password page"),
+                    Icon: "IconLock", Content: content, Buttons: buttons, Focus: cur.Input,
+                    EnterValue: () => entered() ? "pwd" : undefined,
+                });
+                if (v === "pwd")
+                    return { Current: await currentProof(A.Trim(cur.Get() || ""), info) };
+                return v && typeof v === "object" ? v : null;
+            }
+            /**
+             * Done: the form is locked, the result shows, then the page shows the new state.
+             * @param {string} text The result.
+             */
+            function finished(text) {
+                done = true;
+                const why = _TF("Done, the page shows the new state in a moment", "Reason of the disabled buttons of the My password page after a change");
+                button.SetDisabled(true, why);
+                remove?.SetDisabled(true, why);
+                status.Set(text, "ok");
+                setTimeout(() => window.location.reload(), 2500);
+            }
+            /**
+             * Show why a request failed.
+             * @param {Error} e The error.
+             */
+            function failed(e) {
+                const t = _TF("The password was not changed.", "Error message of the My password page when the change failed");
+                status.Set(typeof Sw.Net.Message === "function" ? String(Sw.Net.Message(t, e)) : t + " " + Sw.ErrorMessage(e), "error");
+            }
+            /** Remove the password (confirmed, then who the user is): the user signs in with its passkeys only. */
+            async function removePassword() {
+                //  SwWeb:allow-design (the wording of this confirmation is the owner's choice)
+                if (!await Sw.Dialog.Confirm(
+                    _TF("Remove password", "The title of the confirmation dialog of the My password page that removes the password"),
+                    _T("You sign in with your passkeys ({0}) only, until you add a password again.", keys, "Text of the confirmation dialog that removes the password of the user, {0} is the number of passkeys") + "\n" +
+                    _TF("Your other sessions are signed out.", "Second line of the confirmation dialog that removes the password of the user"),
+                    _TF("Remove password", "The text of the button of the confirmation dialog that removes the password of the user"),
+                    { Danger: true }))
+                    return;
+                const proof = await confirmIdentity(_TF("Remove password", "The text of the button of the confirmation dialog that removes the password of the user"));
+                if (!proof)
+                    return;
+                try {
+                    await Sw.Net.Send(keyApi("RemoveOwnPassword"), proof, post);
+                    finished(_TF("Your password was removed: you sign in with your passkeys. Your other sessions were signed out.", "Message of the My password page after the password was removed"));
+                }
+                catch (e) {
+                    failed(e);
+                }
+            }
+            page.OnSubmit = async () => {
+                touched.add(pwd);
+                update();
+                if (problem())
+                    return;
+                const proof = await confirmIdentity(has ? _TF("Change password", "Text of the button of the My password page that changes the password")
+                    : _TF("Add password", "Text of the button of the My password page that adds a password to a user that signs in with passkeys"));
+                if (!proof)
+                    return;
+                status.Set(has ? _TF("Changing the password..", "Message on the My password page while the password is changed")
+                    : _TF("Adding the password..", "Message on the My password page while the password is added"), "info");
+                try {
+                    const verifier = await makeVerifier(await A.PasswordHash(A.Trim(pwd.Get()), info.AuthSalt), info);
+                    await Sw.Net.Send(keyApi("SetOwnPassword"), Object.assign({ Verifier: verifier }, proof), post);
+                    finished(has
+                        ? _TF("Your password was changed. Your other sessions were signed out.", "Message of the My password page after the password was changed")
+                        : _TF("Your password was added: you can sign in with it or with your passkeys. Your other sessions were signed out.", "Message of the My password page after a password was added"));
+                }
+                catch (e) {
+                    failed(e);
+                }
+            };
+            update();
+            page.Focus(pwd);
+        }, { Account: true, Description: _TF("Add, change or remove the password you sign in with.", "One line description of the My password page") });
+    }
+
     /** @namespace Sw.SimpleAuth - the SimpleAuthorizer pages. */
-    Sw.SimpleAuth = { pwdGenMain, keyManMain, userManMain, acceptMain, isApiKeysSupported, isStoredUsersSupported, removeApiKey, createApiKey, addStoredUser, inviteStoredUser };
+    Sw.SimpleAuth = { pwdGenMain, keyManMain, userManMain, acceptMain, myPasswordMain, isApiKeysSupported, isStoredUsersSupported, removeApiKey, createApiKey, addStoredUser, inviteStoredUser };
     window.pwdGenMain = pwdGenMain;
     window.keyManMain = keyManMain;
     window.userManMain = userManMain;
     window.acceptMain = acceptMain;
+    window.myPasswordMain = myPasswordMain;
 })();

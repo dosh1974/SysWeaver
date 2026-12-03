@@ -20,7 +20,8 @@ namespace SysWeaver
     /// so the assembly only needs to be deployed with the application.</para>
     /// <para>Uses WMI for the OS name, a "Processor Information" performance counter for CPU usage, GlobalMemoryStatusEx for memory,
     /// FlushFileBuffers, ExitWindowsEx and directory ACLs.</para>
-    /// <para>The type initializer creates the performance counter and the constructor queries WMI; if the counter can't be created <see cref="GetCpuUsage(out double)"/> returns false,
+    /// <para>The performance counter is created on the first <see cref="GetCpuUsage(out double)"/> and WMI is queried on the first <see cref="OsFriendlyName"/> (both are slow, so not at creation);
+    /// if the counter can't be created <see cref="GetCpuUsage(out double)"/> returns false,
     /// and if WMI fails <see cref="OsFriendlyName"/> falls back to <see cref="RuntimeInformation.OSDescription"/>.</para>
     /// </remarks>
     public sealed partial class WindowsPlatformTools : IPlatformTools
@@ -38,7 +39,12 @@ namespace SysWeaver
         /// <summary>
         /// The WMI caption of the OS with build number and bitness, ex: "Microsoft Windows 11 Pro build 26100 (64 bits)".
         /// </summary>
-        public string OsFriendlyName { get; } = GetOsFriendlyName();
+        public string OsFriendlyName => OsName.Value;
+
+        /// <summary>
+        /// The OS name is queried (WMI, slow) on first use, not when the platform tools are created.
+        /// </summary>
+        readonly Lazy<String> OsName = new Lazy<String>(GetOsFriendlyName);
 
 
         /// <summary>
@@ -92,25 +98,32 @@ namespace SysWeaver
 
 #pragma warning disable CA1416
 
-        static readonly PerformanceCounter CpuCounter;
-
-        static WindowsPlatformTools()
+        /// <summary>
+        /// Holds the CPU usage counter, created (and primed) on the first use of <see cref="GetCpuUsage(out double)"/>, not when the platform tools are created
+        /// (most processes never ask for the CPU usage, and creating the counter is slow).
+        /// </summary>
+        static class Cpu
         {
-            //  Performance counters may be corrupted or disabled, that should only affect GetCpuUsage
-            PerformanceCounter c = null;
-            try
+            public static readonly PerformanceCounter Counter = Create();
+
+            static PerformanceCounter Create()
             {
-                c = new PerformanceCounter("Processor Information", "% Processor Time", "_Total");
-                c.NextValue();
-                Thread.Sleep(10);
-                c.NextValue();
+                //  Performance counters may be corrupted or disabled, that should only affect GetCpuUsage
+                PerformanceCounter c = null;
+                try
+                {
+                    c = new PerformanceCounter("Processor Information", "% Processor Time", "_Total");
+                    c.NextValue();
+                    Thread.Sleep(10);
+                    c.NextValue();
+                }
+                catch
+                {
+                    c?.Dispose();
+                    c = null;
+                }
+                return c;
             }
-            catch
-            {
-                c?.Dispose();
-                c = null;
-            }
-            CpuCounter = c;
         }
 
         /// <summary>
@@ -123,7 +136,7 @@ namespace SysWeaver
         {
             try
             {
-                var c = CpuCounter;
+                var c = Cpu.Counter;
                 if (c == null)
                 {
                     cpuUsage = 0;

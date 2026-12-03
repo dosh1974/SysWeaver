@@ -539,6 +539,26 @@ namespace SysWeaver.MicroService
             return sb.ToString();
         }
 
+        /// <summary>
+        /// The text of an intruder alert on the problems page (markdown, the first line a summary)
+        /// </summary>
+        static String AlertMarkdown(SmIntruderAlert a)
+        {
+            static String E(String s) => MarkdownReportException.Escape(s);
+            var sb = new StringBuilder();
+            sb.Append("Possible intruder (backdoor, trojan etc): ").Append(E(a.Ip))
+                .Append(" has ").Append(a.Connections).Append(a.Connections == 1 ? " established connection" : " established connections")
+                .Append(" for ").Append(FormatAge(a.OldestAge)).Append("\n\n");
+            sb.Append("- **Location:** ").Append(String.IsNullOrEmpty(a.Location) ? "unknown" : E(a.Location)).Append('\n');
+            sb.Append(a.Ports.Length == 1 ? "- **Port:** " : "- **Ports:** ").Append(String.Join(", ", a.Ports)).Append('\n');
+            sb.Append("- **Local ports:** ").Append(E(a.LocalPorts)).Append('\n');
+            sb.Append("- **Remote ports:** ").Append(E(a.RemotePorts)).Append('\n');
+            if (!String.IsNullOrEmpty(a.Processes))
+                sb.Append("- **Process:** ").Append(E(a.Processes)).Append('\n');
+            sb.Append("\nAllow the address, the port or the country if it's expected.");
+            return sb.ToString();
+        }
+
         static String FormatAge(TimeSpan t)
         {
             if (t.TotalMinutes < 2)
@@ -556,7 +576,7 @@ namespace SysWeaver.MicroService
         void Report(Intruder i, SmIntruderAlert alert)
         {
             var text = AlertText(alert);
-            var ex = new IntruderAlertException(text);
+            var ex = new IntruderAlertException(AlertMarkdown(alert));
             i.Tracker.OnException(ex);
             Manager.AddMessage(LogPrefix + text, MessageLevels.Warning);
             var audit = Audit;
@@ -607,6 +627,7 @@ namespace SysWeaver.MicroService
             {
                 new ProblemAction("Allow IP", String.Concat("Allow ", ip, ": connections with it are never flagged"), String.Concat("../ServerManager/AllowIp?\"", ip, "\""), null,
                     String.Concat("Allow ", ip, "? Connections with it will never be flagged as an intruder")),
+                ProblemAction.LookupIp(ip),
             };
             if (a != null)
             {

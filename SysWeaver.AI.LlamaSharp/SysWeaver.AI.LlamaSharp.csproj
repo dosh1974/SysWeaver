@@ -21,12 +21,13 @@
     <ProjectReference Include="..\SysWeaver.AI\SysWeaver.AI.csproj" />
   </ItemGroup>
 
-	<Target Name="EmbedLocal" BeforeTargets="BeforeBuild">
+	<Target Name="EmbedLocal" BeforeTargets="BeforeBuild" DependsOnTargets="EmbedLocalInputs" Inputs="$(EmbedLocalInputsFile)" Outputs="$(EmbedLocalStamp)">
 		<Exec Command="rmdir /S /Q .\srcWeb\ai\icons\.opt" ContinueOnError="true" />
 		<Exec Command="..\_tools\svg_opt\SvgOpt.exe -Compare .\WebCompare .\srcWeb\ai\icons\*.svg .\srcWeb\ai\icons\.opt\" />
 		<Exec Command="..\_tools\compress\Compress.exe -Methods br .\srcWeb\ai\icons\.opt\* .\web\ai\icons" />
 		<ItemGroup>
 			<EmbeddedResource Include="web\**\*.br" Visible="false" />
 		</ItemGroup>
+		<Touch Files="$(EmbedLocalStamp)" AlwaysCreate="true" />
 	</Target>
 </Project>

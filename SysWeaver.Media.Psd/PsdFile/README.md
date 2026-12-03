@@ -24,7 +24,7 @@ This folder holds the code of the "Photoshop PSD FileType Plugin for Paint.NET" 
 | [`Layers/`](Layers/README.md) | Layers, channels, masks, blending ranges and additional layer information |
 | [`PsdFile.cs`](PsdFile.cs) | `PsdFile`: the document (load, save, header fields, layers, composite image), plus the `PsdColorMode` and `PsdFileVersion` enums |
 | [`ImageResource.cs`](ImageResource.cs) | `ImageResource` base class, the `ResourceID` enum and `ImageResourceFactory` |
-| [`LoadContext.cs`](LoadContext.cs) | `LoadContext`: text encoding and virtual callbacks invoked while layers are loaded |
+| [`LoadContext.cs`](LoadContext.cs) | `LoadContext`: text encoding, whether the layer image data is loaded (`LoadLayerImageData`, off by default), whether the composite image data is read into a pooled buffer (`PoolCompositeImageData`) and virtual callbacks invoked while layers are loaded |
 | [`PsdBinaryReader.cs`](PsdBinaryReader.cs) | Big-endian reader for PSD primitives (Pascal / Unicode strings, rectangles, fixed point values) |
 | [`PsdBinaryWriter.cs`](PsdBinaryWriter.cs) | Big-endian writer, the counterpart of `PsdBinaryReader` |
 | [`PsdBlockLengthWriter.cs`](PsdBlockLengthWriter.cs) | Writes a block length placeholder and patches it when the block is complete |

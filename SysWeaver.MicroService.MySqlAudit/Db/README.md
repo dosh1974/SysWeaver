@@ -2,7 +2,7 @@
 
 [⬆ SysWeaver.MicroService.MySqlAudit](../README.md)
 
-> Database row types (SimpleStack ORM) for the two MySQL tables that hold the API audit trail.
+> Database row types (SysWeaver.Db) for the two MySQL tables that hold the API audit trail.
 
 | | |
 |---|---|
@@ -11,7 +11,7 @@
 
 ## Purpose
 
-[`MySqlApiAuditService`](../MySqlApiAuditService.cs) stores audited calls through these internal (`sealed`, non-public) classes in the `SysWeaver.MicroService.Db` namespace. Attributes on the classes set the table name (`[Alias]`), keys, indices, partitioning and string limits. The `TableData*` attributes control how the *Admin / Audit* tables display the rows: links to the API page, to the active session and to the client, user icons, and JSON formatting.
+[`MySqlApiAuditService`](../MySqlApiAuditService.cs) stores audited calls through these internal (`sealed`, non-public) classes in the `SysWeaver.MicroService.Db` namespace. Attributes on the classes set the table name (`[DbTable]`), keys, indices, partitioning and string limits. The `TableData*` attributes control how the *Admin / Audit* tables display the rows: links to the API page, to the active session and to the client, user icons, and JSON formatting.
 
 ## Contents
 
@@ -23,4 +23,4 @@
 ## Relationships
 
 - **Part of:** [SysWeaver.MicroService.MySqlAudit](../README.md)
-- **Uses:** [SysWeaver.DbSimpleStack.MySql](../../SysWeaver.DbSimpleStack.MySql/README.md) (ORM attributes), [SysWeaver.Common](../../SysWeaver.Common/README.md) (`TableData*` display attributes in `SysWeaver.Data`)
+- **Uses:** [SysWeaver.Db](../../Db/SysWeaver.Db/) (row attributes), [SysWeaver.Db.MySql](../../Db/SysWeaver.Db.MySql/), [SysWeaver.Common](../../SysWeaver.Common/README.md) (`TableData*` display attributes in `SysWeaver.Data`)

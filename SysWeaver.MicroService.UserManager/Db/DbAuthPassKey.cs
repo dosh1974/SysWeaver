@@ -39,13 +39,15 @@ namespace SysWeaver.MicroService.Db
         /// The public key
         /// </summary>
         [DbNotNull]
-        [DbBinary(Compressor = null)]
+        [DbBinary]   // stored with a DbBinaryHeader (zstd when smaller); values without one (other code) get it on the first ensure
+        [DbLength(16777215)]   // MIGRATION: the legacy column type of the old DbSimpleStack (no DDL needed on existing tables, new tables get the same type)
         public byte[] PublicKey { get; set; }
 
         /// <summary>
         /// The user handle (user.id) that the credential was created with, null for credentials created before this was stored (the handle is then the user guid)
         /// </summary>
-        [DbBinary(Compressor = null)]
+        [DbBinary]   // stored with a DbBinaryHeader (zstd when smaller); values without one (other code) get it on the first ensure
+        [DbLength(16777215)]   // MIGRATION: the legacy column type of the old DbSimpleStack (no DDL needed on existing tables, new tables get the same type)
         public byte[] UserHandle { get; set; }
 
         /// <summary>

@@ -176,7 +176,7 @@ namespace SysWeaver.Net
             {
                 try
                 {
-                    fi.LastAccessTimeUtc = DateTime.UtcNow;
+                    PathExt.TouchAccess(fi);
                 }
                 catch
                 {

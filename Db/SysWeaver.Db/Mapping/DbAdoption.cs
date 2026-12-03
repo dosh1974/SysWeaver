@@ -236,6 +236,14 @@ namespace SysWeaver.Db
                     useActual = !sameCustom;
                     return DbCompat.Compatible;
                 }
+                if (ak == DbTypeKind.Int8 || ak == DbTypeKind.UInt8)
+                {
+                    // MySql BOOL is TINYINT(1): a plain TINYINT differs in the display width only (legacy tables, columns added by older tools):
+                    // false / true are stored as 0 / 1 and read as value != 0, nothing is lost
+                    useActual = true;
+                    note = "an 8 bit integer column read as value != 0";
+                    return DbCompat.Compatible;
+                }
                 if (IsInt(ak))
                 {
                     useActual = true;
@@ -520,7 +528,9 @@ namespace SysWeaver.Db
             var collationDiffers = false;
             if (IsText(a.Type.Kind) && (c.Member.UnderlyingType == typeof(String) || c.Member.UnderlyingType == typeof(char)))
             {
-                if ((c.Type.Text & DbTextOptions.Ascii) == 0 && !FullUnicode(a.CharSet) && !String.Equals(a.CharSet, "ascii", StringComparison.OrdinalIgnoreCase))
+                // [DbText(Collation = "...")] naming the column's own collation states its character set (ex: a legacy latin1 / utf8mb3 table)
+                var declared = c.Type.Collation != null && SameCollation(c.Type.Collation, a.Collation);
+                if (!declared && (c.Type.Text & DbTextOptions.Ascii) == 0 && !FullUnicode(a.CharSet) && !String.Equals(a.CharSet, "ascii", StringComparison.OrdinalIgnoreCase))
                 {
                     xc = DbCompat.Lossy;
                     notUnicode = true;
@@ -536,6 +546,17 @@ namespace SysWeaver.Db
                 }
             }
             return new DbColumnAdoption(tc, match, useActual, note, nc, xc, notUnicode, asciiOnly, collationDiffers);
+        }
+
+        /// <summary>
+        /// Two collation names are the same collation (MySql 8.0.30+ reports utf8_* as utf8mb3_*)
+        /// </summary>
+        static bool SameCollation(String declared, String actual)
+        {
+            if (actual == null)
+                return false;
+            static String Norm(String x) => x.StartsWith("utf8mb3_", StringComparison.OrdinalIgnoreCase) ? String.Concat("utf8_", x.AsSpan(8)) : x;
+            return String.Equals(Norm(declared), Norm(actual), StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>

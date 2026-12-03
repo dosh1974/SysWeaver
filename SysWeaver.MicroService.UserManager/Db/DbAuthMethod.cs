@@ -21,6 +21,7 @@ namespace SysWeaver.MicroService.Db
         /// </summary>
         // MIGRATION: default(DateTime) is rejected on write now (old: stored 0001-01-01); every insert must set it
         [DbIndex]
+        [DbPrecision(0)]   // MIGRATION: the legacy column type of the old DbSimpleStack (no DDL needed on existing tables, new tables get the same type)
         public DateTime Created { get; set; }
 
         /// <summary>
@@ -28,6 +29,7 @@ namespace SysWeaver.MicroService.Db
         /// </summary>
         // MIGRATION: default(DateTime) is rejected on write now (old: stored 0001-01-01); every insert / update must set it
         [DbIndex]
+        [DbPrecision(0)]   // MIGRATION: the legacy column type of the old DbSimpleStack (no DDL needed on existing tables, new tables get the same type)
         public DateTime LastUsed { get; set; }
 
     }

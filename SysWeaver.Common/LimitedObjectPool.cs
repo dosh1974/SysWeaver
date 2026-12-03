@@ -69,7 +69,7 @@ namespace SysWeaver
         /// Any Dispose calls to objects not in the cache will call the disposer functions directly.
         /// Calling Dispose more than once does nothing.
         /// </summary>
-        /// <remarks>If a disposer function is supplied, this method may sleep a few milliseconds to make sure that objects returned concurrently are disposed too</remarks>
+        /// <remarks>If a disposer function is supplied and objects are in use, this method may sleep a few milliseconds to make sure that objects returned concurrently are disposed too</remarks>
         public void Dispose()
         {
             if (Interlocked.Exchange(ref InternalMaxCached, 0) == 0)
@@ -93,7 +93,9 @@ namespace SysWeaver
                         }
                     }
                     // An object returned concurrently (pushed after this clearing of the cache) is disposed by the returning thread itself (see OnDisposeFn).
-                    // Sleep a bit and re-try anyway, this makes the Dispose slower than it need but it's better to play it safe than having undisposed resources
+                    // Sleep a bit and re-try anyway (only if objects are in use, so that one can be returned concurrently), this makes the Dispose slower than it need but it's better to play it safe than having undisposed resources
+                    if (Interlocked.Read(ref InternalInUse) <= 0)
+                        break;
                     Thread.Sleep(5);
                 } while (cache.TryPeek(out var _));
             }else

@@ -33,6 +33,7 @@ namespace SysWeaver.Chat.MySql
         /// The time when this message was created
         /// </summary>
         [DbIndex]
+        [DbPrecision(0)]   // MIGRATION: the legacy column type of the old DbSimpleStack (no DDL needed on existing tables, new tables get the same type)
         public DateTime Time { get; set; }
 
         /// <summary>
@@ -50,6 +51,7 @@ namespace SysWeaver.Chat.MySql
         /// <summary>
         /// The format of the supplied text
         /// </summary>
+        [DbType(DbTypeKind.Int8)]   // MIGRATION: the legacy column type of the old DbSimpleStack (no DDL needed on existing tables, new tables get the same type)
         public Byte Format { get; set; }
 
         /// <summary>

@@ -29,13 +29,14 @@
   </ItemGroup>
 
 
-	<Target Name="EmbedLocal" BeforeTargets="BeforeBuild">
+	<Target Name="EmbedLocal" BeforeTargets="BeforeBuild" DependsOnTargets="EmbedLocalInputs" Inputs="$(EmbedLocalInputsFile)" Outputs="$(EmbedLocalStamp)">
 		<Exec Command="..\_tools\compress\Compress.exe -Methods br .\srcData\* .\data" />
 		<ItemGroup>
 			<EmbeddedResource Include="data\**\*.br" Visible="false" />
 			<!-- The quantized model doesn't compress, Compress.exe copies it as is -->
 			<EmbeddedResource Include="data\**\*.ftz" Visible="false" />
 		</ItemGroup>
+		<Touch Files="$(EmbedLocalStamp)" AlwaysCreate="true" />
 	</Target>
 
 </Project>

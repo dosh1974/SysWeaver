@@ -4,6 +4,7 @@
  * .sw-state). Here only the Home specifics:
  *  - the header (.HomeHead): the user picture (img.UserImage, an upload target when the custom user image service exists) before the
  *    application name and the greeting + description line, the status badge (.HomeStatus with a .HomeDot) right;
+ *  - the passkey card (.HomePassKey, accent colored, above everything else);
  *  - the KPI row (.HomeKpis: auto fitting tiles, two per row on phones), the server facts strip (.HomeFacts), the shortcuts
  *    (.QuickLinks), the cards (.HomeCards: recent pages, most used, problems) and the getting started hint (.HomeHint).
  * Uses the Sw tokens (--sw-*), so every theme applies; flat (no shadows, no gradients). The body keeps the transparent background of embedded
@@ -38,6 +39,27 @@ img.UserImage {
     html.Embedded img.UserImage:not(.CanUpload) {
         display: none;
     }
+
+/* ===== The passkey card (homePassKey): "Sign in easier and more secure", on top in the accent color ===== */
+
+.sw-card.HomePassKey {
+    margin-bottom: var(--sw-space-5, 1.25rem);
+    border-color: var(--sw-accent1);
+    background: color-mix(in srgb, var(--sw-accent1) 10%, var(--sw-surface, var(--sw-bg)));
+}
+
+    .sw-card.HomePassKey .sw-card-title {
+        color: var(--sw-text-accent, var(--sw-accent1));
+    }
+
+.HomePassKeyText, .HomePassKeyStatus {
+    margin: 0;
+}
+
+.HomePassKeyStatus {
+    margin-top: var(--sw-space-2, 0.5rem);
+    color: var(--sw-danger, var(--sw-text));
+}
 
     /* CanUpload: set by home.js when the image is an upload target (Sw.Upload.Target: click, Enter / Space, drop). */
     img.UserImage.CanUpload {

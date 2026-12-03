@@ -207,9 +207,16 @@ namespace SysWeaver
                 if (seen.TryGetValue(fp, out var wasAll) && (wasAll || !allowAll))
                     continue;
                 seen[fp] = allowAll;
+                bool created = !Directory.Exists(fp);
                 PathExt.EnsureFolderExist(fp);
                 if (allowAll)
-                    PlatformTools.Current.MakeDirectoryAccessableToEveryOne(fp);
+                {
+                    //  A new folder is fully set up, an existing one is only checked (the folder itself, processing the content is slow on Linux)
+                    if (created)
+                        PlatformTools.Current.MakeDirectoryAccessableToEveryOne(fp);
+                    else
+                        PathExt.EnsureAllAccess(fp);
+                }
                 //  Windows only: on Unix writing the attributes back makes .NET chmod away the write bits (portability-cov-4)
                 if (!OperatingSystem.IsWindows())
                     continue;

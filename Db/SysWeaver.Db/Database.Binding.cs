@@ -37,6 +37,29 @@ namespace SysWeaver.Db
         /// </summary>
         internal int AllocSlot() => Interlocked.Increment(ref NextSlot);
 
+        int RawSlots;
+
+        /// <summary>
+        /// The most raw SQL texts that get a statement slot (a cached command per session). Typed statements are keyed by their shape (a finite
+        /// set), raw SQL by its text: code that embeds values in the text (literals, DbRaw) makes a new text per value, and every slot grows the
+        /// command arrays of every pooled session for the Database's lifetime (slots are never reused, the statement cache evicts the statement
+        /// but not its slot). Beyond this, a new raw text runs with slot 0: a command per execution, nothing kept.
+        /// </summary>
+        internal const int MaxRawSlots = 4096;
+
+        /// <summary>
+        /// A slot for a new raw SQL statement, 0 (not cached) once <see cref="MaxRawSlots"/> raw texts got one
+        /// </summary>
+        internal int AllocRawSlot()
+        {
+            var n = Interlocked.Increment(ref RawSlots);
+            if (n <= MaxRawSlots)
+                return AllocSlot();
+            if (n == MaxRawSlots + 1)
+                Msg?.AddMessage(String.Concat(TheLogPrefix, MaxRawSlots.ToString(), " distinct raw SQL texts: new ones are no longer cached per session (values embedded in the SQL text? use interpolation holes: they are parameters)"), MessageLevels.Info);
+            return 0;
+        }
+
         /// <summary>
         /// Number of statements chosen for server side prepare (capped by DbProvider.PrepareLimit for the Database's lifetime)
         /// </summary>

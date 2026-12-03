@@ -146,6 +146,13 @@ namespace SysWeaver.Db
         /// </summary>
         internal static readonly ConditionalWeakTable<Object, Object> PartialRows = new();
 
+        /// <summary>
+        /// The most rows of ONE read that are marked as partial (the guard is for a coding mistake, which the first rows of a read reveal):
+        /// marking every row of a read of millions of rows (an id list read with Columns(...)) cost a locked table insert per row and kept the
+        /// table's arrays at hundreds of MB.
+        /// </summary>
+        internal const int MaxPartialMarks = 1024;
+
         #region Open / busy / dispose
 
         internal async ValueTask OpenCoreAsync(Database db, CancellationToken ct)
@@ -989,11 +996,12 @@ namespace SysWeaver.Db
                     await BufferedRowsAsync(res, mat, target, max, markPartial, ct);
                     return target;
                 }
+                var marks = 0;
                 while (res.Rows < max && await r.ReadAsync(ct))
                 {
                     T row = default;
                     mat.Read(r, ref row);
-                    if (markPartial)
+                    if (markPartial && ++marks <= MaxPartialMarks)
                         PartialRows.AddOrUpdate(row, PartialMarker);
                     target.Add(row);
                     ++res.Rows;
@@ -1024,11 +1032,12 @@ namespace SysWeaver.Db
             rows.Expect(target.Capacity);
             try
             {
+                var marks = 0;
                 while (res.Rows < max && await r.ReadAsync(ct))
                 {
                     T row = default;
                     mat.Read(r, ref row);
-                    if (markPartial)
+                    if (markPartial && ++marks <= MaxPartialMarks)
                         PartialRows.AddOrUpdate(row, PartialMarker);
                     rows.Add(row);
                     ++res.Rows;

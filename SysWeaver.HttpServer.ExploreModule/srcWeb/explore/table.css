@@ -812,6 +812,11 @@ html.sw-table-padded:has(body.sw-table-pagebody) {
     cursor: pointer;
 }
 
+/* A column without filters (ex: the row actions): no controls, so the filter rows never widen it */
+.sw-table-frow > td.sw-table-fnone > * {
+    display: none;
+}
+
 .sw-table-fop option {
     background: var(--sw-bg);
     color: var(--sw-fg);
@@ -947,6 +952,30 @@ html.sw-table-padded:has(body.sw-table-pagebody) {
 /* (keyboard focus in a row: the hover colour, so the focused row reads as one line across the pinned columns) */
 .sw-table-body tr:focus-within {
     --sw-table-rowbg: var(--sw-table-row-hover);
+}
+
+/* A marked row (table.js IsMarked: a MarkRow column, C# TableDataMarkRowAttribute, ex: the caller's own account): an accent tint, also
+   hovered or focused, and an accent edge at its start; its card gets an accent outline (below, and the template cards further down) */
+.sw-table-body tr.sw-table-mark {
+    --sw-table-rowbg: color-mix(in srgb, var(--sw-accent1) 10%, var(--sw-table-row));
+}
+
+    .sw-table-body tr.sw-table-mark:focus-within {
+        --sw-table-rowbg: color-mix(in srgb, var(--sw-accent1) 14%, var(--sw-table-row-hover));
+    }
+
+@media (hover: hover) {
+    .sw-table-body tr.sw-table-mark:hover {
+        --sw-table-rowbg: color-mix(in srgb, var(--sw-accent1) 14%, var(--sw-table-row-hover));
+    }
+}
+
+.sw-table:not(.sw-table-cards) .sw-table-body tr.sw-table-mark > td:first-child {
+    box-shadow: inset 3px 0 0 var(--sw-accent1);
+}
+
+.sw-table-cards .sw-table-body tr.sw-table-mark {
+    box-shadow: inset 0 0 0 2px var(--sw-accent1);
 }
 
 .sw-table:not(.sw-table-cards) .sw-table-body td {
@@ -2000,13 +2029,17 @@ html.sw-table-padded:has(body.sw-table-pagebody) {
     height: 8px;
     border-radius: 50%;
     background: var(--sw-ok, var(--sw-accent1));
-    /* After a data request: back to its size over 0.25 s (table.js LiveDot) */
-    transition: transform 0.25s ease-out;    /* SwWeb:allow ux-mot-2 (an activity indicator: the request and the refresh must be seen in every theme, also with a small --sw-motion) */
+    /* After a data request: back to its size over 0.25 s (table.js LiveDot). It grows with a ring in its own colour (box-shadow), not
+       a transform: a transform animation is composited, and while it runs the browser puts the content painted after the dot (the
+       whole table, its header and the search box) on layers too, which changes the text rendering (subpixel to grayscale) and back:
+       the page blinked at every refresh, best seen in light themes. A box-shadow is only painted. */
+    box-shadow: 0 0 0 0 var(--sw-ok, var(--sw-accent1));
+    transition: box-shadow 0.25s ease-out;    /* SwWeb:allow ux-mot-2 (an activity indicator: the request and the refresh must be seen in every theme, also with a small --sw-motion) */
 }
 
-    /* A data request runs: the dot grows quickly (and stays big until the answer is in) */
+    /* A data request runs: the dot grows quickly (and stays big until the answer is in): 3 px on each side, 14 px */
     .sw-table-live-dot.sw-table-live-busy {
-        transform: scale(1.75);
+        box-shadow: 0 0 0 3px var(--sw-ok, var(--sw-accent1));
         transition-duration: 0.08s;    /* SwWeb:allow ux-mot-2 (the start of the activity indicator above) */
     }
 
@@ -3073,11 +3106,31 @@ html.sw-table-padded:has(body.sw-table-pagebody) {
     border-bottom: none;
 }
 
+/* A pinned row actions column (sw-table-actpin) with a filler: the actions are shown at the frame edge and the filler before them
+   (the free width opens between the values and the actions, the buttons line up with the page's own buttons above the table). Only
+   drawn so, the cells keep their order: the actions move right by the filler width, the filler left by the actions width
+   (`--sw-table-actw`, table.js UpdateFill); the grid fits the frame then, so nothing scrolls sideways under them. */
+.sw-table-filled.sw-table-actpin:not(.sw-table-cards):not(.sw-table-narrow) .sw-table-grid tr > :last-child {
+    transform: translateX(var(--sw-table-fill, 0px));
+}
+
+.sw-table-filled.sw-table-actpin:not(.sw-table-cards):not(.sw-table-narrow) .sw-table-grid tr::after {
+    transform: translateX(calc(-1 * var(--sw-table-actw, 0px)));
+}
+
+.sw-table-filled.sw-table-actpin:not(.sw-table-cards):not(.sw-table-narrow) .sw-table-grid .sw-table-head::after {
+    border-top-right-radius: 0;
+}
+
+.sw-table-filled.sw-table-actpin:not(.sw-table-cards):not(.sw-table-narrow) .sw-table-head th:last-child {
+    border-top-right-radius: var(--sw-radius);
+}
+
 /* Row actions (table.js UpdatePins, QuietCell span.sw-table-actbox / button.sw-table-rowmenu): a real Actions column, pinned at the
    right edge, with the buttons on every row (UX guide LST-2: always visible, quiet at rest; never 0 px wide, never over a value).
-   On mouse screens whose columns fill the frame, rows with three or more actions get a narrow pinned column with a quiet row menu
-   button instead (sw-table-actmenu: the row's actions, with their confirmations); the cell menu (right click, Space, Shift+F10)
-   lists them too. */
+   On mouse screens, when a row has two or more actions (sw-table-actmenu), each row shows its main action (the first one that isn't
+   destructive, sw-table-actfirst) as a button and a quiet row menu button with the others (with their confirmations); a row with one
+   action shows it (sw-table-actone). The column keeps its title. The cell menu (right click, Space, Shift+F10) lists all of them too. */
 .sw-table-actbox {
     display: contents;
 }
@@ -3087,27 +3140,28 @@ html.sw-table-padded:has(body.sw-table-pagebody) {
 }
 
 @media (hover: hover) {
-    /* The row menu button (no room for the buttons at the row end); the column title is kept for screen readers only */
+    /* (right aligned, the title too: the row menu buttons line up at the edge, whatever the width of the main action) */
     .sw-table-actmenu:not(.sw-table-narrow):not(.sw-table-cards) .sw-table-head > th:last-child {
-        padding: 0;
+        text-align: right;
     }
 
-        .sw-table-actmenu:not(.sw-table-narrow):not(.sw-table-cards) .sw-table-head > th:last-child > * {
-            position: absolute;
-            width: 1px;
-            height: 1px;
-            overflow: hidden;
-            clip-path: inset(50%);
-            white-space: nowrap;
+        .sw-table-actmenu:not(.sw-table-narrow):not(.sw-table-cards) .sw-table-head > th:last-child > .sw-table-th {
+            justify-content: flex-end;
         }
 
     .sw-table-actmenu:not(.sw-table-narrow):not(.sw-table-cards) .sw-table-body tr > td:last-child {
-        padding: 0 2px;
-        text-align: center;
+        padding-right: 2px;
+        white-space: nowrap;
+        text-align: right;
     }
 
-    .sw-table-actmenu:not(.sw-table-narrow):not(.sw-table-cards) .sw-table-body tr > td:last-child > .sw-table-actbox {
+    /* (only the main action stays a button, the menu has the others) */
+    .sw-table-actmenu:not(.sw-table-narrow):not(.sw-table-cards) .sw-table-body tr > td:last-child:not(.sw-table-actone) > .sw-table-actbox > button.sw-cell-action:not(.sw-table-actfirst) {
         display: none;
+    }
+
+    .sw-table-actmenu:not(.sw-table-narrow):not(.sw-table-cards) .sw-table-body tr > td.sw-table-actone:last-child > .sw-table-rowmenu {
+        display: none !important;
     }
 
     .sw-table-actmenu:not(.sw-table-narrow):not(.sw-table-cards) .sw-table-body tr > td:last-child > .sw-table-rowmenu {
@@ -3139,14 +3193,10 @@ html.sw-table-padded:has(body.sw-table-pagebody) {
         background: var(--sw-surface, var(--sw-bg));
     }
 
-    /* (a final action in the narrow column: the check mark, the tool tip says what was done) */
+    /* (a final action in the column: the done note keeps its words, the column has the room of the main action) */
     .sw-table-actmenu:not(.sw-table-narrow):not(.sw-table-cards) .sw-table-body tr > td:last-child > .sw-table-done {
         margin: 0;
     }
-
-        .sw-table-actmenu:not(.sw-table-narrow):not(.sw-table-cards) .sw-table-body tr > td:last-child > .sw-table-done > span {
-            display: none;
-        }
 }
 
 /* A final (destructive) row action that succeeded (table.js MarkActed sw-table-actfinal: an ended session, a killed process): the
@@ -3491,6 +3541,83 @@ html.sw-table-padded:has(body.sw-table-pagebody) {
     gap: 4px;
 }
 
+/* Template cards (table.js CardActMenu): the actions menu of a card with two or more actions is a kebab at the end of the card's head
+   (top right), quiet at rest like the row menu of the grid; the foot that held only the actions takes no room */
+.sw-table-cardkebab {
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 32px;
+    height: 32px;
+    margin: -4px -8px 0 auto;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: var(--sw-radius);
+    background: transparent;
+    color: var(--sw-text-2);
+    cursor: pointer;
+    transition: color var(--sw-dur-1), background-color var(--sw-dur-1), border-color var(--sw-dur-1);
+}
+
+    .sw-table-cardkebab > .sw-icon {
+        width: 18px;
+        height: 18px;
+    }
+
+    .sw-table-cardkebab:is(:focus-visible, [aria-expanded="true"]) {
+        border-color: var(--sw-border-strong);
+        background: var(--sw-surface, var(--sw-bg));
+        color: var(--sw-text);
+    }
+
+@media (hover: hover) {
+    .sw-table-cardkebab:hover {
+        border-color: var(--sw-border-strong);
+        background: var(--sw-surface, var(--sw-bg));
+        color: var(--sw-text);
+    }
+}
+
+/* (touch screens and the touch density, also with a mouse: a finger sized target, INP-24) */
+@media (pointer: coarse) {
+    .sw-table-cardkebab {
+        width: 44px;
+        height: 44px;
+        margin: -10px -12px 0 auto;
+    }
+}
+
+:root[data-density="touch"] .sw-table-cardkebab,
+html.SwMobile:not([data-density]) .sw-table-cardkebab {
+    width: 44px;
+    height: 44px;
+    margin: -10px -12px 0 auto;
+}
+
+/* (the grid's row menu button keeps its size in the touch density: an invisible 44 px hit area, as the small controls, components.css) */
+:root[data-density="touch"] .sw-table-rowmenu,
+html.SwMobile:not([data-density]) .sw-table-rowmenu {
+    position: relative;
+    /* (the hit area reaches 8 px past the button: the gap keeps it off the main action next to it, INP-24) */
+    margin-inline-start: 8px;
+}
+
+    :root[data-density="touch"] .sw-table-rowmenu::after,
+    html.SwMobile:not([data-density]) .sw-table-rowmenu::after {
+        content: "";
+        position: absolute;
+        inset: min(0px, (100% - 2.75rem) / 2);
+    }
+
+    .sw-table-cardkebab:focus-visible {
+        outline: 2px solid var(--sw-focus, var(--sw-accent1));
+        outline-offset: 1px;
+    }
+
+.sw-card-foot.sw-table-cardfoot-empty {
+    display: none;
+}
+
 /* Narrow tool bars (phones, 390 px): Download, Refresh, Density and the cards / grid switch go into the overflow menu (table.js
    MoreMenu), so the search field keeps a usable width ("Search..." instead of "Sea") */
 .sw-table-toolbar .sw-table-morebtn2 {
@@ -3550,9 +3677,17 @@ html.sw-table-padded:has(body.sw-table-pagebody) {
         min-width: 0;
     }
 
-/* Changed values of a live refresh: the same 1 s colour fade as a grid cell (no movement) */
-.sw-table-carditem.sw-flash > * {
-    --sw-table-flash: color-mix(in srgb, var(--sw-accent2) 25%, var(--sw-bg));
+/* A marked item (table.js IsMarked): an accent outline around its card */
+.sw-table-carditem.sw-table-mark > * {
+    border-color: var(--sw-accent1);
+    box-shadow: 0 0 0 1px var(--sw-accent1);
+}
+
+/* Changed values of a live refresh: the same 1 s colour fade as a grid cell (no movement), on the changed values only (table.js
+   PatchCard: the card stays, the cells and texts that changed are tinted), not on the whole card */
+.sw-table-carditem .sw-flash {
+    --sw-table-flash: color-mix(in srgb, var(--sw-accent2) 25%, transparent);
+    border-radius: var(--sw-radius-sm, 4px);
     /* SwWeb:allow ux-mot-2 (the 1 s colour fade of the grid's changed values: no movement) */
     animation: sw-table-flash 1s ease;
 }

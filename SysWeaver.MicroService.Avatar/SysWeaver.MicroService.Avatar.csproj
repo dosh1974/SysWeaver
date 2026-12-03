@@ -20,13 +20,14 @@
   </ItemGroup>
 
 
-	<Target Name="EmbedLocal" BeforeTargets="BeforeBuild">
+	<Target Name="EmbedLocal" BeforeTargets="BeforeBuild" DependsOnTargets="EmbedLocalInputs" Inputs="$(EmbedLocalInputsFile)" Outputs="$(EmbedLocalStamp)">
 		<Exec Command="rmdir /S /Q .\srcData\.opt" />
 		<Exec Command="..\_tools\svg_opt\SvgOpt.exe -Compare .\WebCompare -RemoveSize .\srcData\*.svg .\srcData\.opt\" />
 		<Exec Command="..\_tools\compress\Compress.exe -Methods br .\srcData\.opt\* .\data" />
 		<ItemGroup>
 			<EmbeddedResource Include="data\**\*.br" Visible="false" />
 		</ItemGroup>
+		<Touch Files="$(EmbedLocalStamp)" AlwaysCreate="true" />
 	</Target>
 
 </Project>

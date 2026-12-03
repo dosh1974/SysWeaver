@@ -9,8 +9,8 @@ namespace SysWeaver.Data
     [AttributeUsage(AttributeTargets.Field | AttributeTargets.Property)]
     public class TableDataUrlAttribute : TableDataRawFormatAttribute
     {
-
-
+        public static readonly TableDataRawFormatAttribute Default = new TableDataUrlAttribute();
+        
         /// <summary>
         /// A clickable link.
         /// </summary>

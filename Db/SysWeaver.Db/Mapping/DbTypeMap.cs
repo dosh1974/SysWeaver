@@ -481,7 +481,7 @@ namespace SysWeaver.Db
                     f |= DbMemberFlags.Computed;
                 if (Attribute.IsDefined(info, typeof(DbVersionAttribute), true))
                     f |= DbMemberFlags.Version;
-                if (Attribute.IsDefined(info, typeof(DbSensitiveAttribute), true))
+                if (Attribute.IsDefined(info, typeof(DbSensitiveAttribute), true) || Attribute.IsDefined(info, typeof(DbProtectAttribute), true))
                     f |= DbMemberFlags.Sensitive;
                 if (key != null)
                     keys.Add((null, key.Order));
@@ -818,6 +818,9 @@ namespace SysWeaver.Db
                 return ((IDbValueConverter)Activator.CreateInstance(conv.ConverterType)).ColumnType;
             if (Attribute.IsDefined(info, typeof(DbBlobAttribute), true))
                 return Binary(len);
+            // a String with [DbBinary] / [DbProtect]: its UTF-8 bytes in a binary column (DbStringCodec)
+            if (t == typeof(String) && (Attribute.IsDefined(info, typeof(DbBinaryAttribute), true) || Attribute.IsDefined(info, typeof(DbProtectAttribute), true)))
+                return Binary(len);
             if (Json(info, t) is { } json)
                 return json;
             if (t.IsEnum)
@@ -838,7 +841,7 @@ namespace SysWeaver.Db
                 return new DbColumnType(len.Fixed ? DbTypeKind.FixedString : DbTypeKind.String, len.Length, Text: opts, Collation: coll);
             }
             if (DbJson.IsBinaryType(t))
-                return Binary(len);
+                return Binary(len, !Attribute.IsDefined(info, typeof(DbComputedAttribute), true));
             if (t == typeof(Guid))
             {
                 // A byte layout other than RFC 4122 is 16 bytes in a binary column on every server (MySql BINARY(16), PostgreSql bytea), a

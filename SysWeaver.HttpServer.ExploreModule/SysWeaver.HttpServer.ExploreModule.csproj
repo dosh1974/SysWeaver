@@ -18,13 +18,14 @@
     <ProjectReference Include="..\SysWeaver.HttpServer\SysWeaver.HttpServer.csproj" />
   </ItemGroup>
 
-	<Target Name="EmbedLocal" BeforeTargets="BeforeBuild">
+	<Target Name="EmbedLocal" BeforeTargets="BeforeBuild" DependsOnTargets="EmbedLocalInputs" Inputs="$(EmbedLocalInputsFile)" Outputs="$(EmbedLocalStamp)">
 		<Exec Command="..\_tools\compress\Compress.exe -Methods br .\srcWeb\*+ .\web" />
 		<Exec Command="..\_tools\compress\Compress.exe -Methods br .\srcData\*+ .\data" />
 		<ItemGroup>
 			<EmbeddedResource Include="web\**\*.br" Visible="false" />
 			<EmbeddedResource Include="data\**\*.br" Visible="false" />
 		</ItemGroup>
+		<Touch Files="$(EmbedLocalStamp)" AlwaysCreate="true" />
 	</Target>
 
 

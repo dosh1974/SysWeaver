@@ -75,6 +75,28 @@ namespace SysWeaver.Db
         public readonly IDbValueConverter Converter;
 
         /// <summary>
+        /// The stored bytes only mean something to the client (compressed / serialized / encrypted with a random nonce: [DbBinary] with a
+        /// compressor, [DbBlob], [DbProtect]): the server can't compare, order, index, filter or search them (IS NULL works).
+        /// </summary>
+        public bool IsOpaque => Converter is IDbCodec { Opaque: true };
+
+        /// <summary>
+        /// Equal values are equal stored bytes but their order means nothing (an uncompressed String with [DbBinary], [DbProtect(Find = true)]):
+        /// only == / != / Contains (IN) against a value work on the server.
+        /// </summary>
+        public bool IsEqualityOnly => Converter is IDbCodec { EqualityOnly: true };
+
+        /// <summary>
+        /// [DbProtect]: the stored value is encrypted
+        /// </summary>
+        public bool IsProtected => Converter is IDbProtectable { Protected: true };
+
+        /// <summary>
+        /// The stored bytes start with the one byte header of <see cref="DbBinaryHeader"/> (empty / uncompressed / the compressor)
+        /// </summary>
+        public bool HasBinaryHeader => Converter is IDbCodec { Headered: true };
+
+        /// <summary>
         /// For <see cref="DbMember{TRow, TValue}"/> only.
         /// </summary>
         protected DbMember(MemberInfo info, Type type, String column, int index, in DbColumnType dbType)

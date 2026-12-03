@@ -24,7 +24,7 @@ namespace SysWeaver.MicroService
     [OptionalDep<IQrCodeService>]
     //  Menu icons: svg urls of this module (srcWeb/icons), so the shell needs no passkey icon class (the classes stay in auth/Passkey.css for older shells).
     [WebApiUrl("auth/passkey")]
-    [WebMenuEmbedded("User", "User/AddPassKey", "Add passkey", "auth/AddPassKey.html", "Click to add a passkey for this device", "icons/passkey_add.svg", 31, "", false, nameof(SysWeaver) + "." + nameof(MicroService) + "." + nameof(PassKeyService) + "." + nameof(PassKeyService.CanCreateLocalPassKey))]
+    [WebMenuEmbedded("User", "User/AddPassKey", "Add passkey", "auth/AddPassKey.html?start=1", "Add a passkey on this device: your browser asks for it at once", "icons/passkey_add.svg", 31, "", false, nameof(SysWeaver) + "." + nameof(MicroService) + "." + nameof(PassKeyService) + "." + nameof(PassKeyService.CanCreateLocalPassKey))]
     [WebMenuEmbedded("User", "User/AddPassKeyOther", "Add passkey (other device)", "auth/AddPassKeyOnOtherDevice.html", "Click to show a QR code that can be used to add a passkey on some other device", "IconAddPasskeyOther", 32, "", false, nameof(SysWeaver) + "." + nameof(MicroService) + "." + nameof(PassKeyService) + "." + nameof(PassKeyService.CanCreateRemotePassKey))]
     [WebMenuEmbedded("User", "User/MyPassKeys", "My passkeys", "auth/MyPassKeys.html", "Click to see and manage your passkeys", "icons/passkey_use.svg", 33, "", false, nameof(SysWeaver) + "." + nameof(MicroService) + "." + nameof(PassKeyService) + "." + nameof(PassKeyService.CanManagePassKeys))]
     [WebMenuEmbedded("User", "User/UsePassKey", "Sign in with passkey", "auth/UsePassKey.html", "Click to sign in using a passkey", "icons/passkey_use.svg", 2, null, true, nameof(SysWeaver) + "." + nameof(MicroService) + "." + nameof(PassKeyService) + "." + nameof(PassKeyService.CanSignInWithPassKey))]
@@ -54,8 +54,125 @@ namespace SysWeaver.MicroService
                 return false;
             if (!PassKeyTools.CanUse(PassKeyTools.GetOrigin(context.Prefix)))
                 return false;
-            return !(await a.HaveAssignedPassKey(auth, s.DeviceId).ConfigureAwait(false));
+            //  Hidden when the user has a passkey here (another one, ex: on a security key, is added on the My passkeys page)
+            return !(await HasPassKeyHere(s, a, auth).ConfigureAwait(false));
         }
+
+        /// <summary>
+        /// Does the signed in user have a passkey on this device: one that was made in this browser (the device id cookie), or the one this
+        /// session signed in with (a passkey made in another browser, or synced from another device, that this device can use)
+        /// </summary>
+        /// <param name="s">The session</param>
+        /// <param name="a">The authorizer of the user</param>
+        /// <param name="auth">The user</param>
+        /// <returns>True if the user has a passkey on this device</returns>
+        static async Task<bool> HasPassKeyHere(HttpSession s, AuthorizerBase a, Authorization auth)
+        {
+            if (await a.HaveAssignedPassKey(auth, s.DeviceId).ConfigureAwait(false))
+                return true;
+            var used = s.SignInPassKey;
+            if (used != null)
+            {
+                var key = await a.GetPassKey(used).ConfigureAwait(false);
+                if ((key != null) && String.Equals(key.UserGuid, auth.Guid, StringComparison.Ordinal))
+                    return true;
+            }
+            //  One of the user's passkeys (that it still has: a removed passkey doesn't count) was used on this device before
+            var deviceId = s.DeviceId;
+            if (String.IsNullOrEmpty(deviceId))
+                return false;
+            var keys = await a.GetPassKeys(auth).ConfigureAwait(false);
+            return (keys != null) && keys.Any(x => IsUsedOnDevice(deviceId, x.CredentialId));
+        }
+
+        #region Passkeys used on devices
+
+        /// <summary>
+        /// The <see cref="KeyValueStore.AllApp"/> key of the passkeys used on devices (an array of <see cref="DeviceKey"/>, oldest first)
+        /// </summary>
+        const String UsedOnDevicesKey = "PassKeyService.PassKeysOnDevices";
+
+        /// <summary>
+        /// The maximum number of remembered (device, passkey) pairs, the oldest are forgotten
+        /// </summary>
+        const int MaxUsedOnDevices = 20000;
+
+        static readonly Object UsedOnDevicesLock = new Object();
+
+        static List<String> InternalUsedOnDevices;
+
+        static HashSet<String> InternalUsedOnDevicesSet;
+
+        /// <summary>
+        /// The remembered pair of a device and a passkey: a hash, so the store holds no device ids or credential ids
+        /// </summary>
+        static String DeviceKey(String deviceId, String credentialId)
+            => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(String.Concat(deviceId, "|", credentialId))), 0, 16);
+
+        static void LoadUsedOnDevices()
+        {
+            if (InternalUsedOnDevices != null)
+                return;
+            String[] stored = null;
+            try
+            {
+                stored = KeyValueStore.AllApp.TryGet<String[]>(UsedOnDevicesKey);
+            }
+            catch
+            {
+            }
+            InternalUsedOnDevices = new List<String>(stored ?? []);
+            InternalUsedOnDevicesSet = new HashSet<String>(InternalUsedOnDevices, StringComparer.Ordinal);
+        }
+
+        /// <summary>
+        /// Was a passkey used on this device (the device id cookie): ex: a passkey made in another browser, or synced from another device, that
+        /// this browser can use. Kept across sessions and restarts.
+        /// </summary>
+        static bool IsUsedOnDevice(String deviceId, String credentialId)
+        {
+            if (String.IsNullOrEmpty(deviceId) || String.IsNullOrEmpty(credentialId))
+                return false;
+            var k = DeviceKey(deviceId, credentialId);
+            lock (UsedOnDevicesLock)
+            {
+                LoadUsedOnDevices();
+                return InternalUsedOnDevicesSet.Contains(k);
+            }
+        }
+
+        /// <summary>
+        /// Remember that a passkey was used on this device (a passkey sign in or verify)
+        /// </summary>
+        void RememberDevice(String deviceId, String credentialId)
+        {
+            if (String.IsNullOrEmpty(deviceId) || String.IsNullOrEmpty(credentialId))
+                return;
+            var k = DeviceKey(deviceId, credentialId);
+            lock (UsedOnDevicesLock)
+            {
+                LoadUsedOnDevices();
+                if (!InternalUsedOnDevicesSet.Add(k))
+                    return;
+                var l = InternalUsedOnDevices;
+                l.Add(k);
+                while (l.Count > MaxUsedOnDevices)
+                {
+                    InternalUsedOnDevicesSet.Remove(l[0]);
+                    l.RemoveAt(0);
+                }
+                try
+                {
+                    KeyValueStore.AllApp.Set(UsedOnDevicesKey, l.ToArray());
+                }
+                catch (Exception e)
+                {
+                    M.AddMessage(MessageLevels.Warning, $"Failed to remember the device of a passkey sign in: {e.Message}");
+                }
+            }
+        }
+
+        #endregion//Passkeys used on devices
 
         Task<bool> CanCreateRemotePassKey(HttpServerRequest context, WebMenuItem item)
         {
@@ -203,6 +320,10 @@ namespace SysWeaver.MicroService
             /// Create a new user using a token, with a passkey (and sign in)
             /// </summary>
             NewUser,
+            /// <summary>
+            /// The signed in user proves itself again with one of its passkeys (ex: before it changes its password)
+            /// </summary>
+            Verify,
         }
 
         sealed class Ceremony
@@ -486,15 +607,26 @@ namespace SysWeaver.MicroService
 
 
         /// <summary>
-        /// Sign in using a passkey
+        /// Sign in using a passkey.
+        /// Audited like the password sign in (the credential id, never the signature), the same rate limits and a random delay on every outcome.
         /// </summary>
         /// <param name="response">The response of navigator.credentials.get</param>
         /// <param name="context"></param>
         /// <returns>The result, with the signed in user on success</returns>
         [WebApi]
+        [WebApiAudit(AuthTools.AuditGroup)]
+        [WebApiAuditFilterParams(nameof(AuditInputFilter_Assertion))]
         [WebApiServiceRateLimit(100, 1, 200, 5)]
         [WebApiIpRateLimit(20, 60, 10, 10)]
         public async Task<PassKeyResult> Auth(PassKeyGetResponse response, HttpServerRequest context)
+        {
+            var r = await InternalAuth(response, context).ConfigureAwait(false);
+            //  Like the password sign in: the time doesn't tell why a sign in failed
+            await TaskExt.RandomDelay().ConfigureAwait(false);
+            return r;
+        }
+
+        async Task<PassKeyResult> InternalAuth(PassKeyGetResponse response, HttpServerRequest context)
         {
             var session = context.Session;
             if (session.Auth != null)
@@ -532,6 +664,8 @@ namespace SysWeaver.MicroService
             var auth = await author.UsePassKey(credId, res.SignCount, res.IsBackedUp).ConfigureAwait(false);
             if (auth == null)
                 return PassKeyResult.Fail(PassKeyErrors.UnknownCredential);
+            //  This device can use this passkey (also one made in another browser, or synced)
+            RememberDevice(session.DeviceId, credId);
             return await SignIn(auth, context, credId).ConfigureAwait(false);
         }
 
@@ -541,12 +675,16 @@ namespace SysWeaver.MicroService
         /// <param name="auth">The user</param>
         /// <param name="context">The request</param>
         /// <param name="credentialId">The passkey that was used (an assertion of an existing passkey), null for a passkey that was just made (it proves nothing older)</param>
-        static async Task<PassKeyResult> SignIn(Authorization auth, HttpServerRequest context, String credentialId)
+        async Task<PassKeyResult> SignIn(Authorization auth, HttpServerRequest context, String credentialId)
         {
             var session = context.Session;
             session.SetPassKeyAuth(auth, credentialId);
             await context.Server.RunOnLogin(session, context).ConfigureAwait(false);
             session.InvalidateCache();
+            //  The login events of the sign in service are raised for every sign in, not only password ones (if the service is added)
+            var login = M.TryGet<LoginService>();
+            if (login != null)
+                await login.RaiseOnLogin(context).ConfigureAwait(false);
             return new PassKeyResult
             {
                 User = new AuthInfo
@@ -564,6 +702,172 @@ namespace SysWeaver.MicroService
 
 
         #endregion//Auth
+
+
+        #region Verify
+
+        /// <summary>
+        /// Get a passkey challenge for the signed in user to prove itself again with one of its own passkeys (ex: before it changes or removes its
+        /// password, when it doesn't know the password). Only the user's passkeys are allowed.
+        /// </summary>
+        /// <param name="context">The request context</param>
+        /// <returns>The options to pass to navigator.credentials.get (Error NoPassKeys: the user has none)</returns>
+        [WebApi]
+        [WebApiAuth]
+        [WebApiServiceRateLimit(200, 1, 400, 5)]
+        [WebApiIpRateLimit(20, 60, 10, 10)]
+        public async Task<PassKeyGetOptions> GetVerifyChallenge(HttpServerRequest context)
+        {
+            var session = context.Session;
+            var auth = session.Auth;
+            var a = GetAuthorizer(auth);
+            if (a == null)
+                return PassKeyGetOptions.Fail(PassKeyErrors.NotSignedIn);
+            var keys = await a.GetPassKeys(auth).ConfigureAwait(false);
+            if ((keys == null) || (keys.Count <= 0))
+                return PassKeyGetOptions.Fail(PassKeyErrors.NoPassKeys);
+            var rp = GetRp(context);
+            if (rp == null)
+                return PassKeyGetOptions.Fail(PassKeyErrors.NotSupported);
+            var options = GetLib(rp.Item1, rp.Item2).GetAssertionOptions(new GetAssertionOptionsParams
+            {
+                AllowedCredentials = keys.Select(x => PassKeyTools.ToDescriptor(x.CredentialId, x.Transports)).ToList(),
+                UserVerification = UserVerification,
+            });
+            var id = AddCeremony(session, new Ceremony
+            {
+                Kind = CeremonyKinds.Verify,
+                Origin = rp.Item1,
+                RpId = rp.Item2,
+                AssertionOptions = options,
+                UserGuid = auth.Guid,
+                Authorizer = a,
+            });
+            return new PassKeyGetOptions
+            {
+                challengeId = id,
+                publicKey = new PassKeyGetCredential(options),
+            };
+        }
+
+        /// <summary>
+        /// Verify that the signed in user used one of its own passkeys (a challenge from <see cref="GetVerifyChallenge"/>). The session is not changed;
+        /// the result has a short lived, single use proof from the user's authorizer (<see cref="AuthorizerBase.GetPassKeyProof"/>) that its own APIs
+        /// accept in place of the current password.
+        /// </summary>
+        /// <param name="response">The response of navigator.credentials.get</param>
+        /// <param name="context">The request context</param>
+        /// <returns>The result, with the proof on success (Error NotSupported: the authorizer has no use for a proof)</returns>
+        [WebApi]
+        [WebApiAuth]
+        [WebApiAudit(AuthTools.AuditGroup)]
+        [WebApiAuditFilterParams(nameof(AuditInputFilter_Assertion))]
+        [WebApiAuditFilterReturn(nameof(AuditReturnFilter_Result))]
+        [WebApiServiceRateLimit(100, 1, 200, 5)]
+        [WebApiIpRateLimit(20, 60, 10, 10)]
+        public async Task<PassKeyResult> Verify(PassKeyGetResponse response, HttpServerRequest context)
+        {
+            var session = context.Session;
+            var auth = session.Auth;
+            var c = TakeCeremony(session, response?.challengeId, CeremonyKinds.Verify);
+            if (c == null)
+                return PassKeyResult.Fail(PassKeyErrors.ChallengeExpired);
+            if ((auth == null) || !String.Equals(auth.Guid, c.UserGuid, StringComparison.Ordinal) || (auth.Auth != c.Authorizer))
+                return PassKeyResult.Fail(PassKeyErrors.NotSignedIn);
+            if ((response.rawId == null) || (response.response == null))
+                return PassKeyResult.Fail(PassKeyErrors.VerificationFailed);
+            var credId = Convert.ToBase64String(response.rawId);
+            var author = c.Authorizer;
+            var key = await author.GetPassKey(credId).ConfigureAwait(false);
+            //  Only a passkey of the signed in user
+            if ((key == null) || !String.Equals(key.UserGuid, auth.Guid, StringComparison.Ordinal))
+                return PassKeyResult.Fail(PassKeyErrors.UnknownCredential);
+            var expectedHandle = key.UserHandle ?? Encoding.UTF8.GetBytes(key.UserGuid ?? "");
+            IsUserHandleOwnerOfCredentialIdAsync callback = (args, ct) => Task.FromResult(args.UserHandle.AsSpan().SequenceEqual(expectedHandle));
+            VerifyAssertionResult res;
+            try
+            {
+                res = await GetLib(c).MakeAssertionAsync(new MakeAssertionParams
+                {
+                    AssertionResponse = PassKeyTools.ToRaw(response),
+                    OriginalOptions = c.AssertionOptions,
+                    StoredPublicKey = key.PublicKey,
+                    StoredSignatureCounter = (uint)key.SignCount,
+                    IsUserHandleOwnerOfCredentialIdCallback = callback,
+                }).ConfigureAwait(false);
+            }
+            catch (Fido2VerificationException e)
+            {
+                M.AddMessage(MessageLevels.Warning, $"Passkey verification failed: {e.Message}");
+                return PassKeyResult.Fail(PassKeyErrors.VerificationFailed, e.Message);
+            }
+            var used = await author.UsePassKey(credId, res.SignCount, res.IsBackedUp).ConfigureAwait(false);
+            if ((used == null) || !String.Equals(used.Guid, auth.Guid, StringComparison.Ordinal))
+                return PassKeyResult.Fail(PassKeyErrors.UnknownCredential);
+            RememberDevice(session.DeviceId, credId);
+            var proof = await author.GetPassKeyProof(auth, credId).ConfigureAwait(false);
+            if (proof == null)
+                return PassKeyResult.Fail(PassKeyErrors.NotSupported);
+            return new PassKeyResult
+            {
+                Proof = proof,
+            };
+        }
+
+        #endregion//Verify
+
+
+        #region Audit
+
+        /// <summary>
+        /// The longest credential id written to the audit log (the standard base64 of the raw id)
+        /// </summary>
+        const int MaxAuditCredentialId = 128;
+
+        static String AuditCredentialId(Byte[] rawId)
+            => rawId == null ? null : Convert.ToBase64String(rawId).LimitLength(MaxAuditCredentialId, "...");
+
+        /// <summary>
+        /// Auth / Verify: only the passkey that was used (the credential id, as shown by GetPassKeys), not the challenge id, signature or authenticator data
+        /// </summary>
+        static Object AuditInputFilter_Assertion(long id, Object obj)
+            => obj is PassKeyGetResponse r
+                ? new PassKeyAuditInfo { CredentialId = AuditCredentialId(r.rawId), Attachment = r.authenticatorAttachment }
+                : obj;
+
+        /// <summary>
+        /// Create / New: only the new passkey's credential id, not the challenge id or the attestation
+        /// </summary>
+        static Object AuditInputFilter_Attestation(long id, Object obj)
+            => obj is PassKeyCreateResponse r
+                ? new PassKeyAuditInfo { CredentialId = AuditCredentialId(r.rawId), Attachment = r.authenticatorAttachment }
+                : obj;
+
+        /// <summary>
+        /// Verify: the proof is accepted in place of the password, it must not be readable in the audit log
+        /// </summary>
+        static Object AuditReturnFilter_Result(long id, Object obj)
+            => obj is PassKeyResult r && (r.Proof != null)
+                ? new PassKeyResult { Error = r.Error, Message = r.Message, User = r.User, Proof = "***" }
+                : obj;
+
+        /// <summary>
+        /// What the audit log keeps of a passkey ceremony's input
+        /// </summary>
+        public sealed class PassKeyAuditInfo
+        {
+            /// <summary>
+            /// The credential id of the passkey (standard base64 of the raw id)
+            /// </summary>
+            public String CredentialId { get; set; }
+
+            /// <summary>
+            /// The authenticator attachment reported by the browser ("platform" or "cross-platform"), if any
+            /// </summary>
+            public String Attachment { get; set; }
+        }
+
+        #endregion//Audit
 
 
         #region Create
@@ -631,6 +935,9 @@ namespace SysWeaver.MicroService
         /// <param name="context"></param>
         /// <returns>The options to pass to navigator.credentials.create</returns>
         [WebApi]
+        //  Checks a token (the first step of a sign in with a link): the same limits as the sign in
+        [WebApiServiceRateLimit(200, 1, 400, 5)]
+        [WebApiIpRateLimit(20, 60, 10, 10)]
         public async Task<PassKeyCreateOptions> GetResetChallenge(String token, HttpServerRequest context)
         {
             if (context.Session.Auth != null)
@@ -660,6 +967,9 @@ namespace SysWeaver.MicroService
         /// <param name="context"></param>
         /// <returns>The options to pass to navigator.credentials.create</returns>
         [WebApi]
+        //  Checks a token (the first step of a sign up with a link): the same limits as the sign in
+        [WebApiServiceRateLimit(200, 1, 400, 5)]
+        [WebApiIpRateLimit(20, 60, 10, 10)]
         public async Task<PassKeyCreateOptions> GetNewChallenge(String token, HttpServerRequest context)
         {
             if (context.Session.Auth != null)
@@ -702,6 +1012,10 @@ namespace SysWeaver.MicroService
         /// <returns>The result, <see cref="PassKeyErrors.AlreadyRegistered"/> if the authorizer refused to store the passkey (<see cref="AuthorizerBase.AddPassKey"/> returned false)</returns>
         [WebApi]
         [WebApiAuth]
+        [WebApiAudit(AuthTools.AuditGroup)]
+        [WebApiAuditFilterParams(nameof(AuditInputFilter_Attestation))]
+        [WebApiServiceRateLimit(100, 1, 200, 5)]
+        [WebApiIpRateLimit(20, 60, 10, 10)]
         public async Task<PassKeyResult> Create(PassKeyCreateResponse response, HttpServerRequest context)
         {
             var session = context.Session;
@@ -727,7 +1041,19 @@ namespace SysWeaver.MicroService
         /// <param name="context"></param>
         /// <returns>The result, with the signed in user on success</returns>
         [WebApi]
+        [WebApiAudit(AuthTools.AuditGroup)]
+        [WebApiAuditFilterParams(nameof(AuditInputFilter_Attestation))]
+        [WebApiServiceRateLimit(100, 1, 200, 5)]
+        [WebApiIpRateLimit(20, 60, 10, 10)]
         public async Task<PassKeyResult> New(PassKeyCreateResponse response, HttpServerRequest context)
+        {
+            var r = await InternalNew(response, context).ConfigureAwait(false);
+            //  Signs in: like the sign in, the time doesn't tell why it failed
+            await TaskExt.RandomDelay().ConfigureAwait(false);
+            return r;
+        }
+
+        async Task<PassKeyResult> InternalNew(PassKeyCreateResponse response, HttpServerRequest context)
         {
             var session = context.Session;
             if (session.Auth != null)
@@ -812,6 +1138,8 @@ namespace SysWeaver.MicroService
             var auth = session.Auth;
             var a = GetAuthorizer(auth);
             var keys = (a == null ? null : await a.GetPassKeys(auth).ConfigureAwait(false)) ?? [];
+            //  On this device: made in this browser, the one this session signed in with, or used here before
+            var used = session.SignInPassKey;
             return keys.OrderByDescending(x => x.LastUsed).Select(x => new PassKeyInfo
             {
                 Id = x.CredentialId,
@@ -819,8 +1147,30 @@ namespace SysWeaver.MicroService
                 Created = DateTime.SpecifyKind(x.Created, DateTimeKind.Utc),
                 LastUsed = DateTime.SpecifyKind(x.LastUsed, DateTimeKind.Utc),
                 Synced = x.BackedUp,
-                ThisDevice = (deviceId != null) && deviceId.LimitLength(64, "").Equals(x.DeviceId, StringComparison.Ordinal),
+                ThisDevice = ((deviceId != null) && deviceId.LimitLength(64, "").Equals(x.DeviceId, StringComparison.Ordinal))
+                    || String.Equals(used, x.CredentialId, StringComparison.Ordinal)
+                    || IsUsedOnDevice(deviceId, x.CredentialId),
             }).ToArray();
+        }
+
+        /// <summary>
+        /// Should the signed in user be asked to add a passkey on this device (the home page's "Sign in easier and more secure" card): passkeys
+        /// can be used on this site, the user's authorizer stores passkeys for it, and it has none on this device (see <see cref="CanCreateLocalPassKey"/>).
+        /// The page also asks the browser (a passkey it made or used here).
+        /// </summary>
+        /// <param name="context">The request context</param>
+        /// <returns>True to suggest a passkey</returns>
+        [WebApi]
+        [WebApiAuth]
+        public async Task<bool> SuggestPassKey(HttpServerRequest context)
+        {
+            var s = context.Session;
+            var auth = s.Auth;
+            var a = GetAuthorizer(auth);
+            //  (an API key can't have passkeys: GetPassKeys is null)
+            if ((a == null) || auth.WeakMethod || !PassKeyTools.CanUse(PassKeyTools.GetOrigin(context.Prefix)) || (await a.GetPassKeys(auth).ConfigureAwait(false) == null))
+                return false;
+            return !(await HasPassKeyHere(s, a, auth).ConfigureAwait(false));
         }
 
         /// <summary>
@@ -832,6 +1182,7 @@ namespace SysWeaver.MicroService
         /// <exception cref="HttpResponseException">409 with the reason: the passkey was not found (it may already be removed)</exception>
         [WebApi]
         [WebApiAuth]
+        [WebApiAudit(AuthTools.AuditGroup)]
         public async Task<bool> RenamePassKey(PassKeyRenameRequest request, HttpServerRequest context)
         {
             var auth = context.Session.Auth;
@@ -847,6 +1198,7 @@ namespace SysWeaver.MicroService
         /// <returns>The result, error is <see cref="PassKeyErrors.UnknownCredential"/> if it doesn't exist, <see cref="PassKeyErrors.LastSignInMethod"/> if it's the last way the user can sign in</returns>
         [WebApi]
         [WebApiAuth]
+        [WebApiAudit(AuthTools.AuditGroup)]
         public async Task<PassKeyResult> DeletePassKey(String id, HttpServerRequest context)
         {
             var auth = context.Session.Auth;

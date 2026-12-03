@@ -129,8 +129,15 @@ namespace SysWeaver.Db
                         return;
                     }
                 case ExpressionType.Constant:
-                    Consts.Add((ConstantExpression)e);
-                    return;
+                    {
+                        var c = (ConstantExpression)e;
+                        Consts.Add(c);
+                        // a null LITERAL is part of the shape: the translator turns "== null" into IS NULL without a hole (a captured null is a
+                        // hole and probed per call), so "x.A == null" and "x.A == \"a\"" must not share a cached statement
+                        if (c.Value == null)
+                            Add(0x4E554C4CUL);
+                        return;
+                    }
                 case ExpressionType.Parameter:
                     {
                         var i = Params.LastIndexOf((ParameterExpression)e);

@@ -463,9 +463,14 @@ namespace SysWeaver
             using var lck = SystemLock.Get(LockPrefix + key);
             foreach (var x in Paths)
             {
-                var name = Path.Combine(x, key);
-                if (File.Exists(name))
-                    File.Delete(name);
+                //  Deleting a missing file does nothing (no need to check first), a missing folder throws
+                try
+                {
+                    File.Delete(Path.Combine(x, key));
+                }
+                catch (DirectoryNotFoundException)
+                {
+                }
             }
             MarkLegacyDeleted(key);
         }
@@ -484,9 +489,14 @@ namespace SysWeaver
             using var lck = await SystemLock.GetAsync(LockPrefix + key).ConfigureAwait(false);
             foreach (var x in Paths)
             {
-                var name = Path.Combine(x, key);
-                if (File.Exists(name))
-                    File.Delete(name);
+                //  Deleting a missing file does nothing (no need to check first), a missing folder throws
+                try
+                {
+                    File.Delete(Path.Combine(x, key));
+                }
+                catch (DirectoryNotFoundException)
+                {
+                }
             }
             MarkLegacyDeleted(key);
         }

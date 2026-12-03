@@ -110,7 +110,8 @@ namespace SysWeaver.IpLocation.Caches
                 return data;
             await using (var c = await Db.OpenAsync().ConfigureAwait(false))
             {
-                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+                //  MIGRATION: isolation: was BeginTransactionAsync() = REPEATABLE READ (server default), DbTxMode.Snapshot keeps REPEATABLE READ
+                await using var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
                 if (res != null)
                     await c.DeleteAsync(res).ConfigureAwait(false);
                 await c.InsertAsync(new DbIpLocation
@@ -135,15 +136,14 @@ namespace SysWeaver.IpLocation.Caches
         public async Task<TableData> LocationTable(TableDataRequest r)
         {
             //  MIGRATION: the computed Map / Flag / Address / City / AS / Source columns are served by DbTableData (ServeComputed, from the stored members).
-            //  The text cells are not cut (MaxCellBytes: Data holds up to 16384 chars of json, the computed members parse it) and the filters on indexed columns
-            //  that don't seek (Contains, EndsWith, NotEqual, NoneOf) are allowed like before (AllowUnindexed). Still new: a 10 s timeout, the EXPLAIN guard
+            //  The text cells are not cut (MaxCellBytes: Data holds up to 16384 chars of json, the computed members parse it). The filters stay seek only
+            //  (DbIpLocation has no [DbAllowFilter]: one row per IP seen, too big for Contains / EndsWith scans; old: allowed). Still new: a 10 s timeout, the EXPLAIN guard
             //  and the cap on the skip (MaxSkip), refused requests throw DbTableDataRefusedException (old GetAsTableData: none of these, bad filters were ignored)
             return await DbTableData.GetAsync(Db.Table<DbIpLocation>(), r, o =>
             {
+                o.Legacy();              // MIGRATION: the old DbData limits (DbTableDataOptions.Legacy)
                 o.RefreshRate = 2000;
                 o.MaxAllowedRows = 100000;
-                o.AllowUnindexed = true;
-                o.MaxCellBytes = 65536;
             }).ConfigureAwait(false);
         }
 

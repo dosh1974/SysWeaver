@@ -48,6 +48,10 @@ namespace SysWeaver.Auth
             /// </summary>
             public String CreatedByGuid;
             /// <summary>
+            /// The client address of the user that created the invitation, null if unknown
+            /// </summary>
+            public String CreatedByIp;
+            /// <summary>
             /// When the invitation was created (UTC)
             /// </summary>
             public DateTime Created;
@@ -141,7 +145,8 @@ namespace SysWeaver.Auth
                     RefuseExistingUser(ReadStoredUserRecords(), forced, "Can't invite " + forced.ToQuoted());
             }
             var caller = context?.CallerAuth;
-            var now = DateTime.UtcNow;
+            var creation = CreationInfo.Now(context);
+            var now = creation.Time.Value;
             for (; ; )
             {
                 var token = NewInviteToken();
@@ -153,13 +158,14 @@ namespace SysWeaver.Auth
                     Domain = domain,
                     CreatedBy = caller?.Username,
                     CreatedByGuid = caller?.Guid,
+                    CreatedByIp = creation.ByIp,
                     Created = now,
                     Expires = now.AddMinutes(Params.InviteExpirationMinutes),
                 };
                 //  (a collision of 144 random bits never happens, but a token must never point to another invitation)
                 if (!Invites.TryAdd(data.Id, data))
                     continue;
-                Msg?.AddMessage(MessageLevels.Info, $"{LogPrefix}The invitation {data.Id.Substring(0, 12).ToQuoted()} ({(forced == null ? "any name" : "the name " + forced.ToQuoted())}, the tokens {tokens.ToQuoted()}{(domain.Length == 0 ? "" : ", the domain " + domain.ToQuoted())}) was created by {CallerName(context)}");
+                Msg?.AddMessage(MessageLevels.Info, $"{LogPrefix}The invitation {data.Id.Substring(0, 12).ToQuoted()} ({(forced == null ? "any name" : "the name " + forced.ToQuoted())}, the tokens {tokens.ToQuoted()}{(domain.Length == 0 ? "" : ", the domain " + domain.ToQuoted())}) was created by {CallerName(context)}{CallerIpText(context)}");
                 return token;
             }
         }
@@ -188,7 +194,43 @@ namespace SysWeaver.Auth
                 PasswordPolicy = PasswordPolicy,
                 Iterations = InternalScramDefaults.Iterations,
                 Binding = AppHashString,
+                Passkeys = Params.AllowPasskeys,
             };
+        }
+
+        /// <summary>
+        /// Check an invitation and the chosen name before the invited person creates a passkey for the new user (the passkey ceremony can't say why it
+        /// failed). The passkey token of the invitation is the token, followed by ':' and the name unless the invitation forces a name
+        /// (see <see cref="CreateUserWithPassKey"/>). Nothing is used up.
+        /// </summary>
+        /// <param name="request">The token and the name (ignored when the invitation forces a name), the verifier isn't used</param>
+        /// <param name="context">The request (handled internally by the web api)</param>
+        /// <returns>The name of the new user</returns>
+        /// <exception cref="ArgumentException">The name is invalid</exception>
+        /// <exception cref="SysWeaver.Net.HttpResponseException">410: the invitation is unknown, used, removed or expired; 409 with the reason: passkeys are disabled,
+        /// someone is signed in, or a user with the name exists</exception>
+        [WebApi(ApiKeyPath)]
+        [WebApiAudit(InviteAuditGroup)]
+        [WebApiAuditFilterParams(nameof(AuditInputFilter_AcceptInvite))]
+        [WebApiServiceRateLimit(20, 60, 10, 5)]
+        public async Task<String> CheckInvite(AcceptInviteRequest request, IAuthorizedRequest context = null)
+        {
+            ArgumentNullException.ThrowIfNull(request);
+            if (!Params.AllowPasskeys)
+                throw SysWeaver.Net.HttpResponseException.Refused("Passkeys are disabled for this service, choose a password");
+            if (context?.CallerAuth != null)
+                throw SysWeaver.Net.HttpResponseException.Refused("You are signed in, sign out first to accept the invitation");
+            var token = request.Token ?? "";
+            InviteData data = null;
+            if (!InvitesEnabled || (token.Length <= 0) || (token.Length > 64) || !Invites.TryGet(InviteTokenHash(token), out data) || (data == null) || (data.Expires <= DateTime.UtcNow))
+            {
+                await TaskExt.RandomDelay().ConfigureAwait(false);
+                throw SysWeaver.Net.HttpResponseException.Gone("The invitation is no longer valid (it was used, removed or has expired), ask for a new one");
+            }
+            var name = data.ForcedName ?? ValidateName(request.Name, nameof(request.Name));
+            lock (ApiKeyLock)
+                RefuseExistingUser(ReadStoredUserRecords(), name, "Can't create the user " + name.ToQuoted());
+            return name;
         }
 
         /// <summary>
@@ -233,7 +275,8 @@ namespace SysWeaver.Auth
                 //  Only one caller can use an invitation (Remove also removes an expired, not yet pruned, invitation: it may have expired since TryGet)
                 if (!Invites.Remove(id) || (data.Expires <= DateTime.UtcNow))
                     throw SysWeaver.Net.HttpResponseException.Gone("The invitation is no longer valid (it was used, removed or has expired), ask for a new one");
-                AddStoredUserLocked(r, name, v.ToString(), data.Tokens, data.Domain, "using the invitation " + id.Substring(0, 12).ToQuoted() + " of " + (data.CreatedBy ?? "an unknown caller").ToQuoted());
+                AddStoredUserLocked(r, name, v.ToString(), data.Tokens, data.Domain, CreationInfo.Invited(data.CreatedBy, data.CreatedByIp, context),
+                    "using the invitation " + id.Substring(0, 12).ToQuoted() + " of " + (data.CreatedBy ?? "an unknown caller").ToQuoted() + CallerIpText(context));
                 auth = Auths.TryGetValue(name.FastToLower(), out var e) ? e.Auth : null;
             }
             if (auth == null)
@@ -263,6 +306,12 @@ namespace SysWeaver.Auth
             /// The name of the user that created the invitation
             /// </summary>
             public readonly String CreatedBy;
+
+            /// <summary>
+            /// The client address of the user that created the invitation
+            /// </summary>
+            [TableDataIp]
+            public readonly String CreatedByIp;
 
             /// <summary>
             /// When the invitation was created
@@ -310,6 +359,7 @@ namespace SysWeaver.Auth
                 Id = d.Id;
                 Icon = d.CreatedByGuid?.ToHex();
                 CreatedBy = d.CreatedBy;
+                CreatedByIp = d.CreatedByIp;
                 Created = d.Created;
                 ForcedName = d.ForcedName;
                 Auth = String.IsNullOrEmpty(d.Tokens) ? null : d.Tokens;
@@ -320,7 +370,7 @@ namespace SysWeaver.Auth
         }
 
         /// <summary>
-        /// The active invitations (not used, removed or expired) of the simple authorizer, shown on the "Invitations" tab of the "Built-in users" page
+        /// The active invitations (not used, removed or expired) of the simple authorizer, shown on the "Invitations" tab of the "Accounts" page
         /// </summary>
         /// <param name="r">Parameters</param>
         /// <returns>The invitations</returns>
@@ -410,6 +460,12 @@ namespace SysWeaver.Auth
         /// The binding string of the password verifier
         /// </summary>
         public String Binding { get; set; }
+
+        /// <summary>
+        /// True if the invited person may create a passkey instead of choosing a password (<see cref="SimpleAuthorizer.CheckInvite"/>, then the
+        /// passkey service creates the user)
+        /// </summary>
+        public bool Passkeys { get; set; }
     }
 
     /// <summary>

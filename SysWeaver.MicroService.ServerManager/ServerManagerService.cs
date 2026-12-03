@@ -2692,11 +2692,11 @@ namespace SysWeaver.MicroService
             var f = Folders.KeyFolder;
             if (Directory.Exists(f))
             {
-                foreach (var x in Directory.GetFiles(f))
+                //  The sizes and times are from the enumeration
+                foreach (var fi in new DirectoryInfo(f).GetFiles())
                 {
                     try
                     {
-                        var fi = new FileInfo(x);
                         var n = fi.Name;
                         bool bak = ServiceHost.IsConfigBackupName(n, out var o);
                         files.Add(new SmKeyFile

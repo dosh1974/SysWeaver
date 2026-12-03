@@ -447,16 +447,24 @@ namespace SysWeaver.MicroService
                     var dirName = Path.GetFileName(targetDir);
                     var exp = d.RemoveAfter;
                     var tempStart = dirName + "_Temp";
-                    foreach (var dir in Directory.GetDirectories(parentDir, dirName + "_*", SearchOption.TopDirectoryOnly))
+                    //  The times are from the enumeration, read again for a folder to delete (it may have been used since)
+                    foreach (var di in new DirectoryInfo(parentDir).GetDirectories(dirName + "_*", SearchOption.TopDirectoryOnly))
                     {
-                        var di = new DirectoryInfo(dir);
-                        var lastTime = di.LastWriteTimeUtc;
-                        var acc = di.LastAccessTimeUtc;
-                        if (acc > lastTime)
-                            lastTime = acc;
-                        var age = DateTime.UtcNow - lastTime;
-                        var isTemp = Path.GetFileName(dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)).FastStartsWith(tempStart);
-                        if (age > (isTemp ? tempRemove : exp))
+                        var dir = di.FullName;
+                        var isTemp = di.Name.FastStartsWith(tempStart);
+                        var maxAge = isTemp ? tempRemove : exp;
+                        TimeSpan Age()
+                        {
+                            var lastTime = di.LastWriteTimeUtc;
+                            var acc = di.LastAccessTimeUtc;
+                            if (acc > lastTime)
+                                lastTime = acc;
+                            return DateTime.UtcNow - lastTime;
+                        }
+                        if (Age() <= maxAge)
+                            continue;
+                        di.Refresh();
+                        if (di.Exists && (Age() > maxAge))
                         {
                             await PathExt.TryDeleteDirectoryAsync(dir, false).ConfigureAwait(false);
                             await PathExt.TryDeleteFileAsync(dir + ContentDependentChunking.DotFileExt).ConfigureAwait(false);
@@ -591,12 +599,6 @@ namespace SysWeaver.MicroService
                 m.AddMessage(LogPrefix + "Failed to run!", ex, MessageLevels.Warning);
             }
             return -42;
-        }
-
-        async Task RunCommands(String[] commands)
-        {
-            foreach (var cmd in commands)
-                await RunCommand(cmd).ConfigureAwait(false);
         }
 
 

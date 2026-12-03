@@ -726,11 +726,12 @@ namespace SysWeaver.Auth
                     var kf = Folders.KeyFolder;
                     if (Directory.Exists(kf))
                     {
-                        foreach (var f in Directory.EnumerateFiles(kf, "*", SearchOption.AllDirectories))
+                        //  The sizes are from the enumeration
+                        foreach (var fi in new DirectoryInfo(kf).EnumerateFiles("*", SearchOption.AllDirectories))
                         {
                             try
                             {
-                                var fi = new FileInfo(f);
+                                var f = fi.FullName;
                                 if (fi.Length > CredentialFileSealer.MaxFileSize)
                                     continue;
                                 if (Encoding.UTF8.GetString(File.ReadAllBytes(f)).Contains(SealedValue.Prefix, StringComparison.Ordinal))

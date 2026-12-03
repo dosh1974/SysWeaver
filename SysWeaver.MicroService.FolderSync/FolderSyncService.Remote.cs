@@ -372,18 +372,20 @@ namespace SysWeaver.MicroService
                 var folder = Path.GetDirectoryName(target);
                 var name = Path.GetFileName(target);
                 var deleteAt = DateTime.UtcNow - x.DeleteAfter;
-                foreach (var versionFolder in Directory.GetDirectories(folder, name + "_*", SearchOption.TopDirectoryOnly))
+                //  The times are from the enumerations (no file system call per file or folder)
+                foreach (var versionDir in new DirectoryInfo(folder).GetDirectories(name + "_*", SearchOption.TopDirectoryOnly))
                 {
+                    var versionFolder = versionDir.FullName;
                     try
                     {
-                        var lastChanged = new DirectoryInfo(versionFolder).LastWriteTimeUtc;
+                        var lastChanged = versionDir.LastWriteTimeUtc;
                         if (lastChanged >= deleteAt)
                             continue;
-                        foreach (var f in Directory.GetFiles(versionFolder, "*", SearchOption.AllDirectories))
+                        foreach (var f in versionDir.EnumerateFiles("*", SearchOption.AllDirectories))
                         {
                             try
                             {
-                                var lv = new FileInfo(f).LastWriteTimeUtc;
+                                var lv = f.LastWriteTimeUtc;
                                 if (lv <= lastChanged)
                                     continue;
                                 lastChanged = lv;

@@ -68,19 +68,46 @@
     }
 
     /**
+     * Run a ceremony behind a waiting dialog that says the prompt of the browser or the device is coming (the system prompt may take
+     * seconds to open, the page looked dead meanwhile). The dialog opens in the same task as the ceremony's call (no await before it:
+     * Safari opens the prompt only from the click) and closes when the ceremony ends, before its result is shown. The system prompt has
+     * its own cancel, so the dialog has none.
+     * @param {string} title The dialog title, ex: "Adding a passkey".
+     * @param {PassKeyChallenge} ceremony The ceremony.
+     * @returns {Promise<object>} The ceremony's result.
+     */
+    async function waitPrompt(title, ceremony) {
+        const D = Sw.Dialog;
+        const close = D && D.Working ? D.Working({
+            Title: title,
+            Text: _TF("The passkey prompt of your browser or device opens in a moment, it can take a few seconds. Follow its instructions.", "Text of the waiting dialog shown while the browser or the operating system opens its passkey prompt (when signing in with or adding a passkey)"),
+            Id: "passkey.wait", NoMove: true, Background: false,
+        }) : null;
+        try {
+            return await ceremony.Run();
+        }
+        finally {
+            if (close)
+                close();
+        }
+    }
+
+    /**
      * Run the ceremony of a passkey page from its button: the status shows the progress and the result; a failure is also a toast
      * (not a cancelled ceremony); the challenge is fetched again for a retry.
      * @param {PassKeyChallenge} ceremony The ceremony.
      * @param {object} status The status line.
      * @param {Sw.Button} button The page's button (hidden with the status when done).
      * @param {object} o Options: { Busy (text while the user acts), Done (text), Failed (text of an exception), SignedIn(r) (true:
-     * the ceremony signed in, go to the start page), Final(r) (optional: true when it ends the page for that error result) }.
+     * the ceremony signed in, go to the start page), Final(r) (optional: true when it ends the page for that error result), Cancelled(r)
+     * (optional: called instead of showing a cancelled (or refused) ceremony, ex: a prompt that opened by itself), Wait (the title of
+     * the waiting dialog, waitPrompt, ex: "Adding a passkey") }.
      * @returns {Promise<void>}
      */
     async function runCeremony(ceremony, status, button, o) {
         status.Set(o.Busy, "info");
         try {
-            const r = await ceremony.Run();
+            const r = await waitPrompt(o.Wait, ceremony);
             if (r.Error == 0) {
                 status.Set(o.Done, "ok");
                 U.Hide(status, button);
@@ -90,7 +117,10 @@
             }
             if (o.Final && o.Final(r))
                 return;
-            showError(r, status);
+            if (r.Error == P.Errors.Cancelled && o.Cancelled)
+                o.Cancelled(r);
+            else
+                showError(r, status);
         }
         catch (e) {
             const m = failText(o.Failed, e);
@@ -136,6 +166,7 @@
             }, page);
             page.OnSubmit = () => runCeremony(ceremony, status, button, {
                 Busy: _TF("Select your passkey..", "Message shown while the user should select a passkey"),
+                Wait: _TF("Signing in with a passkey", "Title of the waiting dialog shown while the browser or the operating system opens its passkey prompt to sign in"),
                 Done: _TF("Signed in!", "Message shown when a user signed in successfully"),
                 Failed: _TF("Failed to sign in.", "Error message shown when a passkey sign in failed"),
                 SignedIn: () => true,
@@ -172,14 +203,18 @@
             const name = ceremony.UserName ?? user?.Username;
             if (name)
                 heading.textContent = _T("Add a passkey for {0}", name, "Label on the add passkey page, {0} is replaced with the user name of the account that the passkey is added to");
-            status.Set(_TF("Use the button below to add a passkey on this device.", "Instruction shown on the add passkey page"));
+            const ready = _TF("Use the button below to add a passkey on this device.", "Instruction shown on the add passkey page");
+            status.Set(ready);
             const button = U.Button(U.Buttons(page), {
                 Text: _TF("Add passkey", "Text of a button that when pressed will add a passkey"),
                 Title: _TF("Add a passkey on this device", "Tool tip of a button that when pressed will add a passkey"),
                 Icon: "IconAddPasskey", Submit: true,
             }, page);
-            page.OnSubmit = () => runCeremony(ceremony, status, button, {
+            //  (one ceremony at a time: the auto start and the button share it; a second start while one runs is ignored)
+            let running = null;
+            const run = o => running ??= runCeremony(ceremony, status, button, Object.assign({
                 Busy: _TF("Follow the instructions of your browser or device..", "Message shown while a passkey is being added"),
+                Wait: _TF("Adding a passkey", "Title of the waiting dialog shown while the browser or the operating system opens its passkey prompt to add a passkey"),
                 Done: _TF("Passkey added!", "Message shown when a passkey was added"),
                 Failed: _TF("Failed to add the passkey.", "Error message shown when a passkey couldn't be added"),
                 SignedIn: r => !!(token || r.User),
@@ -190,8 +225,48 @@
                     stop(page, status, P.ErrorText(r), button);
                     return true;
                 },
-            });
+            }, o)).finally(() => running = null);
+            page.OnSubmit = () => run();
             page.Focus(button.E);
+            //  Opened to add a passkey (?start=1: the Add passkey menu item, the profile page): the browser prompt opens at once, no
+            //  second click. A browser that only opens it from a click (Safari), or a cancelled prompt, leaves the page ready for its
+            //  button, without an error. The flag is dropped from the address, so a reload or Back doesn't prompt again.
+            if (!token && Sw.Url.Get("start")) {
+                try {
+                    const u = new URL(location.href);
+                    u.searchParams.delete("start");
+                    history.replaceState(history.state, "", u.href);
+                    //  (inside the app shell its history entry has the address the page was opened with: it follows)
+                    const app = window.top !== window.self ? window.top.SysWeaverApp : null;
+                    if (app && typeof app.ContentUrlReplaced === "function")
+                        app.ContentUrlReplaced(window, u.href);
+                }
+                catch {
+                }
+                //  (only while the page has the focus, right after the click that opened it: the browser refuses a prompt without it, and a
+                //  prompt that opened later, when the user comes back to the window, would come as a surprise; then the button is there)
+                //  In the app shell the menu click left the focus in the shell's window, and the browser wants it in this frame: while the
+                //  shell (same origin) has it, the button takes it (a frame fading in can be focused); not while the user types in the
+                //  shell (ex: its menu filter): they moved on, no prompt over it
+                if (!document.hasFocus()) {
+                    try {
+                        const top = window.top.document;
+                        const ae = top.activeElement;
+                        const typing = !!ae && ae.matches("input, textarea, select, [contenteditable]:not([contenteditable=false])");
+                        if (window.top !== window.self && top.hasFocus() && !typing)
+                            button.E.focus({ preventScroll: true });
+                    }
+                    catch {
+                    }
+                }
+                if (document.hasFocus())
+                    run({
+                        Cancelled: () => {
+                            status.Set(ready);
+                            page.Focus(button.E);
+                        },
+                    });
+            }
         }, accountOpts);
     }
 
@@ -228,7 +303,8 @@
 
     /**
      * MyPassKeys.html: the signed in user's passkeys (name, "(this device)", created / last used live times, type) with
-     * Rename / Remove, and Add passkey (disabled when a passkey of the user is known to be on this device).
+     * Rename / Remove, and Add passkey (the main action); when a passkey of the user is known to be on this device, the quiet
+     * "Add a security key" instead (PassKey.AttachExternal: a security key or another device, ex: a backup on a USB key).
      * @returns {Promise<void>}
      */
     async function myPassKeysMain() {
@@ -408,19 +484,20 @@
                 if (!buttons)
                     return;
                 buttons.replaceChildren();
-                const add = anyOnDevice ? null : P.Attach();
+                //  With a passkey on this device: another one goes on a security key or another device (a quiet button, not the main action)
+                const add = anyOnDevice ? P.AttachExternal() : P.Attach();
                 //  Pre-fetch so the browser prompt opens directly from the click (Safari)
                 /* SwWeb:allow ux-fbk-5 (a best effort pre-fetch: the click fetches again and shows its failure) */
-                add?.Fetch().catch(() => { });
-                const onDeviceWhy = _TF("A passkey for your account is already available on this device", "Tool tip of a disabled button that would add a passkey, when there already is a passkey on the device");
-                const addButton = U.Button(buttons, {
-                    Text: _TF("Add passkey", "Text of a button that when pressed will add a passkey"),
-                    Title: anyOnDevice ? onDeviceWhy : _TF("Add a passkey on this device", "Tool tip of a button that when pressed will add a passkey"),
-                    //  (disabled with its reason: the tool tip and an activation say why, INP-12)
-                    Icon: "IconAddPasskey", Kind: "primary", Disabled: anyOnDevice ? onDeviceWhy : false,
+                add.Fetch().catch(() => { });
+                U.Button(buttons, {
+                    Text: anyOnDevice ? _TF("Add a security key", "Text of a button that adds a passkey on a security key (USB, NFC) or another device, shown when this device already has a passkey")
+                        : _TF("Add passkey", "Text of a button that when pressed will add a passkey"),
+                    Title: anyOnDevice ? _TF("You already have a passkey on this device. Add another one on a security key (USB, NFC) or another device, as a backup.", "Tool tip of the button that adds a passkey on a security key or another device")
+                        : _TF("Add a passkey on this device", "Tool tip of a button that when pressed will add a passkey"),
+                    Icon: "IconAddPasskey", Kind: anyOnDevice ? "ghost" : "primary",
                     OnClick: async () => {
                         try {
-                            const r = await add.Run();
+                            const r = await waitPrompt(_TF("Adding a passkey", "Title of the waiting dialog shown while the browser or the operating system opens its passkey prompt to add a passkey"), add);
                             if (r.Error == 0)
                                 return await rebuild();
                             if (r.Error == P.Errors.AlreadyOnDevice || r.Error == P.Errors.AlreadyRegistered) {
@@ -437,10 +514,6 @@
                         }
                     },
                 });
-                if (anyOnDevice) {
-                    //  A disabled button shows no tooltip: explain it below
-                    buttons.append(el("p.auth-text.auth-muted", { text: addButton.Title }));
-                }
             }
             await rebuild();
         }, { Class: "auth-wide", Account: true, Description: _TF("The passkeys that sign in to your account, on this and other devices.", "One line description of the my passkeys page") });

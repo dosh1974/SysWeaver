@@ -26,7 +26,7 @@
     <Folder Include="srcWeb\" />
   </ItemGroup>
 
-	<Target Name="EmbedLocal" BeforeTargets="BeforeBuild">
+	<Target Name="EmbedLocal" BeforeTargets="BeforeBuild" DependsOnTargets="EmbedLocalInputs" Inputs="$(EmbedLocalInputsFile)" Outputs="$(EmbedLocalStamp)">
 		<Exec Command="if exist .\srcWeb\iso_data\icons\.opt rmdir /S /Q .\srcWeb\iso_data\icons\.opt" />
 		<Exec Command="..\_tools\svg_opt\SvgOpt.exe -Compare .\WebCompare -RemoveSize -MaxDecimals 2 .\srcWeb\iso_data\icons\*.svg .\srcWeb\iso_data\icons\.opt\" />
 		<Exec Command="..\_tools\compress\Compress.exe -Methods br .\srcWeb\iso_data\icons\.opt\* .\web\iso_data\icons" />
@@ -34,6 +34,7 @@
 		<ItemGroup>
 			<EmbeddedResource Include="web\**\*.br" Visible="false" />
 		</ItemGroup>
+		<Touch Files="$(EmbedLocalStamp)" AlwaysCreate="true" />
 	</Target>
 
 

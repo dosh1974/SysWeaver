@@ -352,7 +352,7 @@ namespace SysWeaver.HttpTransformer
         sealed class Group
         {
             public DateTime LastAccess = DateTime.MinValue;
-            public readonly List<String> Files = new List<string>(16);
+            public readonly List<FileInfo> Files = new List<FileInfo>(16);
         }
 
         long DeletedFiles;
@@ -375,17 +375,18 @@ namespace SysWeaver.HttpTransformer
             var tempOld = DateTime.UtcNow.AddHours(-1);
             if (Directory.Exists(folder))
             {
-                var files = Directory.GetFiles(folder);
+                //  The times are from the enumeration (no file system call per file), they are read again before a delete (the file may have been used since)
+                var files = new DirectoryInfo(folder).GetFiles();
                 Dictionary<String, Group> groups = new Dictionary<string, Group>(files.Length >> 2);
                 foreach (var file in files)
                 {
-                    var at = new FileInfo(file).LastAccessTimeUtc;
-                    var fn = Path.GetFileName(file);
+                    var at = file.LastAccessTimeUtc;
+                    var fn = file.Name;
                     if (fn.FastEndsWith(TempExt))
                     {
-                        if (at < tempOld)
+                        if (PathExt.IsUnusedSince(file, tempOld))
                         {
-                            var ex = await PathExt.TryDeleteFileAsync(file).ConfigureAwait(false);
+                            var ex = await PathExt.TryDeleteFileAsync(file.FullName).ConfigureAwait(false);
                             if (ex == null)
                                 Interlocked.Increment(ref DeletedFiles);
                             else
@@ -409,9 +410,22 @@ namespace SysWeaver.HttpTransformer
                 {
                     if (g.LastAccess < old)
                     {
+                        //  Keep the group if any file has been used since the enumeration
+                        bool used = false;
                         foreach (var file in g.Files)
                         {
-                            var ex = await PathExt.TryDeleteFileAsync(file).ConfigureAwait(false);
+                            file.Refresh();
+                            if (file.Exists && (file.LastAccessTimeUtc >= old))
+                            {
+                                used = true;
+                                break;
+                            }
+                        }
+                        if (used)
+                            continue;
+                        foreach (var file in g.Files)
+                        {
+                            var ex = await PathExt.TryDeleteFileAsync(file.FullName).ConfigureAwait(false);
                             if (ex == null)
                                 Interlocked.Increment(ref DeletedFiles);
                             else

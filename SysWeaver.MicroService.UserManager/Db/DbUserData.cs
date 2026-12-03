@@ -42,7 +42,8 @@ namespace SysWeaver.MicroService.Db
         /// <summary>
         /// The data, serialized and compressed
         /// </summary>
-        [DbBinary(Compressor = null)]
+        [DbBinary]   // stored with a DbBinaryHeader (zstd when smaller); values without one (other code) get it on the first ensure
+        [DbLength(16777215)]   // MIGRATION: the legacy column type of the old DbSimpleStack (no DDL needed on existing tables, new tables get the same type)
         public Byte[] Data { get; set; }
 
     }

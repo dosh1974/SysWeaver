@@ -4,9 +4,10 @@
  * `<body onload="welcomeMain()">`. The page shows the app logo (logo.svg) and the application name (the shell's
  * document title, else stand-alone the name in the templated app/manifest.json via `Sw.Page.AppName()`; Welcome.html is
  * not a server template; stand-alone the tab title is "<app name> - Welcome"); when signing in is possible a short lead text and a large
- * primary "Sign in" button are added, and the logo becomes clickable too.
+ * primary "Sign in" button are added, and the logo becomes clickable too. When the browser supports passkeys and the passkey service
+ * runs, a "Sign in with passkey" button follows (welcomePasskey; ../auth/Auth.js and ../auth/Passkey.js are loaded on demand).
  *
- * Globals defined: `welcomeMain`, `welcomeSignIn`, `welcomeAppName`.
+ * Globals defined: `welcomeMain`, `welcomeSignIn`, `welcomePasskey`, `welcomeAppName`.
  * Dependencies: Sw core / ui (`Sw.Page`, `Sw.Net`, `Sw.Url`, `Sw.Fail`, `Sw.el`, `Sw.Button`, `Sw.BadClick`).
  * Navigation: `Sw.Page.Navigate("../auth/Login.html", "_self")`, so the shell gets `IframeNavigating` (history entry,
  * deep link hash) before the content frame navigates.
@@ -22,6 +23,79 @@ function welcomeSignIn(ev) {
     if (Sw.BadClick(ev))
         return;
     Sw.Page.Navigate("../auth/Login.html", "_self");
+}
+
+/**
+ * Add a large "Sign in with passkey" button after the sign in button when passkeys can be used: the browser supports them
+ * (PublicKeyCredential) and the passkey service runs (`Api/HaveService "SysWeaver.MicroService.PassKeyService"`); then
+ * ../auth/Auth.js and ../auth/Passkey.js (+ Passkey.css) are loaded on demand. The sign in challenge is fetched ahead, so the
+ * browser's passkey prompt opens directly from the click (Safari); a challenge is single use, a new one is fetched after a
+ * failure. Signed in: `Sw.Auth.StartPage` (the shell reloads, stand-alone the start page opens). A failure is shown in a line
+ * under the buttons (a cancelled prompt shows nothing). Nothing is added when anything is missing.
+ * @param {HTMLElement} after - The sign in button.
+ * @returns {Promise<void>}
+ */
+async function welcomePasskey(after) {
+    if (!window.PublicKeyCredential)
+        return;
+    let have = false;
+    try {
+        have = await Sw.Net.Send(Sw.Url.Root + "Api/HaveService", "SysWeaver.MicroService.PassKeyService", { NoNavigate: true });
+    }
+    catch {
+        //  (no answer: the passkey button is not offered)
+    }
+    if (!have)
+        return;
+    const base = Sw.Url.Root + "auth/";
+    const auth = await Sw.Net.IncludeJs(null, base + "Auth.js", true);
+    if (!auth || !auth.loaded)
+        return;
+    const [, js] = await Promise.all([
+        Sw.Net.IncludeCss(null, base + "Passkey.css", true),
+        Sw.Net.IncludeJs(null, base + "Passkey.js", true),
+    ]);
+    const P = js && js.loaded ? Sw.PassKey : null;
+    if (!P || (P.IsSupported && !P.IsSupported()) || (P.IsAvailable && !(await P.IsAvailable())))
+        return;
+    let challenge = P.SignIn();
+    const first = await challenge.Fetch().catch(() => null);
+    if (!first || first.error == P.Errors.NotSupported)
+        return;
+    const status = Sw.el("p.Status", { attrs: { role: "status", "aria-live": "polite" } });
+    status.hidden = true;
+    const b = new Sw.Button({
+        Text: _TF("Sign in with passkey", "Text of the large button on the welcome page that signs in with a passkey (on this device, a phone or a security key)"),
+        Title: _TF("Sign in with a passkey: on this device, a phone or a security key", "Tool tip of the button on the welcome page that signs in with a passkey"),
+        Icon: "IconUsePasskey", Class: "SignIn SignInPasskey",
+        OnClick: async () => {
+            status.hidden = true;
+            let res = null;
+            try {
+                res = await challenge.Run();
+            }
+            catch (e) {
+                res = { Error: P.Errors.VerificationFailed, Message: e.message || String(e) };
+            }
+            if (res && res.Error == 0) {
+                status.textContent = _TF("Signed in.", "Text on the welcome page after a passkey sign in succeeded, before the application opens");
+                status.className = "Status Ok";
+                status.hidden = false;
+                await Sw.Auth.StartPage(300);
+                return;
+            }
+            challenge = P.SignIn();
+            challenge.Fetch().catch(() => { });
+            if (res && res.Error == P.Errors.Cancelled)
+                return;
+            status.textContent = P.ErrorText(res);
+            status.title = (res && res.Message) || "";
+            status.className = "Status Error";
+            status.hidden = false;
+        },
+    });
+    if (after.isConnected)
+        after.after(b.E, status);
 }
 
 /**
@@ -85,6 +159,8 @@ async function welcomeMain() {
         });
         button = b.E;
         (h && h.isConnected ? h : logo).after(lead, button);
+        //  (not awaited: the passkey button follows when the passkey service answers, the page is usable at once)
+        welcomePasskey(button).catch(e => console.warn("Welcome: passkey sign in not offered: " + (e.message || e)));
     }
     catch (e) {
         Sw.Fail(e.message || String(e));

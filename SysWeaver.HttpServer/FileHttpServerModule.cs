@@ -75,6 +75,9 @@ namespace SysWeaver.Net
                     AddFolder(x);
             }
             var c = p.CacheSeconds;
+            //  (where the file system ignores the case; on Linux it already refuses a wrong case)
+            if (p.CaseSensitive && FileSystemIgnoresCase)
+                Names = new FolderNames(c);
             if (c > 0)
             {
                 Cache = new(TimeSpan.FromSeconds(c));
@@ -271,7 +274,7 @@ namespace SysWeaver.Net
                 foreach (var discFolder in webFolder.Value.DiscFolders)
                 {
                     var absPath = SafeCombine(discFolder.Path, localDiscPath);
-                    if ((absPath != null) && File.Exists(absPath))
+                    if ((absPath != null) && File.Exists(absPath) && HasDiscCase(absPath, discFolder.Path.Length))
                         return absPath;
                 }
 
@@ -501,6 +504,9 @@ namespace SysWeaver.Net
                         }
                         if (!fi.Exists)
                             continue;
+                        //  (CaseSensitive: a url in another letter case than the file on disc finds nothing here, as on Linux)
+                        if (!HasDiscCase(fi.FullName, df.Path.Length))
+                            continue;
                         //  GetMimeType lower cases the extension (on the stack), the extension of the requested file (not of a pre-compressed variant)
                         mime = MimeTypeMap.GetMimeType(GetExtension(absPath));
                         //  The deepest disc folder that holds the file decides (its auth, caching ...): a protected folder inside the disc folder of a public
@@ -661,6 +667,109 @@ namespace SysWeaver.Net
         /// Comparison used for file system paths (case insensitive on Windows).
         /// </summary>
         static readonly StringComparison PathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+        /// <summary>
+        /// True where the file system finds a file in any letter case (Windows, macOS), see <see cref="FileHttpServerModuleParams.CaseSensitive"/>.
+        /// </summary>
+        static readonly bool FileSystemIgnoresCase = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS();
+
+        /// <summary>
+        /// The names on disc of the folders that served files (<see cref="FileHttpServerModuleParams.CaseSensitive"/>), null when not checked.
+        /// </summary>
+        readonly FolderNames Names;
+
+        /// <summary>
+        /// True if the part of an existing file's full path below its disc folder has the letter case of the names on disc (always true when
+        /// <see cref="FileHttpServerModuleParams.CaseSensitive"/> is off or the file system is case sensitive).
+        /// </summary>
+        /// <param name="fullPath">The full path of an existing file (made from the url, so in the url's letter case)</param>
+        /// <param name="folderLength">The length of the disc folder's path (no trailing separator) that starts the full path</param>
+        /// <returns>True if every name below the disc folder is as on disc</returns>
+        bool HasDiscCase(String fullPath, int folderLength)
+        {
+            var names = Names;
+            if (names == null)
+                return true;
+            var sep = Path.DirectorySeparatorChar;
+            var start = folderLength + 1;
+            var l = fullPath.Length;
+            //  Folder by folder from the disc folder: a folder is only listed after its own name matched (the folders listed are real ones)
+            while (start < l)
+            {
+                var end = fullPath.IndexOf(sep, start);
+                if (end < 0)
+                    end = l;
+                //  (the folder with its trailing separator: a drive root "D:\" is that drive's root, "D:" is its current folder)
+                if (!names.Contains(fullPath.AsSpan(0, start), fullPath.AsSpan(start, end - start)))
+                    return false;
+                start = end + 1;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// The names of the entries of folders on disc, compared ordinal (in their letter case), each folder read once and kept for a while.
+        /// </summary>
+        sealed class FolderNames
+        {
+            /// <param name="seconds">How long the names of a folder are kept (a name added or renamed on disc is seen after this long), 0 or negative: read per check</param>
+            public FolderNames(int seconds)
+            {
+                KeepMs = seconds > 0 ? seconds * 1000L : 0;
+                Lookup = Folders.GetAlternateLookup<ReadOnlySpan<Char>>();
+            }
+
+            readonly long KeepMs;
+
+            sealed class Entry
+            {
+                public Entry(long expires, HashSet<String> names)
+                {
+                    Expires = expires;
+                    Names = names.GetAlternateLookup<ReadOnlySpan<Char>>();
+                }
+                public readonly long Expires;
+                public readonly HashSet<String>.AlternateLookup<ReadOnlySpan<Char>> Names;
+            }
+
+            readonly ConcurrentDictionary<String, Entry> Folders = new(StringComparer.Ordinal);
+            readonly ConcurrentDictionary<String, Entry>.AlternateLookup<ReadOnlySpan<Char>> Lookup;
+
+            static readonly EnumerationOptions Options = new()
+            {
+                AttributesToSkip = 0,
+                IgnoreInaccessible = true,
+                RecurseSubdirectories = false,
+                ReturnSpecialDirectories = false,
+            };
+
+            /// <summary>
+            /// True if a folder has an entry (file or folder) with exactly this name.
+            /// </summary>
+            /// <param name="folder">The full path of an existing folder, with a trailing separator</param>
+            /// <param name="name">The name</param>
+            public bool Contains(ReadOnlySpan<Char> folder, ReadOnlySpan<Char> name)
+            {
+                var now = Environment.TickCount64;
+                if (!Lookup.TryGetValue(folder, out var e) || (now >= e.Expires))
+                {
+                    var path = folder.ToString();
+                    HashSet<String> set = new(StringComparer.Ordinal);
+                    try
+                    {
+                        foreach (var x in new FileSystemEnumerable<String>(path, static (ref FileSystemEntry fe) => fe.FileName.ToString(), Options))
+                            set.Add(x);
+                    }
+                    catch
+                    {
+                    }
+                    e = new Entry(now + KeepMs, set);
+                    if (KeepMs > 0)
+                        Folders[path] = e;
+                }
+                return e.Names.Contains(name);
+            }
+        }
 
         /// <summary>
         /// Combine a disc folder with a relative path that comes from a (url decoded, untrusted) request url.

@@ -164,6 +164,20 @@ a.sw-link.sw-link-ext.sw-link-image .sw-link-ext-icon {
     vertical-align: middle;
 }
 
+/* An image with a border (cells.js Img, formats[8] / TableDataImg border, --sw-cell-img-bw its width; ex: a user picture): an outline in the
+   theme's border colour (no layout change), wider and stronger while its link is hovered, as the user picture of the app's user menu.
+   Its corners follow the image (border-radius, TableDataImg rounding) */
+.sw-cell-img.sw-cell-img-border {
+    outline: var(--sw-cell-img-bw, 1px) solid var(--sw-border);
+}
+
+@media (hover: hover) {
+    a:hover > .sw-cell-img.sw-cell-img-border {
+        outline-width: calc(var(--sw-cell-img-bw, 1px) + 1px);
+        outline-color: var(--sw-border-strong);
+    }
+}
+
 /* The value shown instead of a picture that can't be loaded (cells.js Img): normal text, also inside an image link (line-height 0) */
 .sw-cell-img-text {
     line-height: normal;
@@ -213,6 +227,24 @@ a.sw-link.sw-link-ext.sw-link-image .sw-link-ext-icon {
 .sw-tag.sw-tag-open {
     background: color-mix(in oklab, var(--sw-accent2) 86%, var(--sw-fg));
     color: var(--sw-on-accent, var(--sw-bg));
+}
+
+/* A tag with a look (cells.js Tags formats[6], C# TableDataTags looks): the kind's chart colour as a soft tint, with its icon; the text
+   stays, so the colour never carries the meaning alone */
+.sw-tag.sw-tag-tone {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    vertical-align: middle;
+    border-color: color-mix(in srgb, var(--sw-tag-tone) 55%, transparent);
+    background: color-mix(in srgb, var(--sw-tag-tone) 16%, transparent);
+    color: color-mix(in oklab, var(--sw-tag-tone) 55%, var(--sw-text));
+}
+
+.sw-tag > :is(.sw-tag-icon, .sw-icon) {
+    width: 12px;
+    height: 12px;
+    flex: none;
 }
 
 .sw-tag.sw-tag-signedin {

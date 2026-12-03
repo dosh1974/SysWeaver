@@ -466,7 +466,7 @@ namespace SysWeaver.FolderSync
 
                         var fi = new FileInfo(srcFile);
                         bool compress = !uncompressible.Contains(new FileInfo(srcFile).Extension.FastToLower());
-                        using var s = compress ? (await CompressedFile.OpenAsync(srcFile, Comp, CompEncoderLevels.Best).ConfigureAwait(false)) : new FileStream(srcFile, FileMode.Open, FileAccess.Read, FileShare.Read);
+                        using var s = compress ? (await CompressedFile.OpenAsync(srcFile, Comp, CompEncoderLevels.Best).ConfigureAwait(false)) : new FileStream(srcFile, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.Asynchronous);
                         using var content = new StreamContent(s);
                         if (compress)
                             content.Headers.ContentEncoding.Add(Comp.HttpCode);
@@ -740,6 +740,8 @@ namespace SysWeaver.FolderSync
                     var ex = await PathExt.EnsureCanWriteFileAsync(targetFile).ConfigureAwait(false);
                     if (ex != null)
                         throw ex;
+                    //  FileMode.Create is denied for an existing read only, hidden or system file (Windows), ex: a file kept from an earlier version
+                    PathExt.ClearBlockingFileAttributes(targetFile);
                     long? transferBytes = null;
                     if (useCdc)
                     {
@@ -768,7 +770,7 @@ namespace SysWeaver.FolderSync
                             transferBytes += cl;
                             Interlocked.Add(ref missingChunkBytes, cl);
                         }
-                        using var dest = new FileStream(targetFile, FileMode.Create, FileAccess.Write);
+                        using var dest = new FileStream(targetFile, FileMode.Create, FileAccess.Write, FileShare.Read, 1 << 16, FileOptions.Asynchronous);
                         await ContentDependentChunking.WriteChunks(dest, chunkHashes, props).ConfigureAwait(false);
                     }
                     else
@@ -779,7 +781,7 @@ namespace SysWeaver.FolderSync
                             throw new Exception(String.Concat("Failed to download file \"", x, "\": (", (int)ss, ") " + ss));
                         var cc = get.Content;
                         transferBytes = cc.Headers.ContentLength;
-                        using (var dest = new FileStream(targetFile, FileMode.Create, FileAccess.Write))
+                        using (var dest = new FileStream(targetFile, FileMode.Create, FileAccess.Write, FileShare.Read, 1 << 16, FileOptions.Asynchronous))
                             await cc.CopyToAsync(dest).ConfigureAwait(false);
                     }
                     if (!(await FileHash.GetHashAsync(targetFile).ConfigureAwait(false)).FastEquals(dl.Hash))
@@ -794,7 +796,7 @@ namespace SysWeaver.FolderSync
                                 throw new Exception(String.Concat("Failed to download file \"", x, "\": (", (int)ss, ") " + ss));
                             var cc = get.Content;
                             transferBytes = cc.Headers.ContentLength;
-                            using (var dest = new FileStream(targetFile, FileMode.Create, FileAccess.Write))
+                            using (var dest = new FileStream(targetFile, FileMode.Create, FileAccess.Write, FileShare.Read, 1 << 16, FileOptions.Asynchronous))
                                 await cc.CopyToAsync(dest).ConfigureAwait(false);
                             if (!(await FileHash.GetHashAsync(targetFile).ConfigureAwait(false)).FastEquals(dl.Hash))
                                 throw new Exception(String.Concat("The hash of the downloaded file \"", x, "\", doesn't match the server hash!"));

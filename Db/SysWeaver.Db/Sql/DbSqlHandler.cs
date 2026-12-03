@@ -440,7 +440,7 @@ namespace SysWeaver.Db
             st = new DbStatement(text, kind, ps, table, DbStatement.MakeId(kind, table, text), 0, null) { Dialect = d };
             if (cache != null && st.Params.Count == count)
             {
-                st.SlotId = db.AllocSlot();
+                st.SlotId = db.AllocRawSlot();
                 var k = new DbStatementKey(d.Id, key, 0, kind, hash, new String(shape));
                 st = (DbStatement)cache.Add(k, st);
             }

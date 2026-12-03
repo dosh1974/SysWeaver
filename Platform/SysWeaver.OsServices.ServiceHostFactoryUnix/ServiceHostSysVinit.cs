@@ -86,7 +86,7 @@ namespace SysWeaver.OsServices
             var name = SName;
             foreach (var x in Directory.GetDirectories("/etc", "rc*.d", SearchOption.TopDirectoryOnly))
             {
-                if (Directory.GetFiles(x, "???" + name, SearchOption.TopDirectoryOnly).Length > 0)
+                if (Directory.EnumerateFiles(x, "???" + name, SearchOption.TopDirectoryOnly).Any())
                     return true;
             }
             return false;

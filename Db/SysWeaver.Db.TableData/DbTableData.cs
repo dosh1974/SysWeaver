@@ -24,8 +24,9 @@ namespace SysWeaver.Db
     /// var data = await DbTableData.GetAsync(s, users.As&lt;DbUserAdminRow&gt;(), request, o => o.Title = "Users");
     /// </code>
     /// Big table safety (15 TB of tables), every limit is a <see cref="DbTableDataOptions"/> member:
-    /// - only conditions that can SEEK are accepted by default (filters / sorting on other columns are refused), see AllowUnindexed (the table) and
-    ///   AllowUnindexedColumns (some columns); the served column props are exactly what is accepted (SeekFiltersOnly on seek only columns);
+    /// - only conditions that can SEEK are accepted (filters / sorting on other columns are refused), except on members of the row type marked
+    ///   [DbAllowSort] / [DbAllowFilter] (or a type marked with them): a property of the type, never of a request, dynamic tables are always seek
+    ///   only; the served column props are exactly what is accepted (SeekFiltersOnly on seek only columns);
     /// - a filtered / searched request is EXPLAINed first (plan only, never run) and refused when the plan reads more than MaxEstimatedRows
     ///   rows or more than MaxPartitionsScanned partitions (<see cref="DbTableDataRefusedException"/>);
     /// - the statements have a server side time limit (MySql MAX_EXECUTION_TIME, PostgreSql statement_timeout) next to the client timeout;
@@ -254,16 +255,44 @@ namespace SysWeaver.Db
                     layout = Array.FindAll(layout, c => c?.Name == null || !o.Removed.Contains(c.Name));
             }
             o.ColumnOverrides = WithAttributeOverrides(table, attr, o.ColumnOverrides);
-            if (o.AllowUnindexedColumns != null)
-            {
-                // member names (AllowUnindexedOn) to their column names (column names stay)
-                var allow = new HashSet<String>(o.AllowUnindexedColumns, StringComparer.OrdinalIgnoreCase);
-                foreach (var m in table.Map.Members)
-                    if (System.Linq.Enumerable.Contains(o.AllowUnindexedColumns, m.Name, StringComparer.Ordinal))
-                        allow.Add(m.Column);
-                o.AllowUnindexedColumns = allow;
-            }
+            Unindexed(table, o);
             return (dyn, o, layout, attr);
+        }
+
+        /// <summary>
+        /// The columns of T that may be sorted / filtered without an index: [DbAllowSort] / [DbAllowFilter] on the member or on T (every member)
+        /// </summary>
+        static void Unindexed<T>(DbTable<T> table, DbTableDataOptions o)
+        {
+            var t = typeof(T);
+            var sortAll = Attribute.IsDefined(t, typeof(DbAllowSortAttribute), true);
+            var filterAll = Attribute.IsDefined(t, typeof(DbAllowFilterAttribute), true);
+            HashSet<String> sort = null, filter = null;
+            foreach (var m in table.Map.Members)
+            {
+                // a stored form the page can't compare with a typed in value (bytes with a header, compressed, encrypted): never sorted or filtered,
+                // also when indexed or on a [DbAllowSort, DbAllowFilter] type
+                // [TableDataProtect]: served masked, never sorted, filtered or searched (see the protect checks)
+                if (m.Info != null && Attribute.IsDefined(m.Info, typeof(TableDataProtectAttribute), true))
+                {
+                    var mt = (m.Info as System.Reflection.PropertyInfo)?.PropertyType ?? (m.Info as System.Reflection.FieldInfo)?.FieldType;
+                    if (mt != typeof(String))
+                        throw new InvalidOperationException(String.Concat("The member \"", m.Name, "\" of ", t.FullName, " has a [TableDataProtect] but is a ", mt?.FullName, ", only String members can be protected"));
+                    (o.ProtectColumns ??= new HashSet<String>(StringComparer.OrdinalIgnoreCase)).Add(m.Column);
+                }
+                if (m.IsOpaque || m.IsEqualityOnly || m.HasBinaryHeader || m.IsProtected)
+                {
+                    (o.CodecColumns ??= new HashSet<String>(StringComparer.OrdinalIgnoreCase)).Add(m.Column);
+                    continue;
+                }
+                if (sortAll || (m.Info != null && Attribute.IsDefined(m.Info, typeof(DbAllowSortAttribute), true)))
+                    (sort ??= new HashSet<String>(StringComparer.OrdinalIgnoreCase)).Add(m.Column);
+                if (filterAll || (m.Info != null && Attribute.IsDefined(m.Info, typeof(DbAllowFilterAttribute), true)))
+                    (filter ??= new HashSet<String>(StringComparer.OrdinalIgnoreCase)).Add(m.Column);
+            }
+            o.SortColumns = sort;
+            o.FilterColumns = filter;
+            o.FilterAll = filterAll;
         }
 
         /// <summary>
@@ -548,7 +577,7 @@ namespace SysWeaver.Db
             void Add(DbTable t)
             {
                 foreach (var c in t.Def.Columns)
-                    if (c.Member?.Info != null && SensitiveMembers.GetOrAdd(c.Member.Info, static m => Attribute.IsDefined(m, typeof(DbSensitiveAttribute), true)))
+                    if (c.Member?.Info != null && SensitiveMembers.GetOrAdd(c.Member.Info, static m => Attribute.IsDefined(m, typeof(DbSensitiveAttribute), true) || Attribute.GetCustomAttribute(m, typeof(DbProtectAttribute), true) is DbProtectAttribute { Hidden: true }))
                         set.Add(c.Name);
             }
             if (typed != null)
@@ -656,16 +685,21 @@ namespace SysWeaver.Db
             for (var k = 0; k < cols.Length; ++k)
             {
                 var c = all[ords[k]];
-                // the rights are exactly what a request on this column alone is accepted with: every operation when unindexed conditions are
-                // allowed on it, else (a column that leads an index) only the conditions that seek (SeekFiltersOnly, see Conditions: Seeks)
+                // the rights are exactly what a request on this column alone is accepted with: a column that leads an index sorts and takes
+                // the conditions that seek (SeekFiltersOnly, see Conditions: Seeks); [DbAllowSort] adds sorting, [DbAllowFilter] every operation
                 var props = (TableDataColumnProps)0;
-                var unindexed = o.IsUnindexedAllowed(c.Name);
-                if (unindexed || Seekable(indices, c.Name, null))
+                // a protected column (served masked) has no rights at all, like a codec column
+                var codec = o.IsCodecColumn(c.Name) || o.IsProtectColumn(c.Name);
+                var seeks = !codec && Seekable(indices, c.Name, null);
+                var filter = !codec && o.CanFilterUnindexed(c.Name);
+                if (seeks || (!codec && o.CanSortUnindexed(c.Name)))
+                    props |= TableDataColumnProps.CanSort;
+                if (seeks || filter)
                 {
-                    props |= TableDataColumnProps.CanSort | TableDataColumnProps.Filter | TableDataColumnProps.OrderFilter;
+                    props |= TableDataColumnProps.Filter | TableDataColumnProps.OrderFilter;
                     if (IsText(c))
                         props |= TableDataColumnProps.TextFilter;
-                    if (!unindexed)
+                    if (!filter)
                         props |= TableDataColumnProps.SeekFiltersOnly;
                 }
                 var col = new TableDataColumn
@@ -839,6 +873,49 @@ namespace SysWeaver.Db
                 c.Type = type;
                 var chart = hasKey && (c.Props & TableDataColumnProps.AnyPrimaryKey) == 0 && charts.Contains(type);
                 c.Props = chart ? c.Props | TableDataColumnProps.CanChart : c.Props & ~TableDataColumnProps.CanChart;
+            }
+            // a String / byte[] member in a binary stored form (a header, compressed, encrypted [DbProtect]): the page shows the member's value
+            // (decompressed, decrypted: a debugging view; [DbProtect(Hidden = true)] members are never served). A cell that can't be decoded
+            // (cut to MaxCellBytes, another secret) is null.
+            for (var i = 0; i < cols.Length; ++i)
+            {
+                var m = members[i];
+                if (m?.Converter is not IDbBoxedDecode d)
+                    continue;
+                var target = Nullable.GetUnderlyingType(m.Type) ?? m.Type;
+                if (target != typeof(String) && target != typeof(byte[]))
+                    continue;
+                if (target == typeof(String))
+                    cols[i].Type = typeof(String).FullName;
+                if (page.Rows == null)
+                    continue;
+                foreach (var row in page.Rows)
+                {
+                    var v = row.Values;
+                    if (v == null || v.Length != cols.Length || v[i] == null)
+                        continue;
+                    // the served cell: the stored bytes, or their hex (cut with "..." when longer than MaxCellBytes: can't be decoded)
+                    var b = v[i] as byte[];
+                    if (b == null && v[i] is String hex && !hex.EndsWith("...", StringComparison.Ordinal))
+                    {
+                        try
+                        {
+                            b = Convert.FromHexString(hex);
+                        }
+                        catch (FormatException)
+                        {
+                        }
+                    }
+                    try
+                    {
+                        var value = b == null ? null : d.DecodeBoxed(b);
+                        v[i] = value is byte[] bytes ? Convert.ToHexString(bytes) : value;
+                    }
+                    catch (DbException)
+                    {
+                        v[i] = null;
+                    }
+                }
             }
             if (!any || page.Rows == null)
                 return;
@@ -1359,23 +1436,23 @@ namespace SysWeaver.Db
                     query = d.FullTextRewrite(null)?.Invoke(text) ?? text;
                 return q => q.Where($"{new DbRaw(before)}{query}{new DbRaw(after)}");
             }
-            // LIKE: a prefix match on the served text columns that lead an index (seeks), every word on any of them; a column with unindexed
-            // conditions allowed (AllowUnindexed / AllowUnindexedColumns): contains on it, also when it isn't indexed. Without a plan check
-            // only ONE column is searched (an OR over several columns can't be bounded), unless the whole table allows unindexed conditions.
+            // LIKE: a prefix match on the served text columns that lead an index (seeks), every word on any of them; a [DbAllowFilter] column:
+            // contains on it, also when it isn't indexed. Without a plan check only ONE column is searched (an OR over several columns can't
+            // be bounded), unless the row type has [DbAllowFilter] (every member).
             var indices = SeekIndices(table);
             var quoted = new List<String>();
             var contains = new List<bool>();
             foreach (var col in cols)
             {
                 var c = table.Columns[table.IndexOf(col.Name)];
-                if (!IsText(c))
+                if (!IsText(c) || o.IsProtectColumn(c.Name))
                     continue;
-                var unindexed = o.IsUnindexedAllowed(c.Name);
+                var unindexed = o.CanFilterUnindexed(c.Name);
                 if (!unindexed && !Seekable(indices, c.Name, null))
                     continue;
                 quoted.Add(table.Col(c.Name).Quoted);
                 contains.Add(unindexed);
-                if (!planned && !o.AllowUnindexed)
+                if (!planned && !o.FilterAll)
                     break;
             }
             if (quoted.Count == 0)
@@ -1497,10 +1574,23 @@ namespace SysWeaver.Db
             var (cols, _) = Columns(table, o, sensitive);
             var served = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
             var names = new String[cols.Length];
+            bool[] protect = null;
             for (var i = 0; i < cols.Length; ++i)
             {
                 names[i] = cols[i].Name;
                 served.Add(cols[i].Name);
+                if (o.IsProtectColumn(cols[i].Name))
+                {
+                    if (!IsText(table.Columns[table.IndexOf(cols[i].Name)]))
+                        throw new InvalidOperationException(String.Concat("The column \"", cols[i].Name, "\" of ", table.Ref.Quoted, " is protected but isn't a text column"));
+                    (protect ??= new bool[cols.Length])[i] = true;
+                }
+            }
+            // the search never reads a protected column (nor a full text index that covers one)
+            if (o.ProtectColumns != null)
+            {
+                sensitive = new HashSet<String>(sensitive, StringComparer.OrdinalIgnoreCase);
+                sensitive.UnionWith(o.ProtectColumns);
             }
             var title = o.Title ?? (o.TitleSet ? null : table.Name);
             var res = new TableData
@@ -1528,7 +1618,13 @@ namespace SysWeaver.Db
                     equal.Add(c.Column);
             var indices = SeekIndices(table);
             foreach (var c in conds)
-                if (!o.IsUnindexedAllowed(c.Column))
+                if (o.IsCodecColumn(c.Column))
+                    throw Refuse(DbTableDataRefusal.NotIndexed, String.Concat("The column \"", c.Column, "\" can't be filtered (stored as binary / compressed / encrypted)"));
+            foreach (var c in conds)
+                if (o.IsProtectColumn(c.Column))
+                    throw Refuse(DbTableDataRefusal.NotIndexed, String.Concat("The column \"", c.Column, "\" can't be filtered (protected, served masked)"));
+            foreach (var c in conds)
+                if (!o.CanFilterUnindexed(c.Column))
                     if (!c.Seeks || !Seekable(indices, c.Column, equal))
                         throw Refuse(DbTableDataRefusal.NotIndexed, String.Concat("The filter on \"", c.Column, "\" can't use an index (allowed: Equals / AnyOf / ranges / StartsWith and their seekable inverses, on a column that leads an index or follows equality filtered index columns)"));
             var d = table.Dialect;
@@ -1536,7 +1632,7 @@ namespace SysWeaver.Db
             var explain = o.MaxEstimatedRows > 0 || o.MaxPartitionsScanned > 0 ? HookText(d, 0, 0) ?? (d.PlanMode != null ? "" : null) : null;
             var planned = explain != null && o.MaxEstimatedRows > 0;
             var search = Search(table, request, o, cols, sensitive, planned);
-            // order: only seekable columns unless unindexed conditions are allowed on the column (AllowUnindexed / AllowUnindexedColumns)
+            // order: only seekable columns, or [DbAllowSort] ones
             var order = new List<(String Name, bool Desc)>();
             var sortScan = false;
             if (request.Order != null)
@@ -1549,10 +1645,14 @@ namespace SysWeaver.Db
                     var i = table.IndexOf(n);
                     if (i < 0 || !served.Contains(table.Columns[i].Name))
                         throw Refuse(DbTableDataRefusal.NotServed, String.Concat("The column \"", n, "\" can't be sorted (not served)"));
+                    if (o.IsCodecColumn(table.Columns[i].Name))
+                        throw Refuse(DbTableDataRefusal.NotIndexed, String.Concat("The column \"", n, "\" can't be sorted (stored as binary / compressed / encrypted)"));
+                    if (o.IsProtectColumn(table.Columns[i].Name))
+                        throw Refuse(DbTableDataRefusal.NotIndexed, String.Concat("The column \"", n, "\" can't be sorted (protected, served masked)"));
                     if (!Seekable(indices, table.Columns[i].Name, equal))
                     {
-                        if (!o.IsUnindexedAllowed(table.Columns[i].Name))
-                            throw Refuse(DbTableDataRefusal.NotIndexed, String.Concat("The column \"", n, "\" can't be sorted (not indexed)"));
+                        if (!o.CanSortUnindexed(table.Columns[i].Name))
+                            throw Refuse(DbTableDataRefusal.NotIndexed, String.Concat("The column \"", n, "\" can't be sorted (not indexed, no [DbAllowSort])"));
                         sortScan = true;
                     }
                     order.Add((table.Columns[i].Name, desc));
@@ -1643,7 +1743,10 @@ namespace SysWeaver.Db
                     rows.CopyTo(r, values);
                     for (var i = 0; i < values.Length; ++i)
                     {
-                        var v = Served(values[i], maxCell);
+                        var v = values[i];
+                        if (protect != null && protect[i] && v is String pv)
+                            v = StringTools.Protect(pv);
+                        v = Served(v, maxCell);
                         values[i] = v;
                         bytes += v is String sv ? sv.Length * 2 + 16 : 16;
                     }
@@ -1750,43 +1853,63 @@ namespace SysWeaver.Db
         public bool ServeComputed { get; set; } = true;
 
         /// <summary>
-        /// Allow filters / sorting / search that can't use an index. Default false: a filter / sort is accepted only when it can SEEK:
-        /// Equals / AnyOf / ranges (LessThan .. GreaterEqual, InRange, OutsideRange) / StartsWith and their inverses that are still ranges, on
-        /// the LEADING column of an index (or the next column after equality conditions on the previous ones), never Contains / EndsWith /
-        /// NotEqual / NoneOf or their inverses, values converted to the column type (no implicit casts that disable the index). Full text and
-        /// partial indices never count. The plan check (<see cref="MaxEstimatedRows"/>) still applies with AllowUnindexed.
-        /// Applies to the whole table (every column); <see cref="AllowUnindexedColumns"/> allows it on some columns only. Keep it off on big
-        /// tables: an unindexed condition reads the whole table (minutes on a big one) unless the plan check refuses it.
-        /// The served column props follow it: a column with unindexed conditions allowed gets every filter of its type and sorting, a column
-        /// that only seeks gets <see cref="TableDataColumnProps.SeekFiltersOnly"/> (the table UI then offers only the operations that seek),
-        /// any other column gets no sort / filter flag.
+        /// The columns of a typed table whose member (or type) has [DbAllowSort]: sorted even when no index leads with them. Set from the row
+        /// type by DbTableData (never per request: unindexed sorting is a property of the type, see DbAllowSortAttribute). null = none.
         /// </summary>
-        public bool AllowUnindexed { get; set; }
+        internal HashSet<String> SortColumns;
 
         /// <summary>
-        /// Allow filters / sorting / search that can't use an index on these columns only (column names, case insensitive; on a typed table
-        /// also member names, see <see cref="DbTableDataOptions{T}.AllowUnindexedOn"/>): every filter operation, sorting, and a contains
-        /// search, as <see cref="AllowUnindexed"/> does for the whole table. The other columns stay seek only. The plan check
-        /// (<see cref="MaxEstimatedRows"/>) still applies. Use it for columns of tables that are small, or for columns users always combine
-        /// with a selective seekable filter (the plan check refuses the rest). null = none (the default).
+        /// The columns of a typed table whose member (or type) has [DbAllowFilter]: every filter operation and a contains search, also
+        /// without an index. Set from the row type by DbTableData (see DbAllowFilterAttribute). null = none.
         /// </summary>
-        public IReadOnlyCollection<String> AllowUnindexedColumns { get; set; }
+        internal HashSet<String> FilterColumns;
 
         /// <summary>
-        /// True if conditions that can't use an index are allowed on the column (AllowUnindexed, or the column is in AllowUnindexedColumns)
+        /// The row type has [DbAllowFilter] (every member): a search without a plan check may OR over several unindexed columns
         /// </summary>
-        public bool IsUnindexedAllowed(String column)
+        internal bool FilterAll;
+
+        /// <summary>
+        /// The columns of a typed table stored in a form a typed in value can't be compared with (binary with a header, compressed, encrypted):
+        /// no sort or filter at all, also when indexed. null = none.
+        /// </summary>
+        internal HashSet<String> CodecColumns;
+
+        internal bool IsCodecColumn(String column) => column != null && CodecColumns?.Contains(column) == true;
+
+        /// <summary>
+        /// The text columns served masked (StringTools.Protect): the [TableDataProtect] members of a typed table and the columns given to
+        /// <see cref="Protect"/>. null = none.
+        /// </summary>
+        internal HashSet<String> ProtectColumns;
+
+        internal bool IsProtectColumn(String column) => column != null && ProtectColumns?.Contains(column) == true;
+
+        /// <summary>
+        /// Serve these text columns masked with StringTools.Protect (e-mail addresses, IP addresses, host names, phone numbers, keys and
+        /// free text get a mask that can be recognized but not guessed), like a [TableDataProtect] member of a typed table. A protected
+        /// column is never sorted, filtered or searched (a request that sorts or filters on it is refused, the search skips it and a full
+        /// text index that covers it). Column names (not member names), case insensitive; a column that isn't served is ignored, a served
+        /// one that isn't text makes every request fail. Ex: o.Protect("Email", "Phone")
+        /// </summary>
+        public DbTableDataOptions Protect(params String[] columns)
         {
-            if (AllowUnindexed)
-                return true;
-            var s = AllowUnindexedColumns;
-            if (s == null || column == null)
-                return false;
-            foreach (var n in s)
-                if (String.Equals(n, column, StringComparison.OrdinalIgnoreCase))
-                    return true;
-            return false;
+            ArgumentNullException.ThrowIfNull(columns);
+            foreach (var c in columns)
+                if (!String.IsNullOrEmpty(c))
+                    (ProtectColumns ??= new HashSet<String>(StringComparer.OrdinalIgnoreCase)).Add(c);
+            return this;
         }
+
+        /// <summary>
+        /// True if the column may be sorted without an index ([DbAllowSort] on its member or type)
+        /// </summary>
+        internal bool CanSortUnindexed(String column) => column != null && SortColumns?.Contains(column) == true;
+
+        /// <summary>
+        /// True if every filter operation is allowed on the column without an index ([DbAllowFilter] on its member or type)
+        /// </summary>
+        internal bool CanFilterUnindexed(String column) => column != null && FilterColumns?.Contains(column) == true;
 
         /// <summary>
         /// Refuse a request that reads more partitions than this (0 = no check). Checked only on tables that have more partitions: from the
@@ -1848,8 +1971,8 @@ namespace SysWeaver.Db
         /// The full text index used for TableDataRequest.SearchText (MySql FULLTEXT / PostgreSql tsvector) when the request names none
         /// (TableDataRequest.SearchIndex wins). null = the index named "FullText", else the first full text index of the table. An index that
         /// covers a sensitive column is never used. Without a full text index the search is a LIKE prefix match per word over the served text
-        /// columns that lead an index (with AllowUnindexed: contains, over every served text column; AllowUnindexedColumns: contains on those columns, also unindexed ones; without a plan check: the first such column
-        /// only). A table with neither refuses search requests. The words of the text must all match (SearchNatural, the default: "+word*"
+        /// columns that lead an index (on [DbAllowFilter] members: contains, also unindexed ones; without a plan check: the first such column
+        /// only, unless the row type has [DbAllowFilter]). A table with neither refuses search requests. The words of the text must all match (SearchNatural, the default: "+word*"
         /// per word in MySql boolean mode); SearchNatural = false passes the text as the server's query syntax (MySql boolean mode, PostgreSql
         /// to_tsquery): the portable grammar of Sql.Match. The server's full text rules apply (MySql innodb_ft_min_token_size, stop words).
         /// </summary>
@@ -1861,11 +1984,30 @@ namespace SysWeaver.Db
         /// </summary>
         public Action<IDbDynSelect> Where { get; set; }
 
+        /// <summary>
+        /// The limits of the old DbData.GetAsTableData (SysWeaver.DbSimpleStack), for pages ported one to one: no time limit of its own
+        /// (the session command timeout), no plan / partition checks, no skip cap, whole rows and cells, and no title. Sorts and filters that
+        /// can't use an index stay refused: mark the members (or the row type) [DbAllowSort] / [DbAllowFilter] where the table is small enough.
+        /// Ex: <c>o => o.Legacy()</c>, <c>o => { o.Legacy(); o.RefreshRate = 2000; }</c>.
+        /// </summary>
+        /// <returns>This instance</returns>
+        public DbTableDataOptions Legacy()
+        {
+            TimeoutSeconds = 0;
+            MaxEstimatedRows = 0;
+            MaxPartitionsScanned = 0;
+            MaxSkip = long.MaxValue;
+            MaxBytes = 0;
+            MaxCellBytes = int.MaxValue;
+            Title = null;
+            return this;
+        }
+
 #if DEBUG
         /// <summary>
         /// Debug only: the main limits
         /// </summary>
-        public override String ToString() => String.Concat(Title ?? "(no title)", ", max ", MaxAllowedRows.ToString(), " rows, ", AllowUnindexed ? "unindexed allowed" : AllowUnindexedColumns?.Count > 0 ? String.Concat("unindexed allowed on ", String.Join(", ", AllowUnindexedColumns)) : "seek only", ", max estimate ", MaxEstimatedRows.ToString());
+        public override String ToString() => String.Concat(Title ?? "(no title)", ", max ", MaxAllowedRows.ToString(), " rows, ", SortColumns?.Count > 0 || FilterColumns?.Count > 0 ? String.Concat("unindexed sort on ", SortColumns?.Count.ToString() ?? "0", ", filter on ", FilterColumns?.Count.ToString() ?? "0", " column(s)") : "seek only", ", max estimate ", MaxEstimatedRows.ToString());
 #endif//DEBUG
     }
 
@@ -1895,25 +2037,9 @@ namespace SysWeaver.Db
         }
 
         /// <summary>
-        /// Allow filters / sorting / search that can't use an index on the columns of these members only (adds them to
-        /// <see cref="DbTableDataOptions.AllowUnindexedColumns"/>): every filter operation of the column type, sorting and a contains search,
-        /// the column props say so (the table UI offers them). The other columns stay seek only, the plan check
-        /// (<see cref="DbTableDataOptions.MaxEstimatedRows"/>) still applies. Ex: o.AllowUnindexedOn(x => x.Note, x => x.UserAgent)
-        /// </summary>
-        public DbTableDataOptions<T> AllowUnindexedOn(params System.Linq.Expressions.Expression<Func<T, Object>>[] members)
-        {
-            ArgumentNullException.ThrowIfNull(members);
-            var s = AllowUnindexedColumns == null ? new HashSet<String>(StringComparer.OrdinalIgnoreCase) : new HashSet<String>(AllowUnindexedColumns, StringComparer.OrdinalIgnoreCase);
-            foreach (var m in members)
-                s.Add(DbTableDataMembers.NameOf(m));
-            AllowUnindexedColumns = s;
-            return this;
-        }
-
-        /// <summary>
         /// Edit the served column of a member (title, format, description, props). A member that isn't served (sensitive, not in
         /// <see cref="DbTableDataOptions.Columns"/>) is ignored. The sort / filter props can be removed, never added (they are the server's,
-        /// see <see cref="DbTableDataOptions.AllowUnindexedColumns"/>). Ex: o.Column(x => x.Id, c => c.Desc = "The id")
+        /// see DbAllowSortAttribute / DbAllowFilterAttribute). Ex: o.Column(x => x.Id, c => c.Desc = "The id")
         /// </summary>
         public DbTableDataOptions<T> Column(System.Linq.Expressions.Expression<Func<T, Object>> member, Action<TableDataColumn> edit)
             => Column(DbTableDataMembers.NameOf(member), edit);
@@ -2017,7 +2143,7 @@ namespace SysWeaver.Db
         /// </summary>
         NotServed,
         /// <summary>
-        /// A filter / sort that can't use an index (see DbTableDataOptions.AllowUnindexed)
+        /// A filter / sort that can't use an index (see DbAllowSortAttribute / DbAllowFilterAttribute)
         /// </summary>
         NotIndexed,
         /// <summary>

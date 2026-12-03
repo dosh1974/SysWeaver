@@ -29,6 +29,7 @@
     <ProjectReference Include="..\..\SysWeaver.Common\SysWeaver.Common.csproj" />
     <ProjectReference Include="..\..\SysWeaver.Compression\SysWeaver.Compression.csproj" />
     <ProjectReference Include="..\..\SysWeaver.Serialization\SysWeaver.Serialization.csproj" />
+    <ProjectReference Include="..\..\SysWeaver.Storage\SysWeaver.Storage.csproj" />
   </ItemGroup>
 
 </Project>

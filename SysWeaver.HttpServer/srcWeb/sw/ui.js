@@ -1379,12 +1379,12 @@ window.Sw.Sources["ui/base.js"] = "sw/ui.js";
             "Sw.IconClass": { Size: "number|string", Color: S, Title: S, Class: S },
             "Sw.Keys.Add": { Title: S, InInputs: B, Global: B, Replace: B, Scope: A },
             "Sw.MenuButton": { Menu: "object", NoClick: B, AtPointer: B },
-            "Sw.OnClick": { Name: S, Leave: B, NoKey: B, Done: "boolean|string" },
+            "Sw.OnClick": { Name: S, Leave: "boolean|string", NoKey: B, Done: "boolean|string" },
             "Sw.SetImageSource": { Fallback: S, FlushCache: B, OnLoaded: F, ReloadOn: S },
             "Sw.Focus.Keep": { From: A },
             "Sw.Work.Error": { Name: S, Button: A, Said: B, Done: A },
             "Sw.Work.Report": { Name: S, Said: B, Done: "boolean|string", Spun: B, Button: A },
-            "Sw.Work.Busy": { Name: S, Leave: B, Kind: S, Work: S, Done: A, Modals: A, SetSpin: F, SetTitle: F, Announce: A },
+            "Sw.Work.Busy": { Name: S, Leave: "boolean|string", Kind: S, Work: S, Done: A, Modals: A, SetSpin: F, SetTitle: F, Announce: A },
             "Sw.Work.Current": { Then: B },
             "Sw.Disabled.Set": { Reason: S, Native: B },
             "Sw.Reserve.Line": { Lines: N },
@@ -1720,7 +1720,9 @@ window.Sw.Sources["ui/base.js"] = "sw/ui.js";
      *  - Work.Busy(el, promise, o): the busy state of any element: aria-busy, cursor progress, repeats absorbed by the caller, the width
      *    kept, a spinner after 250 ms in place of its icon (or over its label), "Working…" announced, after 2 s the elapsed time in its
      *    tool tip; while a dialog opened by the click waits for the user it is not busy (no spinner, no announcement). A busy state of
-     *    more than 2 s marks the page: leaving it asks "Leave this page? <name> may not finish." (option Leave: false opts out).
+     *    more than 2 s marks the page only when its work is lost with the page: Leave: true ("<name> may not finish."), or a kind
+ *    (Leave: "upload" / "export" / "download" / "save" / "local", or Kind): leaving then asks "Leave this page?". Without it (a server
+ *    request, which finishes anyway; a sign in; waiting for the person) leaving never asks.
      *    Returns a promise that settles with { Failed, Error, Spun } (never rejects).
      */
     /**
@@ -2238,12 +2240,14 @@ window.Sw.Sources["ui/base.js"] = "sw/ui.js";
                             o.SetTitle(t);
                         else
                             e.title = t;
-                        if (!leaveKey && o.Leave !== false && Sw.Page && Sw.Page.SetDirty) {
+                        //  Only work that is lost with the page asks (Leave: true, or a kind that stops with it: upload, export,
+                        //  download, save, local); a server request (it finishes anyway), a sign in, waiting for the person: never
+                        const kind = typeof o.Leave === "string" ? o.Leave : o.Kind;
+                        if (!leaveKey && (o.Leave === true || leaveKinds.test(kind || "")) && Sw.Page && Sw.Page.SetDirty) {
                             leaveKey = "sw-work:" + (++workN);
-                            //  The true consequence by the kind of work (Kind "server": the server still does it, leaving only
-                            //  loses the result; core/page.js WorkText), else "<name> may not finish."
-                            if (o.Kind && Sw.Page.WorkText)
-                                Sw.Page.SetDirty(leaveKey, true, { Work: true, Name: o.Work || name, Kind: o.Kind });
+                            //  The true consequence by the kind of work (core/page.js WorkText), else "<name> may not finish."
+                            if (kind && Sw.Page.WorkText)
+                                Sw.Page.SetDirty(leaveKey, true, { Work: true, Name: o.Work || name, Kind: kind });
                             else
                                 Sw.Page.SetDirty(leaveKey, name
                                 ? _T("{0} may not finish.", name, "Text of the question 'Leave this page?' while a button's action still runs. {0} is the button's name, ex: 'Save'")
@@ -2301,6 +2305,8 @@ window.Sw.Sources["ui/base.js"] = "sw/ui.js";
         },
     };
     let workN = 0;
+    /** @type {RegExp} The kinds of work that are lost when the page is left: Work.Busy asks before leaving only for these (or Leave: true). */
+    const leaveKinds = /^(upload|export|download|save|local)$/i;
 
     /**
      * Make any element clickable the right way (UX guide INP-1, INP-2, FBK-2): Enter / Space click it (Sw.KeyClick, a Tab stop), a pure
@@ -4701,7 +4707,7 @@ window.Sw.Sources["ui/controls.js"] = "sw/ui.js";
             Kind: { Type: Str, Check: v => /^(primary|accent|ghost|danger|danger-solid|error|secondary|link|success|ok|warning)$/.test(v) ? "" : '"' + v + '" is no kind (primary, accent, ghost, danger, danger-solid; default secondary).' },
             Pressable: "boolean", Pressed: "boolean", AutoToggle: "boolean", Repeat: "boolean", Disabled: "boolean|string", Class: Str,
             Type: Str, IconRight: "boolean", Menu: "array|function", MenuOptions: "object", Copy: "any", Done: "boolean|string",
-            Shortcut: Str, OnClick: "function", Saves: "boolean", Leave: "boolean", Working: "boolean", Submit: "boolean", Hidden: "boolean",
+            Shortcut: Str, OnClick: "function", Saves: "boolean", Leave: "boolean|string", Working: "boolean", Submit: "boolean", Hidden: "boolean",
             $Check: o => [
                 o.Pressed !== undefined && !o.Pressable ? 'Pressed without Pressable: the button is no toggle, Pressed is ignored.' : "",
                 o.Repeat && o.Menu ? "Repeat and Menu collide: a held press repeats, the menu never opens." : "",
@@ -4732,7 +4738,7 @@ window.Sw.Sources["ui/controls.js"] = "sw/ui.js";
             Type: { Type: Str, Check: v => /^(text|password|email|search|url|tel|number)$/.test(v) ? "" : '"' + v + '" is no type (text, password, email, search, url, tel).' },
             Multiline: "boolean", Rows: "number", Clear: "boolean", Reveal: "boolean", Icon: Str, MaxLength: "number", AutoComplete: Str,
             InputMode: Str, SpellCheck: "boolean", Width: Str, ReadOnly: "boolean", Mono: "boolean", OnInput: "function", OnEnter: "function",
-            Draft: "string|object|boolean", Saves: "boolean", Leave: "boolean", Copy: "boolean|string", EscapeReverts: "boolean",
+            Draft: "string|object|boolean", Saves: "boolean", Leave: "boolean|string", Copy: "boolean|string", EscapeReverts: "boolean",
         }, ValueOpts, {
             $Check: o => [
                 o.Reveal && o.Type !== "password" ? 'Reveal works only with Type: "password".' : "",
@@ -5018,8 +5024,9 @@ window.Sw.Sources["ui/controls.js"] = "sw/ui.js";
      */
     function userEdit(t, v, sc, quiet) {
         const changed = !sameValue(v, t.Base);
-        //  (not user data: a type-to-confirm word, a filter; the dialog's dirty check reads Changed: UX guide POP-6)
-        const noData = !!(t.O && t.O.Dirty === false) || !!(t.E && t.E.closest && t.E.closest("[data-sw-nodirty]")) || !!(t.Input && t.Input.hasAttribute && t.Input.hasAttribute("data-sw-nodirty"));
+        //  (not user data: a type-to-confirm word, a filter, credentials (Sw.Page.IsLosable); the dialog's dirty check reads Changed: UX guide POP-6)
+        const noData = !!(t.O && t.O.Dirty === false) || !!(t.E && t.E.closest && t.E.closest("[data-sw-nodirty]")) || !!(t.Input && t.Input.hasAttribute && t.Input.hasAttribute("data-sw-nodirty")) ||
+            !!(t.Input && Sw.Page && typeof Sw.Page.IsLosable === "function" && Sw.Page.IsLosable(t.Input));
         //  The user's change (User: true): only these count as edits / "newer edits"; code writes (Set, .value) never come here
         t.UserEdited = true;
         if (!quiet)
@@ -5493,7 +5500,8 @@ window.Sw.Sources["ui/controls.js"] = "sw/ui.js";
      * OnClick(button, event, { Signal }): if it returns a promise (or starts Sw.Net requests / fetch without returning them: a developer
      * warning says to return it) the button is busy until it settles; Signal is an AbortSignal fired by Abort() (a dialog Cancel) and when
      * the page is left, and requests started in OnClick without a signal use it. A busy state of more than 2 s shows the elapsed time in
-     * the tool tip and makes leaving the page ask "<name> may not finish." (Leave: false opts out). While a dialog opened by the click
+     * the tool tip; leaving the page asks only when the work is lost with it: Leave: true ("<name> may not finish.") or its kind, Leave:
+     * "upload" / "export" / "download" / "save" / "local" (a server request, a sign in, waiting for the person never ask). While a dialog opened by the click
      * waits for the user the button is not busy (no spinner). Saves (default: true for Kind "primary"): when the action ends without an
      * error the edited controls of its card / form are clean again (SAF-10). The busy state: (repeated clicks are absorbed, aria-busy, a
      * spinner after 250 ms in place of the icon or over the label (the width stays) announced "Working…", then "<name>: done" unless the
@@ -12006,7 +12014,7 @@ window.Sw.Sources["ui/overlay.js"] = "sw/ui.js";
     /** A footer button of a dialog (Button is set by the dialog: its Sw.Button). */
     const DialogButtonSchema = {
         Text: "string", Kind: "string", Icon: "any", Title: { Type: "string" }, Label: "string", Labels: "array", Value: "any", Close: "boolean",
-        Dismiss: "boolean|string", OnClick: "function", Class: "string", Disabled: "any", WhileBusy: "boolean", Cancellable: "boolean", Button: "any",
+        Dismiss: "boolean|string", OnClick: "function", Class: "string", Disabled: "any", WhileBusy: "boolean", Cancellable: "boolean", Button: "any", Leave: "boolean|string",
     };
     /** The options of Sw.Dialog.Confirm (the 4th argument; the options form adds Title, Text and OkText). */
     const ConfirmSchema = {
@@ -12037,7 +12045,7 @@ window.Sw.Sources["ui/overlay.js"] = "sw/ui.js";
         "Sw.Dialog.Select": { Title: "string", Tip: "string", Placeholder: "string", StartText: "string", GetAll: "boolean", Items: "function", Wide: "boolean", Id: "string" },
         "Sw.Dialog.Working": {
             Title: { Type: "string" }, Text: "string", Icon: "string", Cancel: "function", Background: "boolean|function", Promise: "promise|object", Progress: { Type: "number", Min: 0, Max: 1 },
-            CloseText: "string", Stop: "function", Id: "string", NoMove: "boolean",
+            CloseText: "string", Stop: "function", Id: "string", NoMove: "boolean", StopsWithPage: "boolean",
         },
         "Sw.Dialog.DangerTitle": { Name: "boolean" },
         "Sw.Toast": {
@@ -12304,7 +12312,9 @@ window.Sw.Sources["ui/overlay.js"] = "sw/ui.js";
          * or a selector inside the body, false for none; default: the whole body of an "alertdialog", else the first ".sw-dialog-text" of the
          * body), Owner (the dialog / pop-up this one belongs to: it closes with it, ex: a question about the dialog's state), OnShow(close, box, body),
          * OnClose(value) }. Button keys: Text, Kind, Icon, Title, Label (accessible name), Value, Close, Dismiss, OnClick(close, value, { Signal, Dialog }),
-         * Class, Disabled (true, or the reason as a text: disabled with that reason), WhileBusy (acts while the dialog is busy), Cancellable (true: the
+         * Class, Disabled (true, or the reason as a text: disabled with that reason), WhileBusy (acts while the dialog is busy), Leave (its work is lost with the page:
+         * true, or the kind "upload" / "export" / "download" / "save" / "local"; leaving the page while it runs asks; default: never, a server
+         * request finishes anyway), Cancellable (true: the
          * work can really be stopped although it sent a request, ex: a read or a server job that honours the abort). Unknown keys give a developer warning.
          * @returns {{Box: HTMLElement, Body: HTMLElement, Tools: HTMLElement, Close: function(*):void, Result: Promise<*>,
          * SetDirty: function(boolean):void, IsDirty: function():boolean, SetBusy: function((Promise|boolean), object=):void, IsBusy: function():boolean,
@@ -12660,7 +12670,7 @@ window.Sw.Sources["ui/overlay.js"] = "sw/ui.js";
             //  A tap on the app shell's scrim (the page is framed) acts like a tap on this scrim
             entry.Outside = () => attempt("outside");
             entry.Attempt = kind => attempt(kind);
-            entry.Unload = () => st.Dirty || (st.Busy && !(st.Ex && st.Ex.O.StopsWithPage === false));
+            entry.Unload = () => st.Dirty || workStops();
             frameModal(1);
             pushStack(entry);
             notifyDialogs();
@@ -12682,11 +12692,13 @@ window.Sw.Sources["ui/overlay.js"] = "sw/ui.js";
             const codeOld = new Map();
             const codeOldState = new Map();
             const FieldSel = "input, textarea, select, [contenteditable='true'], [contenteditable='']";
+            const losable = f => !!(Sw.Page && typeof Sw.Page.IsLosable === "function" && Sw.Page.IsLosable(f));
             const valueOf = f => f.isContentEditable ? f.textContent
                 : (f.type === "checkbox" || f.type === "radio") ? f.checked
                     : (f.tagName === "SELECT" && f.multiple) ? Array.from(f.selectedOptions).map(x => x.value).join("\n") : f.value;
+            //  (never an input that may be lost: data-sw-nodirty, credentials (a user name, a password, a code: Sw.Page.IsLosable))
             const tracked = f => f && f.matches && f.matches(FieldSel) && body.contains(f) && !f.closest("[data-sw-nodirty]") &&
-                !/^(search|hidden|button|submit|reset|image|file)$/.test(f.type || "") && (!f.readOnly || lockedRO.has(f));
+                !/^(search|hidden|button|submit|reset|image|file)$/.test(f.type || "") && (!f.readOnly || lockedRO.has(f)) && !losable(f);
             /** @type {Set<Element>} The fields this dialog made read only while its work runs (they still count as the user's data). */
             const lockedRO = new Set();
             const snap = f => {
@@ -12895,7 +12907,7 @@ window.Sw.Sources["ui/overlay.js"] = "sw/ui.js";
             //  A bubbling "sw-change" from a control's element: a Sw control says whether its value differs from its base
             //  (detail.Changed, ui/controls.js); else compared by value when the control exposes it (E.SwControl) or by its state
             //  elements; an unknown component without any of these keeps the dialog dirty until saved. Not user data (never tracked):
-            //  data-sw-nodirty on the control, on its input or anywhere on the event path, a control with Dirty: false.
+            //  data-sw-nodirty on the control, on its input or anywhere on the event path, a control with Dirty: false, credentials (Sw.Page.IsLosable).
             body.addEventListener("sw-change", e => {
                 const t = e.target;
                 if (!t || !t.closest || t.closest("[data-sw-nodirty]") || noDirtyPath(e))
@@ -12907,7 +12919,7 @@ window.Sw.Sources["ui/overlay.js"] = "sw/ui.js";
                     userEdit(t);
                 else if (!(dt && dt.User === false) && userOn(t, 1500))
                     userEdit(t);
-                if ((dt && dt.NoData) || (sc && ((sc.O && sc.O.Dirty === false) || (sc.Input && sc.Input.closest && sc.Input.closest("[data-sw-nodirty]")) || (t.querySelector && t.querySelector("[data-sw-nodirty]"))))) {
+                if ((dt && dt.NoData) || (sc && ((sc.O && sc.O.Dirty === false) || (sc.Input && sc.Input.closest && (sc.Input.closest("[data-sw-nodirty]") || losable(sc.Input))) || (t.querySelector && t.querySelector("[data-sw-nodirty]"))))) {
                     if (reported.delete(t))
                         recompute();
                     return;
@@ -12973,6 +12985,19 @@ window.Sw.Sources["ui/overlay.js"] = "sw/ui.js";
                 dirtyPage(v);
                 hideReject();
             };
+            /**
+             * True when the running work of the dialog is lost with the page (leaving asks): SetBusy with StopsWithPage: true, or a footer
+             * button whose work stops with the page (Leave: true or its kind: "upload", "export", "download", "save", "local"). A server
+             * request (it finishes anyway), a sign in, waiting for the person: never (the default).
+             * @returns {boolean} True when leaving asks.
+             */
+            function workStops() {
+                if (!st.Busy)
+                    return false;
+                if (st.Ex && st.Ex.O.StopsWithPage === true)
+                    return true;
+                return st.Jobs.some(j => j.Def && (j.Def.Leave === true || (typeof j.Def.Leave === "string" && /^(upload|export|download|save|local)$/i.test(j.Def.Leave))));
+            }
             /** @type {{Dirty: boolean, Work: boolean}} What this dialog reported to the page (Sw.Page.SetDirty "dlg:<id>"). */
             const pageRep = { Dirty: false, Work: false };
             /**
@@ -13855,7 +13880,7 @@ window.Sw.Sources["ui/overlay.js"] = "sw/ui.js";
                 box.toggleAttribute("aria-busy", st.Busy);
                 if (st.Busy)
                     box.setAttribute("aria-busy", "true");
-                busyPage(st.Busy && !(st.Ex && st.Ex.O.StopsWithPage === false));
+                busyPage(workStops());
                 box.classList.toggle("sw-dialog-busy", st.Busy);
                 const canCancel = st.Busy && busyCancellable();
                 const offerBg = st.Busy && !!O.Background && hasActivity();
@@ -14546,7 +14571,7 @@ window.Sw.Sources["ui/overlay.js"] = "sw/ui.js";
                  * is offered when the activity list exists, Sw.Activity), InputSent (the unsaved input went with the job: "Continue in
                  * background" doesn't ask), Text (what it waits for, shown and announced at the start), Progress (0..1, determinate),
                  * CloseText (the label of the 10 s Close that names the consequence, ex: "Close (the upload stops)"), Stop() (called by
-                 * that Close), StopsWithPage (default true: closing the tab asks), Announce (default true), Key, Title (of the background
+                 * that Close), StopsWithPage (true: the work is lost with the page, ex: a file built or sent by the page, closing the tab asks; default false: a server request finishes anyway), Announce (default true), Key, Title (of the background
                  * job), NoClose (no 10 s Close) }.
                  */
                 SetBusy(x, bo) {
@@ -15343,7 +15368,9 @@ window.Sw.Sources["ui/overlay.js"] = "sw/ui.js";
          * @param {object|string} [o] Options { Title, Text, Icon (an extra icon below the text), Cancel() (the work can be stopped; the
          * dialog closes after it), Background (true, or a function({Promise, Cancel, Title}) that hands the job to the activity list),
          * Promise (the work: the dialog closes by itself when it settles), Progress (0..1), CloseText (the 10 s Close, ex:
-         * "Close (the upload stops)"), Stop() (called by that Close), Id, NoMove (no dialog menu: a short wait, ex: before a question) }, or (old signature) the title.
+         * "Close (the upload stops)"), Stop() (called by that Close), Id, NoMove (no dialog menu: a short wait, ex: before a question),
+         * StopsWithPage (true: the work is lost with the page, ex: an image rendered and saved by the page, leaving asks; default false) }, or
+         * (old signature) the title.
          * @param {string} [text] Old signature: the text.
          * @param {string} [icon] Old signature: the icon.
          * @returns {function():void} Closes the dialog; it also has Handle (the Sw.Dialog.Open handle), Result, SetText(text) (a phase
@@ -15389,6 +15416,7 @@ window.Sw.Sources["ui/overlay.js"] = "sw/ui.js";
                 //  a running promise can go on in the background by default (offered only where the activity list exists)
                 Background: o.Background ?? (hasP ? true : undefined),
                 Text: o.Text, ShowText: false, Progress: o.Progress, CloseText: o.CloseText, Stop: o.Stop, Title: o.Title, Key: o.Key,
+                StopsWithPage: o.StopsWithPage === true,
             });
             fn = () => h.Close(null);
             fn.Handle = h;
@@ -18699,7 +18727,7 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
  * Sw.Cells.Update(el, type, value, flash, format, nextValue, onRefresh) renders a typed value into an element (a table cell, a property view...)
  * using the server defined TableDataColumn.Format "<FormatName>;arg1;arg2;..." (contract 1.5): Default, Number, Url, Tags, PerRowFormat,
  * ByteSize, ByteSpeed, Toggle, Actions, Img, Duration, Json, Text, MD, Uptime, WebColor; without a format the C# type picks the renderer
- * (numbers, DateTime, TimeSpan, Boolean, Type), else Default. The semantics (placeholders, defaults, copy on click, url target prefixes,
+ * (numbers, DateTime, DateTimeOffset, DateOnly, TimeSpan, Boolean, Type; the .NET min / max dates and TimeSpans, give or take a day, show a dimmed "-" / "∞"), else Default. The semantics (placeholders, defaults, copy on click, url target prefixes,
  * Actions url prefixes) are the same as the old renderers; the texts come from Sw.Format (core/format.js).
  * Renderers have the old signature (el, value, formats, nextValue, flash, type, onRefresh) and are exposed as Sw.Cells.<Name>.
  * Markdown is rendered with common/marked.js, loaded on demand (Sw.Markdown).
@@ -19716,7 +19744,7 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
                 title = ext.Search ? ext.Title : F().JoinNonEmpty("\n", title, ext.Title);
             if (ua)
                 title = F().JoinNonEmpty("\n", String(value), title);
-            SetNodes(e, "u" + url + "\n" + target + "\n" + text + (ext ? "\ne" : ""), () => [ext ? ExternalLink(url, text, ext) : CreateLink(url, text, target)], title, flash);
+            SetNodes(e, "u" + url + "\n" + target + "\n" + text + (ext ? "\ne" : ""), () => [ext ? ExternalLink(url, text, ext, title) : CreateLink(url, text, target)], title, flash);
             return;
         }
         e.classList.remove(Classes.Link);
@@ -19749,7 +19777,7 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
         SetNodes(e, "u" + url + "\n" + target + "\n" + iconSrc + "\n" + text + (ext ? "\ne" : ""), () => {
             let a;
             if (ext) {
-                a = ExternalLink(url, text, ext);
+                a = ExternalLink(url, text, ext, title);
                 a.prepend(CellIcon(iconSrc));
             }
             else {
@@ -19799,19 +19827,44 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
     }
 
     /**
+     * The information page of an IP address, the url of TableDataIpAttribute (TableDataConsts.ExternalInfoRoot + "ip/{0}", keep them the same).
+     * @type {string}
+     */
+    const IpInfoUrl = "https://link.sysweaver.com/externalInfo/ip/{0}";
+
+    /**
+     * An IP address as a link to information about it (as the cells of a [TableDataIp] column): an ExternalLink, or the plain text when the
+     * browser is offline (the address in the tool tip of neither).
+     * @param {string} ip The IP address.
+     * @returns {HTMLAnchorElement|Text} The link, or a text node (offline, or no address).
+     */
+    function IpLink(ip) {
+        ip = String(ip ?? "").trim();
+        if (!ip)
+            return document.createTextNode("");
+        const url = IpInfoUrl.replace("{0}", encodeURIComponent(ip));
+        const ext = External(url);
+        if (!ext || ext.Offline)
+            return document.createTextNode(ip);
+        return ExternalLink(url, ip, ext, _T("Show information about the IP address {0}", ip, "Tool tip of a link on an IP address, {0} is the address") + "\n" + ext.Title);
+    }
+
+    /**
      * A link to another site (External): a new tab without opener or referrer, the external icon after the text (a web search: the
      * search icon before the text, so it shows even when a long text is cut), and the External tool tip.
      * @param {string} url The url.
      * @param {?string} [text] The text (default: the url; null: the caller appends the content, ex: an image).
      * @param {{Host: string, Search: boolean, Title: string}} [ext] The External result (default: External(url)).
+     * @param {string} [title] The tool tip of the link (default: ext.Title); a cell passes its own (the format's title + ext.Title), else
+     *  the link's tool tip hides the cell's.
      * @returns {HTMLAnchorElement} The link (class sw-link sw-link-ext).
      */
-    function ExternalLink(url, text, ext) {
+    function ExternalLink(url, text, ext, title) {
         //  the optional arguments have defaults (it threw without ext): the text is the url, ext is worked out from it
         if (text === undefined)
             text = String(url ?? "");
         ext = ext || External(url) || { Host: "", Search: false, Title: _TF("Opens in a new tab", "Tool tip of a link that opens in a new browser tab") };
-        const a = CreateLink(url, text, "_blank", ext.Title, false, { Class: "sw-link-ext" });
+        const a = CreateLink(url, text, "_blank", title || ext.Title, false, { Class: "sw-link-ext" });
         a.rel = "noopener noreferrer";
         const icon = ext.Search ? Icon("search", "sw-link-ext-icon sw-link-search-icon") : Icon("external", "sw-link-ext-icon");
         //  The icon never wraps away from the text (a narrow cell showed "Excel" / "↗" on two lines): it shares a no-wrap span with the
@@ -19854,7 +19907,8 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
 
     /**
      * Renderer "Img": formats[1] = src template (a leading '-' aligns left, '+' right, '*' none), formats[2] = click url template (target prefix allowed),
-     * formats[3] = title, formats[4] / [5] = max width / height (px, scaled by --ThemeIconSize and the text size), formats[6] = prefix for relative values.
+     * formats[3] = title, formats[4] / [5] = max width / height (px, scaled by --ThemeIconSize and the text size), formats[6] = prefix for relative values,
+     * formats[7] = rounding of the corners in percent (0 square .. 100 round: border-radius rounding * 0.5 %), formats[8] = border width in px (0 none).
      * A picture that fails to load shows the cell value as text (ex: "SE", "GET") instead of a broken image; iso_data/ flags are not requested
      * a flag that fails to load (no IsoDataService) shows the value as text.
      * @param {HTMLElement} e The cell. @param {*} value The value. @param {string[]} formats The format arguments. @param {*} nextValue The next value.
@@ -19892,6 +19946,8 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
         e.classList.toggle(Classes.Left, align === Classes.Left);
         e.classList.toggle(Classes.Right, align === Classes.Right);
         const maxW = parseInt(formats[4]), maxH = parseInt(formats[5]);
+        //  The corners (0 square .. 100 round: border-radius round * 0.5 %) and the border width (px, 0 none)
+        const round = Math.min(100, Math.max(0, parseInt(formats[7]) || 0)), border = Math.min(8, Math.max(0, parseInt(formats[8]) || 0));
         const iso = /(^|\/)iso_data\//i.test(src);
         if (iso && isoKnown === false) {
             //  No flag service: the value as plain text (its links, ex: country information, need the service too)
@@ -19903,7 +19959,7 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
         const linkUrl = ext && ext.Offline ? "" : url;
         if (ext)
             title = F().JoinNonEmpty("\n", title, ext.Title);
-        SetNodes(e, "i" + src + "\n" + url + "\n" + maxW + "x" + maxH + (ext ? (ext.Offline ? "\no" : "\ne") : ""), () => {
+        SetNodes(e, "i" + src + "\n" + url + "\n" + maxW + "x" + maxH + "r" + round + "b" + border + (ext ? (ext.Offline ? "\no" : "\ne") : ""), () => {
             const i = Sw.CreateImg({ ShowError: !raw });
             //  Not loadable: show the value as text instead of a broken image
             if (raw)
@@ -19916,6 +19972,16 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
                 i.style.maxWidth = "calc(var(--ThemeIconSize, 1) * var(--sw-text-scale, 1) * " + maxW + "px)";
             if (maxH > 0)
                 i.style.maxHeight = "calc(var(--ThemeIconSize, 1) * var(--sw-text-scale, 1) * " + maxH + "px)";
+            //  (cells.css .sw-cell-img-border: a line in the theme's border colour, wider and stronger while the link is hovered, as the
+            //  user picture of the app's user menu)
+            if (round > 0) {
+                i.classList.add("sw-cell-img-round");
+                i.style.borderRadius = (round * 0.5) + "%";
+            }
+            if (border > 0) {
+                i.classList.add("sw-cell-img-border");
+                i.style.setProperty("--sw-cell-img-bw", "calc(var(--sw-text-scale, 1) * " + border + "px)");
+            }
             //  The text alternative names what the image (link) does, not the mouse action or a raw url ("Click to open "http://.../post.svg"."):
             //  a server title as an action, else "Open <file name>"
             let file = url ? (src.split(/[?#]/)[0].split("/").pop() || "").replace(/\.[a-z0-9]+$/i, "") : "";
@@ -19948,7 +20014,7 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
             if (!linkUrl)
                 return [i];
             if (ext) {
-                a = ExternalLink(url, null, ext);
+                a = ExternalLink(url, null, ext, title);
                 a.classList.add("sw-link-image");
                 a.prepend(i);
                 return [a];
@@ -19961,7 +20027,8 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
 
     /**
      * Renderer "DateTimeLive" / format "Uptime" (classes Mono, Right): the time elapsed since the value (formats[2] template, default "{0}"),
-     * kept up to date (shared timer, stops when the cell is removed). "0001-01-01T00:00:00" shows "-"; a falsy value shows "Now".
+     * kept up to date (shared timer, stops when the cell is removed). The minimum date (give or take a day, Sw.Format.DateLimit) shows a
+     * dimmed "-" (not set), the maximum "∞" (never); a falsy value shows "Now".
      * @param {HTMLElement} e The cell. @param {*} value The value. @param {string[]} formats The format arguments. @param {*} nextValue The next value.
      * @param {string|false} flash Flash class. @param {string} type The C# type. @param {function} onRefresh Refresh callback.
      * @param {boolean} [noCopy] No copy on click. @param {boolean|string} [blankIfNeg] Text for future times. @param {boolean} [invert] Time until the value.
@@ -19972,8 +20039,14 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
         if (Reset(e, "DateTimeLive" + fmt))
             e.classList.add(Classes.Mono, Classes.Right);
         state(e).Live = null;
-        if (value === "0001-01-01T00:00:00") {
+        const lim = F().DateLimit(value);
+        e.classList.toggle(Classes.Null, lim < 0);
+        if (lim < 0) {
             SetText(e, "-", _TF("Not set", "Tool tip indicating that the value is not set"), flash);
+            return e;
+        }
+        if (lim > 0) {
+            SetText(e, "∞", _TF("Never (the latest possible date)", "Tool tip of a date shown as ∞: the value is the latest possible date, used for 'never', ex: an expiry that never comes"), flash);
             return e;
         }
         if (!value) {
@@ -20002,7 +20075,8 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
 
     /**
      * Renderer "DateTime" (classes sw-fmt-dt, Mono, Right): the time stamp (formats[0] = "utc" / "local" selects the conversion).
-     * "0001-01-01T00:00:00" shows "-"; a falsy value shows the current time, updated every second.
+     * The minimum date (DateTime, DateTimeOffset or DateOnly MinValue, give or take a day: Sw.Format.DateLimit) shows a dimmed "-" (not
+     * set), the maximum "∞" (never); a falsy value shows the current time, updated every second (a DateTimeOffset or DateOnly: "-").
      * @param {HTMLElement} e The cell. @param {*} value The value. @param {string[]} formats The format arguments. @param {*} nextValue The next value.
      * @param {string|false} flash Flash class. @param {string} type The C# type. @param {function} onRefresh Refresh callback.
      * @param {boolean} [onlyDate] Only the date. @param {boolean} [noCopy] No copy on click.
@@ -20017,8 +20091,16 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
                 e.classList.add("sw-cell-dt-" + conv);
         }
         state(e).Live = null;
-        if (value === "0001-01-01T00:00:00") {
+        const lim = F().DateLimit(value);
+        //  (a missing DateOnly / DateTimeOffset is not set: only a DateTime without a value is "now", as the original ValueFormat)
+        const none = lim < 0 || (!value && (type === "System.DateOnly" || type === "System.DateTimeOffset"));
+        e.classList.toggle(Classes.Null, none);
+        if (none) {
             SetText(e, "-", _TF("Not set", "Tool tip indicating that the value is not set (is undefined or null)"), flash);
+            return e;
+        }
+        if (lim > 0) {
+            SetText(e, "∞", _TF("Never (the latest possible date)", "Tool tip of a date shown as ∞: the value is the latest possible date, used for 'never', ex: an expiry that never comes") + (noCopy ? "" : "\n\n" + copyClick(e, value)), flash);
             return e;
         }
         if (!value) {
@@ -20068,6 +20150,11 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
         //  tool tip only said "1581120000 s")
         if (c === "∞" || c === "- ∞")
             title = F().JoinNonEmpty("\n", _TF("Forever (never expires)", "Tool tip of a duration table cell whose value is the server's 'forever' (shown as ∞), above the raw value"), title);
+        //  "-": no value, or TimeSpan.MinValue (not set): dimmed
+        const none = c === "-";
+        e.classList.toggle(Classes.Null, none);
+        if (none && value !== "" && value !== null && value !== undefined)
+            title = F().JoinNonEmpty("\n", _TF("Not set", "Tool tip indicating that the value is not set (is undefined or null)"), title);
         const copy = formats[3];
         if (copy || copy === undefined) {
             let cv = value;
@@ -20284,12 +20371,43 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
         return null;
     }
 
+    /** @type {Map<string, Map<string, {Icon: string, Tone: number, Label: string}>>} Parsed tag looks by their text (tagLooks). */
+    const TagLooks = new Map();
+
+    /**
+     * The looks of the tags of a Tags format (formats[6], C# TableDataTags looks): "Key=icon/tone/label,..." (the key lower cased, "*" any other
+     * key; icon: an Sw.Icons name, tone: a chart colour slot 1 to 7, others are ignored; label: the text shown instead of the key, optional).
+     * @param {string|undefined} s The looks.
+     * @returns {Map<string, {Icon: string, Tone: number, Label: string}>|null} The looks by key, null for none.
+     */
+    function tagLooks(s) {
+        s = String(s ?? "").trim();
+        if (!s)
+            return null;
+        let m = TagLooks.get(s);
+        if (m)
+            return m;
+        m = new Map();
+        for (const part of s.split(",")) {
+            const i = part.indexOf("=");
+            if (i <= 0)
+                continue;
+            const [icon, tone, label] = part.substring(i + 1).split("/");
+            const t = parseInt(tone, 10);
+            m.set(part.substring(0, i).trim().toLowerCase(), { Icon: String(icon || "").trim(), Tone: t >= 1 && t <= 7 ? t : 0, Label: String(label || "").trim() });
+        }
+        TagLooks.set(s, m);
+        return m;
+    }
+
     /**
      * Renderer "Tags": a comma separated list ('¤' inside a tag stands for ','; an empty string shows the tag "🔑": a signed in user without
      * a special token, as the original); each tag "key:value" becomes a span
      * with text formats[1] (default "{1}" = key) and title formats[2] (default "{2}" = value); args {0} tag, {1} key, {2} value, {3} text, {4} title.
      * formats[3] = per tag copy template; formats[4] "true" = clicking the cell (outside a tag) copies the raw value.
      * formats[5] "Auth" = an auth requirement (C# TableDataAuth): null shows the accent "Open" tag, "" the "Any signed in user" tag (AuthTag).
+     * formats[6] = the looks of the tags (C# TableDataTags looks, tagLooks): "Key=icon/tone,..." gives the tag of that key (case insensitive,
+     * "*" any other) an icon before its text and a chart colour (span.sw-tag.sw-tag-tone, --sw-tag-tone), so kinds tell apart at a glance.
      * @param {HTMLElement} e The cell. @param {*} value The value. @param {string[]} formats The format arguments. @param {*} nextValue The next value.
      * @param {string|false} flash Flash class. @param {string} type The C# type. @param {function} onRefresh Refresh callback.
      * @returns {HTMLElement|undefined} The cell.
@@ -20311,6 +20429,7 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
         value = String(value);
         const ft = formats[1] ?? "{1}", fti = formats[2] ?? "{2}", fc = formats[3];
         const all = String(formats[4] ?? "").toLowerCase() === "true";
+        const looks = tagLooks(formats[6]);
         //  An empty list (a signed in user without a special token): the tag "🔑", as the original
         const tags = value.length === 0 ? ["🔑"] : value.split(",");
         //  (the key alone says nothing: its tool tip says what it means)
@@ -20318,9 +20437,19 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
         SetNodes(e, "t" + value + "\n" + formats.join(";"), () => tags.map(tag0 => {
             const tag = tag0.trim().split("¤").join(",");
             const [k, v] = F().KeyValueSplit(tag, ":");
-            const text = sf(ft, tag, k, v);
+            const look = looks && (looks.get(k.trim().toLowerCase()) || looks.get("*"));
+            //  (a look with a label names the kind in words, ex: "API key" for "ApiKey"; filters and copies keep the value)
+            const text = look && look.Label ? (Object.hasOwn(Sw.Cells.TagWords, look.Label) && Sw.Cells.TagWords[look.Label] || look.Label) : sf(ft, tag, k, v);
             let title = sf(fti, tag, k, v, text);
             const s = el("span.sw-tag", { text });
+            if (look) {
+                if (look.Tone) {
+                    s.classList.add("sw-tag-tone");
+                    s.style.setProperty("--sw-tag-tone", "var(--sw-chart-" + look.Tone + ")");
+                }
+                if (look.Icon && Sw.Icon)
+                    s.prepend(Sw.Icon(look.Icon, "sw-tag-icon"));
+            }
             if (keyTitle) {
                 s.setAttribute("role", "img");
                 s.setAttribute("aria-label", keyTitle);
@@ -21305,6 +21434,8 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
         ["System.Double", NumberCell],
         ["System.Decimal", NumberCell],
         ["System.DateTime", DateTime],
+        ["System.DateTimeOffset", DateTime],
+        ["System.DateOnly", DateTime],
         ["System.TimeSpan", TimeSpan],
         ["System.Boolean", BooleanCell],
         ["System.Type", Type],
@@ -21331,6 +21462,9 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
         ["WebColor", WebColor],
     ]);
 
+    /** @type {RegExp} The C# number types (Update: invalidZero). */
+    const NumberTypeRx = /^System\.(S?Byte|U?Int(16|32|64)|Single|Double|Decimal)$/;
+
     /**
      * Render a value into a cell (the old ValueFormat.update): the format "Name;arg1;arg2..." picks the renderer (FormatFormatters), else the
      * C# type (TypeFormatters), else Default. The cell keeps exactly one kind class (Classes.Kind + the format name, ex: sw-fmt-Number).
@@ -21341,9 +21475,11 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
      * @param {string} [format] The format ("Kind;arg1;arg2...").
      * @param {*} [nextValue] The next column's value ({1} in the templates).
      * @param {function():void} [onRefresh] Called after a Toggle / Actions request (refresh the data).
+     * @param {boolean} [invalidZero] A number of zero or less is "no value" (C# TableDataInvalidZeroAttribute, column prop InvalidZero):
+     *  shown as a dimmed "-", whatever the format.
      * @returns {HTMLElement} The cell.
      */
-    function Update(e, type, value, flash, format, nextValue, onRefresh) {
+    function Update(e, type, value, flash, format, nextValue, onRefresh, invalidZero) {
         //  A nullable column shows its values like the plain type; a missing value stays empty (a date cell without a value would show the current time)
         const nullable = /^System\.Nullable`1\[\[([^,\]]+)/.exec(type || "");
         if (nullable) {
@@ -21372,6 +21508,13 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
         rm.forEach(c => e.classList.remove(c));
         if (kind)
             e.classList.add(kind);
+        if (invalidZero && NumberTypeRx.test(type) && value !== null && value !== "" && isFinite(Number(value)) && Number(value) <= 0) {
+            if (Reset(e, "InvalidZero"))
+                e.classList.add(Classes.Mono, Classes.Right);
+            e.classList.add(Classes.Null);
+            SetText(e, "-", _TF("Not set", "Tool tip indicating that the value is not set (is undefined or null)") + "\n" + _T("Raw: {0}", String(value), "Tool tip of a number table cell shown as '-' because zero or less means no value, {0} is the raw value"), flash);
+            return e;
+        }
         fn(e, value, formats, nextValue, flash, type, onRefresh);
         return e;
     }
@@ -21383,6 +21526,13 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
          * @type {Object<string, function(string, HTMLElement, HTMLElement):Promise<boolean>>}
          */
         ClientActions: {},
+        /**
+         * The translated words of tag labels (Tags looks "Key=icon/tone/label": the label is server data, the page that knows the words
+         * translates them), by the label as sent: the page sets them before its table is shown, ex: Sw.Cells.TagWords["User file"] is set
+         * to the translated literal. A label without a word here is shown as sent.
+         * @type {Object<string, string>}
+         */
+        TagWords: {},
         Classes,
         Update,
         Reset,
@@ -21392,6 +21542,7 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
         CreateLink,
         External,
         ExternalLink,
+        IpLink,
         /** @type {?boolean} false: the app knows there is no internet (links to other sites are shown as plain text, see External); null = unknown. */
         Internet: null,
         OnLink,
@@ -23079,6 +23230,15 @@ window.Sw.Sources["ui/page.js"] = "sw/ui.js";
             }
         }
         /**
+         * True when a field may be lost without asking (Sw.Page.IsLosable: data-sw-nodirty, credentials).
+         * @param {object} fd The field.
+         * @returns {boolean} True when losable.
+         */
+        function losable(fd) {
+            const fe = focusOf(fd.Control);
+            return !!(fe && typeof Sw.Page.IsLosable === "function" && Sw.Page.IsLosable(fe));
+        }
+        /**
          * True when a field's text is kept as a draft (the form's Draft, the TextBox Draft option, or Sw.Draft.Attach by hand).
          * @param {object} fd The field.
          * @returns {boolean} True when drafted.
@@ -23101,7 +23261,8 @@ window.Sw.Sources["ui/page.js"] = "sw/ui.js";
                 return;
             //  A drafted field keeps its text (Sw.Draft: restored on the next visit): leaving never says it is lost (FD N8 / F15); only
             //  the other edited fields count for the leave question
-            const lost = f.Fields.some(fd => edited.has(fd) && base.get(fd) !== snap(valueOf(fd.Control)) && !drafted(fd));
+            //  Credentials (a user name, a password, a code: Sw.Page.IsLosable) are typed again: never lost either
+            const lost = f.Fields.some(fd => edited.has(fd) && base.get(fd) !== snap(valueOf(fd.Control)) && !drafted(fd) && !losable(fd));
             if (saving) {
                 Sw.Page.ClearDirty(formId);
                 return;

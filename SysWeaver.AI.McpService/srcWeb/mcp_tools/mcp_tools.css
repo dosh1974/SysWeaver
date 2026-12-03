@@ -3,7 +3,7 @@
  * ../sw/ui.css and ../explore/table.css. Plain static css, Sw tokens only.
  * .mcpd-select: the "Expose" card (search bar, summary, the services: details.mcpd-svc > summary.mcpd-svc-head + .mcpd-svc-body with
  * one .mcpd-group per kind (API's, AI tools) of .mcpd-method rows).
- * .mcpd-conn: the url and API key fields, the status line and the exposed services of the connection card.
+ * .mcpd-conn: the url and API key fields and the status line (with the +60 min button) of the connection card.
  * .mcpd-table: the containers of the live tables.
  */
 
@@ -265,16 +265,20 @@
     color: var(--sw-text-2);
 }
 
-    .mcpd-status:empty, .mcpd-exposed:empty {
+    .mcpd-status:empty {
         display: none;
     }
 
-.mcpd-exposed {
-    margin: 0;
-    padding-left: var(--sw-space-5);
-    color: var(--sw-text-2);
-    font-size: var(--sw-text-sm);
-    overflow-wrap: anywhere;
+/* The parts of the status line that are replaced on each refresh: their children are items of the status line */
+.mcpd-parts {
+    display: contents;
+}
+
+/* The time to expiration and the +60 min button */
+.mcpd-expiry {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sw-space-2);
 }
 
 .mcpd-error {

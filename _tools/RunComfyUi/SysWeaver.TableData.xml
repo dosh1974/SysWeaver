@@ -1659,7 +1659,7 @@
             Dates are formatted using the invariant culture as <see cref="F:SysWeaver.Data.TableDataExporterTools.DateTimeFormat"/> (UTC by convention, see <see cref="F:SysWeaver.Data.TableDataExporterTools.UtcSuffix"/> and <see cref="M:SysWeaver.Data.TableDataExporterTools.GetHeader(SysWeaver.Data.TableDataColumn)"/>).
             Null values are formatted as empty texts.
             If the column format is <see cref="F:SysWeaver.Data.TableDataFormats.Default"/> or <see cref="F:SysWeaver.Data.TableDataFormats.Number"/> with a format string part,
-            the text is formatted using <see cref="M:System.String.Format(System.String,System.Object,System.Object)"/> with {0} = the value text and {1} = the next column's value.
+            the text is formatted using <see cref="M:SysWeaver.Data.TableDataTextFormat.Format(System.String,System.Object[])"/> (the web client's rules, never throws) with {0} = the value text and {1} = the next column's value.
             All spaces in formatted text are replaced with non breaking spaces (U+00A0).
             A formatter may return a text starting with char 1 to signal that the rest is already formatted (and escaped) markup that should be emitted as is.
             </remarks>
@@ -1721,6 +1721,15 @@
             The text appended to the header of date time columns (<see cref="M:SysWeaver.Data.TableDataExporterTools.IsUtcColumn(SysWeaver.Data.TableDataColumn)"/>): table data date times are UTC by convention,
             and servers often run in another time zone than the reader, so the zone is always stated.
             </summary>
+        </member>
+        <member name="M:SysWeaver.Data.TableDataExporterTools.UnwrapJsonValues(SysWeaver.Data.BaseTableData)">
+            <summary>
+            Replace the json values of a table (System.Text.Json makes a <see cref="T:System.Text.Json.JsonElement"/> of every Object typed value) with
+            plain values: a text, a whole number (long), a number (double), a bool or null; an array or an object becomes its json text.
+            Table data that was deserialized (the web client's view sent to an export api, or an api's own result after a serializer round trip)
+            has such values, and the formatters can't convert them (Convert.ToInt32 of a JsonElement throws: the export failed).
+            </summary>
+            <param name="tableData">The table (its rows are changed in place), may be null.</param>
         </member>
         <member name="M:SysWeaver.Data.TableDataExporterTools.DateToText(System.Object)">
             <summary>
@@ -2283,6 +2292,47 @@
             <param name="getDesc">A function that gets a new description, given the column</param>
             <returns>The source table data</returns>
         </member>
+        <member name="M:SysWeaver.Data.TableDataTools.EditColumn``1(``0,System.String,System.Action{SysWeaver.Data.TableDataColumn})">
+            <summary>
+            Edit the column with this name (member name), copy on write: the column is replaced by an edited clone in a copy of the columns
+            array, so shared (per type) columns are never changed and no <see cref="M:SysWeaver.Data.TableDataTools.ModifyColumns``1(``0,SysWeaver.Data.TableDataColumn[]@,System.Int32)"/> is needed.
+            Does nothing when the table has no columns (the client\x27s column cache is current, see HandleCc) or no such column.
+            Ex: t.EditColumn(nameof(RateRow.Rate), c => c.Format = fmt)
+            </summary>
+            <typeparam name="T">The table type.</typeparam>
+            <param name="data">The table data to manipulate</param>
+            <param name="name">The name of the column (member name)</param>
+            <param name="edit">The change (title, format, description, props, ..)</param>
+            <returns>The source table data</returns>
+        </member>
+        <member name="M:SysWeaver.Data.TableDataTools.EditColumn``1(SysWeaver.Data.CommonTableData,System.Linq.Expressions.Expression{System.Func{``0,System.Object}},System.Action{SysWeaver.Data.TableDataColumn})">
+            <summary>
+            Edit the column of a member of the row type, copy on write (see <see cref="M:SysWeaver.Data.TableDataTools.EditColumn``1(``0,System.String,System.Action{SysWeaver.Data.TableDataColumn})"/>).
+            Ex: t.EditColumn&lt;RateRow&gt;(x => x.Rate, c => c.Title = "Rate")
+            </summary>
+            <typeparam name="TRow">The row type</typeparam>
+            <param name="data">The table data to manipulate</param>
+            <param name="member">The member: x => x.Member</param>
+            <param name="edit">The change</param>
+            <returns>The source table data</returns>
+        </member>
+        <member name="M:SysWeaver.Data.TableDataTools.ColumnIndex``1(System.Linq.Expressions.Expression{System.Func{``0,System.Object}})">
+            <summary>
+            The column index of a member of the row type (in <see cref="M:SysWeaver.Data.TableDataTools.GetCols``1"/> and in extracted value arrays), compile time checked.
+            Ex: static readonly int RateColumn = TableDataTools.ColumnIndex&lt;RateRow&gt;(x => x.Rate);
+            </summary>
+            <typeparam name="TRow">The row type</typeparam>
+            <param name="member">The member: x => x.Member</param>
+            <returns>The column index or -1 if the member isn\x27t a column</returns>
+        </member>
+        <member name="M:SysWeaver.Data.TableDataTools.IndexOfColumn(SysWeaver.Data.CommonTableData,System.String)">
+            <summary>
+            The column index of a column name in the table\x27s own columns (-1 when not found or when the table has no columns)
+            </summary>
+            <param name="data">The table data</param>
+            <param name="name">The column name</param>
+            <returns>The index or -1</returns>
+        </member>
         <member name="M:SysWeaver.Data.TableDataTools.GetColumnIndex``1(System.String)">
             <summary>
             For a given type and column name (member name), get the column index (in <see cref="M:SysWeaver.Data.TableDataTools.GetCols``1"/> and in extracted value arrays).
@@ -2726,12 +2776,6 @@
         </member>
         <member name="M:SysWeaver.Data.TableDataType`1.FilterAndSearch(SysWeaver.Data.TableDataRequest,System.Collections.Generic.IEnumerable{`0})">
             <summary>
-            Apply the filters and then the sort order of a request (lazily), see <see cref="M:SysWeaver.Data.TableDataType`1.Filter(SysWeaver.Data.TableDataFilter[],System.Collections.Generic.IEnumerable{`0})"/> and <see cref="M:SysWeaver.Data.TableDataType`1.Sort(System.String[],System.Collections.Generic.IEnumerable{`0})"/>.
-            </summary>
-            <param name="request">The request, may not be null.</param>
-            <param name="data">The source data.</param>
-            <returns>The resulting sequence, null if <paramref name="data"/> is null.</returns>
-            <summary>
             Apply the column filters (<see cref="F:SysWeaver.Data.TableDataSortAndFilterRequest.Filters"/>) and the free text search
             (<see cref="F:SysWeaver.Data.TableDataRequest.SearchText"/>) of a request, without sorting or paging.
             The surviving sequence contains the same instances as the source (useful to keep the original objects).
@@ -2848,6 +2892,14 @@
             <param name="st">The trimmed, non empty search text.</param>
             <param name="search">The text search, null for <see cref="F:SysWeaver.Data.TableDataTools.DefaultSearch"/>.</param>
             <returns>The matching rows by descending rank, the input if the type has no searchable members.</returns>
+        </member>
+        <member name="M:SysWeaver.Data.TableDataType`1.CreateRank(System.String,SysWeaver.Search.ITextSearch)">
+            <summary>
+            The rank function of a search text: the rank of the whole text, 0 when any of its words (more than one) isn't found
+            </summary>
+            <param name="st">The trimmed, non empty search text.</param>
+            <param name="search">The text search, null for <see cref="F:SysWeaver.Data.TableDataTools.DefaultSearch"/>.</param>
+            <returns>The rank of a row (0 for no match), null if the type has no searchable members.</returns>
         </member>
         <member name="M:SysWeaver.Data.TableDataType`1.Get(SysWeaver.Data.TableDataRequest,System.Collections.Generic.IEnumerable{`0},System.String,SysWeaver.Search.ITextSearch,System.Int64)">
             <summary>

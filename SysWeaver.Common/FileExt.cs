@@ -421,11 +421,11 @@ namespace SysWeaver
         /// <param name="filename">Name of the file to read</param>
         /// <param name="retryCount">The max number of attempts (at least one attempt is always made)</param>
         /// <param name="delayInMs">Number of milli seconds to wait between any retries (on error)</param>
-        /// <param name="delayInMsNoExisting">Number of milli seconds to wait between any retries (when the file doesn't exist)</param>
+        /// <param name="delayInMsNoExisting">Number of milli seconds to wait between any retries when the file doesn't exist, negative (default) to not retry a missing file (return at once)</param>
         /// <returns>The content of the file, empty if the file couldn't be read (never throws).
         /// Note that an empty file also returns empty</returns>
-        /// <remarks>A missing file is also retried, so with the defaults a missing file takes approximately 10 short delays before returning</remarks>
-        public static async Task<Memory<Byte>> TryReadBytesAsync(String filename, int retryCount = 10, int delayInMs = 100, int delayInMsNoExisting = 1)
+        /// <remarks>By default a missing file returns at once, pass a non-negative <paramref name="delayInMsNoExisting"/> to wait for it (ex: a file that is replaced by delete and rename)</remarks>
+        public static async Task<Memory<Byte>> TryReadBytesAsync(String filename, int retryCount = 10, int delayInMs = 100, int delayInMsNoExisting = -1)
         {
             for (; ; )
             {
@@ -434,7 +434,7 @@ namespace SysWeaver
                     if (File.Exists(filename))
                         return await ReadBytesAsync(filename).ConfigureAwait(false);
                     --retryCount;
-                    if (retryCount <= 0)
+                    if ((retryCount <= 0) || (delayInMsNoExisting < 0))
                         return null;
                     await Task.Delay(delayInMsNoExisting).ConfigureAwait(false);
                 }
@@ -457,11 +457,11 @@ namespace SysWeaver
         /// <param name="filename">Name of the file to read</param>
         /// <param name="retryCount">The max number of attempts (at least one attempt is always made)</param>
         /// <param name="delayInMs">Number of milli seconds to wait between any retries (on error)</param>
-        /// <param name="delayInMsNoExisting">Number of milli seconds to wait between any retries (when the file doesn't exist)</param>
+        /// <param name="delayInMsNoExisting">Number of milli seconds to wait between any retries when the file doesn't exist, negative (default) to not retry a missing file (return at once)</param>
         /// <returns>The content of the file, empty if the file couldn't be read (never throws).
         /// Note that an empty file also returns empty</returns>
-        /// <remarks>A missing file is also retried, so with the defaults a missing file takes approximately 10 short delays before returning</remarks>
-        public static async Task<ReadOnlyMemory<Byte>> TryReadMemoryAsync(String filename, int retryCount = 10, int delayInMs = 100, int delayInMsNoExisting = 1)
+        /// <remarks>By default a missing file returns at once, pass a non-negative <paramref name="delayInMsNoExisting"/> to wait for it (ex: a file that is replaced by delete and rename)</remarks>
+        public static async Task<ReadOnlyMemory<Byte>> TryReadMemoryAsync(String filename, int retryCount = 10, int delayInMs = 100, int delayInMsNoExisting = -1)
         {
             for (; ; )
             {
@@ -470,7 +470,7 @@ namespace SysWeaver
                     if (File.Exists(filename))
                         return await ReadBytesAsync(filename).ConfigureAwait(false);
                     --retryCount;
-                    if (retryCount <= 0)
+                    if ((retryCount <= 0) || (delayInMsNoExisting < 0))
                         return null;
                     await Task.Delay(delayInMsNoExisting).ConfigureAwait(false);
                 }

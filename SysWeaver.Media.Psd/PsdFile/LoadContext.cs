@@ -29,6 +29,21 @@ namespace PhotoshopFile
   {
     public Encoding Encoding { get; set; }
 
+    /// <summary>
+    /// If true the image data of the layers is loaded, else it's skipped (default): the channels of the layers then have neither
+    /// <see cref="Channel.ImageDataRaw"/> nor <see cref="Channel.ImageData"/>, <see cref="PsdFile.HasLayerImageData"/> is false and the file can't be saved.
+    /// The composite image (<see cref="PsdFile.BaseLayer"/>) and the layer records (names, rects, additional info such as text) are always loaded.
+    /// </summary>
+    public bool LoadLayerImageData { get; set; }
+
+    /// <summary>
+    /// If true the (not ZIP compressed) composite image data (<see cref="PsdFile.BaseLayer"/>) is read into one buffer rented from
+    /// <see cref="System.Buffers.ArrayPool{T}.Shared"/>, dispose the <see cref="PsdFile"/> to return it.
+    /// The channels expose it with <see cref="Channel.ImageDataRawMemory"/>, reading <see cref="Channel.ImageDataRaw"/> copies it to an array.
+    /// Default is false (one array per channel).
+    /// </summary>
+    public bool PoolCompositeImageData { get; set; }
+
     public LoadContext()
     {
       Encoding = Encoding.Default;

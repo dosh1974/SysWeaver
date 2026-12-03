@@ -155,6 +155,73 @@
             If no instance name is supplied when creating the service object, the name is collected from the instance
             </summary>
         </member>
+        <member name="T:SysWeaver.MicroService.ProblemAction">
+            <summary>
+            An action button on a row of the problems table (ServiceManager.ProblemsTable), ex: "Allow IP" on an intruder alert
+            </summary>
+        </member>
+        <member name="F:SysWeaver.MicroService.ProblemAction.Text">
+            <summary>
+            The text of the button
+            </summary>
+        </member>
+        <member name="F:SysWeaver.MicroService.ProblemAction.Title">
+            <summary>
+            The tool tip of the button
+            </summary>
+        </member>
+        <member name="F:SysWeaver.MicroService.ProblemAction.Url">
+            <summary>
+            The url of the GET request performed on click (relative to the table page, ex: "../ServerManager/AllowIp?\"1.2.3.4\"").
+            If it starts with '@' the url is opened in a new tab, with '&amp;' in the same tab.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.MicroService.ProblemAction.Icon">
+            <summary>
+            An optional icon class name or url
+            </summary>
+        </member>
+        <member name="F:SysWeaver.MicroService.ProblemAction.Confirm">
+            <summary>
+            The confirmation question, null for the text followed by a question mark (ex: "Allow IP?"), empty for no confirmation
+            </summary>
+        </member>
+        <member name="M:SysWeaver.MicroService.ProblemAction.#ctor(System.String,System.String,System.String,System.String,System.String)">
+            <summary>
+            Create an action
+            </summary>
+            <param name="text">The text of the button</param>
+            <param name="title">The tool tip of the button</param>
+            <param name="url">The url of the GET request performed on click</param>
+            <param name="icon">An optional icon class name or url</param>
+            <param name="confirm">The confirmation question, null for the text followed by a question mark</param>
+        </member>
+        <member name="M:SysWeaver.MicroService.ProblemAction.LookupIp(System.String)">
+            <summary>
+            The "Look up IP" action: information about an address (owner, location, abuse contact) in a new tab, the same page as a click on an
+            address in a table (<see cref="T:SysWeaver.Data.TableDataIpAttribute"/>). No confirmation, it changes nothing.
+            </summary>
+            <param name="ip">The address (not a network)</param>
+            <returns>The action</returns>
+        </member>
+        <member name="T:SysWeaver.MicroService.IHaveProblemActions">
+            <summary>
+            A service that has actions for some of the problems it reports (through the exception trackers of its stats, see ServiceManager.GetProblems).
+            </summary>
+            <remarks>
+            The actions are shown as buttons on the row of the problem (at most ServiceManager.MaxProblemActions).
+            The texts and the url can't contain ',', '|' or ';' (they are replaced by a space).
+            The url is a GET request, so the API it calls must require the right tokens (and should be audited).
+            </remarks>
+        </member>
+        <member name="M:SysWeaver.MicroService.IHaveProblemActions.GetProblemActions(System.String,System.String)">
+            <summary>
+            Get the actions of a problem
+            </summary>
+            <param name="system">The system of the problem (the system of the stats, usually the name of the service type)</param>
+            <param name="source">The source of the problem (the name of the exception tracker)</param>
+            <returns>The actions, null or empty if there are none</returns>
+        </member>
         <member name="T:SysWeaver.MicroService.IQrCodeService">
             <summary>
             Service for generating QR code svgs
@@ -495,11 +562,11 @@
             <summary>
             Put this attribute on a type or method to specify the auth required
             </summary>
-            <param name="auth">The auth required for API's on this type or for this method.\nnull = No auth required.\n"" = Auth required, but no specific access token is required\nComma separated list of required access tokens (one is needed).</param>
+            <param name="auth">The auth required for API's on this type or for this method.\nnull = No auth required.\n"" or "*" = Auth required, but no specific access token is required (API keys need the "*" token)\nComma separated list of required access tokens (one is needed), "*" in the list means any authenticated user, ex: "Service,*".</param>
         </member>
         <member name="F:SysWeaver.MicroService.WebApiAuthAttribute.Auth">
             <summary>
-            The auth required (null = none, "" = any authenticated user, else comma separated access tokens)
+            The auth required (null = none, "" or "*" = any authenticated user (API keys need the "*" token), else comma separated access tokens where "*" is any authenticated user)
             </summary>
         </member>
         <member name="T:SysWeaver.MicroService.WebApiClientCacheAttribute">

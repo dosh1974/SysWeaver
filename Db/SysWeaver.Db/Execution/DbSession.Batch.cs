@@ -323,11 +323,12 @@ namespace SysWeaver.Db
                 await using var r = await batch.ExecuteReaderAsync(ct);
                 var mat = DbMaterializer<T>.Of(rowsSt, r, bindings, TheDb.Params.Converters);
                 var markPartial = partial && !typeof(T).IsValueType;
+                var marks = 0;
                 while (await r.ReadAsync(ct))
                 {
                     T row = default;
                     mat.Read(r, ref row);
-                    if (markPartial)
+                    if (markPartial && ++marks <= MaxPartialMarks)
                         PartialRows.AddOrUpdate(row, PartialMarker);
                     rows.Add(row);
                 }

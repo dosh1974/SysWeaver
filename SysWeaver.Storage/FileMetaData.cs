@@ -19,7 +19,7 @@ namespace SysWeaver
     /// <remarks>
     /// Meta data is keyed by the content hash of the file (see <see cref="FileHash"/>), so identical files share meta data and any change invalidates it.
     /// The meta data is stored as gzip compressed json in a folder per key type (configurable using "FileMetaDataFolders" and "FileMetaData[KeyType]Folders" in the config),
-    /// and is pruned at process exit when it hasn't been used for the configured number of days.
+    /// and is pruned at process exit when it hasn't been used for the configured number of days (each folder at most once per hour, see <see cref="PruneThrottle"/>).
     /// Processing of a given content hash is serialized across processes using a <see cref="SystemLock"/> keyed by the key type, the key suffix and the content hash,
     /// so a process callback may process the same content using another key type or key suffix (ex: using <see cref="CompressedFile"/> on the same file),
     /// but processing the same content with the same key type and key suffix from inside a callback dead locks (the lock isn't re-entrant).
@@ -137,21 +137,11 @@ namespace SysWeaver
         const int HashLength = 26;
 
         /// <summary>
-        /// Update the last access time of a meta data file (used to decide when to prune it), at most once per hour to avoid excessive file system writes
+        /// Update the last access time of a meta data file (used to decide when to prune it), at most every 4 hours to avoid excessive file system writes (see <see cref="PathExt.TouchAccess(FileSystemInfo)"/>)
         /// </summary>
         /// <param name="fi">The meta data file</param>
         internal static void Touch(FileInfo fi)
-        {
-            try
-            {
-                var now = DateTime.UtcNow;
-                if (fi.LastAccessTimeUtc < now.AddHours(-1))
-                    fi.LastAccessTimeUtc = now;
-            }
-            catch
-            {
-            }
-        }
+            => PathExt.TouchAccess(fi);
 
         static bool IsHash(ReadOnlySpan<char> s)
         {
@@ -193,6 +183,36 @@ namespace SysWeaver
             return owner;
         }
 
+        /// <summary>
+        /// Group base names by their content hash (the first <see cref="HashLength"/> chars, case insensitive), every base name starts with a hash
+        /// so a file can only be owned by a base name with the same hash as the start of the file name.
+        /// </summary>
+        static Dictionary<String, List<String>> GroupByHash(IEnumerable<String> baseNames)
+        {
+            var d = new Dictionary<String, List<String>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var b in baseNames)
+            {
+                if (b.Length < HashLength)
+                    continue;
+                var h = b.Substring(0, HashLength);
+                if (!d.TryGetValue(h, out var l))
+                    d[h] = l = new List<String>(1);
+                l.Add(b);
+            }
+            return d;
+        }
+
+        /// <summary>
+        /// Same as <see cref="GetOwner(string, IEnumerable{string})"/> using base names grouped by <see cref="GroupByHash(IEnumerable{string})"/>,
+        /// only compares the base names with the same hash (instead of all base names in the folder).
+        /// </summary>
+        static String GetOwner(String fileName, Dictionary<String, List<String>> baseNamesByHash)
+        {
+            if (fileName.Length < HashLength)
+                return null;
+            return baseNamesByHash.TryGetValue(fileName.Substring(0, HashLength), out var l) ? GetOwner(fileName, l) : null;
+        }
+
         static void TryDelete(FileInfo fi)
         {
             try
@@ -212,6 +232,17 @@ namespace SysWeaver
         }
 
         /// <summary>
+        /// Check if a file from an enumeration hasn't been used since a time, the times are read again if the enumeration says it's old (it may have been used since)
+        /// </summary>
+        static bool IsOld(FileInfo fi, DateTime killOlderThan)
+        {
+            if (LastUsed(fi) >= killOlderThan)
+                return false;
+            fi.Refresh();
+            return fi.Exists && (LastUsed(fi) < killOlderThan);
+        }
+
+        /// <summary>
         /// Delete expired meta data and all files associated with it, also deletes old files that aren't associated with any meta data
         /// </summary>
         /// <param name="folder">The folder to clean</param>
@@ -221,12 +252,14 @@ namespace SysWeaver
             var di = new DirectoryInfo(folder);
             if (!di.Exists)
                 return;
+            //  The times are from the enumeration, only read again for the files that look old
             var files = di.GetFiles("*", SearchOption.TopDirectoryOnly);
             //  Base name => expired
             var bases = new Dictionary<String, bool>(StringComparer.OrdinalIgnoreCase);
             foreach (var f in files)
                 if (TryGetMetaBase(f.Name, out var b))
-                    bases[b] = LastUsed(f) < killOlderThan;
+                    bases[b] = IsOld(f, killOlderThan);
+            var byHash = GroupByHash(bases.Keys);
             foreach (var f in files)
             {
                 var name = f.Name;
@@ -238,9 +271,9 @@ namespace SysWeaver
                 }
                 if (!IsHash(name))
                     continue;
-                var owner = GetOwner(name, bases.Keys);
+                var owner = GetOwner(name, byHash);
                 //  Files without meta data (ex: old formats, aborted processing) are deleted when they are old
-                if (owner == null ? (LastUsed(f) < killOlderThan) : bases[owner])
+                if (owner == null ? IsOld(f, killOlderThan) : bases[owner])
                     TryDelete(f);
             }
         }
@@ -265,11 +298,12 @@ namespace SysWeaver
             foreach (var f in files)
                 if (TryGetMetaBase(f.Name, out var b))
                     bases.Add(b);
+            var byHash = GroupByHash(bases);
             foreach (var f in files)
             {
                 if (f.Name.StartsWith(MetaPrefix, StringComparison.Ordinal))
                     continue;
-                if (String.Equals(GetOwner(f.Name, bases), name, StringComparison.OrdinalIgnoreCase))
+                if (String.Equals(GetOwner(f.Name, byHash), name, StringComparison.OrdinalIgnoreCase))
                     TryDelete(f);
             }
         }
@@ -299,7 +333,9 @@ namespace SysWeaver
                 {
                     try
                     {
-                        CleanFolder(p, killOlderThan);
+                        //  At most once per hour per folder (shared by all processes)
+                        if (PruneThrottle.TryClaim(p))
+                            CleanFolder(p, killOlderThan);
                     }
                     catch
                     {

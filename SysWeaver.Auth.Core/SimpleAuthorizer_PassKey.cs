@@ -9,7 +9,8 @@ namespace SysWeaver.Auth
     /// <summary>
     /// Passkey storage of the simple authorizer (the <see cref="AuthorizerBase"/> passkey methods).
     /// The passkeys of all users are stored as one array in <see cref="KeyValueStore.AllApp"/> (few users, so a simple storage is fine).
-    /// Enabled by <see cref="SimpleAuthorizerParams.AllowPasskeys"/>, the token based methods (QR code, links, sign up) aren't supported.
+    /// Enabled by <see cref="SimpleAuthorizerParams.AllowPasskeys"/>; the token based methods (a QR code / link that adds a passkey on another device, a new user from
+    /// an invitation) are in SimpleAuthorizer_Passwordless.cs.
     /// </summary>
     public sealed partial class SimpleAuthorizer
     {
@@ -186,6 +187,21 @@ namespace SysWeaver.Auth
             var g = GetPassKeyUser(user);
             if ((g == null) || (credential == null))
                 return TaskExt.FalseTask;
+            if (!AddPassKeyOfGuid(g, credential))
+                return TaskExt.FalseTask;
+            Msg?.AddMessage(MessageLevels.Info, $"{LogPrefix}A passkey was added to user {user.Username.ToQuoted()}");
+            return TaskExt.TrueTask;
+        }
+
+        /// <summary>
+        /// Store a new passkey of a user (also of a user that is being created, see <see cref="CreateUserWithPassKey"/>)
+        /// </summary>
+        /// <param name="g">The user guid</param>
+        /// <param name="credential">The credential</param>
+        /// <returns>False if the credential is already stored, or the user has the maximum number of passkeys</returns>
+        /// <exception cref="ArgumentException">The credential id is invalid</exception>
+        bool AddPassKeyOfGuid(String g, PassKeyData credential)
+        {
             var credentialId = credential.CredentialId;
             if (String.IsNullOrEmpty(credentialId) || !credentialId.IsAsciiOnly() || (credentialId.Length > MaxPassKeyCredentialIdLength))
                 throw new ArgumentException("Invalid credential id!", nameof(credential));
@@ -203,13 +219,12 @@ namespace SysWeaver.Auth
             {
                 var keys = PassKeys;
                 if (keys.Any(x => String.Equals(x.CredentialId, credentialId, StringComparison.Ordinal)))
-                    return TaskExt.FalseTask;
+                    return false;
                 if (keys.Count(x => String.Equals(x.UserGuid, g, StringComparison.Ordinal)) >= MaxPassKeysPerUser)
-                    return TaskExt.FalseTask;
+                    return false;
                 SavePassKeys([.. keys, p]);
             }
-            Msg?.AddMessage(MessageLevels.Info, $"{LogPrefix}A passkey was added to user {user.Username.ToQuoted()}");
-            return TaskExt.TrueTask;
+            return true;
         }
 
         /// <inheritdoc/>
@@ -235,20 +250,24 @@ namespace SysWeaver.Auth
 
         static readonly Task<PassKeyDeleteResults> PassKeyDeleted = Task.FromResult(PassKeyDeleteResults.Deleted);
         static readonly Task<PassKeyDeleteResults> PassKeyNotDeleted = Task.FromResult(PassKeyDeleteResults.NotFound);
+        static readonly Task<PassKeyDeleteResults> PassKeyLastSignInMethod = Task.FromResult(PassKeyDeleteResults.LastSignInMethod);
 
         /// <inheritdoc/>
-        /// <remarks>The users of the simple authorizer always have a password, so any passkey can be removed.</remarks>
+        /// <remarks>The last passkey of a stored user without a password can't be removed (<see cref="PassKeyDeleteResults.LastSignInMethod"/>): it adds a password first.</remarks>
         public override Task<PassKeyDeleteResults> DeletePassKey(Authorization user, String credentialId)
         {
             var g = GetPassKeyUser(user);
             if ((g == null) || (credentialId == null))
                 return PassKeyNotDeleted;
+            var noPassword = Auths.TryGetValue((user.Username ?? "").FastToLower(), out var e) && e.NoPassword;
             lock (PassKeyLock)
             {
                 var keys = PassKeys;
                 var i = Array.FindIndex(keys, x => String.Equals(x.CredentialId, credentialId, StringComparison.Ordinal) && String.Equals(x.UserGuid, g, StringComparison.Ordinal));
                 if (i < 0)
                     return PassKeyNotDeleted;
+                if (noPassword && (keys.Count(x => String.Equals(x.UserGuid, g, StringComparison.Ordinal)) <= 1))
+                    return PassKeyLastSignInMethod;
                 SavePassKeys(keys.RemoveAt(i));
             }
             Msg?.AddMessage(MessageLevels.Info, $"{LogPrefix}A passkey was removed from user {user.Username.ToQuoted()}");

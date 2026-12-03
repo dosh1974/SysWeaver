@@ -7,7 +7,7 @@ namespace SysWeaver.MicroService
 {
 
     /// <summary>
-    /// Micro service that serves the embedded web resources (the generated web/ folder) of the assembly of every registered service, also of services added later.
+    /// Micro service that serves the embedded web resources (the generated web/ folder) of the assembly of every registered service (and of the assemblies of its base classes), also of services added later.
     /// Only resources with ".web." in the name are served, at the path after the first ".web.". Resources are not removed when a service is removed.
     /// </summary>
     [IsMicroService]
@@ -46,9 +46,18 @@ namespace SysWeaver.MicroService
             return fi + 5;
         }
 
+        /// <summary>
+        /// Serve the web resources of the assembly of a service and of the assemblies of its base classes (ex: OpenAiService derives from
+        /// AiServiceBase, so the card templates of SysWeaver.AI, ai/cards/models.html, are served with it).
+        /// </summary>
         void AddFiles(Object o)
         {
-            var asm  = o.GetType().Assembly;
+            for (var t = o.GetType(); t != null && t != typeof(Object); t = t.BaseType)
+                AddAssembly(t.Assembly);
+        }
+
+        void AddAssembly(Assembly asm)
+        {
             if (!Asms.TryAdd(asm, 0))
                 return;
             if (asm.GetManifestResourceNames().Length <= 0)

@@ -80,3 +80,18 @@
     font-size: 1.25em;
     font-weight: 600;
 }
+
+    /* "Sign in with passkey" (welcomePasskey, only when passkeys can be used): the same size, the secondary look, close under "Sign in". */
+    .Welcome button.SignIn.SignInPasskey {
+        margin-top: 0;
+    }
+
+/* The result of a passkey sign in under the buttons (a failure with the reason, or "Signed in."). */
+.Welcome p.Status {
+    margin: 0;
+    color: var(--sw-text-2);
+}
+
+    .Welcome p.Status.Error {
+        color: var(--sw-danger, var(--sw-text));
+    }

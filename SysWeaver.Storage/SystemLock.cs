@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -14,7 +15,8 @@ namespace SysWeaver
     /// <remarks>
     /// The lock file name is an MD5 hash of the key, stored in the "SystemLock" <see cref="TempFolder"/>.
     /// Locks are NOT re-entrant, taking the same lock twice from the same thread / async flow will dead lock.
-    /// Waiting is done by polling every 10 ms (no fairness).
+    /// Within a process only one thread / async flow per key tries to take the lock file, the others wait on an in-process semaphore (woken on release, no file system access),
+    /// waiting for a lock held by another process is done by polling every 10 ms (no fairness).
     /// A lock object that isn't disposed is released by its finalizer.
     /// On Unix the exclusivity relies on advisory file locking, so all participants must use this class.
     /// On Unix a lock file is only considered taken if the opened file is still the one linked at the path (a waiter may open the old file just before
@@ -32,26 +34,88 @@ namespace SysWeaver
         public static IDisposable Get(String key)
         {
             var name = GetFilename(key);
-            for (int errCount = 0; ; )
+            var g = AddGate(name);
+            g.S.Wait();
+            try
             {
-                try
+                for (int errCount = 0; ; )
                 {
-                    var l = TryOpen(name, key);
-                    if (l != null)
-                        return l;
-                    Thread.Sleep(10);
+                    try
+                    {
+                        var l = TryOpen(name, key);
+                        if (l != null)
+                            return l.SetGate(g, name);
+                        Thread.Sleep(10);
+                    }
+                    catch (IOException)
+                    {
+                        Thread.Sleep(10);
+                    }
+                    catch
+                    {
+                        if (errCount >= 10)
+                            throw;
+                        ++errCount;
+                        Thread.Sleep(10);
+                    }
                 }
-                catch (IOException)
-                {
-                    Thread.Sleep(10);
-                }
-                catch
-                {
-                    if (errCount >= 10)
-                        throw;
-                    ++errCount;
-                    Thread.Sleep(10);
-                }
+            }
+            catch
+            {
+                ReleaseGate(g, name);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// The in-process part of a lock: only one thread / async flow per process tries to take the lock file of a key,
+        /// the others wait here (woken when the lock is released, without touching the file system).
+        /// </summary>
+        sealed class Gate
+        {
+            public readonly SemaphoreSlim S = new SemaphoreSlim(1, 1);
+            /// <summary>
+            /// The number of users (holders and waiters), locked on <see cref="Gates"/>
+            /// </summary>
+            public int Users;
+        }
+
+        /// <summary>
+        /// The gates in use, by lock file name
+        /// </summary>
+        static readonly Dictionary<String, Gate> Gates = new Dictionary<String, Gate>(StringComparer.Ordinal);
+
+        static Gate AddGate(String name)
+        {
+            var gs = Gates;
+            lock (gs)
+            {
+                if (!gs.TryGetValue(name, out var g))
+                    gs.Add(name, g = new Gate());
+                ++g.Users;
+                return g;
+            }
+        }
+
+        /// <summary>
+        /// Release a taken gate and stop using it
+        /// </summary>
+        static void ReleaseGate(Gate g, String name)
+        {
+            g.S.Release();
+            RemoveGateUser(g, name);
+        }
+
+        /// <summary>
+        /// Stop using a gate (without releasing it, it wasn't taken)
+        /// </summary>
+        static void RemoveGateUser(Gate g, String name)
+        {
+            var gs = Gates;
+            lock (gs)
+            {
+                if (--g.Users <= 0)
+                    gs.Remove(name);
             }
         }
 
@@ -64,22 +128,36 @@ namespace SysWeaver
         public static bool IsLocked(String key)
         {
             var name = GetFilename(key);
-            for (int i = 1; ; ++i)
+            var g = AddGate(name);
+            if (!g.S.Wait(0))
             {
-                try
+                //  Taken (or about to be taken) by this process
+                RemoveGateUser(g, name);
+                return true;
+            }
+            try
+            {
+                for (int i = 1; ; ++i)
                 {
-                    lock (CheckLock)
+                    try
                     {
-                        using var x = TryOpen(name, key);
-                        if (x != null)
-                            return false;
+                        lock (CheckLock)
+                        {
+                            using var x = TryOpen(name, key);
+                            if (x != null)
+                                return false;
+                        }
                     }
+                    catch (IOException)
+                    {
+                    }
+                    if (i >= 3)
+                        return true;
                 }
-                catch (IOException)
-                {
-                }
-                if (i >= 3)
-                    return true;
+            }
+            finally
+            {
+                ReleaseGate(g, name);
             }
         }
 
@@ -94,17 +172,33 @@ namespace SysWeaver
         public static bool TryGet(String key, out IDisposable lockObject)
         {
             var name = GetFilename(key);
-            try
+            var g = AddGate(name);
+            if (!g.S.Wait(0))
             {
-                var l = TryOpen(name, key);
-                lockObject = l;
-                return l != null;
-            }
-            catch (IOException)
-            {
+                RemoveGateUser(g, name);
                 lockObject = null;
                 return false;
             }
+            try
+            {
+                var l = TryOpen(name, key);
+                if (l != null)
+                {
+                    lockObject = l.SetGate(g, name);
+                    return true;
+                }
+            }
+            catch (IOException)
+            {
+            }
+            catch
+            {
+                ReleaseGate(g, name);
+                throw;
+            }
+            ReleaseGate(g, name);
+            lockObject = null;
+            return false;
         }
 
         /// <summary>
@@ -116,27 +210,34 @@ namespace SysWeaver
         public static async Task<IDisposable> GetAsync(String key)
         {
             var name = GetFilename(key);
-            for (int errCount = 0; ; )
+            var g = AddGate(name);
+            await g.S.WaitAsync().ConfigureAwait(false);
+            try
             {
-                try
+                for (int errCount = 0; ; )
                 {
-                    var l = TryOpen(name, key);
-                    if (l != null)
-                        return l;
+                    try
+                    {
+                        var l = TryOpen(name, key);
+                        if (l != null)
+                            return l.SetGate(g, name);
+                    }
+                    catch (IOException)
+                    {
+                    }
+                    catch
+                    {
+                        if (errCount >= 10)
+                            throw;
+                        ++errCount;
+                    }
                     await Task.Delay(10).ConfigureAwait(false);
                 }
-                catch (IOException)
-                {
-                    await Task.Delay(10).ConfigureAwait(false);
-                }
-                catch
-                {
-                    if (errCount >= 10)
-                        throw;
-                    ++errCount;
-                    Thread.Sleep(10);
-                }
-
+            }
+            catch
+            {
+                ReleaseGate(g, name);
+                throw;
             }
         }
 
@@ -255,12 +356,38 @@ namespace SysWeaver
             /// </summary>
             readonly String UnlinkName;
 
+            /// <summary>
+            /// The in-process gate held by this lock (released after the file), null if none
+            /// </summary>
+            Gate G;
+            String GateName;
+
+            public Lock SetGate(Gate g, String name)
+            {
+                G = g;
+                GateName = name;
+                return this;
+            }
 
             void TryDispose()
             {
                 var m = Interlocked.Exchange(ref M, null);
                 if (m == null)
                     return;
+                try
+                {
+                    CloseFile(m);
+                }
+                finally
+                {
+                    var g = G;
+                    if (g != null)
+                        ReleaseGate(g, GateName);
+                }
+            }
+
+            void CloseFile(FileStream m)
+            {
                 var n = UnlinkName;
                 if (n != null)
                 {

@@ -1776,7 +1776,7 @@
         </member>
         <member name="F:SysWeaver.Net.ApiAuditEntry.Output">
             <summary>
-            The (capped) output data as json, null if the API doesn't have any output, the plain text exception message if the call failed
+            The (capped) output data as json, null if the API doesn't have any output, the exception message (typically plain text) if the call failed
             </summary>
         </member>
         <member name="F:SysWeaver.Net.ApiAuditEntry.Ip">
@@ -3847,6 +3847,20 @@
             <param name="suffix">The query string that the transformer was registered with</param>
             <returns>True if removed</returns>
         </member>
+        <member name="F:SysWeaver.Net.FileHttpServerModule.DeepestDiscFolders">
+            <summary>
+            Every disc folder, the longest path first (see <see cref="M:SysWeaver.Net.FileHttpServerModule.GoverningFolder(System.String,SysWeaver.Net.DiscFolder)"/>)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.FileHttpServerModule.GoverningFolder(System.String,SysWeaver.Net.DiscFolder)">
+            <summary>
+            The disc folder whose options apply to a file: the deepest disc folder that holds it (compared as the file system does: case insensitive
+            on Windows), at least the folder it was found in. A file is governed by the same folder whatever web folder (or letter case) it was asked for with.
+            </summary>
+            <param name="fullPath">The full path of the file</param>
+            <param name="foundIn">The disc folder the file was found in</param>
+            <returns>The disc folder</returns>
+        </member>
         <member name="M:SysWeaver.Net.FileHttpServerModule.ToString">
             <summary>
             The number of web folders served by this module.
@@ -4354,6 +4368,57 @@
             The instance for <see cref="F:SysWeaver.Net.HttpCompressionPriority.DefaultMethods"/>.
             </summary>
         </member>
+        <member name="T:SysWeaver.Net.HttpEndPointRateLimits">
+            <summary>
+            The rate limits of an internal end point of the <see cref="T:SysWeaver.Net.HttpServerBase"/> (the forced and optional end points, ex: "auth/redirect"),
+            declared with the end point: a limit shared by all callers and / or a limit per client address (see <see cref="T:SysWeaver.Net.HttpIpRateLimiters"/>).
+            API end points declare their limits with attributes instead (<see cref="T:SysWeaver.MicroService.WebApiServiceRateLimitAttribute"/>, <see cref="T:SysWeaver.MicroService.WebApiIpRateLimitAttribute"/>).
+            </summary>
+            <remarks>Thread safe.</remarks>
+        </member>
+        <member name="M:SysWeaver.Net.HttpEndPointRateLimits.Create(SysWeaver.HttpRateLimiterParams,SysWeaver.HttpRateLimiterParams)">
+            <summary>
+            Create the rate limits of an end point, null if no limit is given
+            </summary>
+            <param name="service">The limit shared by all callers, null for none</param>
+            <param name="ip">The limit per client address, null for none</param>
+            <returns>The limits, or null if both limits are null</returns>
+            <exception cref="T:System.Exception">A limit is invalid (see <see cref="M:SysWeaver.RateLimiterParams.Validate"/>)</exception>
+        </member>
+        <member name="F:SysWeaver.Net.HttpEndPointRateLimits.ServiceRateLimiter">
+            <summary>
+            The limiter shared by all callers, null if not limited
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpEndPointRateLimits.IpRateLimiter(SysWeaver.Net.HttpServerRequest)">
+            <summary>
+            Get the limiter for the client address of a request
+            </summary>
+            <param name="request">The request</param>
+            <returns>The limiter, null if not limited per address</returns>
+        </member>
+        <member name="T:SysWeaver.Net.HttpInternalEndPoint`1">
+            <summary>
+            An internal end point of the <see cref="T:SysWeaver.Net.HttpServerBase"/>: the handler and its optional rate limits.
+            </summary>
+            <typeparam name="T">The handler type</typeparam>
+            <param name="Handler">The handler</param>
+            <param name="Limits">The rate limits (applied before the handler is called), null if not limited</param>
+        </member>
+        <member name="M:SysWeaver.Net.HttpInternalEndPoint`1.#ctor(`0,SysWeaver.Net.HttpEndPointRateLimits)">
+            <summary>
+            An internal end point of the <see cref="T:SysWeaver.Net.HttpServerBase"/>: the handler and its optional rate limits.
+            </summary>
+            <typeparam name="T">The handler type</typeparam>
+            <param name="Handler">The handler</param>
+            <param name="Limits">The rate limits (applied before the handler is called), null if not limited</param>
+        </member>
+        <member name="P:SysWeaver.Net.HttpInternalEndPoint`1.Handler">
+            <summary>The handler</summary>
+        </member>
+        <member name="P:SysWeaver.Net.HttpInternalEndPoint`1.Limits">
+            <summary>The rate limits (applied before the handler is called), null if not limited</summary>
+        </member>
         <member name="T:SysWeaver.Net.HttpIpRateLimiters">
             <summary>
             One rate limiter per client IP address (IPv6 addresses are grouped by their /64 prefix, a single client usually has a whole /64).
@@ -4393,6 +4458,118 @@
         <member name="P:SysWeaver.Net.HttpIpRateLimiters.Count">
             <summary>
             The number of tracked addresses
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpIpRateLimiters.ApproxCount">
+            <summary>
+            The number of addresses in <see cref="F:SysWeaver.Net.HttpIpRateLimiters.Limiters"/>, kept by the adds and removes (may be off briefly while they run)
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Net.HttpProbeTrapParams">
+            <summary>
+            Parameters of the probe trap of the <see cref="T:SysWeaver.Net.HttpServerBase"/>: a request that hits no end point (a 404) for an url that only probes ask for
+            (leaked secrets, repositories, backups: ".env", ".git/config" etc) is answered with a slow, hostile answer and the client address is banned for a while.
+            </summary>
+            <remarks>
+            The trap answer: a delay (<see cref="F:SysWeaver.Net.HttpProbeTrapParams.MinDelayMs"/> - <see cref="F:SysWeaver.Net.HttpProbeTrapParams.MaxDelayMs"/>), status 200 (the probe reports a find, so its results fill up with garbage),
+            many large and misleading headers (cookies, links to more trap urls, a fake server), and a decompression bomb in the best compression the client accepts
+            (brotli: 10 GB, zstd: 1 GB, gzip / deflate: 50 MB of "GET A JOB - FBI IS ON THE WAY! ", a few KB to 130 KB sent), or <see cref="F:SysWeaver.Net.HttpProbeTrapParams.UncompressedSize"/> bytes of it.
+            While banned, every request of the address (and of the sessions that probed) gets the trap answer, and no session is created for it.
+            </remarks>
+        </member>
+        <member name="F:SysWeaver.Net.HttpProbeTrapParams.ExtraUrls">
+            <summary>
+            The probe urls of the trap (relative to the site root, compared case insensitively, also when found below any folder), in addition to the built-in list
+            (".env", ".git/config", ".aws/credentials", "terraform.tfstate" and many more, see srcData/ProbeUrls.txt of SysWeaver.HttpServer).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpProbeTrapParams.UseBuiltInUrls">
+            <summary>
+            Set to false to ignore the built-in probe url list (only <see cref="F:SysWeaver.Net.HttpProbeTrapParams.ExtraUrls"/> are used)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpProbeTrapParams.BanMinutes">
+            <summary>
+            How long a client address that probed is banned, in minutes (0 or less: no ban, the trap only answers the probe urls).
+            IPv6 addresses are banned by their /64 prefix.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpProbeTrapParams.NeverBan">
+            <summary>
+            Addresses that are never banned (they still get the trap answer for a probe url): addresses, networks (ex: "10.0.0.0/8"), "loopback" or "private".
+            The default is "loopback": the address of a local reverse proxy that doesn't tell the client address must not be banned (that bans every client).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpProbeTrapParams.NeverTrapHosts">
+            <summary>
+            Host names (the Host header, compared case insensitively, without the port) that are never trapped when the client address is in <see cref="F:SysWeaver.Net.HttpProbeTrapParams.NeverBan"/>:
+            a probe url is answered with a normal 404, and neither the address nor the session is banned.
+            The default is "localhost" and "dev.sysweaver.com" (resolves to 127.0.0.1 and has a real certificate, used for development).
+            Both must match, the Host header alone is client controlled. Behind a local reverse proxy that doesn't tell the client address, every client has a <see cref="F:SysWeaver.Net.HttpProbeTrapParams.NeverBan"/> address,
+            so clients that send one of these host names aren't trapped: empty this list (or make the proxy tell the client address) on such servers.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpProbeTrapParams.MaxBannedAddresses">
+            <summary>
+            The maximum number of banned addresses (when exceeded, expired bans are removed, and if that isn't enough the oldest half)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpProbeTrapParams.MinDelayMs">
+            <summary>
+            The minimum delay of a trap answer, in ms
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpProbeTrapParams.MaxDelayMs">
+            <summary>
+            The maximum delay of a trap answer, in ms (0 or less: no delay)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpProbeTrapParams.MaxConcurrent">
+            <summary>
+            The maximum number of trap answers that are delayed at the same time. Above it, trap answers are sent at once and without a body,
+            so a flood of banned requests can't tie up the server or use its bandwidth.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpProbeTrapParams.UncompressedSize">
+            <summary>
+            The body size of a trap answer to a client that accepts no compression (the message repeated), in bytes
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpProbeTrapParams.UseDecoys">
+            <summary>
+            Answer probes for known secret files (".env", ".aws/credentials", ".git/config", "terraform.tfstate", "wp-config.php.bak" etc, see <see cref="M:SysWeaver.Net.ProbeDecoy.Detect(System.String)"/>)
+            with a believable decoy file instead of the hostile answer: a normal answer (no delay, no strange headers) with credentials that belong to nothing.
+            A probe that thinks it found secrets spends time on using them (and with <see cref="F:SysWeaver.Net.HttpProbeTrapParams.CanaryAwsKeys"/> it tells you so), a strange answer only tells
+            it that it found a honeypot. The client address is still banned, and its later probes for secret files get decoys of the same identity.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpProbeTrapParams.DecoyName">
+            <summary>
+            The name used in the decoy files (app, database and host names, ex: "checkout-api" gives "db-primary.checkout-api.internal"), null for the app name
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpProbeTrapParams.DecoyIdentities">
+            <summary>
+            The number of decoy identities (sets of credentials). A client address always gets the same identity, so all files it gets agree with each other,
+            and the identity tells what client got a value (see <see cref="M:SysWeaver.Net.ProbeDecoy.FindIdentity(System.String)"/>).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpProbeTrapParams.CanaryAwsKeys">
+            <summary>
+            Real AWS canary keys ("AKIA...:secret access key"), used instead of the generated (inert) AWS keys of the decoys, round robin over the identities.
+            Create an IAM user without any permissions (no policies, or an explicit deny all), create access keys for it and list them here: every use of a key
+            shows up in CloudTrail (an AccessDenied with the address and user agent of the thief), alert on it (ex: an EventBridge rule).
+            The probe trap log ("Probe decoy ... AWS key ...", the first decoy of an address) and the problem of the address ("Probe trap" followed by the address) tell what client got the key and when. Canary services (ex: canarytokens.org AWS keys) work too.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpProbeTrapParams.DecoyMinDelayMs">
+            <summary>
+            The minimum delay of a decoy answer, in ms (like a normal server: a long delay is a honeypot tell)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpProbeTrapParams.DecoyMaxDelayMs">
+            <summary>
+            The maximum delay of a decoy answer, in ms
             </summary>
         </member>
         <member name="T:SysWeaver.Net.HttpProxy">
@@ -5048,6 +5225,59 @@
             Dispose all owned objects (streams and disposables), in reverse order of addition.
             </summary>
         </member>
+        <member name="T:SysWeaver.Net.HttpRequestTracker">
+            <summary>
+            Tracks requests of some kind (ex: requests that hit no end point): the number of requests, and the time, url and client address of the last one.
+            </summary>
+            <remarks>Thread safe, the count, time, url and address are updated individually (not as an atomic unit)</remarks>
+        </member>
+        <member name="M:SysWeaver.Net.HttpRequestTracker.ToString">
+            <summary>
+            Returns a summary
+            </summary>
+            <returns>"None" or the count and the last request</returns>
+        </member>
+        <member name="M:SysWeaver.Net.HttpRequestTracker.OnRequest(System.String,System.String)">
+            <summary>
+            Register a request
+            </summary>
+            <param name="url">The (local) url of the request</param>
+            <param name="ip">The client address of the request</param>
+        </member>
+        <member name="P:SysWeaver.Net.HttpRequestTracker.Count">
+            <summary>
+            Number of registered requests
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Net.HttpRequestTracker.LastTime">
+            <summary>
+            The time stamp (in UTC ticks) of the last request
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Net.HttpRequestTracker.LastUrl">
+            <summary>
+            The url of the last request
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Net.HttpRequestTracker.LastIp">
+            <summary>
+            The client address of the last request
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpRequestTracker.IpFormat">
+            <summary>
+            The format of the client address statistics (a link to information about the address)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpRequestTracker.GetStats(System.String,System.String,System.String)">
+            <summary>
+            Get the statistics ("Count", "Time", "Url" and "Ip", prefixed), nothing is returned if no request has been registered
+            </summary>
+            <param name="system">The system name to use for the statistics</param>
+            <param name="prefix">A prefix for the statistics names (null is treated as empty)</param>
+            <param name="what">What is counted, used in the descriptions, ex: "requests that hit no end point (404)"</param>
+            <returns>The statistics</returns>
+        </member>
         <member name="T:SysWeaver.Net.HttpRequestTransformerState">
             <summary>
             The state passed to a file transformer (see <see cref="M:SysWeaver.Net.HttpServerBase.AddTransformer(System.String,System.Func{SysWeaver.Net.HttpRequestTransformerState,System.Threading.Tasks.Task{System.Boolean}})"/>).
@@ -5103,6 +5333,12 @@
         </member>
         <member name="T:SysWeaver.Net.HttpServerBase">
             <summary>
+            Problems per client address: every address caught by the probe trap is one row on the problems page (one exception tracker per address);
+            the intrusion detection reports are ONE row for all addresses ("Intrusion": count, time, latest report and address). The count of the row is increased for every request of the address that the
+            trap answers (or every report of the intrusion detection), so a probe that asks for hundreds of urls is one problem, not hundreds of log lines.
+            The problems have actions: look up the address, and lift the ban of a banned address.
+            </summary>
+            <summary>
             The listener independent http server: request pipeline, module routing, sessions, authentication, redirects, caching, compression,
             text templates, transformers, translation and push messages.
             Concrete servers (HttpListener or Kestrel based) adapt their requests to <see cref="T:SysWeaver.Net.HttpServerRequest"/> and call <see cref="M:SysWeaver.Net.HttpServerBase.Handle(SysWeaver.Net.HttpServerRequest)"/>.
@@ -5114,6 +5350,218 @@
             compression and range handling.
             Thread safe, all members may be used concurrently.
             </remarks>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.StatsSystem">
+            <summary>
+            The system name of the statistics (and problems) of the http server
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ProbeProblemPrefix">
+            <summary>
+            The prefix of the problem source of an address caught by the probe trap (followed by the address key)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IntrusionProblemPrefix">
+            <summary>
+            The prefix of the problem source of an address reported by the intrusion detection (followed by the address key)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.MaxAddressProblems">
+            <summary>
+            The maximum number of addresses with a problem of one kind (when reached, the half that was quiet the longest is dropped)
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Net.HttpServerBase.AddressProblem">
+            <summary>
+            A problem of one client address
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.AddressProblem.Key">
+            <summary>
+            The address key (<see cref="M:SysWeaver.Net.HttpIpRateLimiters.GetKey(System.String)"/>: the address, or the /64 network of an IPv6 address)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.AddressProblem.Ip">
+            <summary>
+            The latest exact client address
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.AddressProblem.Probe">
+            <summary>
+            The report of a probe trap problem (its text is made when it's shown), null for other problems
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Net.HttpServerBase.AddressProblems">
+            <summary>
+            The problems of one kind, per address key
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.AddressProblems.Prefix">
+            <summary>
+            The prefix of the problem source
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Net.HttpServerBase.AddressProblems.Addresses">
+            <summary>
+            The number of addresses with a problem
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.AddressProblems.Get(System.String,System.String,System.Action{SysWeaver.Net.HttpServerBase.AddressProblem},System.Boolean@)">
+            <summary>
+            Get the problem of an address, it's created if it doesn't exist
+            </summary>
+            <param name="key">The address key</param>
+            <param name="ip">The exact address</param>
+            <param name="create">Called once on the created problem (before it can be seen), may be null</param>
+            <param name="added">True if the problem was created</param>
+            <returns>The problem</returns>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.AddressProblems.FromSource(System.String)">
+            <summary>
+            Get the problem of a problem source
+            </summary>
+            <param name="source">The problem source (prefix and address key)</param>
+            <returns>The problem, null if the source isn't a problem of this kind</returns>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.AddressProblems.GetStats(System.String)">
+            <summary>
+            The statistics of the exception trackers (one problem per address)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ProbeProblems">
+            <summary>
+            The addresses caught by the probe trap
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IntrusionProblems">
+            <summary>
+            The addresses reported by the intrusion detection
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Net.HttpServerBase.ProbeReport">
+            <summary>
+            The report of an address caught by the probe trap: the counts are updated per request, the (markdown) text is made when it's shown
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ProbeReport.FirstUrl">
+            <summary>
+            The first url (the probe that caught the address)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ProbeReport.LastUrl">
+            <summary>
+            The latest url
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ProbeReport.Probes">
+            <summary>
+            The number of requests for a probe url
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ProbeReport.Banned">
+            <summary>
+            The number of requests of the address (or session) while banned
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ProbeReport.Decoys">
+            <summary>
+            The number of decoy files served
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ProbeReport.DecoyIdentity">
+            <summary>
+            The decoy identity of the address, -1 if no decoy was served
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ProbeReport.DecoyAwsKey">
+            <summary>
+            The AWS key id of the decoy identity, null if no decoy was served
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ProbeReport.DecoyLogged">
+            <summary>
+            Set to 1 when the first decoy was logged
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.GetProbeProblem(SysWeaver.Net.HttpServerRequest,System.String,System.String)">
+            <summary>
+            Get (or create) the probe trap problem of an address
+            </summary>
+            <param name="data">The request</param>
+            <param name="ip">The client address</param>
+            <param name="url">The url</param>
+            <returns>The problem</returns>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.CountProbeProblem(SysWeaver.Net.HttpServerRequest,System.String,System.String,System.Boolean)">
+            <summary>
+            Count a request answered by the probe trap on the problem of the address
+            </summary>
+            <param name="data">The request</param>
+            <param name="ip">The client address</param>
+            <param name="url">The url</param>
+            <param name="probe">True for a request for a probe url, false for a request while banned</param>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.CountProbeDecoy(SysWeaver.Net.HttpServerRequest,System.String,System.String,System.Int32,System.String)">
+            <summary>
+            Count a served decoy on the problem of the address
+            </summary>
+            <param name="data">The request</param>
+            <param name="ip">The client address</param>
+            <param name="url">The url</param>
+            <param name="identity">The decoy identity</param>
+            <param name="awsKey">The AWS key id of the identity</param>
+            <returns>True if this is the first decoy served to the address (log it)</returns>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.ReportIntrusionProblem(SysWeaver.Net.IntrusionInfo,SysWeaver.Net.HttpServerRequest)">
+            <summary>
+            Report an intrusion on the problem of the address
+            </summary>
+            <param name="info">The intrusion</param>
+            <param name="request">The request that triggered it</param>
+            <returns>True if this is the first report of the address (log it)</returns>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IntrusionStatsPrefix">
+            <summary>
+            The prefix of the intrusion statistics, the problem source is "Intrusion"
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IntrusionTracker">
+            <summary>
+            Every intrusion report (all addresses): one problem, its text is the latest report
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.LastIntrusion">
+            <summary>
+            The address of the latest intrusion report, null if none
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IntrusionIpFormat">
+            <summary>
+            The format of the client address statistics (a link to information about the address)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.GetIntrusionStats(System.String)">
+            <summary>
+            The intrusion statistics: one entry for all addresses ("Intrusion.Count", "Time", "Exception" (the latest report), "Ip", "Addresses")
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.IntrusionMarkdown(SysWeaver.Net.IntrusionInfo,System.String)">
+            <summary>
+            The text of an intrusion on the problems page (markdown, the first line a summary)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.GetProblemActions(System.String,System.String)">
+            <summary>
+            The actions of the address problems on the problems page: "Look up IP" and, for a banned address, "Lift ban"
+            </summary>
+            <param name="system">The system of the problem</param>
+            <param name="source">The source of the problem</param>
+            <returns>The actions, null if the problem isn't an address problem of this server</returns>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.GetAddressProblemStats(System.String)">
+            <summary>
+            The statistics of the address problems
+            </summary>
         </member>
         <member name="T:SysWeaver.Net.HttpServerBase.CacheData">
             <summary>
@@ -5216,9 +5664,9 @@
             The intrusion detection, null if disabled (<see cref="F:SysWeaver.Net.HttpServerBaseParams.IntrusionDetection"/>)
             </summary>
         </member>
-        <member name="F:SysWeaver.Net.HttpServerBase.IntrusionReports">
+        <member name="F:SysWeaver.Net.HttpServerBase.IntrusionReportCount">
             <summary>
-            Intrusion attempts (shown as problems: count, last time, last report)
+            The number of intrusion reports
             </summary>
         </member>
         <member name="E:SysWeaver.Net.HttpServerBase.OnIntrusion">
@@ -5229,6 +5677,12 @@
         <member name="F:SysWeaver.Net.HttpServerBase.IntrusionAudit">
             <summary>
             The pseudo API of intrusion audit entries
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.OnIntrusionDetected(SysWeaver.Net.IntrusionInfo,SysWeaver.Net.HttpServerRequest)">
+            <summary>
+            An intrusion attempt: counted on the problem of the address (one problem per address, with actions), audited, and logged the first time
+            for the address (a long scan is reported every window, the later reports are counted in the problems, not logged)
             </summary>
         </member>
         <member name="M:SysWeaver.Net.HttpServerBase.TrackIntrusion(SysWeaver.Net.HttpServerRequest)">
@@ -5324,6 +5778,31 @@
             <param name="onSession">Called for each session</param>
             <returns>True if the user is known (has some sessions), else false</returns>
         </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.GetUserSessions(System.String)">
+            <summary>
+            The active sessions that a user is signed in to (the sessions of a user that has none: empty).
+            </summary>
+            <param name="userGuid">The user guid</param>
+            <returns>The sessions (a copy), empty if none</returns>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.CloseUserSessions(System.String,System.String,SysWeaver.Net.HttpSession,System.Func{SysWeaver.Net.HttpSession,System.Boolean})">
+            <summary>
+            Sign out (close) the sessions of a user, optionally keeping one (ex: the session of the request that asked for it) and only some (a filter).
+            </summary>
+            <param name="userGuid">The user guid</param>
+            <param name="reason">The logout reason pushed to each session ("user.logout")</param>
+            <param name="keep">A session to keep, null for none</param>
+            <param name="filter">Only sessions for which this returns true, null for all</param>
+            <returns>The number of sessions that were signed out</returns>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.GetSessionEndToken(SysWeaver.Net.HttpSession)">
+            <summary>
+            The id of a session that may be shown to its own user and used to end it (see <see cref="M:SysWeaver.Net.HttpServerBase.CloseSession(SysWeaver.Net.HttpSession,System.String)"/>): it can't be guessed
+            and reveals neither the session token nor the session id of the logs (a keyed hash per process, the same as the "End session" token of the active sessions table).
+            </summary>
+            <param name="session">The session</param>
+            <returns>The id</returns>
+        </member>
         <member name="E:SysWeaver.Net.HttpServerBase.OnSessionStart">
             <summary>
             Raised when a new session is created (exceptions are caught and tracked).
@@ -5363,14 +5842,21 @@
             <param name="ifNoneMatch">Optionally a last modified string, if this string equals the last modified string, null is returned</param>
             <returns>The data and the last modified string</returns>
         </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.IsInternalReadAllowed(SysWeaver.Net.IHttpRequestHandler,SysWeaver.Net.HttpSession)">
+            <summary>
+            True if a session may run a handler (from <see cref="M:SysWeaver.Net.HttpServerBase.InternalRead(System.String,SysWeaver.Net.HttpSession,System.String)"/>): the handler is public, or the session has the
+            required tokens (the client address restriction of the user was checked for the request that runs the internal read).
+            </summary>
+        </member>
         <member name="M:SysWeaver.Net.HttpServerBase.InternalRead(System.String,SysWeaver.Net.HttpSession,System.String)">
             <summary>
-            Read the (decompressed) response data for a url by running it through the module handlers (no auth, caching, templates or transformers are applied).
+            Read the (decompressed) response data for a url by running it through the module handlers (no caching, templates or transformers are applied).
+            A protected handler is only run if the session has the required tokens (else null is returned, the handler doesn't run).
             </summary>
             <param name="newUrl">The absolute url to read</param>
-            <param name="session">Optional session, required for the optional end points (generated icons etc)</param>
+            <param name="session">Optional session, required for the optional end points (generated icons etc) and for protected handlers</param>
             <param name="ifNotModifiedSince">Optional etag, if the handler's etag equals it null is returned</param>
-            <returns>The data, the etag, the handler and the request, or null if no handler was found, the etag matched or an exception occurred.
+            <returns>The data, the etag, the handler and the request, or null if no handler was found, the session may not run it, the etag matched or an exception occurred.
             For handlers that write the response directly only the data is set.</returns>
         </member>
         <member name="M:SysWeaver.Net.HttpServerBase.AddFolderRedirect(System.String,System.String,System.Int32,System.Boolean)">
@@ -5441,11 +5927,38 @@
             The control chars that make a redirect url invalid (0 - 31 and DEL)
             </summary>
         </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ForcedEndPoints">
+            <summary>
+            Internal end points that can't be overridden (handled before any module), with their optional rate limits
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.OptionalEndPoints">
+            <summary>
+            Internal end points that modules can override (used when no module handles the url), with their optional rate limits
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.HandleEndPointLimits(SysWeaver.Net.HttpServerRequest,SysWeaver.Net.HttpEndPointRateLimits)">
+            <summary>
+            Apply the rate limits of an internal end point (per client address first, then the shared limit)
+            </summary>
+            <param name="data">The request</param>
+            <param name="limits">The limits (not null)</param>
+            <returns>True if the request was rejected (a 429 response is set)</returns>
+        </member>
         <member name="M:SysWeaver.Net.HttpServerBase.Get404Text(System.String)">
             <summary>
             Get the 404 response text, translated to a language.
             </summary>
             <param name="language">The language</param>
+            <returns>The text</returns>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.GetListenerText(System.String,System.Boolean)">
+            <summary>
+            The text of a request that the server can't serve before it has a request object (the listener's own answers): the 404 text for an
+            unknown host prefix, else (503) "The service is temporarily paused", in the language of the Accept-Language header.
+            </summary>
+            <param name="acceptLanguage">The Accept-Language header, may be null</param>
+            <param name="paused">True for the paused text, false for the 404 text</param>
             <returns>The text</returns>
         </member>
         <member name="F:SysWeaver.Net.HttpServerBase.ReasonHeader">
@@ -5524,6 +6037,43 @@
             <param name="reason">The reason in english, ex: <see cref="F:SysWeaver.Net.HttpServerBase.NotAllowedReason"/></param>
             <param name="denied">The <see cref="F:SysWeaver.Net.HttpServerBase.DeniedHeader"/> value, ex: <see cref="F:SysWeaver.Net.HttpServerBase.DeniedRole"/>, null for none</param>
             <returns>A task</returns>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ApiRequestHeader">
+            <summary>
+            The request header that marks an api call of this site's own pages ("X-Sw-Api: 1", added by Sw.Net to every same origin request),
+            see <see cref="F:SysWeaver.Net.HttpServerBaseParams.CsrfProtection"/>. Another site can't send it: a cross origin request with a custom header needs a
+            CORS preflight, which the server never allows.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.CrossSiteReason">
+            <summary>
+            The reason of a 403 for a cross site request (see <see cref="F:SysWeaver.Net.HttpServerBaseParams.CsrfProtection"/>).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.CrossSiteRequests">
+            <summary>
+            Cross site requests of signed in sessions that were refused (see <see cref="F:SysWeaver.Net.HttpServerBaseParams.CsrfProtection"/>)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.IsCrossSiteRequest(SysWeaver.Net.HttpServerRequest,SysWeaver.Net.HttpSession)">
+            <summary>
+            True if a request of a signed in session must be refused as a cross site request (see <see cref="F:SysWeaver.Net.HttpServerBaseParams.CsrfProtection"/>):
+            it isn't marked with <see cref="F:SysWeaver.Net.HttpServerBase.ApiRequestHeader"/>, isn't authorized by a header, and the browser says it comes from another site.
+            </summary>
+            <param name="data">The request</param>
+            <param name="session">The session</param>
+            <returns>True to refuse the request</returns>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.IsOwnHost(System.String,SysWeaver.Net.HttpServerRequest)">
+            <summary>
+            True if the host of an url (an "Origin" or "Referer" header) is the host of this site: the host of the request prefix, the external root
+            (ex: behind a reverse proxy) or the "Host" header. An opaque origin ("null", ex: a sandboxed frame) isn't.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.RefuseCrossSite(SysWeaver.Net.HttpServerRequest)">
+            <summary>
+            Refuse a cross site request (403 with <see cref="F:SysWeaver.Net.HttpServerBase.CrossSiteReason"/>), counted in the "CrossSite" statistics
+            </summary>
         </member>
         <member name="M:SysWeaver.Net.HttpServerBase.HandleAuth(System.Collections.Generic.IReadOnlyList{System.String},SysWeaver.Net.HttpServerRequest,SysWeaver.Net.HttpSession,System.String,System.String,System.Boolean,System.Boolean)">
             <summary>
@@ -5707,6 +6257,14 @@
             The networks of the proxies that may tell the client address (see <see cref="F:SysWeaver.Net.HttpServerBaseParams.TrustedProxies"/>), empty = none
             </summary>
         </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.OnUntrustedForwardingHeader(System.Net.IPAddress)">
+            <summary>
+            Called when a connection that isn't a trusted proxy sends a forwarding header (it's ignored): a warning is logged once per process,
+            so an operator notices a proxy that is missing from <see cref="F:SysWeaver.Net.HttpServerBaseParams.TrustedProxies"/>
+            (a client can send the header too, so it isn't a problem by itself).
+            </summary>
+            <param name="peer">The address of the connection</param>
+        </member>
         <member name="M:SysWeaver.Net.HttpServerBase.ParseTrustedProxies(System.String[])">
             <summary>
             Parse the trusted proxy entries (addresses, networks, "loopback", "private"); an invalid entry is reported and ignored
@@ -5812,6 +6370,29 @@
             A tree with RawModules that respond to certain prefixes only
             </summary>
         </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.MaxSignInTicks">
+            <summary>
+            The longest time a sign in lasts in ticks, 0 for no limit (<see cref="F:SysWeaver.Net.HttpServerBaseParams.MaxSignInHours"/>)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.PassKeyRoles">
+            <summary>
+            The roles a session only gets after a passkey sign in, null for none (<see cref="F:SysWeaver.Net.HttpServerBaseParams.PassKeyRoles"/>)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.SignInExpiredReason">
+            <summary>
+            The reason pushed to a session whose sign in reached <see cref="F:SysWeaver.Net.HttpServerBaseParams.MaxSignInHours"/>
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.ExpireSignIn(SysWeaver.Net.HttpSession,System.Int64)">
+            <summary>
+            Sign out a session whose sign in is older than <see cref="F:SysWeaver.Net.HttpServerBaseParams.MaxSignInHours"/> (API keys and header auth never expire here)
+            </summary>
+            <param name="session">The session of the request</param>
+            <param name="nowTicks">Now (UTC ticks)</param>
+            <returns>True if the session was signed out</returns>
+        </member>
         <member name="P:SysWeaver.Net.HttpServerBase.CreateSessionCount">
             <summary>
             Total number of session that have been established since the service started
@@ -5889,12 +6470,40 @@
             The X-Frame-Options header value sent with every response ("SAMEORIGIN" or "DENY"), null to not send one (see <see cref="F:SysWeaver.Net.HttpServerBaseParams.FrameAncestors"/>)
             </summary>
         </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.SecurityHeaders">
+            <summary>
+            The security headers sent with every response (nosniff, Referrer-Policy, Cross-Origin-Opener-Policy, Permissions-Policy, see <see cref="T:SysWeaver.Net.HttpServerBaseParams"/>)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.Hsts">
+            <summary>
+            The Strict-Transport-Security header value (https responses to a domain name only, see <see cref="F:SysWeaver.Net.HttpServerBaseParams.StrictTransportSecurity"/>), null for none
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.HstsHosts">
+            <summary>
+            Per prefix: true if the host is a domain name that may get HSTS (see <see cref="M:SysWeaver.Net.HttpServerBase.IsHstsHost(System.String)"/>)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.IsHstsHostName(System.String)">
+            <summary>
+            True if the host of a request prefix may get HSTS: a domain name, not an ip address, "localhost", a ".local", ".localhost", ".lan", ".internal" or ".home.arpa" name, or a single label
+            (a LAN or test server with its own certificate must never be locked to https by a browser).
+            </summary>
+            <param name="prefix">The request prefix, ex: "https://www.example.com/"</param>
+            <returns>True if HSTS may be sent</returns>
+        </member>
         <member name="M:SysWeaver.Net.HttpServerBase.GetAcceptLanguage(System.String)">
             <summary>
             Get the best supported language for an Accept-Language header value (cached for 24 hours per header value).
             </summary>
             <param name="acceptLanguageValue">The header value, may be null</param>
             <returns>The language code, "en" if none of the languages are supported</returns>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.GetAcceptLangFunc">
+            <summary>
+            <see cref="M:SysWeaver.Net.HttpServerBase.GetAcceptLang(System.String)"/> as a delegate, made once (a method group of an instance method is a new delegate per call, this runs per request)
+            </summary>
         </member>
         <member name="M:SysWeaver.Net.HttpServerBase.ExtractSessionCookie(System.String)">
             <summary>
@@ -5942,6 +6551,7 @@
             <param name="req">The request</param>
             <param name="cookieString">The Cookie header of the request</param>
             <param name="setSessionCookie">True to set the session cookie on the response</param>
+            <returns>The new session, or null if the client address is banned by the probe trap (no session is created for it)</returns>
         </member>
         <member name="M:SysWeaver.Net.HttpServerBase.CloseSession(SysWeaver.Net.HttpSession)">
             <summary>
@@ -6264,7 +6874,12 @@
         </member>
         <member name="M:SysWeaver.Net.HttpServerBase.GetSessionDebugData(SysWeaver.Net.HttpSession,System.DateTime,SysWeaver.Net.HttpSession,System.Boolean)">
             <summary>
-            The debug data of an active session (with the end token when it can be ended by the caller)
+            The debug data of an active session (with the end token when it can be ended by the caller, and the ban info)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.GetEndedSessionDebugData(SysWeaver.Net.HttpSession,System.DateTime,System.Boolean)">
+            <summary>
+            The debug data of an ended (or expired) session, with the ban info (a ban of its address can still be lifted)
             </summary>
         </member>
         <member name="M:SysWeaver.Net.HttpServerBase.SessionDetails(System.String,SysWeaver.Net.HttpServerRequest)">
@@ -6474,12 +7089,373 @@
             <returns>The job as it was removed</returns>
             <exception cref="T:SysWeaver.Net.HttpResponseException">404: no such job</exception>
         </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.NotFoundPageUrl">
+            <summary>
+            The local url of the template of the 404 page (srcWeb/app/404.html, embedded). An application replaces it like app/Home.html or
+            app/Welcome.html: a service (or module) that serves its own "app/404.html".
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.NotFoundVarPrefix">
+            <summary>
+            The prefix of the variables of the 404 page template (besides the server's own variables, ex: "${#EnvInfo.AppDisplayName}"):
+            <list type="bullet">
+            <item>NotFound.Url: the url that wasn't found (the path as the client asked for it, without the query)</item>
+            <item>NotFound.Root: the relative url of the site root ("./", "../" ...), use it as the base element (the page is served at the missing url)</item>
+            <item>NotFound.Lang: the language of the texts</item>
+            <item>NotFound.Title, NotFound.Message, NotFound.Home: the texts (translated)</item>
+            </list>
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Net.HttpServerBase.NotFoundPageCache">
+            <summary>
+            The parsed 404 page template and the etag of the file it was made from
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.IsPageUrl(SysWeaver.Net.HttpServerRequest)">
+            <summary>
+            True if a missing url is (most likely) a page of a browser: it ends with ".html", ".htm" or "/" (a folder, the server adds "index.html")
+            </summary>
+            <param name="data">The request</param>
+            <returns>True for a page</returns>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.RootFrom(System.String)">
+            <summary>
+            The relative url of the site root from a local url ("./" at the root, "../" one folder down ...)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.MissingUrl(SysWeaver.Net.HttpServerRequest)">
+            <summary>
+            The url that wasn't found as the client asked for it: the path (without the "index.html" that the server adds to a folder; the query isn't part of it)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.GetNotFoundPage(SysWeaver.Net.HttpServerRequest)">
+            <summary>
+            Get the 404 page for a request (from the template <see cref="F:SysWeaver.Net.HttpServerBase.NotFoundPageUrl"/>, the texts in the language of the session)
+            </summary>
+            <param name="data">The request</param>
+            <returns>The page (UTF-8), null if the template isn't available (the plain 404 text is used)</returns>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.Set404Body(SysWeaver.Net.HttpServerRequest)">
+            <summary>
+            Set the body of a 404: the 404 page for a page url (see <see cref="M:SysWeaver.Net.HttpServerBase.IsPageUrl(SysWeaver.Net.HttpServerRequest)"/>), else the plain 404 text
+            </summary>
+            <param name="data">The request (the status code is set)</param>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.NotFoundPageErrors">
+            <summary>
+            Failures to make the 404 page (the plain 404 text is used instead)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.SessionLiftBanToken(SysWeaver.Net.HttpSession)">
+            <summary>
+            The token needed to lift the ban of a session with <see cref="M:SysWeaver.Net.HttpServerBase.LiftSessionBan(System.String,SysWeaver.Net.HttpServerRequest)"/> (like <see cref="M:SysWeaver.Net.HttpServerBase.SessionEndToken(SysWeaver.Net.HttpSession)"/>, a different purpose).
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.SetSecurityInfo(SysWeaver.Net.HttpServerBase.SessionDebugData,SysWeaver.Net.HttpSession,System.Int64)">
+            <summary>
+            Fill in the ban (probe trap) and intrusion detection columns of a session row
+            </summary>
+            <param name="d">The row</param>
+            <param name="s">The session</param>
+            <param name="nowTicks">The current UTC time in ticks</param>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.LiftBans(System.String,SysWeaver.Net.HttpSession,System.String)">
+            <summary>
+            Lift the ban of an address key: the address ban, the bans of all sessions from the address and its intrusion detection state
+            </summary>
+            <param name="key">The address key (<see cref="M:SysWeaver.Net.HttpIpRateLimiters.GetKey(System.String)"/>)</param>
+            <param name="session">A session to unban (it may be from another address, ex: a NeverBan address), null for none</param>
+            <param name="by">The user that lifted the ban (for the log)</param>
+            <returns>The number of lifted bans (the address and sessions)</returns>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.LiftIpBan(System.String,SysWeaver.Net.HttpServerRequest)">
+            <summary>
+            Lift the ban of a client address (from the "Lift ban" action of the ip bans table): the address can use the site again, the sessions
+            from the address are unbanned and its intrusion detection state is cleared.
+            The client may still hold the large cookies of the trap answers (they expire with the ban), clearing the site cookies of the browser removes them.
+            </summary>
+            <param name="token">The lift token of the ban (from the ip bans table)</param>
+            <param name="context">Automatically populated by the request handler, don't use</param>
+            <returns>True when the ban was lifted (it never returns false: a ban that is not found is a 409 with the reason)</returns>
+            <exception cref="T:SysWeaver.Net.HttpResponseException">400: the token is missing; 409: the ban has already ended (it expired or was lifted)</exception>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.LiftSessionBan(System.String,SysWeaver.Net.HttpServerRequest)">
+            <summary>
+            Lift the ban of a session (from the "Lift ban" action of the active sessions table): the session and its client address can use the site again,
+            the other sessions from the address are unbanned and the intrusion detection state of the address is cleared.
+            The client may still hold the large cookies of the trap answers (they expire with the ban), clearing the site cookies of the browser removes them.
+            </summary>
+            <param name="token">The lift token of the session (from the active sessions table)</param>
+            <param name="context">Automatically populated by the request handler, don't use</param>
+            <returns>True when the ban was lifted (it never returns false: a session that is not banned is a 409 with the reason)</returns>
+            <exception cref="T:SysWeaver.Net.HttpResponseException">400: the token is missing; 409: the session is gone or not banned (the ban expired or was lifted)</exception>
+        </member>
+        <member name="T:SysWeaver.Net.HttpServerBase.IpBanDebugData">
+            <summary>
+            A row in the ip bans table (<see cref="M:SysWeaver.Net.HttpServerBase.IpBans(SysWeaver.Data.TableDataRequest)"/>): a client address that is banned by the probe trap.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IpBanDebugData.Address">
+            <summary>
+            The banned address (an IPv6 address is banned by its /64 network)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IpBanDebugData.LastAddress">
+            <summary>
+            The latest exact client address of the ban
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IpBanDebugData.Started">
+            <summary>
+            When the current ban started
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IpBanDebugData.Until">
+            <summary>
+            When the ban ends (unless it is extended by another probe, or lifted)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IpBanDebugData.Remaining">
+            <summary>
+            The time left of the ban
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IpBanDebugData.FirstBanned">
+            <summary>
+            When the address was first banned (a ban that expired and was renewed by a new probe keeps it)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IpBanDebugData.LastSeen">
+            <summary>
+            The latest request of the address
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IpBanDebugData.TriggerUrl">
+            <summary>
+            The probe url that banned the address
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IpBanDebugData.LastUrl">
+            <summary>
+            The latest url requested by the address
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IpBanDebugData.UrlCount">
+            <summary>
+            The number of different urls requested by the address since it was banned
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IpBanDebugData.Urls">
+            <summary>
+            The urls requested by the address (the first ones, with the number of requests when more than one)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IpBanDebugData.Probes">
+            <summary>
+            The number of probe urls that started or extended the ban
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IpBanDebugData.Requests">
+            <summary>
+            The number of requests while banned (all get a trap answer)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IpBanDebugData.Decoys">
+            <summary>
+            The number of decoy secret files served (a believable fake for a known secret file, ex: ".env")
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IpBanDebugData.Bombs">
+            <summary>
+            The number of decompression bombs served (the hostile answer to a client that accepts compression)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IpBanDebugData.Plain">
+            <summary>
+            The number of plain text trap answers served (the hostile answer to a client that accepts no compression)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IpBanDebugData.Empty">
+            <summary>
+            The number of trap answers without a body (HEAD requests, or too many trap answers in progress)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IpBanDebugData.LastAnswer">
+            <summary>
+            The latest trap answer, ex: "Bomb (br)", "Decoy (EnvFile)"
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IpBanDebugData.DecoyIdentity">
+            <summary>
+            The decoy identity of the address (the set of fake credentials it got, see ProbeDecoy.FindIdentity), null if it got no decoy
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IpBanDebugData.DecoyAwsKey">
+            <summary>
+            The AWS access key id in the decoys of the address (a use of it shows up in CloudTrail when it is a canary key), null if it got no decoy
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IpBanDebugData.UserAgent">
+            <summary>
+            The user agent of the request that banned the address
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IpBanDebugData.Session">
+            <summary>
+            The session id (hash of the session token) of the latest probe, empty if the probe had no session
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IpBanDebugData.IntrusionErrorUrls">
+            <summary>
+            Intrusion detection: the number of different urls with an error response (400, 404 etc) within the window, null if the address isn't tracked
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IpBanDebugData.IntrusionApiCalls">
+            <summary>
+            Intrusion detection: the number of calls to tracked API's (sign in etc) within the window, null if the address isn't tracked
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IpBanDebugData.IntrusionReported">
+            <summary>
+            Intrusion detection: when an intrusion was last reported for the address, null if never (within the window)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.IpBanDebugData.Actions">
+            <summary>
+            Actions on the ban
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.IpBans(SysWeaver.Data.TableDataRequest)">
+            <summary>
+            Get the client addresses that are banned by the probe trap (they asked for a url that only probes ask for, ex: ".env").
+            </summary>
+            <param name="r">Table parameters</param>
+            <returns>The table data</returns>
+        </member>
+        <member name="T:SysWeaver.Net.HttpServerBase.ProbeTrapRuleDebugData">
+            <summary>
+            A row in the probe trap rules table (<see cref="M:SysWeaver.Net.HttpServerBase.ProbeTrapRules(SysWeaver.Data.TableDataRequest)"/>): what urls are trapped, and what the answer is.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ProbeTrapRuleDebugData.Pattern">
+            <summary>
+            The url or the url pattern ({a,b} = one of the alternatives, * = any text)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ProbeTrapRuleDebugData.Match">
+            <summary>
+            Where the pattern matches
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ProbeTrapRuleDebugData.Answer">
+            <summary>
+            The answer: "Decoy" (a believable fake secret file), "Bomb" (the hostile answer: a decompression bomb, or plain text when the client accepts no compression)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ProbeTrapRuleDebugData.Decoy">
+            <summary>
+            The kind of decoy file, empty for a bomb
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ProbeTrapRuleDebugData.Bans">
+            <summary>
+            True if the client address is banned (BanMinutes) when it asks for the url, false if only the url is answered by the trap
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ProbeTrapRuleDebugData.Source">
+            <summary>
+            Where the rule comes from: "Built-in list" (srcData/ProbeUrls.txt), "ExtraUrls" (the configuration), "Decoy rules" (the known secret files), "Ban"
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ProbeTrapRuleDebugData.Details">
+            <summary>
+            More about the rule and its answer
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.ProbeTrapRules(SysWeaver.Data.TableDataRequest)">
+            <summary>
+            Get the rules of the probe trap: what urls get a decoy secret file (a believable fake, ex: a ".env" with credentials that belong to nothing),
+            what urls get a "bomb" (the hostile answer) and what a banned client gets.
+            The trap only answers a request that hits no end point (a 404): a site that really serves one of the urls is never affected.
+            </summary>
+            <param name="r">Table parameters</param>
+            <returns>The table data</returns>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ScriptPolicyReportUrl">
+            <summary>
+            The end point (relative to the site root) that receives the reports of the browsers about script policy violations (see <see cref="F:SysWeaver.Net.HttpServerBaseParams.ScriptPolicy"/>)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ScriptPolicy">
+            <summary>
+            The script policy without the report url, null for none (<see cref="F:SysWeaver.Net.HttpServerBaseParams.ScriptPolicy"/> with <see cref="F:SysWeaver.Net.HttpServerBaseParams.ScriptSources"/>)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ScriptPolicyEnforced">
+            <summary>
+            True if the script policy is enforced, false if it is only reported (<see cref="F:SysWeaver.Net.HttpServerBaseParams.ScriptPolicyEnforced"/>)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.BuildScriptPolicy(System.String,System.String[])">
+            <summary>
+            Build the script policy: the policy with the extra script sources added to its script-src directive
+            </summary>
+            <param name="policy">The policy (directives separated by ';'), null or empty for none</param>
+            <param name="sources">Extra script sources, null for none</param>
+            <returns>The policy, null for none</returns>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ScriptPolicies">
+            <summary>
+            The header value of the script policy per prefix, with the report url (it must be absolute: a relative one is resolved against the page);
+            when enforced it also holds the frame-ancestors policy (one Content-Security-Policy header), so nothing is built per response
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.SetPolicyHeaders(SysWeaver.Net.HttpServerRequest,System.String)">
+            <summary>
+            Add the script policy to a response (after the frame-ancestors policy, see <see cref="F:SysWeaver.Net.HttpServerBaseParams.FrameAncestors"/>)
+            </summary>
+            <param name="data">The request</param>
+            <param name="frameAncestors">The frame-ancestors policy (also sent when there is no script policy), null for none</param>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ScriptPolicyEntryPoints">
+            <summary>
+            The reports about a page entry point (the older `&lt;body onload="pageMain()"&gt;`, taken over by sw/core.js like data-sw-main), not logged
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.IsEntryPoint(System.String)">
+            <summary>
+            True if the sample of an inline handler is a page entry point that sw/core.js runs without inline script (a call of a function without arguments)
+            </summary>
+            <param name="sample">The sample of the report</param>
+            <returns>True for "pageMain()", "Sw.AuthUi.LoginMain()" ...</returns>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.LoggedViolations">
+            <summary>
+            The violations that were logged (one log line per directive, blocked source and page), at most <see cref="F:SysWeaver.Net.HttpServerBase.MaxLoggedViolations"/>
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.ReportField(System.Text.Json.JsonElement,System.String,System.String)">
+            <summary>
+            A field of a violation report: the reporting api name (camel case) or the old report-uri name (kebab case)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.ReportUrl(System.String)">
+            <summary>
+            An url of a report without its query string and fragment (they may hold tokens), at most 200 chars
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.HandleScriptPolicyReport(SysWeaver.Net.HttpServerRequest,SysWeaver.Net.HttpSession)">
+            <summary>
+            Receive a violation report of the script policy ("csp-report", sent by the browser): counted, and logged once per directive, blocked source and page
+            </summary>
+        </member>
         <member name="T:SysWeaver.Net.HttpServerBase.SessionDebugData">
             <summary>
             A row in the active sessions debug table (<see cref="M:SysWeaver.Net.HttpServerBase.ActiveSessions(SysWeaver.Data.TableDataRequest,SysWeaver.Net.HttpServerRequest)"/>), also returned by <see cref="M:SysWeaver.Net.HttpServerBase.SessionDetails(System.String,SysWeaver.Net.HttpServerRequest)"/>.
             </summary>
-            <remarks>By default the table shows who (User, Address, UserAgent, Auth), when (Started, LastActivity), the state (Expired) and the
-            actions; the other columns are [TableDataHide] (still sent, the user can show them with the column picker).</remarks>
+            <remarks>By default the table shows who (User, Address, UserAgent, Auth), when (Started, LastActivity), the state (Expired, Banned) and the
+            actions; the other columns are [TableDataHide] (still sent, the user can show them with the column picker).
+            The ban columns (probe trap) and intrusion columns are set by <see cref="M:SysWeaver.Net.HttpServerBase.SetSecurityInfo(SysWeaver.Net.HttpServerBase.SessionDebugData,SysWeaver.Net.HttpSession,System.Int64)"/>.</remarks>
         </member>
         <member name="M:SysWeaver.Net.HttpServerBase.SessionDebugData.#ctor(SysWeaver.Net.HttpSession,System.DateTime,System.Boolean,System.String,System.Boolean)">
             <summary>
@@ -6601,6 +7577,67 @@
         <member name="F:SysWeaver.Net.HttpServerBase.SessionDebugData.UserAgent">
             <summary>
             User agent
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.SessionDebugData.Banned">
+            <summary>
+            True if the session or its client address is banned by the probe trap (it asked for a url that only probes ask for, ex: ".env"):
+            every request gets a trap answer (a decoy secret file or a decompression bomb)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.SessionDebugData.BannedUntil">
+            <summary>
+            When the ban ends (the later of the session and address bans), null if not banned
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.SessionDebugData.SessionBannedUntil">
+            <summary>
+            When the ban of the session ends, null if the session isn't banned
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.SessionDebugData.AddressBannedUntil">
+            <summary>
+            When the ban of the client address ends (see the ip bans table), null if the address isn't banned
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.SessionDebugData.NeverBanned">
+            <summary>
+            True if the client address is never banned (HttpProbeTrapParams.NeverBan, ex: a local reverse proxy), only the session is banned
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.SessionDebugData.BanUrl">
+            <summary>
+            The probe url that banned the session or the address, null if not banned
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.SessionDebugData.TrapAnswers">
+            <summary>
+            The number of trap answers to the client address while banned, null if the address isn't banned
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.SessionDebugData.TrapLastAnswer">
+            <summary>
+            The latest trap answer to the client address, ex: "Bomb (br)", "Decoy (EnvFile)", null if none
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.SessionDebugData.IntrusionErrorUrls">
+            <summary>
+            Intrusion detection: the number of different urls with an error response (400, 404 etc) from the client address within the window, null if the address isn't tracked
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.SessionDebugData.IntrusionApiCalls">
+            <summary>
+            Intrusion detection: the number of calls to tracked API's (sign in etc) from the client address within the window, null if the address isn't tracked
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.SessionDebugData.IntrusionReported">
+            <summary>
+            Intrusion detection: when an intrusion was last reported for the client address (its error responses and tracked API calls are then delayed), null if never (within the window)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.SessionDebugData.LiftToken">
+            <summary>
+            The token needed to lift the ban of the session and its address (see <see cref="M:SysWeaver.Net.HttpServerBase.SessionLiftBanToken(SysWeaver.Net.HttpSession)"/>), null if not banned
             </summary>
         </member>
         <member name="F:SysWeaver.Net.HttpServerBase.SessionDebugData.EndToken">
@@ -6850,6 +7887,332 @@
             </summary>
             <remarks>A replaced renderer is not disposed (other requests may still be rendering with it), it's released by the GC.</remarks>
         </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ProbeTrap">
+            <summary>
+            The state of the probe trap (see <see cref="T:SysWeaver.Net.HttpProbeTrapParams"/>), null if disabled
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ProbeRequests">
+            <summary>
+            Requests for a probe url (answered by the probe trap)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.BannedRequests">
+            <summary>
+            Requests of banned addresses and sessions (answered by the probe trap)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.NotFoundRequests">
+            <summary>
+            Requests that hit no end point (a 404, not counting the probe urls)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.TrapResourcePrefix">
+            <summary>
+            The resource name prefix of the pre-compressed trap answers (trapData/GetAJob.txt.*)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.TrapMessage">
+            <summary>
+            The repeated message of a trap answer
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Net.HttpServerBase.BanEntry">
+            <summary>
+            A banned client address of the probe trap (memory only, the bans don't survive a restart).
+            The counters and urls are best effort (updated without locks, except the url list).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.BanEntry.MaxUrls">
+            <summary>
+            The maximum number of different urls kept per ban
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.BanEntry.MaxUrlLength">
+            <summary>
+            The maximum length of a kept url
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.BanEntry.Key">
+            <summary>
+            The address key (<see cref="M:SysWeaver.Net.HttpIpRateLimiters.GetKey(System.String)"/>: the address, or the /64 network of an IPv6 address)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.BanEntry.LiftToken">
+            <summary>
+            The random token needed to lift the ban (sent with the ip bans table only, so a crafted link can't lift a ban)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.BanEntry.FirstTicks">
+            <summary>
+            When the address was banned the first time (UTC ticks, a ban that expired and was renewed keeps it)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.BanEntry.StartTicks">
+            <summary>
+            When the current ban started (UTC ticks)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.BanEntry.UntilTicks">
+            <summary>
+            When the ban ends (UTC ticks)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.BanEntry.LastSeenTicks">
+            <summary>
+            The last request of the address (UTC ticks)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.BanEntry.Address">
+            <summary>
+            The latest client address (the exact address, the key may be a network)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.BanEntry.TriggerUrl">
+            <summary>
+            The url that banned the address (the latest when renewed)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.BanEntry.LastUrl">
+            <summary>
+            The latest url
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.BanEntry.UserAgent">
+            <summary>
+            The user agent of the request that banned the address
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.BanEntry.Session">
+            <summary>
+            The session id (<see cref="P:SysWeaver.Net.HttpSession.TokenHash"/>) of the latest probe, null if it had none
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.BanEntry.Probes">
+            <summary>
+            The number of times the ban was started or extended by a probe url
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.BanEntry.Requests">
+            <summary>
+            The number of requests of the address while banned
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.BanEntry.Decoys">
+            <summary>
+            The number of decoy files served
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.BanEntry.Bombs">
+            <summary>
+            The number of decompression bombs served
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.BanEntry.Plain">
+            <summary>
+            The number of plain (uncompressed) trap answers served
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.BanEntry.Empty">
+            <summary>
+            The number of trap answers without a body (too many trap answers in progress, or a HEAD request)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.BanEntry.LastAnswer">
+            <summary>
+            The latest answer, ex: "Bomb (br)", "Decoy (EnvFile)"
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.BanEntry.DecoyIdentity">
+            <summary>
+            The decoy identity of the address, -1 if no decoy was served
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.BanEntry.DecoyAwsKey">
+            <summary>
+            The AWS key id of the decoy identity, null if no decoy was served
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.BanEntry.AddUrl(System.String)">
+            <summary>
+            Count a requested url (the first <see cref="F:SysWeaver.Net.HttpServerBase.BanEntry.MaxUrls"/> different urls are kept)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.BanEntry.GetUrls(System.Int32@)">
+            <summary>
+            The requested urls (with the number of requests when more than one)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.BanEntry.Renew(System.String,System.Int64,System.String,System.String,System.Int64)">
+            <summary>
+            Extend the ban with a new probe
+            </summary>
+            <param name="ip">The address</param>
+            <param name="untilTicks">The new end</param>
+            <param name="url">The probe url</param>
+            <param name="session">The session id, null if none</param>
+            <param name="startTicks">Non zero when an expired ban is renewed: the new start</param>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.BanEntry.OnRequest(System.String,System.String)">
+            <summary>
+            Count a request while banned
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ProbeTrapState.Decoy">
+            <summary>
+            The decoy files, null if disabled
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.ProbeTrapState.GetDecoySecret">
+            <summary>
+            The secret of the decoy values of this installation, stored in the application key value store (stable across restarts,
+            so a value from an alert can be traced back), a random one per process if it can't be stored
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ProbeTrapState.Urls">
+            <summary>
+            All probe urls (the built-in list and <see cref="F:SysWeaver.Net.HttpProbeTrapParams.ExtraUrls"/>)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ProbeTrapState.ExtraUrls">
+            <summary>
+            The probe urls of <see cref="F:SysWeaver.Net.HttpProbeTrapParams.ExtraUrls"/> that aren't in the built-in list
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ProbeTrapState.NeverTrapHosts">
+            <summary>
+            The host names of <see cref="F:SysWeaver.Net.HttpProbeTrapParams.NeverTrapHosts"/>
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.ProbeTrapState.IsNeverTrapped(SysWeaver.Net.HttpServerRequest,System.String)">
+            <summary>
+            True if a request must not be trapped: the host is in <see cref="F:SysWeaver.Net.HttpProbeTrapParams.NeverTrapHosts"/> and the client address in <see cref="F:SysWeaver.Net.HttpProbeTrapParams.NeverBan"/>
+            </summary>
+            <param name="req">The request</param>
+            <param name="ip">The client address</param>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ProbeTrapState.InProgress">
+            <summary>
+            The number of trap answers in progress
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ProbeTrapState.Bans">
+            <summary>
+            Banned addresses (<see cref="M:SysWeaver.Net.HttpIpRateLimiters.GetKey(System.String)"/>)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.ProbeTrapState.GetBans">
+            <summary>
+            The bans (including expired ones that haven't been removed yet)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.ProbeTrapState.Find(System.String)">
+            <summary>
+            Get the active ban of an address key, null if it isn't banned
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.ProbeTrapState.FindByLiftToken(System.String)">
+            <summary>
+            Get a ban from its lift token (<see cref="F:SysWeaver.Net.HttpServerBase.BanEntry.LiftToken"/>), null if not found
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.ProbeTrapState.Lift(System.String)">
+            <summary>
+            Remove the ban of an address key
+            </summary>
+            <returns>The removed ban, null if the address wasn't banned</returns>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.ProbeTrapState.BanCount">
+            <summary>
+            The number of bans (so that requests don't look anything up when no address is banned)
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Net.HttpServerBase.ProbeTrapState.BannedAddresses">
+            <summary>
+            The number of banned addresses
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.ProbeTrapState.IsProbe(System.String)">
+            <summary>
+            True if a local url is a probe url: the whole url, or the url below any folder (ex: "app/.env" for ".env"), the query is ignored
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.ProbeTrapState.IsBanned(SysWeaver.Net.HttpServerRequest)">
+            <summary>
+            True if the client address of a request is banned (nothing is looked up when no address is banned)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.ProbeTrapState.IsNeverBanned(System.String)">
+            <summary>
+            True if an address is in <see cref="F:SysWeaver.Net.HttpProbeTrapParams.NeverBan"/>
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.ProbeTrapState.Ban(SysWeaver.Net.HttpServerRequest,System.String,SysWeaver.Net.HttpSession,System.String,System.DateTime@,SysWeaver.Net.HttpServerBase.BanEntry@)">
+            <summary>
+            Ban the address (unless it's in <see cref="F:SysWeaver.Net.HttpProbeTrapParams.NeverBan"/>) and the session of a request
+            </summary>
+            <param name="req">The request</param>
+            <param name="ip">The client address</param>
+            <param name="session">The session of the request, null if none</param>
+            <param name="url">The probe url</param>
+            <param name="until">The end of the ban</param>
+            <param name="entry">The ban of the address, null if the address isn't banned (never banned, or bans are disabled)</param>
+            <returns>True if the address wasn't already banned</returns>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.ProbeTrapState.CreateHeaders(System.Collections.Generic.HashSet{System.String})">
+            <summary>
+            The hostile headers: a fake (old, "vulnerable") server stack to send the probe after exploits that don't apply, huge validators, links and a refresh to
+            more trap urls (crawlers follow them into the trap), a forever cache and a long retry, and many large junk headers (memory and parsing time of the client).
+            All values are valid header text, so the server itself never fails to send them.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.ProbeTrapState.CreateCookies(System.Int32)">
+            <summary>
+            Large cookies that expire with the ban: a client that keeps them sends them back with every request (and with enough of them its requests are too large to serve)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.ProbeTrapState.GetBomb(System.String,System.String@)">
+            <summary>
+            The pre-compressed answer for the best encoding that the client accepts (brotli, zstd, gzip, deflate, in that order), null if none
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.ProbeTrapRespond(SysWeaver.Net.HttpServerRequest,SysWeaver.Net.HttpServerBase.BanEntry)">
+            <summary>
+            The probe trap answer (see <see cref="T:SysWeaver.Net.HttpProbeTrapParams"/>): a delay, status 200, hostile headers and a decompression bomb (or the plain message)
+            </summary>
+            <param name="data">The request</param>
+            <param name="ban">The ban of the client address (the answer is counted on it), null if none</param>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.DecoyRequests">
+            <summary>
+            Requests that got a decoy file
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.DecoyRespond(SysWeaver.Net.HttpServerRequest,SysWeaver.Net.HttpServerBase.ProbeTrapState,SysWeaver.Net.ProbeDecoy,SysWeaver.Net.ProbePayloadTypes,SysWeaver.Net.HttpServerBase.BanEntry)">
+            <summary>
+            Answer with a decoy file (see <see cref="T:SysWeaver.Net.ProbeDecoy"/>): like a normal static file (a short delay, the usual headers, no strange content),
+            with the identity of the client address. The first decoy served to an address is logged (identity, AWS key id, client address, url) so that a use of the
+            values can be traced back, every decoy is counted on the problem of the address (the problems page has the identity too).
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.HandleProbe(SysWeaver.Net.HttpServerRequest)">
+            <summary>
+            Handle a request that hit no end point: the probe trap for a probe url (see <see cref="T:SysWeaver.Net.HttpProbeTrapParams"/>), else counted as a 404
+            </summary>
+            <param name="data">The request</param>
+            <returns>True if the probe trap answered</returns>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.HandleBanned(SysWeaver.Net.HttpServerRequest)">
+            <summary>
+            Handle a request of a banned address (no session) or of a banned session: the probe trap answers
+            </summary>
+            <param name="data">The request</param>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerBase.GetProbeTrapStats(System.String)">
+            <summary>
+            The statistics of the probe trap and of the requests that hit no end point
+            </summary>
+        </member>
         <member name="M:SysWeaver.Net.HttpServerBase.PushMessageAllUsers(SysWeaver.PushMessage,System.Boolean,System.Boolean)">
             <summary>
             Push a message to all sessions that have a logged in user.
@@ -7096,6 +8459,17 @@
             <param name="temp">The language template</param>
             <returns>The translation variables, null if the template has no texts</returns>
         </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.NoInnerVars">
+            <summary>
+            The translation variables (made by <see cref="M:SysWeaver.Net.HttpServerBase.GetTranslationVars(System.String,SysWeaver.LanguageTemplate)"/>) that have no "${" in any variable whose name starts with 'V': nothing to
+            substitute per request (<see cref="M:SysWeaver.Net.HttpServerBase.SubstituteTranslationVars(System.Collections.Generic.IReadOnlyDictionary{System.String,System.String},System.Collections.Generic.IReadOnlyDictionary{System.String,System.String})"/> returns them as they are)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBase.GetTranslationVarsFunc">
+            <summary>
+            <see cref="M:SysWeaver.Net.HttpServerBase.GetTranslationVars(System.String,SysWeaver.LanguageTemplate)"/> as a delegate, made once (a method group is a new delegate per call, it's used per templated request)
+            </summary>
+        </member>
         <member name="M:SysWeaver.Net.HttpServerBase.SubstituteTranslationVars(System.Collections.Generic.IReadOnlyDictionary{System.String,System.String},System.Collections.Generic.IReadOnlyDictionary{System.String,System.String})">
             <summary>
             Substitute the variables inside of the translation variables whose name starts with 'V' (ex: "Welcome ${Session.NickName}") using the per request variables.
@@ -7179,7 +8553,7 @@
             <summary>
             If true the session and device id cookies always get the "Secure" attribute (the browser only sends them over https).
             If false (the default) "Secure" is added when the request is https: the connection is https, or a trusted proxy (<see cref="F:SysWeaver.Net.HttpServerBaseParams.TrustedProxies"/>)
-            says that the client used https ("Forwarded: proto=https" or "X-Forwarded-Proto: https").
+            says that the client used https ("X-Forwarded-Proto: https").
             Set it to true when the server is only reached through a proxy that ends TLS and doesn't send these headers.
             </summary>
         </member>
@@ -7192,10 +8566,83 @@
             Null, empty or "*" sends no header (anyone may frame the site, the old behaviour).
             </summary>
         </member>
+        <member name="F:SysWeaver.Net.HttpServerBaseParams.NoSniff">
+            <summary>
+            If true (the default) every response has "X-Content-Type-Options: nosniff": browsers never guess another content type than the one sent
+            (an uploaded text file can't run as a script, a json answer can't be read as html).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBaseParams.ReferrerPolicy">
+            <summary>
+            The Referrer-Policy header of every response, null or empty sends none (the browser's default).
+            Default "strict-origin-when-cross-origin": other sites only see the origin of a page that links to them, never its path or query
+            (where tokens of links may be), and nothing is sent from https to http.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBaseParams.CrossOriginOpenerPolicy">
+            <summary>
+            The Cross-Origin-Opener-Policy header of every response, null or empty sends none.
+            Default "same-origin-allow-popups": a page of another site that opened this one (or that this one navigated to) gets no handle to its window,
+            while popups this site opens (ex: the sign in window of an external authorizer) still work.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBaseParams.PermissionsPolicy">
+            <summary>
+            The Permissions-Policy header of every response, null or empty (the default) sends none.
+            Ex: "camera=(), microphone=(), geolocation=(), payment=()" turns these browser features off for the site and every frame in it;
+            leave out the features the site uses (ex: "camera=(self)" for a page that takes pictures).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBaseParams.StrictTransportSecurity">
+            <summary>
+            The Strict-Transport-Security (HSTS) header, sent with https responses only, and only when the host is a domain name (not an ip address,
+            "localhost", a ".local", ".localhost", ".lan", ".internal" or ".home.arpa" name or a name without a dot), so a LAN or test server with its own certificate is never locked to it.
+            After one https visit the browser only uses https for the host (an active attacker can't strip https), until the max-age has passed.
+            Default "max-age=15552000" (180 days). Add "; includeSubDomains" when every sub domain is https. Null or empty sends none.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBaseParams.ScriptPolicy">
+            <summary>
+            The script policy (Content-Security-Policy directives about scripts) of every response, null or empty for none.
+            Default: "script-src 'self' 'wasm-unsafe-eval' 'report-sample'; object-src 'none'; base-uri 'self'" ('report-sample' makes the reports show the start of a blocked inline script). Scripts only from this site (no inline scripts, no eval, no
+            script urls, no plugins, no base url changes), so a script injected into a page (cross site scripting) doesn't run.
+            The pages' entry point (`&lt;body data-sw-main="xMain()"&gt;`, or the older `onload="xMain()"`) keeps working: sw/core.js calls the function itself.
+            Only reported unless <see cref="F:SysWeaver.Net.HttpServerBaseParams.ScriptPolicyEnforced"/> (the browsers send what it would block to "csp-report", the server logs each kind once).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBaseParams.ScriptSources">
+            <summary>
+            Extra script sources added to the script-src directive of <see cref="F:SysWeaver.Net.HttpServerBaseParams.ScriptPolicy"/>, ex: "https://maps.googleapis.com" for a page that loads a script
+            from another site, or "'unsafe-eval'" for pages that need eval. Null (the default) for none.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBaseParams.ScriptPolicyEnforced">
+            <summary>
+            If true the browsers enforce <see cref="F:SysWeaver.Net.HttpServerBaseParams.ScriptPolicy"/> (Content-Security-Policy), if false (the default) they only report what it would block
+            (Content-Security-Policy-Report-Only, see the "script policy would block" warnings in the log). Turn it on when the log shows no such warnings
+            for the pages of the site.
+            </summary>
+        </member>
         <member name="F:SysWeaver.Net.HttpServerBaseParams.SessionExtendLifetime">
             <summary>
             Number of minutes to keep the session alive after some form of interaction (at least 1).
             Sessions with 3 or fewer requests that have no strongly authenticated user expire after 30 seconds of inactivity.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBaseParams.MaxSignInHours">
+            <summary>
+            The longest time (hours) a sign in lasts, also for a session that is used all the time (it stays signed in by <see cref="F:SysWeaver.Net.HttpServerBaseParams.SessionExtendLifetime"/>
+            while it's used): after it the user is signed out and signs in again (the page says "Your sign in has expired"). Limits how long a stolen
+            session (or a forgotten shared computer) can be used. 0 (the default) for no limit; ex: 168 (a week) for a site with sensitive data.
+            Doesn't apply to API keys and header auth (they are checked on every request).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBaseParams.PassKeyRoles">
+            <summary>
+            Roles (tokens, ex: "admin", "debug", "ops", "usermanagement") that a session only gets when the user signed in with a passkey: a sign in with a password
+            (or a link, a code, a one time token) gives the session the other roles of the user, these are held back (`HttpSession.WithheldTokens`, shown on the
+            profile page with how to get them: add a passkey, then sign in with it). A stolen or phished password then never reaches the powerful pages.
+            Null or empty (the default) holds back nothing. Needs the passkey service (SysWeaver.MicroService.PassKey). API keys and header auth are not affected.
             </summary>
         </member>
         <member name="F:SysWeaver.Net.HttpServerBaseParams.AuthRedirect">
@@ -7254,14 +8701,15 @@
         </member>
         <member name="F:SysWeaver.Net.HttpServerBaseParams.TrustedProxies">
             <summary>
-            The proxies that may tell the address of the client (the "Forwarded" or "X-Forwarded-For" header): when the connection comes from
-            one of them, <see cref="M:SysWeaver.Net.HttpServerRequest.GetIpAddress"/> is the forwarded client address (and <see cref="P:SysWeaver.Net.HttpServerRequest.IsForwarded"/>
-            is true). Every entry is an address ("10.0.0.5", "fd00::1"), a network ("10.0.0.0/8", "fd00::/8"), "loopback" (127.0.0.0/8, ::1)
+            The proxies that may tell the address of the client (the "X-Forwarded-For" header) and that the client used https ("X-Forwarded-Proto"):
+            when the connection comes from one of them, <see cref="M:SysWeaver.Net.HttpServerRequest.GetIpAddress"/> is the forwarded client address (and
+            <see cref="P:SysWeaver.Net.HttpServerRequest.IsForwarded"/> is true). The standard "Forwarded" header is never read (proxies pass a client's one on unchanged).
+            Every entry is an address ("10.0.0.5", "fd00::1"), a network ("10.0.0.0/8", "fd00::/8"), "loopback" (127.0.0.0/8, ::1)
             or "private" (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, fc00::/7, fe80::/10).
-            Null (the default) = "loopback" and "private" (a proxy on the same machine or network, ex: a SysWeaver reverse proxy).
+            Null (the default) = "loopback" only (a proxy on the same machine). A proxy on another machine must be listed, by its address
+            (preferred) or network: a client that connects directly from a trusted address can set the headers itself, so only trust addresses where
+            every machine is a proxy. A forwarding header from an address that isn't trusted is ignored (a warning is logged once).
             An empty array = never (the address of the connection is always used).
-            A client that connects directly from a trusted network can set the header itself: only trust networks where every machine is a proxy
-            or is trusted not to lie about its address.
             </summary>
         </member>
         <member name="F:SysWeaver.Net.HttpServerBaseParams.AutoTranslate">
@@ -7290,6 +8738,34 @@
         <member name="F:SysWeaver.Net.HttpServerBaseParams.SessionLimits">
             <summary>
             Optional, request limiter for each individual session
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBaseParams.CsrfProtection">
+            <summary>
+            Cross site request forgery protection: an api call (and "logout") of a signed in session (not an API key, no Authorization or API key header)
+            that the browser says comes from another site is refused (403), unless it has the <see cref="F:SysWeaver.Net.HttpServerBase.ApiRequestHeader"/> header
+            (added by Sw.Net to every same origin request; another site can't send it without a preflight the server never allows).
+            "From another site": "Sec-Fetch-Site" is "cross-site" or "same-site" (another sub domain), or, for a browser that doesn't send it,
+            the "Origin" (or else "Referer") host isn't this site. Requests without any of these headers (other clients) are allowed.
+            Default true.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBaseParams.ProbeTrap">
+            <summary>
+            The probe trap: a request that hits no end point for an url that only probes ask for (".env", ".git/config" etc) gets a slow, hostile answer
+            and the client address is banned for a while, see <see cref="T:SysWeaver.Net.HttpProbeTrapParams"/>. Enabled by default, null disables it.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBaseParams.AuthRedirectLimits">
+            <summary>
+            Request limiter for the whole server of the "auth/redirect" end point (sign in with a one time token from an external authorizer), null for no limit.
+            Default: 300 requests per minute (at most 20 delayed, for at most 5 seconds).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpServerBaseParams.AuthRedirectIpLimits">
+            <summary>
+            Request limiter per client address (IPv6 addresses grouped by their /64 prefix) of the "auth/redirect" end point, null for no limit.
+            Default: 20 requests per minute (at most 10 delayed, for at most 10 seconds), the same as the sign in API.
             </summary>
         </member>
         <member name="F:SysWeaver.Net.HttpServerBaseParams.IntrusionDetection">
@@ -7694,6 +9170,27 @@
             Web api methods of services that can't reference the http server take <see cref="T:SysWeaver.Auth.IAuthorizedRequest"/> as their trailing parameter.
             </summary>
         </member>
+        <member name="P:SysWeaver.Net.HttpServerRequest.SysWeaver#Auth#IAuthorizedRequest#CallerIp">
+            <summary>
+            The client address (<see cref="M:SysWeaver.Net.HttpServerRequest.GetIpAddress"/>), null when it's unknown ("?"), for services that can't reference the http server.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerRequest.SysWeaver#Auth#IAuthorizedRequest#SignIn(SysWeaver.Auth.Authorization)">
+            <summary>
+            Sign in a user on the session (<see cref="M:SysWeaver.Net.HttpSession.SetAuth(SysWeaver.Auth.Authorization)"/>; <see cref="M:SysWeaver.Net.HttpServerBase.RunOnLogin(SysWeaver.Net.HttpSession,SysWeaver.Net.HttpServerRequest)"/>
+            rotates the session token; the session cache is invalidated), for services that can't reference the http server.
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Net.HttpServerRequest.SysWeaver#Auth#IAuthorizedRequest#CallerPassKey">
+            <summary>
+            The passkey the session signed in with (<see cref="P:SysWeaver.Net.HttpSession.SignInPassKey"/>), for services that can't reference the http server.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerRequest.SysWeaver#Auth#IAuthorizedRequest#SignIn(SysWeaver.Auth.Authorization,System.String)">
+            <summary>
+            Sign in a user on the session again, keeping the passkey it signed in with (<see cref="M:SysWeaver.Net.HttpSession.SetPassKeyAuth(SysWeaver.Auth.Authorization,System.String)"/>), see the other SignIn.
+            </summary>
+        </member>
         <member name="M:SysWeaver.Net.HttpServerRequest.Dispose">
             <summary>
             Dispose <see cref="F:SysWeaver.Net.HttpServerRequest.Custom"/> if it's disposable.
@@ -8049,7 +9546,7 @@
             <summary>
             Get the client IP address as text, "?" if unknown.
             When the connection comes from a trusted proxy (<see cref="F:SysWeaver.Net.HttpServerBaseParams.TrustedProxies"/>) the client address is taken from its
-            "Forwarded" (RFC 7239) or "X-Forwarded-For" header: then <see cref="P:SysWeaver.Net.HttpServerRequest.IsForwarded"/> is true and <see cref="P:SysWeaver.Net.HttpServerRequest.ProxyIpAddress"/> is the
+            "X-Forwarded-For" header (the "Forwarded" header is never read): then <see cref="P:SysWeaver.Net.HttpServerRequest.IsForwarded"/> is true and <see cref="P:SysWeaver.Net.HttpServerRequest.ProxyIpAddress"/> is the
             address of the proxy. Else this is the address of the connection (see <see cref="M:SysWeaver.Net.HttpServerRequest.GetIP"/>).
             </summary>
             <returns>The address as text</returns>
@@ -8057,7 +9554,7 @@
         </member>
         <member name="P:SysWeaver.Net.HttpServerRequest.IsForwarded">
             <summary>
-            True if the client address (<see cref="M:SysWeaver.Net.HttpServerRequest.GetIpAddress"/>) was told by a trusted proxy (a "Forwarded" or "X-Forwarded-For" header), false if it
+            True if the client address (<see cref="M:SysWeaver.Net.HttpServerRequest.GetIpAddress"/>) was told by a trusted proxy (an "X-Forwarded-For" header), false if it
             is the address of the connection.
             </summary>
         </member>
@@ -8066,28 +9563,32 @@
             The address of the proxy the request came through (the connection) when <see cref="P:SysWeaver.Net.HttpServerRequest.IsForwarded"/> is true, else null.
             </summary>
         </member>
+        <member name="P:SysWeaver.Net.HttpServerRequest.ClientKey">
+            <summary>
+            The address key of the client (<see cref="M:SysWeaver.Net.HttpIpRateLimiters.GetKey(System.String)"/>: the address, or the /64 network of an IPv6 address),
+            computed once per request (the rate limiters, the intrusion detection and the probe trap all use it)
+            </summary>
+        </member>
         <member name="P:SysWeaver.Net.HttpServerRequest.IsHttps">
             <summary>
             True if the client used https: the connection is https, or the connection comes from a trusted proxy (<see cref="F:SysWeaver.Net.HttpServerBaseParams.TrustedProxies"/>)
-            that ended the TLS and says so ("proto=https" in the first element of the "Forwarded" header, else "https" as the first "X-Forwarded-Proto" value).
+            that ended the TLS and says so ("https" as the first "X-Forwarded-Proto" value; the "Forwarded" header is never read).
             </summary>
         </member>
         <member name="M:SysWeaver.Net.HttpServerRequest.ResolveClientIp">
             <summary>
             Find the client address once per request: the connection, or (from a trusted proxy) the first address from the right of the forwarded chain
             that is not a trusted proxy itself (the addresses to the left of it could be set by the client).
+            The standard "Forwarded" header (RFC 7239) is never read: the proxies in use write "X-Forwarded-For" and pass a "Forwarded" header of the
+            client on unchanged, so reading it let a client choose its own address.
             </summary>
         </member>
-        <member name="M:SysWeaver.Net.HttpServerRequest.ForwardedChain">
+        <member name="M:SysWeaver.Net.HttpServerRequest.ParseForwardedAddress(System.ReadOnlySpan{System.Char})">
             <summary>
-            The client addresses of the "Forwarded" header ("for=" values), else of the "X-Forwarded-For" header, from the client to the last proxy.
-            An entry that isn't an address (ex: "unknown", "_hidden") is null. Null if there is no such header.
+            Parse an entry of the "X-Forwarded-For" header: "1.2.3.4", "1.2.3.4:5678", "\"[2001:db8::1]:4711\"", "2001:db8::1"
             </summary>
-        </member>
-        <member name="M:SysWeaver.Net.HttpServerRequest.ParseForwardedAddress(System.String)">
-            <summary>
-            Parse an address of a forwarding header: "1.2.3.4", "1.2.3.4:5678", "\"[2001:db8::1]:4711\"", "2001:db8::1"; null if not an address
-            </summary>
+            <param name="s">The entry (the text between two commas)</param>
+            <returns>The address, null if the entry is not an address (ex: "unknown")</returns>
         </member>
         <member name="M:SysWeaver.Net.HttpServerRequest.SetResText(System.String,System.String)">
             <summary>
@@ -8487,6 +9988,31 @@
             <returns>The cookies (the last value is used if a name occurs multiple times)</returns>
             <remarks>Nothing is parsed up front, looking up a cookie scans the header and only allocates the value (see <see cref="T:SysWeaver.Net.CookieStringDictionary"/>)</remarks>
         </member>
+        <member name="M:SysWeaver.Net.HttpServerTools.TryGetRawPath(System.String,System.String@)">
+            <summary>
+            The path of a raw (undecoded) request target, with its dot segments removed (RFC 3986 5.2.4: "." and ".." segments, also when the dots are
+            escaped as "%2E"), the escapes are kept. Lets a server decode the path exactly once (<see cref="M:SysWeaver.Net.HttpServerHosts.GetHost(System.String@,System.Int32@,System.Boolean@,System.String@)"/>) instead of
+            decoding a path that the web server already decoded.
+            </summary>
+            <param name="rawTarget">The request target as sent ("/a/b?x=1" or an absolute "http://host/a/b?x=1")</param>
+            <param name="path">The path, starts with '/', without the query string</param>
+            <returns>True if the target has a path, false for other forms ("*", "host:port") or a null / empty target</returns>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerTools.IsDot(System.ReadOnlySpan{System.Char})">
+            <summary>
+            True if a raw path segment is "." (also "%2E")
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerTools.IsDotDot(System.ReadOnlySpan{System.Char})">
+            <summary>
+            True if a raw path segment is ".." (any of the dots may be escaped as "%2E")
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpServerTools.RemoveDotSegments(System.ReadOnlySpan{System.Char})">
+            <summary>
+            Remove the "." and ".." segments of a raw path that starts with '/' (RFC 3986 5.2.4, the dots may be escaped)
+            </summary>
+        </member>
         <member name="F:SysWeaver.Net.HttpServerTools.MaxStackDecodeChars">
             <summary>
             Urls up to this length are decoded on the stack (longer urls use a pooled buffer)
@@ -8695,6 +10221,39 @@
             (an authorization from the Authorization / API key header is cached and shared between sessions, so it's never disposed by a session).
             Call <see cref="M:SysWeaver.Net.HttpServerBase.RunOnLogin(SysWeaver.Net.HttpSession,SysWeaver.Net.HttpServerRequest)"/> after setting a user so that the server tracks the user's sessions.</remarks>
         </member>
+        <member name="M:SysWeaver.Net.HttpSession.SetPassKeyAuth(SysWeaver.Auth.Authorization,System.String)">
+            <summary>
+            Set the signed in user after a passkey sign in, see <see cref="M:SysWeaver.Net.HttpSession.SetAuth(SysWeaver.Auth.Authorization)"/>: the session also remembers the passkey (<see cref="P:SysWeaver.Net.HttpSession.SignInPassKey"/>).
+            </summary>
+            <param name="auth">The authorization of the user (not null)</param>
+            <param name="credentialId">The credential id of the passkey the user signed in with</param>
+        </member>
+        <member name="P:SysWeaver.Net.HttpSession.SignInPassKey">
+            <summary>
+            The credential id of the passkey the current user signed in with (see <see cref="M:SysWeaver.Net.HttpSession.SetPassKeyAuth(SysWeaver.Auth.Authorization,System.String)"/>), null if the user signed in some other way (or no user is signed in).
+            Kept when the authorization of the same user is refreshed (same <see cref="F:SysWeaver.Auth.AuthorizationInfo.Guid"/>), cleared when the user signs out or another user is set.
+            A proof that the signer had that passkey, ex: to allow what a stolen password must not (see UserManagerService.KeepEmailChange).
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Net.HttpSession.WithheldTokens">
+            <summary>
+            The roles of the signed in user that this session doesn't get because it didn't sign in with a passkey (see <see cref="F:SysWeaver.Net.HttpServerBaseParams.PassKeyRoles"/>),
+            null for none. The user gets them by signing in with a passkey.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpSession.InternalWithhold">
+            <summary>
+            The roles to hold back from this session's user (also when its authorization is refreshed), null for none
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.HttpSession.WithholdTokens(System.Collections.Generic.IReadOnlySet{System.String})">
+            <summary>
+            Hold back roles of the signed in user (a sign in without a passkey, see <see cref="F:SysWeaver.Net.HttpServerBaseParams.PassKeyRoles"/>): the session's authorization
+            gets a copy without them, also after a refresh of the same user. Nothing is done for API keys or when the user has none of the roles.
+            </summary>
+            <param name="roles">The lower case roles</param>
+            <returns>The roles that were held back, null if none</returns>
+        </member>
         <member name="M:SysWeaver.Net.HttpSession.SetAuth(SysWeaver.Auth.Authorization,System.Boolean)">
             <summary>
             Set (or clear) the logged in user, see <see cref="M:SysWeaver.Net.HttpSession.SetAuth(SysWeaver.Auth.Authorization)"/>.
@@ -8720,6 +10279,12 @@
             <param name="utcNowTick">The current UTC time in ticks</param>
             <returns>True if the session can be removed</returns>
         </member>
+        <member name="P:SysWeaver.Net.HttpSession.SignedInTicks">
+            <summary>
+            When the current user signed in (UTC ticks, set by <see cref="M:SysWeaver.Net.HttpServerBase.RunOnLogin(SysWeaver.Net.HttpSession)"/>), 0 if no user signed in interactively
+            (ex: header auth). See <see cref="F:SysWeaver.Net.HttpServerBaseParams.MaxSignInHours"/>.
+            </summary>
+        </member>
         <member name="P:SysWeaver.Net.HttpSession.LastActivity">
             <summary>
             When the session was last used (in a request)
@@ -8731,6 +10296,22 @@
             </summary>
             <param name="utcNowTicks">DateTime.UtcNow.Ticks</param>
             <param name="req">The request</param>
+        </member>
+        <member name="P:SysWeaver.Net.HttpSession.BannedUntil">
+            <summary>
+            Set when the session probed for secrets (see <see cref="T:SysWeaver.Net.HttpProbeTrapParams"/>): until this time (UTC) every request of the session
+            gets the probe trap answer. Null if the session isn't banned.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpSession.BannedUntilTicks">
+            <summary>
+            The ticks (UTC) of <see cref="P:SysWeaver.Net.HttpSession.BannedUntil"/>, 0 if not banned (a single read per request)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.HttpSession.BannedUrl">
+            <summary>
+            The (probe) url that banned the session (see <see cref="P:SysWeaver.Net.HttpSession.BannedUntil"/>), null if never banned
+            </summary>
         </member>
         <member name="M:SysWeaver.Net.HttpSession.IncRequestCounter">
             <summary>
@@ -9030,6 +10611,8 @@
             <remarks>
             The callbacks are invoked synchronously on the request path; implementations should be fast, thread safe and should not throw
             (an exception from <see cref="M:SysWeaver.Net.IApiAuditService.OnApiBegin(System.Int64,SysWeaver.Net.HttpServerRequest,SysWeaver.Net.IHttpApiAudit,System.Object)"/> or <see cref="M:SysWeaver.Net.IApiAuditService.OnApiEnd(System.Int64,SysWeaver.Net.HttpServerRequest,SysWeaver.Net.IHttpApiAudit,System.Object)"/> fails the API call).
+            A service can also audit a system event that no request caused (ex: an alert from a background check), the request is then null
+            (no user, session or client): implementations must accept a null request.
             </remarks>
         </member>
         <member name="M:SysWeaver.Net.IApiAuditService.OnApiBegin(System.Int64,SysWeaver.Net.HttpServerRequest,SysWeaver.Net.IHttpApiAudit,System.Object)">
@@ -9037,7 +10620,7 @@
             Method invoked before an audited API is invoked
             </summary>
             <param name="id">A unique invoke id</param>
-            <param name="r">The server request (used to get session data, such as agent etc)</param>
+            <param name="r">The server request (used to get session data, such as agent etc), null for a system event</param>
             <param name="api">The api that is being invoked</param>
             <param name="value">The input value (after any audit params filter), can be null for API's without arguments. Must not be modified.</param>
         </member>
@@ -9046,7 +10629,7 @@
             Method invoked after an audited API is invoked (if no exception in thrown)
             </summary>
             <param name="id">A unique invoke id (same as for the begin)</param>
-            <param name="r">The server request (used to get session data, such as agent etc)</param>
+            <param name="r">The server request (used to get session data, such as agent etc), null for a system event</param>
             <param name="api">The api that is being invoked</param>
             <param name="value">The output value (after any audit return filter), can be null for void API's. Must not be modified.</param>
         </member>
@@ -9055,7 +10638,7 @@
             Method invoked if an audited API throws an exception
             </summary>
             <param name="id">A unique invoke id (same as for the begin)</param>
-            <param name="r">The server request (used to get session data, such as agent etc)</param>
+            <param name="r">The server request (used to get session data, such as agent etc), null for a system event</param>
             <param name="api">The api that is being invoked</param>
             <param name="ex">The exception object thrown</param>
         </member>
@@ -9553,6 +11136,79 @@
         <member name="M:SysWeaver.Net.IntrusionInfo.ToString">
             <inheritdoc/>
         </member>
+        <member name="M:SysWeaver.Net.IntrusionInfo.GetAuditJson">
+            <summary>
+            Get the output of the audit entry: json (like the output of any other audited call).
+            The urls are not included (they are in the input of the audit entry), so it is short enough to never be capped (capped json is not valid).
+            </summary>
+            <returns>The json text of an <see cref="T:SysWeaver.Net.IntrusionAuditOutput"/></returns>
+        </member>
+        <member name="T:SysWeaver.Net.IntrusionAddressInfo">
+            <summary>
+            The tracked state of a client address in the intrusion detection (see <see cref="M:SysWeaver.Net.IntrusionDetection.TryGetAddressInfo(System.String,SysWeaver.Net.IntrusionAddressInfo@)"/>).
+            The counts start over after each report.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.IntrusionAddressInfo.ErrorRequests">
+            <summary>
+            The number of error responses since the last report
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.IntrusionAddressInfo.ErrorUrls">
+            <summary>
+            The number of different urls with an error response since the last report (an intrusion is reported at <see cref="F:SysWeaver.Net.IntrusionAddressInfo.ErrorThreshold"/>)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.IntrusionAddressInfo.ApiRequests">
+            <summary>
+            The number of calls to tracked API's since the last report (an intrusion is reported at <see cref="F:SysWeaver.Net.IntrusionAddressInfo.ApiThreshold"/>)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.IntrusionAddressInfo.LastErrorReport">
+            <summary>
+            When an intrusion (errors) was last reported for the address, null if never
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.IntrusionAddressInfo.LastApiReport">
+            <summary>
+            When an intrusion (api) was last reported for the address, null if never
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.IntrusionAddressInfo.ErrorThreshold">
+            <summary>
+            See <see cref="F:SysWeaver.Net.IntrusionDetectionParams.ErrorThreshold"/>
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.IntrusionAddressInfo.ApiThreshold">
+            <summary>
+            See <see cref="F:SysWeaver.Net.IntrusionDetectionParams.ApiThreshold"/>
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Net.IntrusionAddressInfo.LastReport">
+            <summary>
+            The latest report, null if never reported
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Net.IntrusionAuditOutput">
+            <summary>
+            The output of the audit entry of an intrusion attempt, see <see cref="M:SysWeaver.Net.IntrusionInfo.GetAuditJson"/>
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.IntrusionAuditOutput.Message">
+            <summary>
+            What was detected
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.IntrusionAuditOutput.Requests">
+            <summary>
+            The number of tracked requests, see <see cref="F:SysWeaver.Net.IntrusionInfo.Requests"/>
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.IntrusionAuditOutput.UrlCount">
+            <summary>
+            The number of different urls, see <see cref="F:SysWeaver.Net.IntrusionInfo.UrlCount"/>
+            </summary>
+        </member>
         <member name="T:SysWeaver.Net.IntrusionDetection">
             <summary>
             A simple intrusion detection: tracks error responses and calls to key API's per client address, and reports an intrusion attempt
@@ -9577,6 +11233,11 @@
         <member name="E:SysWeaver.Net.IntrusionDetection.Detected">
             <summary>
             Called when an intrusion attempt is detected (at most once per window and address and kind)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.IntrusionDetection.NewState">
+            <summary>
+            The state factory of <see cref="F:SysWeaver.Net.IntrusionDetection.States"/> (made once: a lambda that uses the instance would be a new delegate per call)
             </summary>
         </member>
         <member name="M:SysWeaver.Net.IntrusionDetection.IsError(System.Int32)">
@@ -9611,6 +11272,21 @@
             <param name="request">The request</param>
             <param name="url">The API url</param>
             <returns>A task that completes after the delay (completed if no delay)</returns>
+        </member>
+        <member name="M:SysWeaver.Net.IntrusionDetection.TryGetAddressInfo(System.String,SysWeaver.Net.IntrusionAddressInfo@)">
+            <summary>
+            Get the tracked state of a client address (within the window)
+            </summary>
+            <param name="addressKey">The address key (<see cref="M:SysWeaver.Net.HttpIpRateLimiters.GetKey(System.String)"/>)</param>
+            <param name="info">The state, null if the address isn't tracked</param>
+            <returns>True if the address is tracked</returns>
+        </member>
+        <member name="M:SysWeaver.Net.IntrusionDetection.Forget(System.String)">
+            <summary>
+            Forget the tracked state of a client address (its error responses and API calls are counted from zero, the delays of a reported address stop)
+            </summary>
+            <param name="addressKey">The address key (<see cref="M:SysWeaver.Net.HttpIpRateLimiters.GetKey(System.String)"/>)</param>
+            <returns>True if the address was tracked</returns>
         </member>
         <member name="T:SysWeaver.Net.IntrusionDetectedException">
             <summary>
@@ -9711,6 +11387,17 @@
             Call it while the request is alive (it reads the request at once); each call of the returned function makes a new copy (dispose it when done).
             </summary>
             <param name="request">The request (alive)</param>
+            <returns>A function that makes a copy</returns>
+        </member>
+        <member name="M:SysWeaver.Net.ManualHttpServerRequest.Detacher(SysWeaver.Net.HttpServerRequest,SysWeaver.Net.HttpSession)">
+            <summary>
+            Get a function that makes a detached copy of a request that uses another session: the same method, url, prefix, host and client address, no body,
+            and the given session (so the user of that session). Used to run work on behalf of another session (ex: the tools of a temporary MCP server run as the
+            session that created the server).
+            Call it while the request is alive (it reads the request at once); each call of the returned function makes a new copy (dispose it when done).
+            </summary>
+            <param name="request">The request (alive)</param>
+            <param name="session">The session of the copies</param>
             <returns>A function that makes a copy</returns>
         </member>
         <member name="M:SysWeaver.Net.ManualHttpServerRequest.Dispose">
@@ -9876,6 +11563,197 @@
             <param name="newMethod">The new http method, null to keep the current</param>
             <returns>The new request (didIndex is always false)</returns>
             <remarks>Disposing the new request also disposes the shared streams.</remarks>
+        </member>
+        <member name="T:SysWeaver.Net.ProbePayloadTypes">
+            <summary>
+            The kind of secret a probe url asks for (see <see cref="M:SysWeaver.Net.ProbeDecoy.Detect(System.String)"/>)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.ProbePayloadTypes.None">
+            <summary>Not a known secret file: the probe trap answers with its hostile answer</summary>
+        </member>
+        <member name="F:SysWeaver.Net.ProbePayloadTypes.EnvFile">
+            <summary>.env*, env, env.bak</summary>
+        </member>
+        <member name="F:SysWeaver.Net.ProbePayloadTypes.AwsCredentials">
+            <summary>.aws/*, .s3cfg, aws-credentials.txt</summary>
+        </member>
+        <member name="F:SysWeaver.Net.ProbePayloadTypes.VcsInternals">
+            <summary>.git/*, .git-credentials, .hg/*, .svn/*</summary>
+        </member>
+        <member name="F:SysWeaver.Net.ProbePayloadTypes.TerraformState">
+            <summary>*.tfstate*, *.tfvars, .terraform/*, .terraformrc</summary>
+        </member>
+        <member name="F:SysWeaver.Net.ProbePayloadTypes.KubeConfig">
+            <summary>.kube/*</summary>
+        </member>
+        <member name="F:SysWeaver.Net.ProbePayloadTypes.DockerConfig">
+            <summary>.docker/config.json, docker-compose*.yml, compose.yml</summary>
+        </member>
+        <member name="F:SysWeaver.Net.ProbePayloadTypes.GenericCredentials">
+            <summary>credentials.*, .npmrc, .pypirc, .netrc, .pgpass, .htpasswd, .my.cnf, secrets.*</summary>
+        </member>
+        <member name="F:SysWeaver.Net.ProbePayloadTypes.WebAppConfig">
+            <summary>Backups of web app configurations: wp-config.php.bak, config.php.bak, appsettings*.json, web.config, config/database.yml, config/master.key ...</summary>
+        </member>
+        <member name="F:SysWeaver.Net.ProbePayloadTypes.DatabaseDump">
+            <summary>backup.sql, dump.sql, database.sql ...</summary>
+        </member>
+        <member name="F:SysWeaver.Net.ProbePayloadTypes.CloudCredentials">
+            <summary>Cloud service account keys: service-account.json, .config/gcloud/application_default_credentials.json ...</summary>
+        </member>
+        <member name="F:SysWeaver.Net.ProbePayloadTypes.FtpConfig">
+            <summary>sftp-config.json, .vscode/sftp.json, .ftpconfig, FileZilla sitemanager.xml</summary>
+        </member>
+        <member name="F:SysWeaver.Net.ProbePayloadTypes.SshKey">
+            <summary>.ssh/*, id_rsa, id_rsa.pub, authorized_keys</summary>
+        </member>
+        <member name="F:SysWeaver.Net.ProbePayloadTypes.ShellHistory">
+            <summary>.bash_history, .zsh_history, .mysql_history, .psql_history</summary>
+        </member>
+        <member name="T:SysWeaver.Net.ProbeDecoy">
+            <summary>
+            Believable decoy secret files for the probe trap (see <see cref="F:SysWeaver.Net.HttpProbeTrapParams.UseDecoys"/>): a probe for a known secret file
+            (".env", ".aws/credentials", ".git/config" etc) gets a plain, normal looking file with credentials that belong to nothing, instead of the
+            hostile answer (a strange answer tells a probe that it found a honeypot, a working looking secret makes it spend time on using it).
+            </summary>
+            <remarks>
+            <para>
+            Every value is derived (HMAC-SHA256) from a secret of this installation, stored in the application key value store: the values are stable across
+            restarts (an alert can be traced back with <see cref="M:SysWeaver.Net.ProbeDecoy.FindIdentity(System.String)"/>), but nobody can compute them, so they can't be used to recognize
+            a SysWeaver decoy (fixed or publicly seeded values could all be generated by anyone that has the source).
+            </para>
+            <para>
+            A client address always gets the same identity (one of <see cref="F:SysWeaver.Net.HttpProbeTrapParams.DecoyIdentities"/>): every file served to one probe
+            tells the same story (the database password of the .env is the one of docker-compose.yml), and the identity tells what probe got the values.
+            </para>
+            <para>
+            Real tripwires: create AWS IAM users without any permissions, create access keys for them, and list them in <see cref="F:SysWeaver.Net.HttpProbeTrapParams.CanaryAwsKeys"/>.
+            They replace the generated AWS keys (round robin over the identities): every use of a key then shows up in CloudTrail (AccessDenied, with the
+            address and user agent of the thief), use the log of the probe trap ("Probe decoy ... served", the first decoy of an address) or the problems ("Probe trap" followed by the address) to find what probe got it and when.
+            </para>
+            <para>No marker of any kind is put in the files: the uniqueness is in the values, the mapping stays on the server.</para>
+            Thread safe, payloads are built on first use and cached.
+            </remarks>
+        </member>
+        <member name="M:SysWeaver.Net.ProbeDecoy.#ctor(System.Byte[],System.String,System.Int32,System.Collections.Generic.IEnumerable{System.String})">
+            <summary>
+            Create a decoy generator
+            </summary>
+            <param name="secret">The secret of this installation (at least 16 bytes), all values are derived from it</param>
+            <param name="name">The name used in the files (an app / service name, ex: "checkout-api"), null or empty for "app"</param>
+            <param name="identities">The number of identities (sets of credentials), at least 1</param>
+            <param name="awsKeys">Optional real AWS canary keys ("AKIA...:secret"), used instead of generated ones</param>
+            <exception cref="T:System.ArgumentException">The secret is too short, or an AWS key isn't "key id:secret"</exception>
+        </member>
+        <member name="F:SysWeaver.Net.ProbeDecoy.IdentityCount">
+            <summary>
+            The number of identities
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Net.ProbeDecoy.HaveRealAwsKeys">
+            <summary>
+            True if real AWS canary keys are used
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.ProbeDecoy.BackupExt">
+            <summary>
+            The extensions of backup copies of a source file (ex: "wp-config.php.bak"): the server serves them as text, unlike the file itself
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.ProbeDecoy.Prefilter">
+            <summary>
+            Multi substring prefilter: a cheap reject for the (legitimate) urls that can't be a probe
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.ProbeDecoy.Detect(System.String)">
+            <summary>
+            Detect what kind of secret file an url probes for (no allocations).
+            </summary>
+            <param name="url">The (local) url, with or without a leading '/', the query is ignored</param>
+            <returns>The kind of secret, <see cref="F:SysWeaver.Net.ProbePayloadTypes.None"/> if it isn't a known secret file</returns>
+        </member>
+        <member name="T:SysWeaver.Net.ProbeDecoy.RuleScopes">
+            <summary>
+            Where a decoy rule matches (see <see cref="M:SysWeaver.Net.ProbeDecoy.GetRules"/>)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.ProbeDecoy.RuleScopes.UrlEnd">
+            <summary>The url ends with the pattern</summary>
+        </member>
+        <member name="F:SysWeaver.Net.ProbeDecoy.RuleScopes.AnySegment">
+            <summary>A folder or file name at any depth starts with the pattern</summary>
+        </member>
+        <member name="F:SysWeaver.Net.ProbeDecoy.RuleScopes.Root">
+            <summary>The whole url (from the site root)</summary>
+        </member>
+        <member name="M:SysWeaver.Net.ProbeDecoy.GetRules">
+            <summary>
+            Describe the rules of <see cref="M:SysWeaver.Net.ProbeDecoy.Detect(System.String)"/> (built from the same lists, keep in sync with it when adding a rule).
+            Patterns use {a,b} for alternatives and * for any text.
+            </summary>
+            <returns>The rules: pattern, scope and the kind of secret, in the order they are tested</returns>
+        </member>
+        <member name="M:SysWeaver.Net.ProbeDecoy.GetPayload(System.String@,System.Int32@,System.String,SysWeaver.Net.ProbePayloadTypes,System.String)">
+            <summary>
+            Get the decoy file for a probe url, for the identity of a client.
+            </summary>
+            <param name="mime">The content type of the file</param>
+            <param name="identity">The identity that was used (see <see cref="M:SysWeaver.Net.ProbeDecoy.GetIdentity(System.String)"/>, <see cref="M:SysWeaver.Net.ProbeDecoy.FindIdentity(System.String)"/>), -1 for none</param>
+            <param name="url">The url</param>
+            <param name="type">The kind of secret (from <see cref="M:SysWeaver.Net.ProbeDecoy.Detect(System.String)"/>)</param>
+            <param name="clientKey">A key of the client (ex: its address), the same key always gets the same identity; null for a random identity</param>
+            <returns>The file, empty for <see cref="F:SysWeaver.Net.ProbePayloadTypes.None"/></returns>
+        </member>
+        <member name="M:SysWeaver.Net.ProbeDecoy.GetIdentity(System.String)">
+            <summary>
+            The identity of a client key (keyed hash of the key, modulo <see cref="F:SysWeaver.Net.ProbeDecoy.IdentityCount"/>)
+            </summary>
+            <param name="clientKey">The client key (ex: its address)</param>
+            <returns>The identity</returns>
+        </member>
+        <member name="M:SysWeaver.Net.ProbeDecoy.GetAwsKeyId(System.Int32)">
+            <summary>
+            The AWS access key id of an identity (what an AWS alert shows), to log with the client that got it
+            </summary>
+            <param name="identity">The identity</param>
+            <returns>The access key id</returns>
+        </member>
+        <member name="M:SysWeaver.Net.ProbeDecoy.FindIdentity(System.String)">
+            <summary>
+            Find the identities that contain a value (an access key id, a secret, a password or token seen in an alert or a leak),
+            so that the probe trap log ("Probe decoy ... identity N ... served to ...", the first decoy of an address) and the problem of the address tell what client got it and when.
+            </summary>
+            <param name="value">The value (or a part of it, at least 8 chars)</param>
+            <returns>The identities (several for a real AWS canary key, that is shared round robin)</returns>
+        </member>
+        <member name="M:SysWeaver.Net.ProbeDecoy.Chars(System.Int32,System.String,System.String,System.Int32)">
+            <summary>
+            Derive a stable, secret value: chars of an alphabet from HMAC-SHA256(secret, identity | field | block)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.ProbeDecoy.GetTime(System.Int32)">
+            <summary>
+            The last modified time of the decoys of an identity (stable, 30 to 400 days ago)
+            </summary>
+            <param name="identity">The identity</param>
+            <returns>The time (UTC)</returns>
+        </member>
+        <member name="F:SysWeaver.Net.ProbeDecoy.GitIndex">
+            <summary>
+            An empty, valid git index ("DIRC", version 2, no entries, SHA-1 checksum): a repository dumper finds nothing (instead of a format error)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.ProbeDecoy.GetRsa(System.Int32)">
+            <summary>
+            The RSA keys (for ssh keys and service accounts), created on first use (not derived: an RSA key can't be created from a seed),
+            so they change on a restart; use the log to trace one
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.ProbeDecoy.SshPublicKey(System.Security.Cryptography.RSA)">
+            <summary>
+            The OpenSSH public key line ("ssh-rsa AAAA...") of an RSA key
+            </summary>
         </member>
         <member name="T:SysWeaver.Net.ProxyRequestCache">
             <summary>
@@ -11364,6 +13242,11 @@
             Register a new build for a key, or get the entry of a build already in progress.
             </summary>
             <returns>True if a new entry was created (the caller must build it).</returns>
+        </member>
+        <member name="F:SysWeaver.HttpTransformer.CachedTransformer.GetFromCacheFunc">
+            <summary>
+            <see cref="M:SysWeaver.HttpTransformer.CachedTransformer.GetFromCache(System.String,SysWeaver.Net.HttpRequestTransformerState)"/> as a delegate, made once (a method group is a new delegate per call, <see cref="M:SysWeaver.HttpTransformer.CachedTransformer.Handle(SysWeaver.Net.HttpRequestTransformerState)"/> runs per response)
+            </summary>
         </member>
         <member name="M:SysWeaver.HttpTransformer.CachedTransformer.GetFromCache(System.String,SysWeaver.Net.HttpRequestTransformerState)">
             <summary>

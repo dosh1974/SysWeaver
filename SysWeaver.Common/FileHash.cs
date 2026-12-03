@@ -189,7 +189,7 @@ namespace SysWeaver
                     var s = FileExt.ReadText(fn, Encoding.ASCII);
                     if (s.Length == 26)
                     {
-                        ci.LastAccessTimeUtc = DateTime.UtcNow;
+                        PathExt.TouchAccess(ci);
                         return s;
                     }
                 }
@@ -283,7 +283,7 @@ namespace SysWeaver
                     var s = await FileExt.ReadTextAsync(fn, Encoding.ASCII).ConfigureAwait(false);
                     if (s.Length == 26)
                     {
-                        ci.LastAccessTimeUtc = DateTime.UtcNow;
+                        PathExt.TouchAccess(ci);
                         return s;
                     }
                 }
@@ -525,7 +525,7 @@ namespace SysWeaver
         #region Internal
 
         /// <summary>
-        /// Holds the cache folders and deletes cache files that haven't been accessed for 30 days when the process exits
+        /// Holds the cache folders and deletes cache files that haven't been accessed for 30 days when the process exits (each folder at most once per hour, see <see cref="PruneThrottle"/>)
         /// </summary>
         sealed class CleanUp
         {
@@ -541,19 +541,23 @@ namespace SysWeaver
 
             void CurrentDomain_ProcessExit(object sender, EventArgs e)
             {
-                try
+                var now = DateTime.UtcNow;
+                var killOlderThan = now.AddDays(-30);
+                var killTempOlderThan = now.AddHours(-1);
+                foreach (var folder in P)
                 {
-                    var now = DateTime.UtcNow;
-                    var killOlderThan = now.AddDays(-30);
-                    var killTempOlderThan = now.AddHours(-1);
-                    foreach (var folder in P)
+                    try
                     {
-                        foreach (var x in Directory.GetFiles(folder, "*.txt", SearchOption.TopDirectoryOnly))
+                        //  At most once per hour per folder (shared by all processes), the folder can hold a lot of files
+                        if (!PruneThrottle.TryClaim(folder))
+                            continue;
+                        //  Use the times from the enumeration (a FileInfo per path is a file system call per file)
+                        var di = new DirectoryInfo(folder);
+                        foreach (var fi in di.EnumerateFiles("*.txt", SearchOption.TopDirectoryOnly))
                         {
                             try
                             {
-                                var fi = new FileInfo(x);
-                                if (fi.LastAccessTimeUtc < killOlderThan)
+                                if (PathExt.IsUnusedSince(fi, killOlderThan))
                                     fi.Delete();
                             }
                             catch
@@ -561,12 +565,11 @@ namespace SysWeaver
                             }
                         }
                         //  Temp files of interrupted cache writes
-                        foreach (var x in Directory.GetFiles(folder, "*" + TempExt, SearchOption.TopDirectoryOnly))
+                        foreach (var fi in di.EnumerateFiles("*" + TempExt, SearchOption.TopDirectoryOnly))
                         {
                             try
                             {
-                                var fi = new FileInfo(x);
-                                if (fi.LastWriteTimeUtc < killTempOlderThan)
+                                if (PathExt.IsUnchangedSince(fi, killTempOlderThan))
                                     fi.Delete();
                             }
                             catch
@@ -574,9 +577,9 @@ namespace SysWeaver
                             }
                         }
                     }
-                }
-                catch
-                {
+                    catch
+                    {
+                    }
                 }
             }
         }

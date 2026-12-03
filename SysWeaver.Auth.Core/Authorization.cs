@@ -77,7 +77,8 @@ namespace SysWeaver.Auth
         /// <param name="requiredTokens">A list of comma separated tokens (case insensitive, white spaces are trimmed)</param>
         /// <returns>A readonly list of unique lower case tokens.
         /// A requirement with a service token ("service" or "service_&lt;scope&gt;") also gets the <see cref="ServiceImpliedTokens"/> ("debug" and "dev", appended if missing).
-        /// Null if <paramref name="requiredTokens"/> is null (no auth required), <see cref="AuthTools.Empty"/> if it's empty (any logged in user) and <see cref="AuthTools.NoAuth"/> if it's "-" (no one).</returns>
+        /// The <see cref="AnyUserToken"/> ("*") is kept as a token (any logged in user, see <see cref="AuthExt.IsValid(Authorization, IReadOnlyList{string})"/>), unless it's the only token.
+        /// Null if <paramref name="requiredTokens"/> is null (no auth required), <see cref="AuthTools.Empty"/> if it's empty or "*" (any logged in user) and <see cref="AuthTools.NoAuth"/> if it's "-" (no one).</returns>
         public static IReadOnlyList<String> GetRequiredTokens(String requiredTokens)
         {
             if (requiredTokens == null)
@@ -87,8 +88,26 @@ namespace SysWeaver.Auth
                 return AuthTools.Empty;
             if ((s.Length == 1) && (s[0] == '-'))
                 return AuthTools.NoAuth;
-            return AddServiceImplied(GetUniqueTokens(requiredTokens));
+            var t = GetUniqueTokens(requiredTokens);
+            //  "*" alone (or with empty entries) is the same as "": any logged in user
+            if ((t.Length == 1) && (t[0] == AnyUserToken))
+                return AuthTools.Empty;
+            return AddServiceImplied(t);
         }
+
+        /// <summary>
+        /// The "any logged in user" token.
+        /// In a requirement (ex: [WebApiAuth("Service,*")]) it's fulfilled by any logged in user that isn't an API key, and by an API key that has the "*" token.
+        /// A requirement of "*" alone is the same as "".
+        /// As a token of an API key it gives the key access to everything that any logged in user may use ("" and "*" requirements), see <see cref="IsApiKey"/>.
+        /// </summary>
+        public const String AnyUserToken = "*";
+
+        /// <summary>
+        /// True if this authorization fulfills the "any logged in user" requirement ("" or the <see cref="AnyUserToken"/>):
+        /// any user that isn't an API key, or an API key with the <see cref="AnyUserToken"/>.
+        /// </summary>
+        public bool IsAnyUser => !IsApiKey || (Tokens?.Contains(AnyUserToken) ?? false);
 
         /// <summary>
         /// Append the <see cref="ServiceImpliedTokens"/> (if missing) to unique lower case tokens that contains a service token
@@ -298,7 +317,7 @@ namespace SysWeaver.Auth
 
         /// <summary>
         /// True for an API key: it only fulfills requirements that name one of its tokens (ex: "Service"),
-        /// never the "any logged in user" requirement (an empty token list), see <see cref="AuthExt.IsValid(Authorization, string)"/>.
+        /// the "any logged in user" requirement ("" or "*", see <see cref="AnyUserToken"/>) only if the key has the "*" token (see <see cref="IsAnyUser"/> and <see cref="AuthExt.IsValid(Authorization, string)"/>).
         /// </summary>
         public bool IsApiKey { get; init; }
 
@@ -586,7 +605,8 @@ namespace SysWeaver.Auth
         /// </summary>
         /// <param name="auth">The authorization, null means not logged in</param>
         /// <param name="requiredTokens">A list of comma separated tokens (case insensitive).
-        /// Null means no auth required (always true), empty means that any logged in user except an API key (<see cref="Authorization.IsApiKey"/>) is valid and "-" means that no one is valid</param>
+        /// Null means no auth required (always true), empty (or "*") means that any logged in user is valid (an API key only if it has the "*" token, see <see cref="Authorization.IsAnyUser"/>) and "-" means that no one is valid.
+        /// A "*" among other tokens (ex: "Service,*") is fulfilled the same way (<see cref="Authorization.AnyUserToken"/>).</param>
         /// <returns>True if the requirement is fulfilled, i.e. at least one of the tokens is present (each service token is a token of its own, a requirement with a service token is also fulfilled by "debug" and "dev", see <see cref="Authorization.ServiceImpliedTokens"/>)</returns>
         public static bool IsValid(this Authorization auth, String requiredTokens = null)
         {
@@ -615,6 +635,10 @@ namespace SysWeaver.Auth
                     --end;
                 if (end > a)
                 {
+                    var rt = s.Slice(start + a, end - a);
+                    //  "*": any logged in user (an API key only with the "*" token)
+                    if ((rt.Length == 1) && (rt[0] == '*') && auth.IsAnyUser)
+                        return true;
                     //  No tokens means any logged in user, so the user tokens are only needed for the first token
                     if (ts == null)
                     {
@@ -624,7 +648,6 @@ namespace SysWeaver.Auth
                     }
                     //  Lower cased on the stack and looked up with a span (the same chars as LowerToken, no allocation for the frozen sets)
                     //  A single token (the whole string) uses the string overload (an already lower case token is looked up as is)
-                    var rt = s.Slice(start + a, end - a);
                     if ((end - a) == requiredTokens.Length ? ts.ContainsLower(requiredTokens) : ts.ContainsLower(rt))
                         return true;
                     if (!isService)
@@ -632,9 +655,9 @@ namespace SysWeaver.Auth
                 }
                 if (e < 0)
                 {
-                    //  No tokens: any logged in user, except API keys (they only get access to what requires one of their tokens)
+                    //  No tokens: any logged in user, API keys only with the "*" token (else they only get access to what requires one of their tokens)
                     if (ts == null)
-                        return !auth.IsApiKey;
+                        return auth.IsAnyUser;
                     if (isService)
                         foreach (var x in Authorization.ServiceImpliedTokens)
                             if (ts.Contains(x))
@@ -650,7 +673,8 @@ namespace SysWeaver.Auth
         /// </summary>
         /// <param name="auth">The authorization, null means not logged in</param>
         /// <param name="requiredTokens">Tokens as returned by <see cref="Authorization.GetRequiredTokens(string)"/> (must be all lower case).
-        /// Null means no auth required (always true), empty means that any logged in user except an API key (<see cref="Authorization.IsApiKey"/>) is valid and <see cref="AuthTools.NoAuth"/> (reference equality) means that no one is valid</param>
+        /// Null means no auth required (always true), empty means that any logged in user is valid (an API key only if it has the "*" token, see <see cref="Authorization.IsAnyUser"/>)
+        /// and <see cref="AuthTools.NoAuth"/> (reference equality) means that no one is valid. A "*" token (<see cref="Authorization.AnyUserToken"/>) is fulfilled the same way.</param>
         /// <returns>True if the requirement is fulfilled, i.e. at least one of the tokens is present (each service token is a token of its own, a requirement with a service token is also fulfilled by "debug" and "dev", see <see cref="Authorization.ServiceImpliedTokens"/>)</returns>
         public static bool IsValid(this Authorization auth, IReadOnlyList<String> requiredTokens)
         {
@@ -661,16 +685,16 @@ namespace SysWeaver.Auth
             if (auth == null)
                 return false;
             var tl = requiredTokens.Count;
-            //  No tokens: any logged in user, except API keys (they only get access to what requires one of their tokens)
+            //  No tokens: any logged in user, API keys only with the "*" token (else they only get access to what requires one of their tokens)
             if (tl <= 0)
-                return !auth.IsApiKey;
+                return auth.IsAnyUser;
             var ts = auth.Tokens;
-            if (ts == null)
-                return false;
             for (int i = 0; i < tl; ++i)
             {
                 var rt = requiredTokens[i];
-                if (ts.Contains(rt))
+                if ((ts != null) && ts.Contains(rt))
+                    return true;
+                if ((rt == Authorization.AnyUserToken) && auth.IsAnyUser)
                     return true;
             }
             return false;

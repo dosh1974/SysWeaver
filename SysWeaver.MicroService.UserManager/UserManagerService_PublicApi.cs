@@ -185,8 +185,8 @@ namespace SysWeaver.MicroService
             String name;
             await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
-                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Snapshot keeps REPEATABLE READ): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
                 var user = await GetDbUser(c, id).ConfigureAwait(false);
                 if (user == null)
                     throw new UserNoLongerExistException(id);
@@ -259,8 +259,8 @@ namespace SysWeaver.MicroService
             if (user == null)
                 throw new AuthenticationFailedException();
             await using var c = await DbGetAsync().ConfigureAwait(false);
-            //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
-            await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+            //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Snapshot keeps REPEATABLE READ): this transaction reads, then writes based on what it read
+            await using var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
             var id = user.Id;
             var authData = await c.FirstOrDefaultAsync<DbAuthPassword>(x => x.UserId == id).ConfigureAwait(false);
             if (!ValidatePasswordRequestPassword(request, authData))
@@ -641,8 +641,8 @@ namespace SysWeaver.MicroService
             String how;
             await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
-                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Snapshot keeps REPEATABLE READ): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
                 //  A disabled account: its links don't work until it is enabled again (nothing is changed)
                 await ThrowIfDisabled(c, id).ConfigureAwait(false);
                 var authData = await c.FirstOrDefaultAsync<DbAuthPassword>(x => x.UserId == id).ConfigureAwait(false);
@@ -848,8 +848,8 @@ namespace SysWeaver.MicroService
             String name;
             await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
-                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Snapshot keeps REPEATABLE READ): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
                 await ThrowIfDisabled(c, id).ConfigureAwait(false);
                 name = (await GetDbUser(c, id).ConfigureAwait(false))?.UserName ?? "?";
                 await c.DeleteAsync<DbAuthPassword>(x => x.UserId == id).ConfigureAwait(false);
@@ -1069,8 +1069,8 @@ namespace SysWeaver.MicroService
             }).ConfigureAwait(false);
             await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
-                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Snapshot keeps REPEATABLE READ): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
                 await c.DeleteAsync<DbEmailAddress>(x => x.UserId == userId).ConfigureAwait(false);
                 //  The links that depend on the removed address stop working, except the restore link just sent to it
                 await RevokeOnEvent(c, userId, AccountEvents.EmailRemoved, tokens.Item1).ConfigureAwait(false);
@@ -1107,8 +1107,8 @@ namespace SysWeaver.MicroService
             String oldUserName, oldNickName, oldPhone;
             await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
-                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Snapshot keeps REPEATABLE READ): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
                 var user = await GetDbUser(c, userId).ConfigureAwait(false);
                 if (user == null)
                     throw new UserNoLongerExistException(userId);
@@ -1343,8 +1343,8 @@ namespace SysWeaver.MicroService
             }).ConfigureAwait(false);
             await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
-                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Snapshot keeps REPEATABLE READ): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
                 await c.DeleteAsync<DbPhoneNumber>(x => x.UserId == userId).ConfigureAwait(false);
                 //  The links that depend on the removed number stop working, except the restore link just sent to it
                 await RevokeOnEvent(c, userId, AccountEvents.PhoneRemoved, tokens.Item1).ConfigureAwait(false);
@@ -1377,8 +1377,8 @@ namespace SysWeaver.MicroService
             String existingPhone = null;
             await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
-                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Snapshot keeps REPEATABLE READ): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
                 var user = await GetDbUser(c, userId).ConfigureAwait(false);
                 if (user == null)
                     throw new UserNoLongerExistException(userId);

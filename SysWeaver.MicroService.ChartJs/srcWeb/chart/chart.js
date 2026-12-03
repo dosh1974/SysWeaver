@@ -3661,7 +3661,7 @@
         async SaveImage(width, height, format) {
             const data = this.Fresh();
             const ctrl = new AbortController();
-            const close = Sw.Dialog.Working({ Title: _TF("Exporting"), Text: width + "x" + height, Icon: "IconFile" + format, Cancel: () => ctrl.abort() });
+            const close = Sw.Dialog.Working({ Title: _TF("Exporting"), Text: width + "x" + height, Icon: "IconFile" + format, Cancel: () => ctrl.abort(), StopsWithPage: true });
             try {
                 const img = await renderImage(data, width, height, false, format, format === "Png" ? this.Scale : 1, this.Fmt);
                 if (ctrl.signal.aborted)

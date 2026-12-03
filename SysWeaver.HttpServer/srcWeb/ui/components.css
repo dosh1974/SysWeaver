@@ -2541,6 +2541,11 @@ html.SwMobile:not([data-density]) :is(.sw-button.sw-small, .sw-chip, .sw-chip-re
     margin-bottom: 0;
 }
 
+/* Markdown free text in a rich card (`<div class="sw-card-text sw-md">${-Name}</div>`): as tall as its text */
+.sw-card-text.sw-md {
+    min-height: 0;
+}
+
 /* Label and value lines: <dl class="sw-card-fields"><dt>Label</dt><dd>Value</dd></dl> */
 .sw-card-fields {
     display: grid;
@@ -2673,6 +2678,36 @@ html.SwMobile:not([data-density]) :is(.sw-button.sw-small, .sw-chip, .sw-chip-re
         width: 1.375rem;
         height: 1.375rem;
     }
+
+/* A picture that fills the tile (ex: a user icon, `${+Icon}`), not a symbol on the tone */
+.sw-card-tile.sw-card-pic {
+    background: var(--sw-surface-sunken);
+}
+
+    .sw-card-tile.sw-card-pic :is(img, svg:not(.sw-icon)) {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+    }
+
+    .sw-card-tile.sw-card-pic :is(a, span):has(img) {
+        display: contents;
+    }
+
+    /* (a table cell picture, cells.js Img, fills the tile: important, the renderer sets its cell size limits inline, ex: 48 x 24 px, which
+       cut a square user picture to a strip) */
+    .sw-card-tile.sw-card-pic img.sw-cell-img {
+        max-width: none !important;
+        max-height: none !important;
+    }
+
+/* A picture with its own corners or border (TableDataImg rounding / border, ex: a round user picture): the picture is the shape, the
+   tile neither clips it to its own corners nor shows a background around it, and its border shows outside */
+.sw-card-tile.sw-card-pic:has(img:is(.sw-cell-img-round, .sw-cell-img-border)) {
+    overflow: visible;
+    border-radius: 0;
+    background: transparent;
+}
 
 .sw-card-tile.sw-card-mono {
     display: block;
@@ -2907,11 +2942,24 @@ html.SwMobile:not([data-density]) :is(.sw-button.sw-small, .sw-chip, .sw-chip-re
     white-space: normal;
 }
 
-/* Tags in a card are facts: quiet, a status keeps the colour */
-.sw-card-rich .sw-tag {
+/* Tags written in a card are facts: quiet, a status keeps the colour. The tags of a Tags value (cells.js Tags, .sw-fmt-Tags: ex: the roles
+   of an account) are data: they look as in the table's cells, so a value looks the same in the grid and on its card */
+.sw-card-rich .sw-tag:not(.sw-fmt-Tags *) {
     border: 1px solid var(--sw-border-strong);
     background: var(--sw-surface-sunken);
     color: var(--sw-text);
+}
+
+/* (and their size: the tag size of a table cell, .sw-tag 0.85em of the value's text, which the facts' "dd *" inherit would undo) */
+.sw-card-rich .sw-facts dd .sw-fmt-Tags .sw-tag {
+    font-size: 0.85em;
+}
+
+/* (a kind tag with a look keeps its colour and icon: cells.css .sw-tag-tone, ex: the kind of an account on its card) */
+.sw-card-rich .sw-tag.sw-tag-tone:not(.sw-fmt-Tags *) {
+    border-color: color-mix(in srgb, var(--sw-tag-tone) 55%, transparent);
+    background: color-mix(in srgb, var(--sw-tag-tone) 16%, transparent);
+    color: color-mix(in oklab, var(--sw-tag-tone) 55%, var(--sw-text));
 }
 
 /* Technical details on demand: <details class="sw-card-more"><summary>...</summary>...</details> */

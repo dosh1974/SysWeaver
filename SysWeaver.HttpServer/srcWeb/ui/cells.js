@@ -4,7 +4,7 @@
  * Sw.Cells.Update(el, type, value, flash, format, nextValue, onRefresh) renders a typed value into an element (a table cell, a property view...)
  * using the server defined TableDataColumn.Format "<FormatName>;arg1;arg2;..." (contract 1.5): Default, Number, Url, Tags, PerRowFormat,
  * ByteSize, ByteSpeed, Toggle, Actions, Img, Duration, Json, Text, MD, Uptime, WebColor; without a format the C# type picks the renderer
- * (numbers, DateTime, TimeSpan, Boolean, Type), else Default. The semantics (placeholders, defaults, copy on click, url target prefixes,
+ * (numbers, DateTime, DateTimeOffset, DateOnly, TimeSpan, Boolean, Type; the .NET min / max dates and TimeSpans, give or take a day, show a dimmed "-" / "∞"), else Default. The semantics (placeholders, defaults, copy on click, url target prefixes,
  * Actions url prefixes) are the same as the old renderers; the texts come from Sw.Format (core/format.js).
  * Renderers have the old signature (el, value, formats, nextValue, flash, type, onRefresh) and are exposed as Sw.Cells.<Name>.
  * Markdown is rendered with common/marked.js, loaded on demand (Sw.Markdown).
@@ -1021,7 +1021,7 @@
                 title = ext.Search ? ext.Title : F().JoinNonEmpty("\n", title, ext.Title);
             if (ua)
                 title = F().JoinNonEmpty("\n", String(value), title);
-            SetNodes(e, "u" + url + "\n" + target + "\n" + text + (ext ? "\ne" : ""), () => [ext ? ExternalLink(url, text, ext) : CreateLink(url, text, target)], title, flash);
+            SetNodes(e, "u" + url + "\n" + target + "\n" + text + (ext ? "\ne" : ""), () => [ext ? ExternalLink(url, text, ext, title) : CreateLink(url, text, target)], title, flash);
             return;
         }
         e.classList.remove(Classes.Link);
@@ -1054,7 +1054,7 @@
         SetNodes(e, "u" + url + "\n" + target + "\n" + iconSrc + "\n" + text + (ext ? "\ne" : ""), () => {
             let a;
             if (ext) {
-                a = ExternalLink(url, text, ext);
+                a = ExternalLink(url, text, ext, title);
                 a.prepend(CellIcon(iconSrc));
             }
             else {
@@ -1104,19 +1104,44 @@
     }
 
     /**
+     * The information page of an IP address, the url of TableDataIpAttribute (TableDataConsts.ExternalInfoRoot + "ip/{0}", keep them the same).
+     * @type {string}
+     */
+    const IpInfoUrl = "https://link.sysweaver.com/externalInfo/ip/{0}";
+
+    /**
+     * An IP address as a link to information about it (as the cells of a [TableDataIp] column): an ExternalLink, or the plain text when the
+     * browser is offline (the address in the tool tip of neither).
+     * @param {string} ip The IP address.
+     * @returns {HTMLAnchorElement|Text} The link, or a text node (offline, or no address).
+     */
+    function IpLink(ip) {
+        ip = String(ip ?? "").trim();
+        if (!ip)
+            return document.createTextNode("");
+        const url = IpInfoUrl.replace("{0}", encodeURIComponent(ip));
+        const ext = External(url);
+        if (!ext || ext.Offline)
+            return document.createTextNode(ip);
+        return ExternalLink(url, ip, ext, _T("Show information about the IP address {0}", ip, "Tool tip of a link on an IP address, {0} is the address") + "\n" + ext.Title);
+    }
+
+    /**
      * A link to another site (External): a new tab without opener or referrer, the external icon after the text (a web search: the
      * search icon before the text, so it shows even when a long text is cut), and the External tool tip.
      * @param {string} url The url.
      * @param {?string} [text] The text (default: the url; null: the caller appends the content, ex: an image).
      * @param {{Host: string, Search: boolean, Title: string}} [ext] The External result (default: External(url)).
+     * @param {string} [title] The tool tip of the link (default: ext.Title); a cell passes its own (the format's title + ext.Title), else
+     *  the link's tool tip hides the cell's.
      * @returns {HTMLAnchorElement} The link (class sw-link sw-link-ext).
      */
-    function ExternalLink(url, text, ext) {
+    function ExternalLink(url, text, ext, title) {
         //  the optional arguments have defaults (it threw without ext): the text is the url, ext is worked out from it
         if (text === undefined)
             text = String(url ?? "");
         ext = ext || External(url) || { Host: "", Search: false, Title: _TF("Opens in a new tab", "Tool tip of a link that opens in a new browser tab") };
-        const a = CreateLink(url, text, "_blank", ext.Title, false, { Class: "sw-link-ext" });
+        const a = CreateLink(url, text, "_blank", title || ext.Title, false, { Class: "sw-link-ext" });
         a.rel = "noopener noreferrer";
         const icon = ext.Search ? Icon("search", "sw-link-ext-icon sw-link-search-icon") : Icon("external", "sw-link-ext-icon");
         //  The icon never wraps away from the text (a narrow cell showed "Excel" / "↗" on two lines): it shares a no-wrap span with the
@@ -1159,7 +1184,8 @@
 
     /**
      * Renderer "Img": formats[1] = src template (a leading '-' aligns left, '+' right, '*' none), formats[2] = click url template (target prefix allowed),
-     * formats[3] = title, formats[4] / [5] = max width / height (px, scaled by --ThemeIconSize and the text size), formats[6] = prefix for relative values.
+     * formats[3] = title, formats[4] / [5] = max width / height (px, scaled by --ThemeIconSize and the text size), formats[6] = prefix for relative values,
+     * formats[7] = rounding of the corners in percent (0 square .. 100 round: border-radius rounding * 0.5 %), formats[8] = border width in px (0 none).
      * A picture that fails to load shows the cell value as text (ex: "SE", "GET") instead of a broken image; iso_data/ flags are not requested
      * a flag that fails to load (no IsoDataService) shows the value as text.
      * @param {HTMLElement} e The cell. @param {*} value The value. @param {string[]} formats The format arguments. @param {*} nextValue The next value.
@@ -1197,6 +1223,8 @@
         e.classList.toggle(Classes.Left, align === Classes.Left);
         e.classList.toggle(Classes.Right, align === Classes.Right);
         const maxW = parseInt(formats[4]), maxH = parseInt(formats[5]);
+        //  The corners (0 square .. 100 round: border-radius round * 0.5 %) and the border width (px, 0 none)
+        const round = Math.min(100, Math.max(0, parseInt(formats[7]) || 0)), border = Math.min(8, Math.max(0, parseInt(formats[8]) || 0));
         const iso = /(^|\/)iso_data\//i.test(src);
         if (iso && isoKnown === false) {
             //  No flag service: the value as plain text (its links, ex: country information, need the service too)
@@ -1208,7 +1236,7 @@
         const linkUrl = ext && ext.Offline ? "" : url;
         if (ext)
             title = F().JoinNonEmpty("\n", title, ext.Title);
-        SetNodes(e, "i" + src + "\n" + url + "\n" + maxW + "x" + maxH + (ext ? (ext.Offline ? "\no" : "\ne") : ""), () => {
+        SetNodes(e, "i" + src + "\n" + url + "\n" + maxW + "x" + maxH + "r" + round + "b" + border + (ext ? (ext.Offline ? "\no" : "\ne") : ""), () => {
             const i = Sw.CreateImg({ ShowError: !raw });
             //  Not loadable: show the value as text instead of a broken image
             if (raw)
@@ -1221,6 +1249,16 @@
                 i.style.maxWidth = "calc(var(--ThemeIconSize, 1) * var(--sw-text-scale, 1) * " + maxW + "px)";
             if (maxH > 0)
                 i.style.maxHeight = "calc(var(--ThemeIconSize, 1) * var(--sw-text-scale, 1) * " + maxH + "px)";
+            //  (cells.css .sw-cell-img-border: a line in the theme's border colour, wider and stronger while the link is hovered, as the
+            //  user picture of the app's user menu)
+            if (round > 0) {
+                i.classList.add("sw-cell-img-round");
+                i.style.borderRadius = (round * 0.5) + "%";
+            }
+            if (border > 0) {
+                i.classList.add("sw-cell-img-border");
+                i.style.setProperty("--sw-cell-img-bw", "calc(var(--sw-text-scale, 1) * " + border + "px)");
+            }
             //  The text alternative names what the image (link) does, not the mouse action or a raw url ("Click to open "http://.../post.svg"."):
             //  a server title as an action, else "Open <file name>"
             let file = url ? (src.split(/[?#]/)[0].split("/").pop() || "").replace(/\.[a-z0-9]+$/i, "") : "";
@@ -1253,7 +1291,7 @@
             if (!linkUrl)
                 return [i];
             if (ext) {
-                a = ExternalLink(url, null, ext);
+                a = ExternalLink(url, null, ext, title);
                 a.classList.add("sw-link-image");
                 a.prepend(i);
                 return [a];
@@ -1266,7 +1304,8 @@
 
     /**
      * Renderer "DateTimeLive" / format "Uptime" (classes Mono, Right): the time elapsed since the value (formats[2] template, default "{0}"),
-     * kept up to date (shared timer, stops when the cell is removed). "0001-01-01T00:00:00" shows "-"; a falsy value shows "Now".
+     * kept up to date (shared timer, stops when the cell is removed). The minimum date (give or take a day, Sw.Format.DateLimit) shows a
+     * dimmed "-" (not set), the maximum "∞" (never); a falsy value shows "Now".
      * @param {HTMLElement} e The cell. @param {*} value The value. @param {string[]} formats The format arguments. @param {*} nextValue The next value.
      * @param {string|false} flash Flash class. @param {string} type The C# type. @param {function} onRefresh Refresh callback.
      * @param {boolean} [noCopy] No copy on click. @param {boolean|string} [blankIfNeg] Text for future times. @param {boolean} [invert] Time until the value.
@@ -1277,8 +1316,14 @@
         if (Reset(e, "DateTimeLive" + fmt))
             e.classList.add(Classes.Mono, Classes.Right);
         state(e).Live = null;
-        if (value === "0001-01-01T00:00:00") {
+        const lim = F().DateLimit(value);
+        e.classList.toggle(Classes.Null, lim < 0);
+        if (lim < 0) {
             SetText(e, "-", _TF("Not set", "Tool tip indicating that the value is not set"), flash);
+            return e;
+        }
+        if (lim > 0) {
+            SetText(e, "∞", _TF("Never (the latest possible date)", "Tool tip of a date shown as ∞: the value is the latest possible date, used for 'never', ex: an expiry that never comes"), flash);
             return e;
         }
         if (!value) {
@@ -1307,7 +1352,8 @@
 
     /**
      * Renderer "DateTime" (classes sw-fmt-dt, Mono, Right): the time stamp (formats[0] = "utc" / "local" selects the conversion).
-     * "0001-01-01T00:00:00" shows "-"; a falsy value shows the current time, updated every second.
+     * The minimum date (DateTime, DateTimeOffset or DateOnly MinValue, give or take a day: Sw.Format.DateLimit) shows a dimmed "-" (not
+     * set), the maximum "∞" (never); a falsy value shows the current time, updated every second (a DateTimeOffset or DateOnly: "-").
      * @param {HTMLElement} e The cell. @param {*} value The value. @param {string[]} formats The format arguments. @param {*} nextValue The next value.
      * @param {string|false} flash Flash class. @param {string} type The C# type. @param {function} onRefresh Refresh callback.
      * @param {boolean} [onlyDate] Only the date. @param {boolean} [noCopy] No copy on click.
@@ -1322,8 +1368,16 @@
                 e.classList.add("sw-cell-dt-" + conv);
         }
         state(e).Live = null;
-        if (value === "0001-01-01T00:00:00") {
+        const lim = F().DateLimit(value);
+        //  (a missing DateOnly / DateTimeOffset is not set: only a DateTime without a value is "now", as the original ValueFormat)
+        const none = lim < 0 || (!value && (type === "System.DateOnly" || type === "System.DateTimeOffset"));
+        e.classList.toggle(Classes.Null, none);
+        if (none) {
             SetText(e, "-", _TF("Not set", "Tool tip indicating that the value is not set (is undefined or null)"), flash);
+            return e;
+        }
+        if (lim > 0) {
+            SetText(e, "∞", _TF("Never (the latest possible date)", "Tool tip of a date shown as ∞: the value is the latest possible date, used for 'never', ex: an expiry that never comes") + (noCopy ? "" : "\n\n" + copyClick(e, value)), flash);
             return e;
         }
         if (!value) {
@@ -1373,6 +1427,11 @@
         //  tool tip only said "1581120000 s")
         if (c === "∞" || c === "- ∞")
             title = F().JoinNonEmpty("\n", _TF("Forever (never expires)", "Tool tip of a duration table cell whose value is the server's 'forever' (shown as ∞), above the raw value"), title);
+        //  "-": no value, or TimeSpan.MinValue (not set): dimmed
+        const none = c === "-";
+        e.classList.toggle(Classes.Null, none);
+        if (none && value !== "" && value !== null && value !== undefined)
+            title = F().JoinNonEmpty("\n", _TF("Not set", "Tool tip indicating that the value is not set (is undefined or null)"), title);
         const copy = formats[3];
         if (copy || copy === undefined) {
             let cv = value;
@@ -1589,12 +1648,43 @@
         return null;
     }
 
+    /** @type {Map<string, Map<string, {Icon: string, Tone: number, Label: string}>>} Parsed tag looks by their text (tagLooks). */
+    const TagLooks = new Map();
+
+    /**
+     * The looks of the tags of a Tags format (formats[6], C# TableDataTags looks): "Key=icon/tone/label,..." (the key lower cased, "*" any other
+     * key; icon: an Sw.Icons name, tone: a chart colour slot 1 to 7, others are ignored; label: the text shown instead of the key, optional).
+     * @param {string|undefined} s The looks.
+     * @returns {Map<string, {Icon: string, Tone: number, Label: string}>|null} The looks by key, null for none.
+     */
+    function tagLooks(s) {
+        s = String(s ?? "").trim();
+        if (!s)
+            return null;
+        let m = TagLooks.get(s);
+        if (m)
+            return m;
+        m = new Map();
+        for (const part of s.split(",")) {
+            const i = part.indexOf("=");
+            if (i <= 0)
+                continue;
+            const [icon, tone, label] = part.substring(i + 1).split("/");
+            const t = parseInt(tone, 10);
+            m.set(part.substring(0, i).trim().toLowerCase(), { Icon: String(icon || "").trim(), Tone: t >= 1 && t <= 7 ? t : 0, Label: String(label || "").trim() });
+        }
+        TagLooks.set(s, m);
+        return m;
+    }
+
     /**
      * Renderer "Tags": a comma separated list ('¤' inside a tag stands for ','; an empty string shows the tag "🔑": a signed in user without
      * a special token, as the original); each tag "key:value" becomes a span
      * with text formats[1] (default "{1}" = key) and title formats[2] (default "{2}" = value); args {0} tag, {1} key, {2} value, {3} text, {4} title.
      * formats[3] = per tag copy template; formats[4] "true" = clicking the cell (outside a tag) copies the raw value.
      * formats[5] "Auth" = an auth requirement (C# TableDataAuth): null shows the accent "Open" tag, "" the "Any signed in user" tag (AuthTag).
+     * formats[6] = the looks of the tags (C# TableDataTags looks, tagLooks): "Key=icon/tone,..." gives the tag of that key (case insensitive,
+     * "*" any other) an icon before its text and a chart colour (span.sw-tag.sw-tag-tone, --sw-tag-tone), so kinds tell apart at a glance.
      * @param {HTMLElement} e The cell. @param {*} value The value. @param {string[]} formats The format arguments. @param {*} nextValue The next value.
      * @param {string|false} flash Flash class. @param {string} type The C# type. @param {function} onRefresh Refresh callback.
      * @returns {HTMLElement|undefined} The cell.
@@ -1616,6 +1706,7 @@
         value = String(value);
         const ft = formats[1] ?? "{1}", fti = formats[2] ?? "{2}", fc = formats[3];
         const all = String(formats[4] ?? "").toLowerCase() === "true";
+        const looks = tagLooks(formats[6]);
         //  An empty list (a signed in user without a special token): the tag "🔑", as the original
         const tags = value.length === 0 ? ["🔑"] : value.split(",");
         //  (the key alone says nothing: its tool tip says what it means)
@@ -1623,9 +1714,19 @@
         SetNodes(e, "t" + value + "\n" + formats.join(";"), () => tags.map(tag0 => {
             const tag = tag0.trim().split("¤").join(",");
             const [k, v] = F().KeyValueSplit(tag, ":");
-            const text = sf(ft, tag, k, v);
+            const look = looks && (looks.get(k.trim().toLowerCase()) || looks.get("*"));
+            //  (a look with a label names the kind in words, ex: "API key" for "ApiKey"; filters and copies keep the value)
+            const text = look && look.Label ? (Object.hasOwn(Sw.Cells.TagWords, look.Label) && Sw.Cells.TagWords[look.Label] || look.Label) : sf(ft, tag, k, v);
             let title = sf(fti, tag, k, v, text);
             const s = el("span.sw-tag", { text });
+            if (look) {
+                if (look.Tone) {
+                    s.classList.add("sw-tag-tone");
+                    s.style.setProperty("--sw-tag-tone", "var(--sw-chart-" + look.Tone + ")");
+                }
+                if (look.Icon && Sw.Icon)
+                    s.prepend(Sw.Icon(look.Icon, "sw-tag-icon"));
+            }
             if (keyTitle) {
                 s.setAttribute("role", "img");
                 s.setAttribute("aria-label", keyTitle);
@@ -2610,6 +2711,8 @@
         ["System.Double", NumberCell],
         ["System.Decimal", NumberCell],
         ["System.DateTime", DateTime],
+        ["System.DateTimeOffset", DateTime],
+        ["System.DateOnly", DateTime],
         ["System.TimeSpan", TimeSpan],
         ["System.Boolean", BooleanCell],
         ["System.Type", Type],
@@ -2636,6 +2739,9 @@
         ["WebColor", WebColor],
     ]);
 
+    /** @type {RegExp} The C# number types (Update: invalidZero). */
+    const NumberTypeRx = /^System\.(S?Byte|U?Int(16|32|64)|Single|Double|Decimal)$/;
+
     /**
      * Render a value into a cell (the old ValueFormat.update): the format "Name;arg1;arg2..." picks the renderer (FormatFormatters), else the
      * C# type (TypeFormatters), else Default. The cell keeps exactly one kind class (Classes.Kind + the format name, ex: sw-fmt-Number).
@@ -2646,9 +2752,11 @@
      * @param {string} [format] The format ("Kind;arg1;arg2...").
      * @param {*} [nextValue] The next column's value ({1} in the templates).
      * @param {function():void} [onRefresh] Called after a Toggle / Actions request (refresh the data).
+     * @param {boolean} [invalidZero] A number of zero or less is "no value" (C# TableDataInvalidZeroAttribute, column prop InvalidZero):
+     *  shown as a dimmed "-", whatever the format.
      * @returns {HTMLElement} The cell.
      */
-    function Update(e, type, value, flash, format, nextValue, onRefresh) {
+    function Update(e, type, value, flash, format, nextValue, onRefresh, invalidZero) {
         //  A nullable column shows its values like the plain type; a missing value stays empty (a date cell without a value would show the current time)
         const nullable = /^System\.Nullable`1\[\[([^,\]]+)/.exec(type || "");
         if (nullable) {
@@ -2677,6 +2785,13 @@
         rm.forEach(c => e.classList.remove(c));
         if (kind)
             e.classList.add(kind);
+        if (invalidZero && NumberTypeRx.test(type) && value !== null && value !== "" && isFinite(Number(value)) && Number(value) <= 0) {
+            if (Reset(e, "InvalidZero"))
+                e.classList.add(Classes.Mono, Classes.Right);
+            e.classList.add(Classes.Null);
+            SetText(e, "-", _TF("Not set", "Tool tip indicating that the value is not set (is undefined or null)") + "\n" + _T("Raw: {0}", String(value), "Tool tip of a number table cell shown as '-' because zero or less means no value, {0} is the raw value"), flash);
+            return e;
+        }
         fn(e, value, formats, nextValue, flash, type, onRefresh);
         return e;
     }
@@ -2688,6 +2803,13 @@
          * @type {Object<string, function(string, HTMLElement, HTMLElement):Promise<boolean>>}
          */
         ClientActions: {},
+        /**
+         * The translated words of tag labels (Tags looks "Key=icon/tone/label": the label is server data, the page that knows the words
+         * translates them), by the label as sent: the page sets them before its table is shown, ex: Sw.Cells.TagWords["User file"] is set
+         * to the translated literal. A label without a word here is shown as sent.
+         * @type {Object<string, string>}
+         */
+        TagWords: {},
         Classes,
         Update,
         Reset,
@@ -2697,6 +2819,7 @@
         CreateLink,
         External,
         ExternalLink,
+        IpLink,
         /** @type {?boolean} false: the app knows there is no internet (links to other sites are shown as plain text, see External); null = unknown. */
         Internet: null,
         OnLink,

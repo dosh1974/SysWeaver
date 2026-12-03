@@ -1639,6 +1639,15 @@
             }
         }
         /**
+         * True when a field may be lost without asking (Sw.Page.IsLosable: data-sw-nodirty, credentials).
+         * @param {object} fd The field.
+         * @returns {boolean} True when losable.
+         */
+        function losable(fd) {
+            const fe = focusOf(fd.Control);
+            return !!(fe && typeof Sw.Page.IsLosable === "function" && Sw.Page.IsLosable(fe));
+        }
+        /**
          * True when a field's text is kept as a draft (the form's Draft, the TextBox Draft option, or Sw.Draft.Attach by hand).
          * @param {object} fd The field.
          * @returns {boolean} True when drafted.
@@ -1661,7 +1670,8 @@
                 return;
             //  A drafted field keeps its text (Sw.Draft: restored on the next visit): leaving never says it is lost (FD N8 / F15); only
             //  the other edited fields count for the leave question
-            const lost = f.Fields.some(fd => edited.has(fd) && base.get(fd) !== snap(valueOf(fd.Control)) && !drafted(fd));
+            //  Credentials (a user name, a password, a code: Sw.Page.IsLosable) are typed again: never lost either
+            const lost = f.Fields.some(fd => edited.has(fd) && base.get(fd) !== snap(valueOf(fd.Control)) && !drafted(fd) && !losable(fd));
             if (saving) {
                 Sw.Page.ClearDirty(formId);
                 return;

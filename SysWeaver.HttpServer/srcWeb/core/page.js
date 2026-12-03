@@ -47,7 +47,9 @@
  *    happens by their kind (WorkText(name, kind): "server" = the server still does it, only the result is not seen; "export" /
  *    "download" = no file; "upload"; "save"; "local" = it stops); the open question follows its entries (ConfirmLeave watches
  *    them: it updates its text and closes by itself, as Stay, when the work ended and nothing else is lost).
- *  - Replace(url): location.replace (a redirect without a history entry and without IframeNavigating).
+ *  - Replace(url): location.replace (a redirect without a history entry and without IframeNavigating). Replace and Reload
+ *    (also the reloads of the session reactions, ex: a sign in) call LeaveByCode(): the page leaves by itself, so work that still runs (the action that decided to leave) doesn't
+ *    ask "Leave site?" (unsaved input still does). IsLosable(e): an input that is never an unsaved edit (data-sw-nodirty, credentials).
  *  - Reload(flushCache, clearHash), Edit / View / EditOrOpen (open the registered editor / viewer page for an
  *    url via Api/GetExtensionEditor / Api/GetExtensionViewer, resolved against the site root).
  *  - DidInteract + "page.interacted" / body "UserInteracted" (first mousedown / keydown / touchstart),
@@ -189,6 +191,18 @@
 
     /** @type {function(BeforeUnloadEvent):void|null} The beforeunload guard while dirty. */
     let unloadGuard = null;
+
+    /** @type {number} Until this time (Date.now()) the page leaves by itself (LeaveByCode): new work entries are ignored. */
+    let leavingUntil = 0;
+
+    /** @type {number} How long new work entries are ignored after LeaveByCode (ms; a navigation that never happened asks again then). */
+    const leavingMs = 10000;
+
+    /**
+     * The autocomplete tokens of credentials: a person types them again, so they are never unsaved edits (IsLosable).
+     * @type {RegExp}
+     */
+    const credentialAuto = /(^|\s)(username|current-password|new-password|one-time-code|webauthn)(\s|$)/i;
 
     /** Install / remove the beforeunload guard, emit "page.dirty" and tell the top window (the shell marks its title). */
     function dirtyChanged() {
@@ -544,6 +558,9 @@
                 text = Sw.Page.WorkText(opts.Name, opts.Kind);
             const t = text === true ? "" : String(text);
             const w = !!(opts && opts.Work);
+            //  The page leaves by itself (a reload or a redirect after its work succeeded): work that reports now is not asked about
+            if (w && Date.now() < leavingUntil)
+                return;
             const d = !!(opts && opts.Draft);
             const old = dirtyKeys.get(key);
             if (old && old.Text === t && old.Work === w && old.Draft === d)
@@ -564,6 +581,54 @@
                 dirtyKeys.delete(String(key));
             if (dirtyKeys.size !== had)
                 dirtyChanged();
+        },
+
+        /**
+         * The page leaves by itself, ex: a reload or a redirect when a sign in succeeded (Reload and Replace call it,
+         * also for the reloads of the session reactions): the work entries (SetDirty with Work) of this window and its same-origin frames are dropped, and new ones are
+         * ignored for 10 s, so the work that decided to leave (a button's action that still runs, a busy dialog) doesn't make the
+         * browser ask "Leave site?". Unsaved input (entries without Work) still asks. Call it before a location change of your own
+         * code (location.replace, location.href = ...); Navigate doesn't (it is also the way a person follows a link).
+         */
+        LeaveByCode() {
+            leavingUntil = Date.now() + leavingMs;
+            let had = false;
+            for (const [k, v] of Array.from(dirtyKeys))
+                if (v.Work) {
+                    dirtyKeys.delete(k);
+                    had = true;
+                }
+            if (had)
+                dirtyChanged();
+            for (let i = 0; i < window.frames.length; ++i) {
+                try {
+                    const p = window.frames[i].Sw && window.frames[i].Sw.Page;
+                    if (p && p !== Sw.Page && typeof p.LeaveByCode === "function")
+                        p.LeaveByCode();
+                }
+                catch {
+                    //  Another origin: it asks for itself
+                }
+            }
+        },
+
+        /**
+         * True for an input whose value may be lost without asking (never an unsaved edit: the dirty tracking of dialogs, Sw.Form and the
+         * value controls skips it): data-sw-nodirty on it or on an element around it (a filter, a type-to-confirm word; the way to say
+         * "this input can be lost"), and credentials, which a person types again: a password field, and a field with the autocomplete
+         * username, current-password, new-password, one-time-code or webauthn (a user name, a sign in code).
+         * @param {Element} e - The input (or the element of a control).
+         * @returns {boolean} True when losing it doesn't ask.
+         */
+        IsLosable(e) {
+            if (!e || !e.closest)
+                return false;
+            if (e.closest("[data-sw-nodirty]"))
+                return true;
+            if (e.tagName === "INPUT" && String(e.type).toLowerCase() === "password")
+                return true;
+            const a = e.getAttribute && e.getAttribute("autocomplete");
+            return !!a && credentialAuto.test(a);
         },
 
         /**
@@ -1090,6 +1155,7 @@
          * @param {string} url - Url (relative to this page).
          */
         Replace(url) {
+            Sw.Page.LeaveByCode();
             window.location.replace(Sw.Url.AppendTheme(url));
         },
 
@@ -1111,6 +1177,7 @@
          * @param {boolean} [clearHash] - Remove the hash (and the history state) first.
          */
         Reload(flushCache, clearHash) {
+            Sw.Page.LeaveByCode();
             const before = typeof Sw.Page.BeforeReload === "function" ? Sw.Page.BeforeReload : null;
             if (before) {
                 let p = null;

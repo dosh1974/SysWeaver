@@ -46,8 +46,36 @@ namespace PhotoshopFile
     PsbLargeDocument = 2
   }
 
-  public class PsdFile
+  public class PsdFile : IDisposable
   {
+    /// <summary>
+    /// The rented buffer with the composite image data (see <see cref="LoadContext.PoolCompositeImageData"/>), null if none
+    /// </summary>
+    byte[] PooledCompositeImageData;
+
+    /// <summary>
+    /// True after <see cref="Dispose"/>
+    /// </summary>
+    public bool IsDisposed { get; private set; }
+
+    /// <summary>
+    /// Return the pooled composite image data (see <see cref="LoadContext.PoolCompositeImageData"/>), channels that still use it lose their raw data
+    /// (data already copied with <see cref="Channel.ImageDataRaw"/> or decoded to <see cref="Channel.ImageData"/> is kept).
+    /// Nothing else is released, a file loaded without pooling doesn't need to be disposed.
+    /// </summary>
+    public void Dispose()
+    {
+      IsDisposed = true;
+      var buffer = PooledCompositeImageData;
+      if (buffer == null)
+        return;
+      PooledCompositeImageData = null;
+      foreach (var channel in BaseLayer.Channels)
+        if (channel.HasPooledImageDataRaw)
+          channel.SetPooledImageDataRaw(default);
+      System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
+    }
+
     #region Constructors
 
     /// <summary>
@@ -138,6 +166,8 @@ namespace PhotoshopFile
     /// <param name="encoding">The encoding used for Pascal strings (layer names, resource names).</param>
     public void Save(Stream stream, Encoding encoding)
     {
+      if (!HasLayerImageData)
+        throw new InvalidOperationException("The file was loaded without the layer image data (LoadContext.LoadLayerImageData), it can't be saved.");
       PrepareSave();
 
       using (var writer = new PsdBinaryWriter(stream, encoding))
@@ -410,6 +440,12 @@ namespace PhotoshopFile
 
     public bool AbsoluteAlpha { get; set; }
 
+    /// <summary>
+    /// False if the file was loaded without the image data of its layers (see <see cref="LoadContext.LoadLayerImageData"/>):
+    /// the layer channels have no data, layers (other than <see cref="BaseLayer"/>) can't be decoded and the file can't be saved.
+    /// </summary>
+    public bool HasLayerImageData { get; private set; } = true;
+
     ///////////////////////////////////////////////////////////////////////////
 
     private void LoadLayerAndMaskInfo(PsdBinaryReader reader)
@@ -534,8 +570,22 @@ namespace PhotoshopFile
 
       //-----------------------------------------------------------------------
 
-      // Load image data for all channels.
-      foreach (var layer in Layers)
+      // Load image data for all channels, or skip it (the channel lengths include the compression word).
+      if (!LoadContext.LoadLayerImageData)
+      {
+        long skip = 0;
+        foreach (var layer in Layers)
+          foreach (var channel in layer.Channels)
+            skip += channel.Length;
+        if (skip > 0)
+        {
+          HasLayerImageData = false;
+          if ((reader.BaseStream.Position + skip) > reader.BaseStream.Length)
+            throw new System.IO.EndOfStreamException("The layer image data is truncated.");
+          reader.BaseStream.Position += skip;
+        }
+      }
+      else foreach (var layer in Layers)
       {
         Util.DebugMessage(reader.BaseStream,
           $"Load, Begin, Layer image, {layer.Name}");
@@ -873,6 +923,28 @@ namespace PhotoshopFile
       if (isZip)
       {
         LoadZipImage(reader);
+      }
+      else if (LoadContext.PoolCompositeImageData)
+      {
+        // One rented buffer for all channels
+        long total = 0;
+        foreach (var channel in this.BaseLayer.Channels)
+          total += channel.Length;
+        Util.CheckByteArrayLength(total);
+        reader.CheckAvailable(total);
+        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent((int)Math.Max(total, 1));
+        PooledCompositeImageData = buffer;
+        reader.BaseStream.ReadExactly(buffer, 0, (int)total);
+        int offset = 0;
+        foreach (var channel in this.BaseLayer.Channels)
+        {
+          var length = (int)channel.Length;
+          if (length <= 0)
+            channel.ImageDataRaw = Array.Empty<byte>();
+          else
+            channel.SetPooledImageDataRaw(new ReadOnlyMemory<byte>(buffer, offset, length));
+          offset += length;
+        }
       }
       else
       {

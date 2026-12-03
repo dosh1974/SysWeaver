@@ -190,7 +190,7 @@ namespace SysWeaver.Db
         /// <summary>
         /// Statements slower than this are logged as warnings (values shown as ? unless LogValues, elapsed time and caller), 0 = off.
         /// </summary>
-        public int SlowStatementMs { get; set { CheckFrozen(); field = value; } } = 1000;
+        public int SlowStatementMs { get; set { CheckFrozen(); field = value; } } = 5000;
 
         /// <summary>
         /// Keep the last N statements (with timing, rows, caller and errors) in a ring buffer exposed by the debug api, 0 = off.

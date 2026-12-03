@@ -112,7 +112,7 @@ Once an attacker runs code as an administrator on the server itself, every secre
 - **Per key tokens:** every key has its own tokens, "service" and / or scoped "service_<scope>" tokens. Each is a token of its own: a scoped token only reaches its own scope, not "service" end points. "debug" and "dev" users reach every service end point. So a key can be limited to the services that use it.
 - **Checking a key costs no PBKDF2**, so header auth stays fast.
 - **No keys in urls:** API keys are never accepted as one time tokens in a url (`?t=`). Those come from external authorizers and are validated server to server.
-- **Run time users** of the simple authorizer (the "Built-in users" page, or an invitation link) are stored encrypted like the API keys and managed by "admin" or "debug" users. Creating, removing and changing API keys and users is audited.
+- **Run time users** of the simple authorizer (the "Accounts" page, or an invitation link) are stored encrypted like the API keys and managed by "admin" or "debug" users. Creating, removing and changing API keys and users is audited.
 - **No role escalation:** a caller may only give roles (tokens) it has itself, and may only change, remove, disable, enable, unlock or force a password reset on an account whose roles it all has. That holds for stored users, invitations and the user manager's administration of accounts. So an "admin" without "UserManagement" can't give it, and a "UserManagement" user can't touch an "Admin" account. A "debug" user has every role.
 
 ### The server can't be made to fetch internal addresses
@@ -301,7 +301,7 @@ The deployment settings (external address, trusted proxies, the AWS queue policy
 | Give each API key the narrowest tokens (`service_<scope>`) | A narrow key only reaches its own services |
 | Behind a proxy that ends the TLS and doesn't send `X-Forwarded-Proto`: set `SecureCookies` | Else the session cookie isn't marked `Secure` |
 | A proxy on another machine (ex: a SysWeaver reverse proxy): add its address to `TrustedProxies` (only loopback is trusted by default; avoid "private") | Else every client seems to come from the proxy: they share the per address limits, and the probe trap can ban the proxy. A missing proxy is logged once as a warning |
-| Restrict API keys to the addresses of the services that use them (API key management page) | A leaked key then only works from those addresses |
+| Restrict API keys to the addresses of the services that use them (the Accounts page) | A leaked key then only works from those addresses |
 | Behind a local reverse proxy that doesn't tell the client address: keep "loopback" in `ProbeTrap.NeverBan` | Else the probe trap would ban the proxy, and with it every client |
 | Behind a local reverse proxy that doesn't tell the client address: empty `ProbeTrap.NeverTrapHosts` | Every client then has a loopback address, so a client that sends `Host: localhost` or `Host: dev.sysweaver.com` would never be trapped |
 | Add the probe urls seen in the "NotFound" statistics to `ProbeTrap.ExtraUrls` | The trap then answers them too |

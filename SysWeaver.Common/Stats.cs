@@ -37,7 +37,8 @@ namespace SysWeaver
         /// <param name="name">The name of the statistics</param>
         /// <param name="value">The value (may be null)</param>
         /// <param name="desc">A description of the statistics</param>
-        /// <param name="format">The raw "TypeName|Format" string, null to use the clean type name of the value (String if the value is null)</param>
+        /// <param name="format">The raw "TypeName|Format" string, null to use the clean type name of the value (String if the value is null).
+        /// A bare format (ex: a <see cref="TableDataFormat"/> value, "Url;{0};{2};...") is not valid here: pass the attribute instead (ex: <see cref="TableDataUrlAttribute.Default"/>), that overload adds the type name</param>
         public Stats(String system, String name, Object value, String desc, String format = null)
         {
             System = system;

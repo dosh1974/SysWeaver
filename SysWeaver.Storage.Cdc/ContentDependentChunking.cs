@@ -769,7 +769,7 @@ namespace SysWeaver
             {
                 try
                 {
-                    fi.LastAccessTimeUtc = DateTime.UtcNow;
+                    PathExt.TouchAccess(fi);
                 }
                 catch
                 {
@@ -803,7 +803,7 @@ namespace SysWeaver
             {
                 try
                 {
-                    fi.LastAccessTimeUtc = DateTime.UtcNow;
+                    PathExt.TouchAccess(fi);
                 }
                 catch
                 {
@@ -930,13 +930,13 @@ namespace SysWeaver
             long oldCount = 0;
             long oldDiscSize = 0;
 
-            String[] files;
+            //  The sizes and times are from the enumeration (no file system call per file)
+            FileInfo[] files;
             using (var _ = await l.Lock().ConfigureAwait(false))
-                files = Directory.Exists(folder) ? Directory.GetFiles(folder) : [];  //  A missing folder (nothing stored yet, ex: a fresh install) is empty
-            await files.ProcessAsyncValue(async file =>
+                files = Directory.Exists(folder) ? new DirectoryInfo(folder).GetFiles() : [];  //  A missing folder (nothing stored yet, ex: a fresh install) is empty
+            await files.ProcessAsyncValue(async fi =>
             {
-                using var _ = await l.Lock().ConfigureAwait(false);
-                var fi = new FileInfo(file);
+                var file = fi.FullName;
                 var size = fi.Length;
                 var estSize = (size + ClusterRound) & ClusterMask;
                 Interlocked.Add(ref discSize, estSize);
@@ -952,6 +952,7 @@ namespace SysWeaver
                     Interlocked.Add(ref compSize, size);
                     if (getUncompressedStats)
                     {
+                        using var _ = await l.Lock().ConfigureAwait(false);
                         using var mem = await FileReadOnlyMemory.ReadAsync(file).ConfigureAwait(false);
                         using var dMem = comp.GetUnmanagedDecompressed(mem.Memory.Span);
                         long uncompSize = dMem.Memory.Length;
@@ -981,18 +982,27 @@ namespace SysWeaver
 
             String err = null;
 
-            String[] files;
+            //  The sizes and times are from the enumeration (no file system call per file), a file to delete is read again while holding the lock (it may have been used since)
+            FileInfo[] files;
             using (var _ = await l.Lock().ConfigureAwait(false))
-                files = Directory.Exists(folder) ? Directory.GetFiles(folder) : [];  //  A missing folder (nothing stored yet, ex: a fresh install) is empty
-            await files.ProcessAsyncValue(async file =>
+                files = Directory.Exists(folder) ? new DirectoryInfo(folder).GetFiles() : [];  //  A missing folder (nothing stored yet, ex: a fresh install) is empty
+            await files.ProcessAsyncValue(async fi =>
             {
-                using var _ = await l.Lock().ConfigureAwait(false);
-                var fi = new FileInfo(file);
                 var size = fi.Length;
                 var estSize = (size + ClusterRound) & ClusterMask;
                 Interlocked.Increment(ref count);
                 Interlocked.Add(ref discSize, estSize);
-                bool isChunk = file.FastEndsWith(fileExt) && (size > 0);
+                var isChunkName = fi.FullName.FastEndsWith(fileExt);
+                bool isChunk = isChunkName && (size > 0);
+                if (isChunk && (fi.LastAccessTimeUtc >= oldIfUnusedSince))
+                    return;
+                using var _ = await l.Lock().ConfigureAwait(false);
+                fi.Refresh();
+                if (!fi.Exists)
+                    return;
+                size = fi.Length;
+                estSize = (size + ClusterRound) & ClusterMask;
+                isChunk = isChunkName && (size > 0);
                 if (isChunk && (fi.LastAccessTimeUtc >= oldIfUnusedSince))
                     return;
                 var ex = await PathExt.TryDeleteFileAsync(fi.FullName).ConfigureAwait(false);
@@ -1068,14 +1078,14 @@ namespace SysWeaver
             var fi = new FileInfo(fileName);
             if (fi.Exists && (fi.Length > 0))
             {
-                fi.LastAccessTimeUtc = DateTime.UtcNow;
+                PathExt.TouchAccess(fi);
                 return true;
             }
             using var s = await SystemLock.GetAsync("ContentChunks" + hashStr).ConfigureAwait(false);
             fi = new FileInfo(fileName);
             if (fi.Exists && (fi.Length > 0))
             {
-                fi.LastAccessTimeUtc = DateTime.UtcNow;
+                PathExt.TouchAccess(fi);
                 return true;
             }
             var ex = await PathExt.EnsureCanWriteFileAsync(fileName).ConfigureAwait(false);
@@ -1120,14 +1130,14 @@ namespace SysWeaver
             var fi = new FileInfo(fileName);
             if (fi.Exists && (fi.Length > 0))
             {
-                fi.LastAccessTimeUtc = DateTime.UtcNow;
+                PathExt.TouchAccess(fi);
                 return true;
             }
             using var s = await SystemLock.GetAsync("ContentChunks" + hashStr).ConfigureAwait(false);
             fi = new FileInfo(fileName);
             if (fi.Exists && (fi.Length > 0))
             {
-                fi.LastAccessTimeUtc = DateTime.UtcNow;
+                PathExt.TouchAccess(fi);
                 return true;
             }
             var ex = await PathExt.EnsureCanWriteFileAsync(fileName).ConfigureAwait(false);

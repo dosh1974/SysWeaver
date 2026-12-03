@@ -4,7 +4,7 @@ using System.Collections.Generic;
 namespace SysWeaver.MicroService
 {
     /// <summary>
-    /// An action button on a row of the problems table (<see cref="ServiceManager.ProblemsTable"/>), ex: "Allow IP" on an intruder alert
+    /// An action button on a row of the problems table (ServiceManager.ProblemsTable), ex: "Allow IP" on an intruder alert
     /// </summary>
     public sealed class ProblemAction
     {
@@ -30,7 +30,7 @@ namespace SysWeaver.MicroService
         public String Icon;
 
         /// <summary>
-        /// The confirmation question, null for the text followed by a question mark (ex: "Allow IP?")
+        /// The confirmation question, null for the text followed by a question mark (ex: "Allow IP?"), empty for no confirmation
         /// </summary>
         public String Confirm;
 
@@ -50,13 +50,23 @@ namespace SysWeaver.MicroService
             Icon = icon;
             Confirm = confirm;
         }
+
+        /// <summary>
+        /// The "Look up IP" action: information about an address (owner, location, abuse contact) in a new tab, the same page as a click on an
+        /// address in a table (<see cref="SysWeaver.Data.TableDataIpAttribute"/>). No confirmation, it changes nothing.
+        /// </summary>
+        /// <param name="ip">The address (not a network)</param>
+        /// <returns>The action</returns>
+        public static ProblemAction LookupIp(String ip)
+            => new ProblemAction("Look up IP", String.Concat("Show information about ", ip, " (owner, location, abuse contact) in a new tab"),
+                String.Concat("@", SysWeaver.Data.TableDataConsts.ExternalInfoRoot, "ip/", ip), null, "");
     }
 
     /// <summary>
-    /// A service that has actions for some of the problems it reports (through the exception trackers of its stats, see <see cref="ServiceManager.GetProblems"/>).
+    /// A service that has actions for some of the problems it reports (through the exception trackers of its stats, see ServiceManager.GetProblems).
     /// </summary>
     /// <remarks>
-    /// The actions are shown as buttons on the row of the problem (at most <see cref="ServiceManager.MaxProblemActions"/>).
+    /// The actions are shown as buttons on the row of the problem (at most ServiceManager.MaxProblemActions).
     /// The texts and the url can't contain ',', '|' or ';' (they are replaced by a space).
     /// The url is a GET request, so the API it calls must require the right tokens (and should be audited).
     /// </remarks>

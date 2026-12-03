@@ -56,17 +56,17 @@ namespace SysWeaver.Auth
 
         /// <summary>
         /// If non-null, API keys can be created and deleted, and this is the tokens of a new key when none are given (comma separated).
-        /// Every key has its own tokens: at least one, each "service" or "service_&lt;scope&gt;" (see <see cref="SimpleAuthorizer.NormalizeApiKeyTokens"/>),
+        /// Every key has its own tokens: at least one, each "service", "service_&lt;scope&gt;" or "*" (see <see cref="SimpleAuthorizer.NormalizeApiKeyTokens"/>),
         /// an invalid value here disables API keys (with an error message).
         /// API keys can be used as bearer tokens, and they are allowed to use basic auth (http server still need to allow for it).
-        /// An API key only gets access to what requires one of its tokens, never to what any logged in user may use (an empty requirement, see <see cref="Authorization.IsApiKey"/>).
+        /// An API key only gets access to what requires one of its tokens. What any logged in user may use ("" or "*" requirements) requires the "*" token (see <see cref="Authorization.IsApiKey"/>).
         /// Each service token is a token of its own: "service_&lt;scope&gt;" does not fulfill a "service" requirement and "service" does not fulfill a "service_&lt;scope&gt;" requirement.
         /// A requirement with a service token is also fulfilled by "debug" and "dev" (see <see cref="Authorization.ServiceImpliedTokens"/>).
         /// </summary>
         public String ApiKeyAuth = "Service";
 
         /// <summary>
-        /// If true (the default) users can be added and removed at run time and their tokens changed (the "Built-in users" page, by users with the "admin" or "debug" token),
+        /// If true (the default) users can be added and removed at run time and their tokens changed (the "Accounts" page, by users with the "admin" or "debug" token),
         /// they are stored encrypted in <see cref="KeyValueStore.AllApp"/> (see <see cref="SimpleAuthorizer.AddStoredUser"/>).
         /// </summary>
         public bool AllowStoredUsers = true;

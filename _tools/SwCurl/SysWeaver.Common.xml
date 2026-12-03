@@ -4,6 +4,22 @@
         <name>SysWeaver.Common</name>
     </assembly>
     <members>
+        <member name="T:SysWeaver.AiStopTexts">
+            <summary>
+            The texts that the AI chat and query sessions of every provider return when a model stopped without an answer.
+            In SysWeaver.Common so that services that only see the text (ex: a translation cache that retries on them) don't need the AI projects.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.AiStopTexts.MaxTokens">
+            <summary>
+            The model stopped because the output reached the token limit (the MaxTokens parameter or the model's limit): the answer is incomplete
+            </summary>
+        </member>
+        <member name="F:SysWeaver.AiStopTexts.NoText">
+            <summary>
+            The model answered without any text
+            </summary>
+        </member>
         <member name="T:SysWeaver.AI.AiHideMcpAttribute">
             <summary>
             Put this attribute on an AI tool method that only makes sense in an AI chat (ex: tools that displays something in the chat).
@@ -291,6 +307,7 @@
         <member name="P:SysWeaver.ApiKeyParams.ApiKey">
             <summary>
             The Api Key, optionally use the CredFile instead to read it from a file.
+            Can be sealed (see <see cref="T:SysWeaver.SealedValue"/>, ex: using the "seal" verb of a service or the SwSeal tool), sealed values in the file are unsealed too.
             </summary>
         </member>
         <member name="P:SysWeaver.ApiKeyParams.CredFile">
@@ -347,6 +364,16 @@
             Name, display name, description and language support <see cref="T:SysWeaver.PathTemplate"/> variables.
             If the name changes and no display name is given, the display name is derived from the name (camel case split).</param>
         </member>
+        <member name="P:SysWeaver.AppInfo.DataProtectionSecret">
+            <summary>
+            The name of the configured data protection secret (see <see cref="F:SysWeaver.AppInfoParams.DataProtectionSecret"/>), null if not set.
+            </summary>
+        </member>
+        <member name="P:SysWeaver.AppInfo.DataProtectionSecretFile">
+            <summary>
+            The full name of the configured data protection secret file (see <see cref="F:SysWeaver.AppInfoParams.DataProtectionSecretFile"/>), null if not set.
+            </summary>
+        </member>
         <member name="M:SysWeaver.AppInfo.Dispose">
             <summary>
             Restore the minimum number of thread pool threads to the values that were in effect before this instance was created.
@@ -397,6 +424,26 @@
             The default language to use, system should try to localize according to this.
             The two letter ISO 639-1 language code of the language, ex: "en", "es", "de".
             Can optionally have an ISO 3166 Alpha 2 country code appended, ex: "en-GB", "en-US", "es-MX", "es-ES".
+            </summary>
+        </member>
+        <member name="F:SysWeaver.AppInfoParams.DataProtectionSecret">
+            <summary>
+            Optional: the name of the data protection secret (SysWeaver.Security.DataProtection.GetConfigured) that protects shared data, ex: the user names, e-mail addresses and phone numbers of a user database.
+            This is NOT the secret, only a name: the secret is always random, created on first use and stored sealed (machine bound, see SealedValue) in the shared key value store of this computer (KeyValueStore.AllShared)
+            as "SysWeaver.DataProtection.Secret.[name]", so applications on this computer that use the same name share the secret.
+            To share data with another computer, export the secret (ex: the user manager's GetDataProtectionSecret) and import it there with the same name (SwUpgradeSecret).
+            Only letters, digits, '.', '_' and '-' are allowed.
+            null (the default) uses the secret of the application on this computer (KeyValueStore.AllApp).
+            Ignored if <see cref="F:SysWeaver.AppInfoParams.DataProtectionSecretFile"/> is set.
+            IMPORTANT: without the secret the protected values can't be read or found, keep a backup.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.AppInfoParams.DataProtectionSecretFile">
+            <summary>
+            Optional: a file that holds the NAME of the data protection secret (see <see cref="F:SysWeaver.AppInfoParams.DataProtectionSecret"/>, the first non comment line), ex: "$(KeyFolder)\HypnosUsers_DataProtection.txt".
+            The file is created with a new random name if it doesn't exist. Takes precedence over <see cref="F:SysWeaver.AppInfoParams.DataProtectionSecret"/>.
+            A file that contains a secret instead of a name is refused, "SwUpgradeSecret [file] [name]" stores such a secret under the name and writes the name to the file.
+            IMPORTANT: without the secret the protected values can't be read or found, keep a backup.
             </summary>
         </member>
         <member name="F:SysWeaver.AppInfoParams.ThreadPoolWorkerThreads">
@@ -1643,7 +1690,8 @@
             <typeparam name="T">The type of the objects (keys) to lock on</typeparam>
             <remarks>
             The lock is not re-entrant, locking the same key again while holding it will wait forever.
-            Waiters are not queued, they poll for the lock (spinning shortly and then checking every millisecond or so), so the lock is not fair and is intended for low contention scenarios.
+            A waiter spins shortly and then waits to be woken when the lock of the key is released (all waiters of the key are woken and try to take it),
+            so the lock is not fair and is intended for low contention scenarios. Taking a free lock doesn't allocate.
             </remarks>
         </member>
         <member name="F:SysWeaver.AsyncObjectLock`1.Counter">
@@ -1657,9 +1705,34 @@
             </summary>
             <param name="comparer">The comparer to use for the objects (keys), null to use the default equality comparer</param>
         </member>
+        <member name="F:SysWeaver.AsyncObjectLock`1.Waiters">
+            <summary>
+            The waiters per key (locked on itself), woken when the lock of the key is released
+            </summary>
+        </member>
+        <member name="F:SysWeaver.AsyncObjectLock`1.WaiterCount">
+            <summary>
+            The number of waiters (of all keys), so that a release doesn't have to take the waiter lock when no one is waiting
+            </summary>
+        </member>
         <member name="M:SysWeaver.AsyncObjectLock`1.Free(`0,System.Int64)">
             <summary>
-            Release a lock (only if it's still owned by the handle)
+            Release a lock (only if it's still owned by the handle), and wake anyone waiting for it
+            </summary>
+        </member>
+        <member name="M:SysWeaver.AsyncObjectLock`1.WakeWaiters(`0)">
+            <summary>
+            Wake all waiters of a key (they try to take the lock, the ones that fail wait again)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.AsyncObjectLock`1.AddWaiter(`0)">
+            <summary>
+            Register a waiter for a key
+            </summary>
+        </member>
+        <member name="M:SysWeaver.AsyncObjectLock`1.RemoveWaiter(`0,System.Threading.Tasks.TaskCompletionSource)">
+            <summary>
+            Remove a waiter that got the lock without being woken (if it's still registered)
             </summary>
         </member>
         <member name="M:SysWeaver.AsyncObjectLock`1.LockAsync(`0)">
@@ -1732,6 +1805,25 @@
             Raise the signal (allow waiter's to continue)
             </summary>
             <returns>True if the signal was raised by this call, false if it was already raised</returns>
+        </member>
+        <member name="T:SysWeaver.AtomicFile">
+            <summary>
+            Robust (crash safe) file replacement.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.AtomicFile.Replace(System.String,System.ReadOnlySpan{System.Byte},System.String,System.Nullable{System.IO.UnixFileMode})">
+            <summary>
+            Replace (or create) a file robustly:
+            1. The new content is written to a temp file "[file].[random].new" (flushed to disc), with the permissions of the existing file (mode bits on Unix, the DACL on Windows).
+            2. The existing file is copied to a temp file "[file].[random].bak" (or to <paramref name="keepBackupAs"/>).
+            3. The new temp file is renamed to the file (atomic on the same volume).
+            4. The backup temp file is deleted (unless <paramref name="keepBackupAs"/> is specified).
+            If the process dies half-way the original file is either untouched or available as a backup file.
+            </summary>
+            <param name="fileName">The file to replace</param>
+            <param name="data">The new content</param>
+            <param name="keepBackupAs">If not null, the original file is copied to this file and kept</param>
+            <param name="newUnixMode">The Unix mode to use if the file doesn't exist (ignored on Windows), null to use the default (umask)</param>
         </member>
         <member name="T:SysWeaver.BinarySearch">
             <summary>
@@ -3443,6 +3535,25 @@
             <exception cref="T:System.ArgumentNullException">Thrown if <paramref name="col"/> is null (debug builds only; release builds throw a <see cref="T:System.NullReferenceException"/>)</exception>
             <exception cref="T:System.ArgumentOutOfRangeException">Thrown if <paramref name="keepAtLeast"/> is negative</exception>
         </member>
+        <member name="M:SysWeaver.CollectionExt.AddFirstLocked``1(System.Collections.Generic.LinkedList{``0},``0,System.Int32)">
+            <summary>
+            Add an item first in a list of the most recent items and drop the oldest above a size, locked on the list (the "recent messages" of the
+            email and text message services: read them with <see cref="M:SysWeaver.CollectionExt.ToArrayLocked``1(System.Collections.Generic.LinkedList{``0})"/>, or in a lock on the list)
+            </summary>
+            <typeparam name="T">The element type</typeparam>
+            <param name="col">The list (also the lock)</param>
+            <param name="item">The new item</param>
+            <param name="keep">The most items to keep</param>
+        </member>
+        <member name="M:SysWeaver.CollectionExt.ToArrayLocked``1(System.Collections.Generic.LinkedList{``0})">
+            <summary>
+            A copy of a list that is changed in a lock on itself (ex: <see cref="M:SysWeaver.CollectionExt.AddFirstLocked``1(System.Collections.Generic.LinkedList{``0},``0,System.Int32)"/>): enumerating the list while another thread
+            adds to it throws ("Collection was modified")
+            </summary>
+            <typeparam name="T">The element type</typeparam>
+            <param name="col">The list (also the lock)</param>
+            <returns>The items, first to last</returns>
+        </member>
         <member name="T:SysWeaver.Collections.CompactAsciiStringSet">
             <summary>
             Contains a set of strings with focus on being compact in memory.
@@ -4915,6 +5026,260 @@
             Reset the recorded colors to white on black and, if <see cref="F:SysWeaver.ConsoleTools.IsAnsiConsoleAvailable"/> is true, call <see cref="M:System.Console.ResetColor"/>.
             </summary>
         </member>
+        <member name="T:SysWeaver.CredentialFileFormat">
+            <summary>
+            The format of a credentials file (see <see cref="T:SysWeaver.CredentialFileSealer"/>).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.CredentialFileFormat.Unknown">
+            <summary>
+            Not a known format (or empty), the file is never changed.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.CredentialFileFormat.Key">
+            <summary>
+            A single string, ex: an API token (read by <see cref="T:SysWeaver.ApiKeyParams"/>).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.CredentialFileFormat.UserKey">
+            <summary>
+            A single "user:key" line, ex: basic auth credentials (read by <see cref="T:SysWeaver.CredentialParams"/> or <see cref="T:SysWeaver.ApiKeyParams"/>), or a single SimpleAuthorizer user "user:key:tokens:domain".
+            These two can't always be separated, so everything after the first ':' is sealed (a password verifier isn't sealed).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.CredentialFileFormat.UserList">
+            <summary>
+            Multiple "user:key[:tokens[:domain]]" lines, a SimpleAuthorizer user list, only the key field of each line is sealed.
+            </summary>
+        </member>
+        <member name="T:SysWeaver.CredentialValueType">
+            <summary>
+            The type of a value in a credentials file.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.CredentialValueType.Key">
+            <summary>
+            A single string (API token).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.CredentialValueType.Password">
+            <summary>
+            A plain text password (or key) of a "user:key" line.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.CredentialValueType.Verifier">
+            <summary>
+            A password proof (SCRAM verifier, "$s1$..."), never sealed.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.CredentialValueType.LegacyHash">
+            <summary>
+            A legacy password hash (44 chars Base64 = 32 bytes), these are no longer valid and are never sealed.
+            </summary>
+        </member>
+        <member name="T:SysWeaver.CredentialSealResult">
+            <summary>
+            The result of sealing / unsealing a value in a credentials file.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.CredentialSealResult.Sealed">
+            <summary>
+            The value was (or would be in a preview) sealed.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.CredentialSealResult.Unsealed">
+            <summary>
+            The value was (or would be in a preview) unsealed.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.CredentialSealResult.AlreadySealed">
+            <summary>
+            The value is already sealed, ignored.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.CredentialSealResult.NotSealed">
+            <summary>
+            The value isn't sealed, ignored.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.CredentialSealResult.LegacyHash">
+            <summary>
+            The value is a legacy password hash, ignored (they are invalid, sealing it would only hide that).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.CredentialSealResult.Verifier">
+            <summary>
+            The value is a password verifier ("$s1$..."), not sealed (it's not a secret, it can't be used to sign in).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.CredentialSealResult.Failed">
+            <summary>
+            Failed to seal / unseal the value, see <see cref="P:SysWeaver.CredentialSealItem.Error"/>.
+            </summary>
+        </member>
+        <member name="T:SysWeaver.CredentialSealItem">
+            <summary>
+            A value in a credentials file.
+            </summary>
+        </member>
+        <member name="P:SysWeaver.CredentialSealItem.LineNumber">
+            <summary>
+            The line number (1 based)
+            </summary>
+        </member>
+        <member name="P:SysWeaver.CredentialSealItem.User">
+            <summary>
+            The user name, null for a <see cref="F:SysWeaver.CredentialValueType.Key"/>.
+            </summary>
+        </member>
+        <member name="P:SysWeaver.CredentialSealItem.Type">
+            <summary>
+            The (plain text) value type.
+            </summary>
+        </member>
+        <member name="P:SysWeaver.CredentialSealItem.Result">
+            <summary>
+            What was done.
+            </summary>
+        </member>
+        <member name="P:SysWeaver.CredentialSealItem.From">
+            <summary>
+            The current value (the part of the line that is sealed / unsealed).
+            </summary>
+        </member>
+        <member name="P:SysWeaver.CredentialSealItem.To">
+            <summary>
+            The new value, null if nothing changed (or when sealing in a preview, the sealed value isn't computed).
+            </summary>
+        </member>
+        <member name="P:SysWeaver.CredentialSealItem.Error">
+            <summary>
+            The error message if <see cref="P:SysWeaver.CredentialSealItem.Result"/> is <see cref="F:SysWeaver.CredentialSealResult.Failed"/>.
+            </summary>
+        </member>
+        <member name="P:SysWeaver.CredentialSealItem.Forced">
+            <summary>
+            True if the value looks like a legacy password hash but was sealed anyway (force, a single "user:key" line, ex: a key of another system).
+            </summary>
+        </member>
+        <member name="T:SysWeaver.CredentialFileSealResults">
+            <summary>
+            The result of <see cref="M:SysWeaver.CredentialFileSealer.Process(System.String,System.Boolean,System.Boolean,System.Boolean)"/>.
+            </summary>
+        </member>
+        <member name="P:SysWeaver.CredentialFileSealResults.Format">
+            <summary>
+            The detected format.
+            </summary>
+        </member>
+        <member name="P:SysWeaver.CredentialFileSealResults.Reason">
+            <summary>
+            Why the format is unknown (null if known).
+            </summary>
+        </member>
+        <member name="P:SysWeaver.CredentialFileSealResults.Items">
+            <summary>
+            The values found.
+            </summary>
+        </member>
+        <member name="P:SysWeaver.CredentialFileSealResults.NewData">
+            <summary>
+            The new file content, null if nothing changed (or a preview, or if any value failed).
+            </summary>
+        </member>
+        <member name="P:SysWeaver.CredentialFileSealResults.Written">
+            <summary>
+            True if the file was written.
+            </summary>
+        </member>
+        <member name="T:SysWeaver.CredentialFileSealer">
+            <summary>
+            Seal / unseal (see <see cref="T:SysWeaver.SealedValue"/>) the secrets in credential files, in place.
+            </summary>
+            <remarks>
+            Known formats (blank lines and comments, lines starting with '#' or '//', are kept as is):
+            - A single string (API token).
+            - A single "user:key" line (API keys, basic auth styled), can also be a single SimpleAuthorizer user (they can't be separated), so everything after the first ':' is sealed.
+            - Multiple "user:key[:tokens[:domain]]" lines (SimpleAuthorizer user lists, '|' is also a separator), only the key field is sealed.
+            A key that is a password verifier ("$s1$...") is never sealed (not a secret, it can't be used to sign in), nor is a legacy password hash (44 chars Base64, it's invalid, sealing it would only hide that),
+            unless forced and the file is a single "user:key" line without more fields (a key of another system that happens to look like a hash).
+            Sealed verifiers are unsealed when unsealing.
+            Since readers unseal every sealed value in a line (<see cref="M:SysWeaver.SealedValue.UnsealText(System.String)"/>), the unsealed line is identical to the original line.
+            </remarks>
+        </member>
+        <member name="F:SysWeaver.CredentialFileSealer.MaxFileSize">
+            <summary>
+            Larger files are never processed (not a credentials file).
+            </summary>
+        </member>
+        <member name="M:SysWeaver.CredentialFileSealer.Process(System.String,System.Boolean,System.Boolean,System.Boolean)">
+            <summary>
+            Seal or unseal the values of a credentials file (in place, written using <see cref="M:SysWeaver.AtomicFile.Replace(System.String,System.ReadOnlySpan{System.Byte},System.String,System.Nullable{System.IO.UnixFileMode})"/>).
+            </summary>
+            <param name="fileName">The file name</param>
+            <param name="seal">True to seal, false to unseal</param>
+            <param name="preview">If true, the file isn't changed (and when sealing, the sealed values aren't computed)</param>
+            <param name="force">If true (and sealing), a single "user:key" line (no more fields) whose key looks like a legacy password hash is sealed anyway (a key of another system)</param>
+            <returns>The results</returns>
+            <exception cref="T:System.IO.IOException">The file can't be read or written</exception>
+        </member>
+        <member name="M:SysWeaver.CredentialFileSealer.SealData(System.ReadOnlySpan{System.Byte},SysWeaver.CredentialFileSealResults@,System.Boolean)">
+            <summary>
+            Seal the values of credentials file data (in memory, nothing is written).
+            </summary>
+            <param name="data">The file data (UTF-8, with or without a BOM)</param>
+            <param name="results">The results (check <see cref="P:SysWeaver.CredentialFileSealResults.Format"/> and the <see cref="P:SysWeaver.CredentialFileSealResults.Items"/>)</param>
+            <param name="force">If true, a single "user:key" line (no more fields) whose key looks like a legacy password hash is sealed anyway (a key of another system)</param>
+            <returns>The sealed data, the input data if nothing needed to be sealed, or null if the format is unknown or sealing failed</returns>
+        </member>
+        <member name="M:SysWeaver.CredentialFileSealer.UnsealData(System.ReadOnlySpan{System.Byte})">
+            <summary>
+            Unseal all sealed values in some (text) data, everything else is kept as is (byte identical to the data before it was sealed).
+            </summary>
+            <param name="data">The data (UTF-8 text, with or without a BOM)</param>
+            <returns>The unsealed data, or null if the data contains no sealed values (or isn't UTF-8 text)</returns>
+            <exception cref="T:System.Exception">A sealed value can't be unsealed (corrupt or sealed on another machine)</exception>
+        </member>
+        <member name="M:SysWeaver.CredentialFileSealer.IsBadChar(System.Char)">
+            <summary>
+            Chars that are never part of a key or a user name (detects other formats, ex: json, xml, ini)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.CredentialFileSealer.ValueLine.Start">
+            <summary>
+            Start of the line in the text
+            </summary>
+        </member>
+        <member name="F:SysWeaver.CredentialFileSealer.ValueLine.TrimStart">
+            <summary>
+            Start of the trimmed line content (in the line)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.CredentialFileSealer.ValueLine.TrimEnd">
+            <summary>
+            End of the trimmed line content (in the line)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.CredentialFileSealer.ValueLine.KeyStart">
+            <summary>
+            Start of the key / password field (in the line)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.CredentialFileSealer.ValueLine.KeyEnd">
+            <summary>
+            End of the key / password field (in the line), the next field separator or the trimmed end
+            </summary>
+        </member>
+        <member name="M:SysWeaver.CredentialFileSealer.Analyze(System.ReadOnlySpan{System.Byte},System.Boolean,System.Boolean,System.Boolean)">
+            <summary>
+            Seal or unseal the values of credentials file data.
+            </summary>
+            <param name="data">The file data (UTF-8, with or without a BOM)</param>
+            <param name="seal">True to seal, false to unseal</param>
+            <param name="preview">If true, the sealed values aren't computed (unsealed values are), and <see cref="P:SysWeaver.CredentialFileSealResults.NewData"/> is null</param>
+            <param name="force">If true (and sealing), a single "user:key" line (no more fields) whose key looks like a legacy password hash is sealed anyway (a key of another system)</param>
+            <returns>The results</returns>
+        </member>
         <member name="T:SysWeaver.CredentialParams">
             <summary>
             Configuration parameters for a user name / password pair, either specified inline (<see cref="P:SysWeaver.CredentialParams.User"/>, <see cref="P:SysWeaver.CredentialParams.Password"/>) or read from a file (<see cref="P:SysWeaver.CredentialParams.CredFile"/>).
@@ -4934,7 +5299,7 @@
         </member>
         <member name="P:SysWeaver.CredentialParams.Password">
             <summary>
-            Password
+            Password, can be sealed (see <see cref="T:SysWeaver.SealedValue"/>, ex: using the "seal" verb of a service or the SwSeal tool).
             </summary>
         </member>
         <member name="P:SysWeaver.CredentialParams.CredFile">
@@ -5726,6 +6091,16 @@
             Set using <see cref="T:SysWeaver.Data.TableDataNoTitleAttribute"/>.
             </summary>
         </member>
+        <member name="F:SysWeaver.Data.TableDataColumnProps.SeekFiltersOnly">
+            <summary>
+            A restriction of the filter flags (a server that can only accept the filters that seek an index, ex: SysWeaver.Db DbTableData on a
+            big table): of the operations <see cref="F:SysWeaver.Data.TableDataColumnProps.Filter"/>, <see cref="F:SysWeaver.Data.TableDataColumnProps.TextFilter"/> and <see cref="F:SysWeaver.Data.TableDataColumnProps.OrderFilter"/> allow, only Equals,
+            AnyOf, StartsWith, LessThan, LessEqual, GreaterThan, GreaterEqual, InRange and OutsideRange are accepted (never NotEqual, NoneOf,
+            Contains or EndsWith), and Invert only on the order operations (LessThan .. GreaterEqual, InRange, OutsideRange: their inverse is
+            still a range). Without the flag (the default, in memory TableData) every operation of the filter flags is accepted, inverted or not.
+            Clients that don't know the flag offer more than the server accepts (the server refuses those requests), as before the flag.
+            </summary>
+        </member>
         <member name="F:SysWeaver.Data.TableDataColumnProps.AnyFilters">
             <summary>
             Mask of all filter flags
@@ -5789,6 +6164,12 @@
         <member name="F:SysWeaver.Data.TableDataConsts.EncodingSearchFormat">
             <summary>
             Text encoding search
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Data.TableDataConsts.PhoneLookupFormat">
+            <summary>
+            Phone number lookup, {#0} = the digits of the international number (the web client keeps only the digits, %2B = the leading '+').
+            To be replaced by an <see cref="F:SysWeaver.Data.TableDataConsts.ExternalInfoRoot"/> redirect ("phone/..."), as for countries.
             </summary>
         </member>
         <member name="F:SysWeaver.Data.TableDataConsts.ImgMaxWidth">
@@ -6047,23 +6428,50 @@
         </member>
         <member name="T:SysWeaver.Data.TableDataIsoCountryAttribute">
             <summary>
-            Format values (ISO 3166 alpha-2 country codes) as a link to information about the country.
+            Format values (ISO 3166 alpha-2 country codes) as the flag of the country and the code, a link to information about the country.
+            The flag comes from the IsoDataModule (iso_data/country/), without it only the code is shown.
             </summary>
         </member>
         <member name="M:SysWeaver.Data.TableDataIsoCountryAttribute.#ctor(System.String)">
             <summary>
-            Format values (ISO 3166 alpha-2 country codes) as a link to information about the country.
+            Format values (ISO 3166 alpha-2 country codes) as the flag of the country and the code, a link to information about the country.
             </summary>
             <param name="textFormat">The text to display, {0} = This value.</param>
         </member>
         <member name="T:SysWeaver.Data.TableDataIsoCurrencyAttribute">
             <summary>
-            Format values (ISO 4217 currency codes) as a link to information about the currency.
+            Format values (ISO 4217 currency codes) as the flag of the (biggest) country using the currency and the code, a link to information about the currency.
+            The flag comes from the IsoDataModule (iso_data/currency/), without it only the code is shown.
             </summary>
         </member>
         <member name="M:SysWeaver.Data.TableDataIsoCurrencyAttribute.#ctor(System.String)">
             <summary>
-            Format values (ISO 4217 currency codes) as a link to information about the currency.
+            Format values (ISO 4217 currency codes) as the flag of the (biggest) country using the currency and the code, a link to information about the currency.
+            </summary>
+            <param name="textFormat">The text to display, {0} = This value.</param>
+        </member>
+        <member name="T:SysWeaver.Data.TableDataIsoLanguageAttribute">
+            <summary>
+            Format values (language codes: ISO 639-1, optionally with a region, ex: "sv", "en-US") as a flag for the language and the code, a link to information about the language.
+            The flag comes from the IsoDataModule (iso_data/language/), without it only the code is shown.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Data.TableDataIsoLanguageAttribute.#ctor(System.String)">
+            <summary>
+            Format values (language codes: ISO 639-1, optionally with a region, ex: "sv", "en-US") as a flag for the language and the code, a link to information about the language.
+            </summary>
+            <param name="textFormat">The text to display, {0} = This value.</param>
+        </member>
+        <member name="T:SysWeaver.Data.TableDataPhoneAttribute">
+            <summary>
+            Format values (international phone numbers, ex: "+46 701234567") as the flag of the country of the number and the number, a link to a lookup of the number.
+            The flag comes from the IsoDataModule (iso_data/phone_prefix/, the longest matching country code and region prefix), without it only the number is shown.
+            Only the digits of the number are used in the icon and the link ({#0}), so spaces, dashes and brackets don't matter.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Data.TableDataPhoneAttribute.#ctor(System.String)">
+            <summary>
+            Format values (international phone numbers, ex: "+46 701234567") as the flag of the country of the number and the number, a link to a lookup of the number.
             </summary>
             <param name="textFormat">The text to display, {0} = This value.</param>
         </member>
@@ -7257,7 +7665,7 @@
             An optional value can be present using a colon, ex: "Banana:Yellow, Apple:Green, Orange:Orange".
             </summary>
         </member>
-        <member name="M:SysWeaver.Data.TableDataTagsAttribute.#ctor(System.String,System.String,System.String,System.Boolean)">
+        <member name="M:SysWeaver.Data.TableDataTagsAttribute.#ctor(System.String,System.String,System.String,System.Boolean,System.String)">
             <summary>
             List of tags separated by a comma, ex: "Banana, Apple, Orange". 
             An optional value can be present using a colon, ex: "Banana:Yellow, Apple:Green, Orange:Orange".
@@ -7283,6 +7691,31 @@
             </param>
             <param name="copyOnClick">Copy all tags (raw value) to the clipboard on click (on the cell).
             Independent of <paramref name="copyFormat"/>, a single tag is copied on click (on the tag) if <paramref name="copyFormat"/> is non-empty.</param>
+            <param name="looks">An optional icon and colour per tag (the tag's key, case insensitive), so kinds tell apart at a glance:
+            comma separated "Key=icon/tone", ex: "Stored=user/5,ApiKey=key/4". The icon is a name of the web client's icon set (Sw.Icons, empty: none),
+            the tone a chart colour slot 1 to 7 (empty: the default tag colour); "*" is the look of any other key. The text stays, so the colour
+            never carries the meaning alone. Can't contain ';'.</param>
+        </member>
+        <member name="T:SysWeaver.Data.TableDataTextFormat">
+            <summary>
+            The text formats of table data columns (<see cref="F:SysWeaver.Data.TableDataColumn.Format"/>: the text, url and title formats of a column), applied the same way as
+            the web client (Sw.I18n.FormatArgs, core/i18n.js), so that the exporters (html, markdown, csv, excel) give what the table shows:
+            <list type="bullet">
+            <item>"{n}": argument n as text (invariant culture, null as an empty text)</item>
+            <item>"{_n}" lower case, "{^n}" upper case, "{$n}" lower case unless the placeholder starts the format, "{#n}" only the digits (ex: a phone number in a url)</item>
+            <item>a placeholder of a missing argument is kept as it is, and any other text (also other braces) is literal</item>
+            </list>
+            Unlike <see cref="M:System.String.Format(System.String,System.Object[])"/> it never throws: before 2026-11-28 the exporters used String.Format, so a format with
+            "{#0}", a brace or "{2}" in a slot with two arguments threw (FormatException) and the export failed.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Data.TableDataTextFormat.Format(System.String,System.Object[])">
+            <summary>
+            Format a column text format with arguments, see <see cref="T:SysWeaver.Data.TableDataTextFormat"/>
+            </summary>
+            <param name="format">The format, null or empty returns itself</param>
+            <param name="args">The arguments (may be null or shorter than the placeholders)</param>
+            <returns>The text</returns>
         </member>
         <member name="T:SysWeaver.Data.TableDataTitleAttribute">
             <summary>
@@ -7330,6 +7763,17 @@
             {2} = The text (after formatting). 
             {3} = The url (after formatting). 
             </param>
+        </member>
+        <member name="M:SysWeaver.Data.TableDataUrlAttribute.#ctor(System.String,System.String,System.String,System.String)">
+            <summary>
+            A clickable link with an icon before the text (ex: a flag before a country code).
+            The icon is left out (no gap) if it can't be loaded, ex: when the module that serves it isn't loaded.
+            </summary>
+            <param name="textFormat">{0} = This value, {1} = Next value (must exist).</param>
+            <param name="urlFormat">{0} = This value, {1} = Next value (must exist), {2} = The text (after formatting), a target prefix is allowed (see the other constructor).</param>
+            <param name="titleFormat">{0} = This value, {1} = Next value (must exist), {2} = The text (after formatting), {3} = The url (after formatting).</param>
+            <param name="iconFormat">The url of the icon (relative to the table page), {0} = This value, {1} = Next value (must exist), {_0} = This value in lower case.
+            No icon is shown for an empty value.</param>
         </member>
         <member name="T:SysWeaver.Data.TableDataWebColorAttribute">
             <summary>
@@ -8550,11 +8994,19 @@
             can only be changed internally, typically by <see cref="T:SysWeaver.AppInfo"/> at startup.
             </remarks>
         </member>
+        <member name="M:SysWeaver.EnvInfo.GetProgramName(System.String)">
+            <summary>
+            Get the file name of a program without the ".exe" or ".dll" extension (any other text after a dot is a part of the name, ex: "My.Service").
+            </summary>
+            <param name="path">The path, ex: ".\My.Service.exe"</param>
+            <returns>The name, ex: "My.Service"</returns>
+        </member>
         <member name="M:SysWeaver.EnvInfo.GetCommandAndArgs(System.String@)">
             <summary>
             Split the process command line into the command to run this application again and the arguments.
-            The first token of <see cref="P:System.Environment.CommandLine"/> is what the user typed (ex: ".\MyService.exe" or "MyService" when found using the PATH),
-            so it's compared with the host executable by file name (without extension, an app host has the same name as the entry assembly).
+            The first token of <see cref="P:System.Environment.CommandLine"/> depends on the runtime and how the process was started: the full path of the entry assembly (.NET 10, or "dotnet MyService.dll"),
+            or what the user typed (.NET 11 app host, ex: ".\MyService.exe" or "MyService"),
+            so it's compared with the host executable by program name (an app host has the same name as the entry assembly).
             If it's the host itself, the command is the full host path, else (ex: "dotnet MyService.dll") it's the host followed by the full path of the first token.
             </summary>
             <param name="args">The arguments (empty if none)</param>
@@ -9870,6 +10322,13 @@
             <param name="prefix">A prefix for the statistics names (null is treated as empty)</param>
             <returns>The statistics</returns>
         </member>
+        <member name="M:SysWeaver.ExceptionTracker.IsMarkdown(SysWeaver.Stats)">
+            <summary>
+            True if a statistics value is the "Exception" of an exception tracker whose text is markdown (the last exception is a <see cref="T:SysWeaver.MarkdownReportException"/>)
+            </summary>
+            <param name="s">The statistics value</param>
+            <returns>True if the text is markdown</returns>
+        </member>
         <member name="F:SysWeaver.ExceptionTracker.StatsCountDesc">
             <summary>
             The description of the "Count" statistics returned by <see cref="M:SysWeaver.ExceptionTracker.GetStats(System.String,System.String)"/> (used to find the statistics of exception trackers, ex: a problems table)
@@ -9884,6 +10343,45 @@
             <summary>
             The description of the "Exception" statistics returned by <see cref="M:SysWeaver.ExceptionTracker.GetStats(System.String,System.String)"/>
             </summary>
+        </member>
+        <member name="T:SysWeaver.MarkdownReportException">
+            <summary>
+            A report that is tracked as a problem (with an <see cref="T:SysWeaver.ExceptionTracker"/>) but isn't a failure of the code, ex: an intruder alert.
+            The message is markdown: the first line is a short summary (used in the log, keep it readable as plain text), the rest the details.
+            It has no call stack, <see cref="M:SysWeaver.MarkdownReportException.ToString"/> is the message (no type name).
+            </summary>
+            <remarks>Never thrown. Override <see cref="P:System.Exception.Message"/> for a text that changes (ex: counts), one instance can then be reported many times.</remarks>
+        </member>
+        <member name="M:SysWeaver.MarkdownReportException.#ctor(System.String)">
+            <summary>
+            Create a report
+            </summary>
+            <param name="markdown">The message (markdown, the first line a plain summary)</param>
+        </member>
+        <member name="M:SysWeaver.MarkdownReportException.#ctor">
+            <summary>
+            Create a report whose <see cref="P:System.Exception.Message"/> is overridden
+            </summary>
+        </member>
+        <member name="M:SysWeaver.MarkdownReportException.ToString">
+            <summary>
+            The message (markdown)
+            </summary>
+            <returns>The message</returns>
+        </member>
+        <member name="M:SysWeaver.MarkdownReportException.Escape(System.String)">
+            <summary>
+            Escape the markdown characters of a text (ex: an url or a user agent in a report)
+            </summary>
+            <param name="text">The text, null is treated as empty</param>
+            <returns>The text with every markdown character escaped (line breaks become spaces)</returns>
+        </member>
+        <member name="M:SysWeaver.MarkdownReportException.Code(System.String)">
+            <summary>
+            A markdown code span of a text (ex: an url), the text is shown as is
+            </summary>
+            <param name="text">The text, null is treated as empty</param>
+            <returns>The code span</returns>
         </member>
         <member name="T:SysWeaver.ExecutableKinds">
             <summary>
@@ -11109,10 +11607,10 @@
             <param name="filename">Name of the file to read</param>
             <param name="retryCount">The max number of attempts (at least one attempt is always made)</param>
             <param name="delayInMs">Number of milli seconds to wait between any retries (on error)</param>
-            <param name="delayInMsNoExisting">Number of milli seconds to wait between any retries (when the file doesn't exist)</param>
+            <param name="delayInMsNoExisting">Number of milli seconds to wait between any retries when the file doesn't exist, negative (default) to not retry a missing file (return at once)</param>
             <returns>The content of the file, empty if the file couldn't be read (never throws).
             Note that an empty file also returns empty</returns>
-            <remarks>A missing file is also retried, so with the defaults a missing file takes approximately 10 short delays before returning</remarks>
+            <remarks>By default a missing file returns at once, pass a non-negative <paramref name="delayInMsNoExisting"/> to wait for it (ex: a file that is replaced by delete and rename)</remarks>
         </member>
         <member name="M:SysWeaver.FileExt.TryReadMemoryAsync(System.String,System.Int32,System.Int32,System.Int32)">
             <summary>
@@ -11122,10 +11620,10 @@
             <param name="filename">Name of the file to read</param>
             <param name="retryCount">The max number of attempts (at least one attempt is always made)</param>
             <param name="delayInMs">Number of milli seconds to wait between any retries (on error)</param>
-            <param name="delayInMsNoExisting">Number of milli seconds to wait between any retries (when the file doesn't exist)</param>
+            <param name="delayInMsNoExisting">Number of milli seconds to wait between any retries when the file doesn't exist, negative (default) to not retry a missing file (return at once)</param>
             <returns>The content of the file, empty if the file couldn't be read (never throws).
             Note that an empty file also returns empty</returns>
-            <remarks>A missing file is also retried, so with the defaults a missing file takes approximately 10 short delays before returning</remarks>
+            <remarks>By default a missing file returns at once, pass a non-negative <paramref name="delayInMsNoExisting"/> to wait for it (ex: a file that is replaced by delete and rename)</remarks>
         </member>
         <member name="T:SysWeaver.FileHash">
             <summary>
@@ -11299,7 +11797,7 @@
         </member>
         <member name="T:SysWeaver.FileHash.CleanUp">
             <summary>
-            Holds the cache folders and deletes cache files that haven't been accessed for 30 days when the process exits
+            Holds the cache folders and deletes cache files that haven't been accessed for 30 days when the process exits (each folder at most once per hour, see <see cref="T:SysWeaver.PruneThrottle"/>)
             </summary>
         </member>
         <member name="F:SysWeaver.FileHash.CleanUp.P">
@@ -11313,7 +11811,9 @@
             When the file grows above the max size, the oldest lines are removed so that the file is about 75% of the max size.
             </summary>
             <remarks>
-            The file is opened, appended and closed for every message (no handle is kept open), so other processes may read the log while it's written.
+            The file is opened, appended and closed for every message (no handle is kept open), so other processes may read the log while it's written,
+            and if the file is deleted (or moved) by someone else, the next message creates a new file.
+            The size is tracked in memory (the file is only checked when the estimate exceeds the max, on the first write and every 256 writes).
             Write failures are not thrown, they are recorded and exposed through <see cref="M:SysWeaver.FileLogMessageHandler.GetStats"/>.
             Since file I/O is async, prefer <see cref="F:SysWeaver.MessageHandler.Modes.Async"/> or <see cref="F:SysWeaver.MessageHandler.Modes.ForceSync"/>
             (<see cref="F:SysWeaver.MessageHandler.Modes.NativeSync"/> requires the write to complete synchronously).
@@ -11350,6 +11850,16 @@
             </summary>
             <param name="text">The formatted message text.</param>
             <returns>A task that completes when the text is written.</returns>
+        </member>
+        <member name="F:SysWeaver.FileLogMessageHandler.EstimatedSize">
+            <summary>
+            The estimated size of the log file in bytes, starts above any max so that the first write reads the real size
+            </summary>
+        </member>
+        <member name="F:SysWeaver.FileLogMessageHandler.WritesSinceCheck">
+            <summary>
+            Writes since the size was read from the file (only the low 8 bits are used)
+            </summary>
         </member>
         <member name="P:SysWeaver.FileLogMessageHandler.PerfMon">
             <summary>
@@ -11740,6 +12250,23 @@
             <summary>
             Folders to use for private data for this app, unique to the running user.
             Default: "$(LocalApplicationData)/SysWeaver/[AppAssemblyName]_[AppGuid]".
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Folders.AllRootFolders">
+            <summary>
+            The root folders of the data shared for all OS users (resolved, absolute, not created), the application folders and the "Shared" folder are in these.
+            Default: "$(CommonApplicationData)/SysWeaver", configured using the "AllFolders" key.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Folders.UserRootFolders">
+            <summary>
+            The root folders of the data unique to the running user (resolved, absolute, not created), the application folders and the "Shared" folder are in these.
+            Default: "$(LocalApplicationData)/SysWeaver", configured using the "UserFolders" key.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Folders.SharedFolderName">
+            <summary>
+            The name of the folder of the shared data (in the root folders), "Shared".
             </summary>
         </member>
         <member name="F:SysWeaver.Folders.KeyFolder">
@@ -13798,6 +14325,59 @@
             <param name="bitCount">Number of (least significant) bits to show (string length), values less than 1 or greater than 32 means 32</param>
             <returns>A binary string representation of the two's complement bits (most significant bit first, zero padded)</returns>
         </member>
+        <member name="T:SysWeaver.InteractiveGuard">
+            <summary>
+            Modest protection against running sensitive operations (ex: unseal, backup_tpm, restore_tpm) from scripts or other automation.
+            </summary>
+            <remarks>
+            This is NOT a security boundary (an administrator / root can always read the machine key), the goal is to make automated (and repeated trial and error) use hard:
+            - stdin, stdout and stderr must be a real console / terminal (not redirected), so output can't be captured by a pipe.
+            - The session must be interactive and no CI environment variables may be present.
+            - No ancestor process may be a script host or automation tool (ex: wscript, python, node, cron), or a shell running a script / command (ex: "bash -c", "cmd /c", "powershell -File").
+            - A random code must be typed by the user (read key by key from the console, any type-ahead input is discarded first).
+            </remarks>
+        </member>
+        <member name="M:SysWeaver.InteractiveGuard.Check">
+            <summary>
+            Check if the process appears to be run by a human from an interactive console.
+            </summary>
+            <returns>null if ok, else the reason why not</returns>
+        </member>
+        <member name="M:SysWeaver.InteractiveGuard.Challenge(System.String)">
+            <summary>
+            Ask the user to type a random code.
+            </summary>
+            <param name="what">What is about to happen, ex: "export the machine key"</param>
+            <returns>True if the correct code was typed</returns>
+        </member>
+        <member name="M:SysWeaver.InteractiveGuard.ReadPassword(System.String)">
+            <summary>
+            Read a password from the console, typed by the user (not echoed, a '*' is shown per char), any type-ahead input is discarded first.
+            </summary>
+            <param name="prompt">The prompt, ex: "Password: "</param>
+            <returns>The password, null if cancelled (Esc)</returns>
+        </member>
+        <member name="M:SysWeaver.InteractiveGuard.RunElevated(System.Collections.Generic.IReadOnlyList{System.String})">
+            <summary>
+            Run the current executable elevated (UAC prompt on Windows, sudo on Linux / macOS) with some arguments and wait for it to exit.
+            On Windows the elevated process gets it's own console window (see <see cref="P:SysWeaver.InteractiveGuard.OwnsConsole"/>), relative paths in the arguments should be made absolute by the caller.
+            </summary>
+            <param name="args">The arguments</param>
+            <returns>The exit code of the elevated process</returns>
+            <exception cref="T:System.ComponentModel.Win32Exception">The process couldn't be started (ex: the UAC prompt was declined, or sudo isn't available)</exception>
+        </member>
+        <member name="M:SysWeaver.InteractiveGuard.ConfirmYes(System.String)">
+            <summary>
+            Ask the user to type "YES".
+            </summary>
+            <param name="question">The question</param>
+            <returns>True if "YES" was typed</returns>
+        </member>
+        <member name="P:SysWeaver.InteractiveGuard.OwnsConsole">
+            <summary>
+            True if this process is the only process attached to the console (Windows), i.e. the console window closes when the process exits (ex: an elevated process).
+            </summary>
+        </member>
         <member name="T:SysWeaver.InterlockedEx">
             <summary>
             Some efficient lock free interlocked methods
@@ -14251,6 +14831,85 @@
             <param name="start">An optional start offset, if it's inside a word the search starts at the next word</param>
             <param name="matchWholeWord">If true, a match is ignored if the char after it is a letter or digit (the match must end at a word end)</param>
         </member>
+        <member name="T:SysWeaver.JsonPretty">
+            <summary>
+            Formats existing json text to be more human readable (4 spaces of indentation, one member or item per line, "\n" as new line).
+            Same rules as Sw.Format.JsonPretty of the web (core/format.js), but the values are never changed: strings, numbers and dates are written exactly as they are in the source.
+            </summary>
+            <remarks>
+            Json that is cut off (ex: capped in the audit) is formatted as far as it goes and ends with "…".
+            Comments and trailing commas are not supported, and there can be at most <see cref="F:SysWeaver.JsonPretty.MaxDepth"/> nested levels.
+            Escape sequences and control chars in strings are not validated.
+            </remarks>
+        </member>
+        <member name="F:SysWeaver.JsonPretty.MaxDepth">
+            <summary>
+            The maximum number of nested objects and arrays, deeper json is not formatted (the size of the indentation is the depth times the number of lines).
+            </summary>
+        </member>
+        <member name="M:SysWeaver.JsonPretty.Format(System.String)">
+            <summary>
+            Format some json text.
+            </summary>
+            <param name="json">The json text, may be cut off</param>
+            <returns>The formatted json, or null if the text is null or isn't json</returns>
+        </member>
+        <member name="M:SysWeaver.JsonPretty.FormatUtf8(System.ReadOnlySpan{System.Byte})">
+            <summary>
+            Format some UTF-8 encoded json.
+            </summary>
+            <param name="json">The UTF-8 encoded json (without a byte order mark), may be cut off</param>
+            <returns>The formatted UTF-8 encoded json, or null if the data isn't json</returns>
+        </member>
+        <member name="M:SysWeaver.JsonPretty.TryFormat(System.ReadOnlySpan{System.Byte},System.Buffers.IBufferWriter{System.Byte})">
+            <summary>
+            Format some UTF-8 encoded json.
+            </summary>
+            <param name="json">The UTF-8 encoded json (without a byte order mark), may be cut off</param>
+            <param name="output">The formatted UTF-8 encoded json is written to this, if false is returned a part of the json may have been written</param>
+            <returns>True if the json was formatted, false if the data isn't json</returns>
+        </member>
+        <member name="M:SysWeaver.JsonPretty.GetCapacity(System.Int32)">
+            <summary>
+            Get an initial buffer size for the formatted json.
+            </summary>
+            <param name="length">The length of the source json</param>
+            <returns>The initial capacity (in the same unit as the length)</returns>
+        </member>
+        <member name="T:SysWeaver.JsonPretty.Next">
+            <summary>
+            What must follow
+            </summary>
+        </member>
+        <member name="F:SysWeaver.JsonPretty.WordTypes.CutOff">
+            <summary>
+            The start of a valid word
+            </summary>
+        </member>
+        <member name="M:SysWeaver.JsonPretty.TryWrite``1(System.ReadOnlySpan{``0},System.Buffers.IBufferWriter{``0})">
+            <summary>
+            Write the formatted json, T is a Byte (UTF-8) or a Char (UTF-16)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.JsonPretty.FindStringEnd``1(System.ReadOnlySpan{``0},System.Int32)">
+            <summary>
+            Find the end of a string
+            </summary>
+            <param name="json">The json</param>
+            <param name="i">The index after the first quote</param>
+            <returns>The index after the last quote, -1 if the string is cut off</returns>
+        </member>
+        <member name="M:SysWeaver.JsonPretty.TrimCutOff``1(System.ReadOnlySpan{``0})">
+            <summary>
+            Get the length without a cut off character (an incomplete UTF-8 sequence or the first half of a surrogate pair) at the end
+            </summary>
+        </member>
+        <member name="M:SysWeaver.JsonPretty.SkipDigits``1(System.ReadOnlySpan{``0},System.Int32@)">
+            <summary>
+            Skip digits
+            </summary>
+            <returns>False if there are none</returns>
+        </member>
         <member name="T:SysWeaver.LanguageTemplateVar">
             <summary>
             A translatable text extracted from a file (ex: html or js), that has been replaced by a variable in <see cref="F:SysWeaver.LanguageTemplate.Text"/>.
@@ -14375,7 +15034,7 @@
             Any Dispose calls to objects not in the cache will call the disposer functions directly.
             Calling Dispose more than once does nothing.
             </summary>
-            <remarks>If a disposer function is supplied, this method may sleep a few milliseconds to make sure that objects returned concurrently are disposed too</remarks>
+            <remarks>If a disposer function is supplied and objects are in use, this method may sleep a few milliseconds to make sure that objects returned concurrently are disposed too</remarks>
         </member>
         <member name="F:SysWeaver.LimitedObjectPool`1.MaxCached">
             <summary>
@@ -15205,6 +15864,50 @@
             <summary>
             Must hold the lock
             </summary>
+        </member>
+        <member name="T:SysWeaver.MachineCrypto">
+            <summary>
+            Implements <see cref="M:SysWeaver.PlatformTools.Encrypt(System.ReadOnlySpan{System.Byte})"/> and <see cref="M:SysWeaver.PlatformTools.Decrypt(System.ReadOnlySpan{System.Byte})"/>.
+            </summary>
+            <remarks>
+            A random 256 bit key is created once per machine, sealed using <see cref="M:SysWeaver.IPlatformTools.MachineSeal(System.ReadOnlySpan{System.Byte})"/> and stored in the file
+            "SysWeaver.MachineKey" in <see cref="P:SysWeaver.IPlatformTools.DefaultKeyDir"/>, that only administrators can read or replace (see <see cref="T:SysWeaver.SecureFile"/>, applied when the
+            file is created or restored, and when an elevated process loads it). The key is unsealed once per process and cached.
+            Data is encrypted using AES-256-GCM, format: [Version:1][Nonce:12][Tag:16][CipherText:N].
+            </remarks>
+        </member>
+        <member name="F:SysWeaver.MachineCrypto.KeyFileName">
+            <summary>
+            Name of the key file (in <see cref="P:SysWeaver.IPlatformTools.DefaultKeyDir"/>).
+            </summary>
+        </member>
+        <member name="P:SysWeaver.MachineCrypto.KeyFile">
+            <summary>
+            The full name of the machine key file
+            </summary>
+        </member>
+        <member name="M:SysWeaver.MachineCrypto.ExportKey">
+            <summary>
+            Get a copy of the (unsealed) machine key, creates a new one if none exists.
+            Only used for backups (ServiceHost "backup_tpm" verb).
+            </summary>
+            <returns>The 32 byte key</returns>
+        </member>
+        <member name="M:SysWeaver.MachineCrypto.TryReadKey(System.Byte[]@)">
+            <summary>
+            Try to read the current machine key file (without creating one).
+            </summary>
+            <param name="key">The key, null if there is no key file or if it couldn't be unsealed</param>
+            <returns>null if there is no key file or it was unsealed, else the exception</returns>
+        </member>
+        <member name="M:SysWeaver.MachineCrypto.ImportKey(System.ReadOnlySpan{System.Byte},System.String@)">
+            <summary>
+            Replace the machine key (seal it and write the key file), the previous key file (if any) is kept as "[KeyFile].[timestamp].old".
+            Only used for restoring backups (ServiceHost "restore_tpm" verb).
+            </summary>
+            <param name="key">The 32 byte key</param>
+            <param name="oldKeyFile">The name of the previous key file backup, or null if there was no previous key file</param>
+            <returns>How the key was sealed</returns>
         </member>
         <member name="T:SysWeaver.DiscManagedFile">
             <summary>
@@ -17784,6 +18487,208 @@
             </summary>
             <param name="c">The instance to copy</param>
         </member>
+        <member name="T:SysWeaver.Net.NetConnectionProtocols">
+            <summary>
+            The protocol of a network connection (see <see cref="T:SysWeaver.Net.NetConnection"/>)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.NetConnectionProtocols.Tcp">
+            <summary>
+            A TCP connection (or listener)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.NetConnectionProtocols.Udp">
+            <summary>
+            A bound UDP port (UDP is connection less, there is no remote end point)
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Net.NetConnectionStates">
+            <summary>
+            The state of a network connection (the TCP states, see RFC 793)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.NetConnectionStates.Unknown">
+            <summary>
+            Unknown (or a UDP port, it has no state)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.NetConnectionStates.Closed">
+            <summary>
+            Closed
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.NetConnectionStates.Listen">
+            <summary>
+            Waiting for incoming connections (a listener)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.NetConnectionStates.SynSent">
+            <summary>
+            A connection request was sent, waiting for the answer
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.NetConnectionStates.SynReceived">
+            <summary>
+            A connection request was received and answered, waiting for the confirmation
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.NetConnectionStates.Established">
+            <summary>
+            An open connection, data can be sent both ways
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.NetConnectionStates.FinWait1">
+            <summary>
+            Closing: waiting for the remote end to confirm (or request) the close
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.NetConnectionStates.FinWait2">
+            <summary>
+            Closing: waiting for the remote end to close
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.NetConnectionStates.CloseWait">
+            <summary>
+            The remote end closed, waiting for the local end to close
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.NetConnectionStates.Closing">
+            <summary>
+            Both ends are closing at the same time
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.NetConnectionStates.LastAck">
+            <summary>
+            Waiting for the confirmation of the close
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.NetConnectionStates.TimeWait">
+            <summary>
+            Closed, waiting for delayed packets before the port can be reused
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.NetConnectionStates.DeleteTcb">
+            <summary>
+            The connection is being deleted
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Net.NetConnection">
+            <summary>
+            A network connection (or listener / bound port) of this computer, like a line of netstat
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.NetConnection.ToString">
+            <inheritdoc/>
+        </member>
+        <member name="F:SysWeaver.Net.NetConnection.Protocol">
+            <summary>
+            The protocol
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.NetConnection.LocalAddress">
+            <summary>
+            The local address (an IPv4 address mapped to IPv6 is returned as IPv4)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.NetConnection.LocalPort">
+            <summary>
+            The local port
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.NetConnection.RemoteAddress">
+            <summary>
+            The remote address, null for a listener or a UDP port (an IPv4 address mapped to IPv6 is returned as IPv4)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.NetConnection.RemotePort">
+            <summary>
+            The remote port, 0 for a listener or a UDP port
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.NetConnection.State">
+            <summary>
+            The state of the connection (<see cref="F:SysWeaver.Net.NetConnectionStates.Unknown"/> for UDP)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.NetConnection.ProcessId">
+            <summary>
+            The id of the process that owns the connection, 0 if unknown
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Net.NetConnection.Created">
+            <summary>
+            When the connection was created (UTC), default if unknown (not every platform tells)
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Net.INetConnections">
+            <summary>
+            Reads the network connections of this computer (implemented by the platform tools, see <see cref="T:SysWeaver.Net.NetConnections"/>)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.INetConnections.TryGetConnections(System.Collections.Generic.List{SysWeaver.Net.NetConnection},System.Boolean)">
+            <summary>
+            Get all network connections of this computer (TCP connections and listeners, and the bound UDP ports), with the owning process
+            </summary>
+            <param name="into">The connections are added to this list</param>
+            <param name="includeUdp">True to include the bound UDP ports</param>
+            <returns>True if successful, false if not supported (nothing was added)</returns>
+        </member>
+        <member name="T:SysWeaver.Net.NetConnections">
+            <summary>
+            The network connections of this computer (like netstat), and address classification
+            </summary>
+            <remarks>
+            The connections are read using the platform tools (<see cref="F:SysWeaver.PlatformTools.Current"/>) when they implement <see cref="T:SysWeaver.Net.INetConnections"/>
+            (SysWeaver.Common.Windows: the IP helper api, with the owning process and the creation time; SysWeaver.Common.Linux: /proc/net, with the owning process when it can be read).
+            Else the .NET network information is used (no owning process).
+            </remarks>
+        </member>
+        <member name="P:SysWeaver.Net.NetConnections.HavePlatformSupport">
+            <summary>
+            True if the platform tools read the connections (with the owning process), false if the .NET fallback is used
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.NetConnections.Get(System.Boolean)">
+            <summary>
+            Get all network connections of this computer
+            </summary>
+            <param name="includeUdp">True to include the bound UDP ports</param>
+            <returns>The connections</returns>
+        </member>
+        <member name="M:SysWeaver.Net.NetConnections.GetManaged(System.Collections.Generic.List{SysWeaver.Net.NetConnection},System.Boolean)">
+            <summary>
+            Read the connections using the .NET network information (no owning process or creation time)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Net.NetConnections.FromMibState(System.Int32)">
+            <summary>
+            Get the state from the number used by the IP helper api of Windows (MIB_TCP_STATE) and by the TCP state of Linux (/proc/net/tcp uses its own numbers, see <see cref="M:SysWeaver.Net.NetConnections.FromLinuxState(System.Int32)"/>)
+            </summary>
+            <param name="mibState">The MIB_TCP_STATE value (1 = closed ... 12 = delete tcb)</param>
+            <returns>The state</returns>
+        </member>
+        <member name="M:SysWeaver.Net.NetConnections.FromLinuxState(System.Int32)">
+            <summary>
+            Get the state from the number used in /proc/net/tcp on Linux (1 = established ... 11 = closing)
+            </summary>
+            <param name="linuxState">The state number</param>
+            <returns>The state</returns>
+        </member>
+        <member name="M:SysWeaver.Net.NetConnections.Normalize(System.Net.IPAddress)">
+            <summary>
+            Get an address where an IPv4 address mapped to IPv6 is returned as IPv4
+            </summary>
+            <param name="a">The address (may be null)</param>
+            <returns>The address</returns>
+        </member>
+        <member name="M:SysWeaver.Net.NetConnections.IsLocalOrLan(System.Net.IPAddress)">
+            <summary>
+            Test if an address is local or on a local network (not an internet address): unspecified, loopback, private (RFC 1918, IPv6 unique local),
+            link local, carrier grade NAT (100.64.0.0/10), multicast, broadcast and reserved addresses
+            </summary>
+            <param name="a">The address</param>
+            <returns>True if the address is local or on a local network (or null), false for an internet (public) address</returns>
+        </member>
         <member name="T:SysWeaver.NiceRound">
             <summary>
             Round values to "nice" (human friendly) numbers, such as 1, 2, 5, 10, 25, 100, 250 etc
@@ -19125,9 +20030,75 @@
             <param name="ex">Set to the exception on error</param>
             <returns>The folder</returns>
         </member>
+        <member name="F:SysWeaver.PathExt.BlockingAttributes">
+            <summary>
+            The Windows attributes that make a file system call fail with "access denied" (<see cref="T:System.UnauthorizedAccessException"/>):
+            <see cref="F:System.IO.FileAttributes.ReadOnly"/> blocks deleting and overwriting a file (and deleting a folder),
+            <see cref="F:System.IO.FileAttributes.Hidden"/> and <see cref="F:System.IO.FileAttributes.System"/> block overwriting a file (<see cref="F:System.IO.FileMode.Create"/>, <see cref="M:System.IO.File.Copy(System.String,System.String,System.Boolean)"/>).
+            </summary>
+        </member>
+        <member name="M:SysWeaver.PathExt.ClearBlockingAttributes(System.IO.FileSystemInfo)">
+            <summary>
+            Remove the attributes that block deleting or overwriting a file or folder on Windows: <see cref="F:System.IO.FileAttributes.ReadOnly"/>, <see cref="F:System.IO.FileAttributes.Hidden"/> and <see cref="F:System.IO.FileAttributes.System"/>.
+            Does nothing on other platforms (there the file permissions decide, and writing the attributes may change the mode bits).
+            </summary>
+            <param name="info">The file or folder (it's refreshed)</param>
+            <returns>True if any attribute was removed</returns>
+            <exception cref="T:System.UnauthorizedAccessException">If the attributes can't be changed</exception>
+            <exception cref="T:System.IO.IOException">If the attributes can't be changed</exception>
+        </member>
+        <member name="M:SysWeaver.PathExt.ClearBlockingFileAttributes(System.String)">
+            <summary>
+            Remove the attributes that block deleting or overwriting a file on Windows (<see cref="F:System.IO.FileAttributes.ReadOnly"/>, <see cref="F:System.IO.FileAttributes.Hidden"/> and <see cref="F:System.IO.FileAttributes.System"/>), if the file exists.
+            Does nothing on other platforms.
+            </summary>
+            <param name="filename">The file</param>
+            <returns>True if any attribute was removed</returns>
+            <exception cref="T:System.UnauthorizedAccessException">If the attributes can't be changed</exception>
+            <exception cref="T:System.IO.IOException">If the attributes can't be changed</exception>
+        </member>
+        <member name="M:SysWeaver.PathExt.ClearBlockingFolderAttributes(System.String)">
+            <summary>
+            Remove the attributes that block deleting a folder and its content on Windows (<see cref="F:System.IO.FileAttributes.ReadOnly"/>, <see cref="F:System.IO.FileAttributes.Hidden"/> and <see cref="F:System.IO.FileAttributes.System"/>),
+            from the folder and all files and sub folders in it (hidden and system entries included).
+            Links (reparse points, ex: a junction) are cleared but not followed, so nothing outside the folder is changed (<see cref="M:System.IO.Directory.Delete(System.String,System.Boolean)"/> removes a link, not its target).
+            Does nothing on other platforms.
+            </summary>
+            <param name="directory">The folder</param>
+            <returns>True if any attribute was removed</returns>
+            <remarks>Entries that can't be changed are skipped (the delete reports them).</remarks>
+        </member>
+        <member name="M:SysWeaver.PathExt.InternalDeleteFile(System.String)">
+            <summary>
+            Delete a file if it exists, a read only file is deleted too (on Windows the attribute is removed if the delete is denied)
+            </summary>
+            <param name="filename">The file to delete</param>
+        </member>
+        <member name="M:SysWeaver.PathExt.InternalDeleteDirectory(System.String,System.Boolean)">
+            <summary>
+            Delete a directory if it exists, read only content is deleted too (on Windows the attribute is removed if the delete is denied)
+            </summary>
+            <param name="directory">The directory to delete</param>
+            <param name="onlyEmpty">Only delete the directory if it's empty</param>
+            <returns>Null if the directory doesn't exists, a <see cref="T:SysWeaver.DirectoryNotEmptyException"/> if <paramref name="onlyEmpty"/> is true and the directory isn't empty</returns>
+        </member>
+        <member name="M:SysWeaver.PathExt.CopyOverwrite(System.String,System.String)">
+            <summary>
+            Copy a file, overwriting the destination, also if it's read only, hidden or system (on Windows those attributes are removed from the destination first)
+            </summary>
+            <param name="source">The file to copy</param>
+            <param name="dest">The file to overwrite or create</param>
+        </member>
+        <member name="M:SysWeaver.PathExt.PrepareOverwrite(System.IO.FileInfo)">
+            <summary>
+            Make an existing file overwritable: on Windows the read only, hidden and system attributes are removed (see <see cref="M:SysWeaver.PathExt.ClearBlockingAttributes(System.IO.FileSystemInfo)"/>),
+            on other platforms a read only file is made writable.
+            </summary>
+            <param name="file">The file that is about to be overwritten (may not exist)</param>
+        </member>
         <member name="M:SysWeaver.PathExt.TryDeleteFile(System.String,System.Int32,System.Int32)">
             <summary>
-            Delete a file if it exists.
+            Delete a file if it exists, a read only file is deleted too (on Windows the attribute is removed).
             If it fails, it's retried (up to retryCount attempts in total).
             On Windows a file that is open without <see cref="F:System.IO.FileShare.Delete"/> can't be deleted, on Linux an open file can always be deleted (unlinked, open handles stay valid).
             </summary>
@@ -19139,7 +20110,7 @@
         </member>
         <member name="M:SysWeaver.PathExt.TryDeleteFileAsync(System.String,System.Int32,System.Int32)">
             <summary>
-            Delete a file if it exists.
+            Delete a file if it exists, a read only file is deleted too (on Windows the attribute is removed).
             If it fails, it's retried (up to retryCount attempts in total).
             On Windows a file that is open without <see cref="F:System.IO.FileShare.Delete"/> can't be deleted, on Linux an open file can always be deleted (unlinked, open handles stay valid).
             </summary>
@@ -19148,6 +20119,18 @@
             <param name="delayInMs">Number of milli seconds to wait between any retries</param>
             <remarks>This method never throws, any exception is returned instead.</remarks>
             <returns>Null if the file doesn't exist anymore, else the exception</returns>
+        </member>
+        <member name="M:SysWeaver.PathExt.SetFileTimes(System.IO.FileInfo,System.DateTime,System.DateTime,System.DateTime)">
+            <summary>
+            Set the creation, last write and last access times of a file.
+            On Windows the file is opened once for all three (setting them one by one opens the file three times),
+            if it can't be opened for writing (ex: read only, or opened by someone else without write sharing) the times are set one by one.
+            On other platforms the times are set one by one (the creation time first: on Linux it can't be set, .NET sets the last write time instead).
+            </summary>
+            <param name="file">The file</param>
+            <param name="creationTimeUtc">The creation time (UTC)</param>
+            <param name="lastWriteTimeUtc">The last write time (UTC)</param>
+            <param name="lastAccessTimeUtc">The last access time (UTC)</param>
         </member>
         <member name="T:SysWeaver.PathExt.InternalMoveOp">
             <summary>
@@ -19232,7 +20215,7 @@
         </member>
         <member name="M:SysWeaver.PathExt.TryDeleteDirectory(System.String,System.Boolean,System.Int32,System.Int32)">
             <summary>
-            Delete a directory if it exists.
+            Delete a directory if it exists, read only, hidden and system content is deleted too (on Windows those attributes are removed if the delete is denied).
             If it fails, it's retried (up to retryCount attempts in total).
             </summary>
             <param name="directory">The directory to delete</param>
@@ -19244,7 +20227,7 @@
         </member>
         <member name="M:SysWeaver.PathExt.TryDeleteDirectoryAsync(System.String,System.Boolean,System.Int32,System.Int32)">
             <summary>
-            Delete a directory if it exists.
+            Delete a directory if it exists, read only, hidden and system content is deleted too (on Windows those attributes are removed if the delete is denied).
             If it fails, it's retried (up to retryCount attempts in total).
             </summary>
             <param name="directory">The directory to delete</param>
@@ -19297,6 +20280,53 @@
             </summary>
             <param name="dir">The directory</param>
             <returns>True if the directory have any files or sub directories</returns>
+        </member>
+        <member name="F:SysWeaver.PathExt.TouchInterval">
+            <summary>
+            The minimum time between updates of the last access time by <see cref="M:SysWeaver.PathExt.TouchAccess(System.IO.FileSystemInfo)"/>: 4 hours.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.PathExt.TouchAccess(System.IO.FileSystemInfo)">
+            <summary>
+            Mark a file (or folder) as used now, for pruning by last access time: sets the last access time to now unless it's already less than <see cref="F:SysWeaver.PathExt.TouchInterval"/> old.
+            Setting the time is a file system write (an open and a metadata update), so a file that is used often is only updated every few hours,
+            the pruning periods (days) are much longer. Failures are ignored.
+            </summary>
+            <param name="fi">The file or folder, the current last access time is read from it (it's refreshed by the file system on first use if needed)</param>
+            <returns>True if the time was set</returns>
+        </member>
+        <member name="M:SysWeaver.PathExt.IsUnusedSince(System.IO.FileInfo,System.DateTime)">
+            <summary>
+            Check if a file hasn't been accessed since a time, for pruning files found by an enumeration (DirectoryInfo.GetFiles / EnumerateFiles):
+            the time from the enumeration is used, and if the file looks unused the time is read again (the file may have been used since the enumeration).
+            So only the files to delete cost a file system call.
+            </summary>
+            <param name="fi">A file from an enumeration (or any file info, refreshed if needed)</param>
+            <param name="utc">The time (UTC)</param>
+            <returns>True if the file exists and the last access time is before <paramref name="utc"/></returns>
+        </member>
+        <member name="M:SysWeaver.PathExt.IsUnchangedSince(System.IO.FileInfo,System.DateTime)">
+            <summary>
+            Check if a file hasn't been written since a time, for pruning files found by an enumeration (DirectoryInfo.GetFiles / EnumerateFiles):
+            the time from the enumeration is used, and if the file looks unchanged the time is read again (the file may have been written since the enumeration).
+            So only the files to delete cost a file system call.
+            </summary>
+            <param name="fi">A file from an enumeration (or any file info, refreshed if needed)</param>
+            <param name="utc">The time (UTC)</param>
+            <returns>True if the file exists and the last write time is before <paramref name="utc"/></returns>
+        </member>
+        <member name="M:SysWeaver.PathExt.TryCombineRelative(System.String@,System.String,System.String)">
+            <summary>
+            Combine a folder with a relative name that came from someone else (a remote peer, a request), refusing anything that could leave the folder
+            (path traversal): a rooted name ("/x", "C:\x", "\\server\x"), a ".." segment, a NUL char, on Windows a ':' (a drive or an NTFS stream),
+            a name the file system can't have (too long), and a result that isn't inside the folder (compared with a trailing separator, so "C:\data2" is
+            not inside "C:\data"; case insensitive on Windows). Both '/' and '\' separate segments. The check is on the names (a symbolic link inside
+            the folder can still point outside).
+            </summary>
+            <param name="path">The full path, null if refused</param>
+            <param name="folder">The folder (trusted)</param>
+            <param name="relativeName">The relative name (untrusted), ex: "sub/file.txt"</param>
+            <returns>True if the path is inside the folder</returns>
         </member>
         <member name="M:SysWeaver.PathExt.IsWeb(System.String)">
             <summary>
@@ -19415,8 +20445,19 @@
             If the folder exist and <paramref name="forceSetup"/> is false nothing will be done.
             </summary>
             <param name="path">The folder to setup</param>
-            <param name="forceSetup">If true the enabling of all access and disabling indexing will be enforced, if false it will only be applied if the folder was created (failures to set up the folder are ignored)</param>
+            <param name="forceSetup">If true and the folder exists, the folder itself is checked and set up if needed (see <see cref="M:SysWeaver.PathExt.EnsureAllAccess(System.String)"/>, cheap),
+            if false nothing is done to an existing folder. A created folder is always set up (failures to set up the folder are ignored)</param>
             <returns>The full path, or null if the folder couldn't be created (never throws)</returns>
+        </member>
+        <member name="M:SysWeaver.PathExt.EnsureAllAccess(System.String)">
+            <summary>
+            Make an existing folder accessible to everyone if it isn't already, checking only the folder itself.
+            On Windows this is <see cref="M:SysWeaver.PathExt.AllowAllAccess(System.String)"/> (it only reads the rules of the folder, and only writes them if the rule is missing).
+            On other platforms the mode bits of the folder are checked, and only if they don't give everyone full access is <see cref="M:SysWeaver.PathExt.AllowAllAccess(System.String)"/> used
+            (on Linux that processes all of the content, which is slow for large folders).
+            </summary>
+            <param name="folder">The folder</param>
+            <returns>True if successful (or if the folder doesn't exist), false on error (never throws)</returns>
         </member>
         <member name="M:SysWeaver.PathExt.SetupDataFolder(System.String)">
             <summary>
@@ -20085,6 +21126,44 @@
             Never null in practice, falls back to a <see cref="T:SysWeaver.DummyPlatformTools"/>.
             </summary>
         </member>
+        <member name="M:SysWeaver.PlatformTools.Encrypt(System.ReadOnlySpan{System.Byte})">
+            <summary>
+            Encrypt data so that it can only be decrypted on this machine (using the TPM if available, else a software fallback, see <see cref="P:SysWeaver.PlatformTools.MachineKeyMethod"/>).
+            Uses AES-256-GCM with a per machine key that is sealed by <see cref="M:SysWeaver.IPlatformTools.MachineSeal(System.ReadOnlySpan{System.Byte})"/> and stored in <see cref="P:SysWeaver.IPlatformTools.DefaultKeyDir"/>.
+            </summary>
+            <param name="data">The data to encrypt</param>
+            <returns>The encrypted data (29 bytes larger than the input)</returns>
+        </member>
+        <member name="M:SysWeaver.PlatformTools.Decrypt(System.ReadOnlySpan{System.Byte})">
+            <summary>
+            Decrypt data that was encrypted using <see cref="M:SysWeaver.PlatformTools.Encrypt(System.ReadOnlySpan{System.Byte})"/> on this machine.
+            </summary>
+            <param name="data">The encrypted data</param>
+            <returns>The decrypted data</returns>
+            <exception cref="T:System.Security.Cryptography.CryptographicException">If the data is invalid, tampered with or encrypted on another machine</exception>
+        </member>
+        <member name="P:SysWeaver.PlatformTools.MachineKeyMethod">
+            <summary>
+            How the machine key used by <see cref="M:SysWeaver.PlatformTools.Encrypt(System.ReadOnlySpan{System.Byte})"/> and <see cref="M:SysWeaver.PlatformTools.Decrypt(System.ReadOnlySpan{System.Byte})"/> is protected (loads or creates the key).
+            </summary>
+        </member>
+        <member name="P:SysWeaver.PlatformTools.MachineKeyExists">
+            <summary>
+            True if a machine key file exists (doesn't load or create the key), if false nothing has been encrypted using <see cref="M:SysWeaver.PlatformTools.Encrypt(System.ReadOnlySpan{System.Byte})"/> on this machine (or the key was lost).
+            </summary>
+        </member>
+        <member name="M:SysWeaver.PlatformTools.DescribeMachineKey">
+            <summary>
+            Describe the TPM, the software fallback and the machine key (nothing is created or changed, the key isn't unsealed), ex: for the "-Info" option of tools.
+            </summary>
+            <returns>The lines of text</returns>
+        </member>
+        <member name="M:SysWeaver.PlatformTools.DescribeTpm">
+            <summary>
+            A one line summary of the TPM, ex: "TPM 2.0 (INTC, firmware 1.2.3)" or "No TPM found, using the software fallback (...)"
+            </summary>
+            <returns>The summary</returns>
+        </member>
         <member name="T:SysWeaver.IPlatformTools">
             <summary>
             Platform (OS) specific functionality, implemented in separate platform assemblies and accessed through <see cref="F:SysWeaver.PlatformTools.Current"/>.
@@ -20133,6 +21212,23 @@
             </summary>
             <returns>True if the reboot was initiated (and supported)</returns>
         </member>
+        <member name="P:SysWeaver.IPlatformTools.AdminUserName">
+            <summary>
+            The name of the built-in administrator account (Windows: the local account with RID 500, usually "Administrator"; Linux: "root"),
+            used by <see cref="M:SysWeaver.IPlatformTools.UnblockUser(System.String)"/> when no user name is given.
+            Null if <see cref="M:SysWeaver.IPlatformTools.UnblockUser(System.String)"/> isn't supported.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.IPlatformTools.UnblockUser(System.String)">
+            <summary>
+            Unblock a user account that was locked (ex: after too many failed logins caused by RDP or SSH password spraying).
+            Windows: clears the "disabled" and "locked out" flags of a local account (same as "net user NAME /active:yes").
+            Linux: resets the failed login counters of pam_faillock ("faillock --user NAME --reset") and pam_tally2 (when installed).
+            The process must run elevated (Windows) or as root / with password less sudo (Linux).
+            </summary>
+            <param name="userName">The name of the (local) user, null or empty for the built-in administrator account (<see cref="P:SysWeaver.IPlatformTools.AdminUserName"/>)</param>
+            <returns>null if successful, else the exception that occurred (ex: a <see cref="T:System.NotSupportedException"/> if not supported)</returns>
+        </member>
         <member name="M:SysWeaver.IPlatformTools.MakeDirectoryAccessableToEveryOne(System.String)">
             <summary>
             Make a directory accessible to all users
@@ -20156,6 +21252,107 @@
             </summary>
             <param name="file">The file</param>
             <returns>null if successful (or nothing needed to be done), else the exception that occurred</returns>
+        </member>
+        <member name="M:SysWeaver.IPlatformTools.MachineSeal(System.ReadOnlySpan{System.Byte})">
+            <summary>
+            Seal (protect) a small secret (ex: a 32 byte key) so that it can only be unsealed on this machine.
+            Uses the TPM if available, else a software fallback (Windows: DPAPI machine scope, Linux: obfuscated with the machine-id, rely on file permissions).
+            The first byte of the result is the <see cref="T:SysWeaver.MachineSealMethod"/> used.
+            </summary>
+            <param name="secret">The secret to seal (keep it small, max 128 bytes)</param>
+            <returns>The sealed data, pass to <see cref="M:SysWeaver.IPlatformTools.MachineUnseal(System.ReadOnlySpan{System.Byte})"/> to get the secret back</returns>
+        </member>
+        <member name="M:SysWeaver.IPlatformTools.MachineUnseal(System.ReadOnlySpan{System.Byte})">
+            <summary>
+            Unseal a secret that was sealed using <see cref="M:SysWeaver.IPlatformTools.MachineSeal(System.ReadOnlySpan{System.Byte})"/> on this machine.
+            </summary>
+            <param name="sealedData">The sealed data</param>
+            <returns>The secret</returns>
+            <exception cref="T:System.Exception">On failure (ex: other machine, TPM cleared, no access to the TPM)</exception>
+        </member>
+        <member name="M:SysWeaver.IPlatformTools.GetMachineSealInfo">
+            <summary>
+            Get information about the TPM (if any) and the software fallback used by <see cref="M:SysWeaver.IPlatformTools.MachineSeal(System.ReadOnlySpan{System.Byte})"/>, nothing is created or changed.
+            </summary>
+            <returns>The information</returns>
+        </member>
+        <member name="T:SysWeaver.MachineSealInfo">
+            <summary>
+            Information about the TPM and the software fallback of <see cref="M:SysWeaver.IPlatformTools.MachineSeal(System.ReadOnlySpan{System.Byte})"/> (see <see cref="M:SysWeaver.IPlatformTools.GetMachineSealInfo"/>).
+            </summary>
+        </member>
+        <member name="P:SysWeaver.MachineSealInfo.TpmPresent">
+            <summary>
+            True if a TPM was found
+            </summary>
+        </member>
+        <member name="P:SysWeaver.MachineSealInfo.TpmUsable">
+            <summary>
+            True if this process can use the TPM (it's present, a supported version and accessible)
+            </summary>
+        </member>
+        <member name="P:SysWeaver.MachineSealInfo.TpmVersion">
+            <summary>
+            The TPM version, ex: "2.0", null if unknown
+            </summary>
+        </member>
+        <member name="P:SysWeaver.MachineSealInfo.Manufacturer">
+            <summary>
+            The TPM manufacturer (vendor id), ex: "INTC", null if unknown
+            </summary>
+        </member>
+        <member name="P:SysWeaver.MachineSealInfo.Firmware">
+            <summary>
+            The TPM firmware version, null if unknown
+            </summary>
+        </member>
+        <member name="P:SysWeaver.MachineSealInfo.Details">
+            <summary>
+            Other details (ex: the device, the provider), null if none
+            </summary>
+        </member>
+        <member name="P:SysWeaver.MachineSealInfo.Problem">
+            <summary>
+            Why the TPM can't be used, null if it can
+            </summary>
+        </member>
+        <member name="P:SysWeaver.MachineSealInfo.Fallback">
+            <summary>
+            A description of the software fallback (used when the TPM can't be used)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.MachineSealInfo.DescribeVendor(System.String)">
+            <summary>
+            Describe a TPM vendor id (the TCG vendor id registry), ex: "INTC" => "INTC (Intel)"
+            </summary>
+            <param name="vendorId">The vendor id, ex: "INTC"</param>
+            <returns>The vendor id with the name if known, null if null or empty</returns>
+        </member>
+        <member name="M:SysWeaver.MachineSealInfo.ToString">
+            <summary>
+            A one line summary, ex: "TPM 2.0 (INTC, firmware 1.2.3)" or "No TPM (...)"
+            </summary>
+            <returns>The summary</returns>
+        </member>
+        <member name="T:SysWeaver.MachineSealMethod">
+            <summary>
+            How a secret was sealed using <see cref="M:SysWeaver.IPlatformTools.MachineSeal(System.ReadOnlySpan{System.Byte})"/> (the first byte of the sealed data).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.MachineSealMethod.None">
+            <summary>
+            Not sealed / unknown
+            </summary>
+        </member>
+        <member name="F:SysWeaver.MachineSealMethod.Tpm">
+            <summary>
+            Sealed using the TPM (hardware bound)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.MachineSealMethod.Software">
+            <summary>
+            Software fallback (Windows: DPAPI machine scope, Linux: machine-id obfuscation + file permissions).
+            </summary>
         </member>
         <member name="T:SysWeaver.DummyPlatformTools">
             <summary>
@@ -20209,6 +21406,18 @@
             </summary>
             <returns>Always false.</returns>
         </member>
+        <member name="P:SysWeaver.DummyPlatformTools.AdminUserName">
+            <summary>
+            Not supported, always null.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.DummyPlatformTools.UnblockUser(System.String)">
+            <summary>
+            Not supported.
+            </summary>
+            <param name="userName">Ignored.</param>
+            <returns>Always a <see cref="T:System.NotSupportedException"/>.</returns>
+        </member>
         <member name="M:SysWeaver.DummyPlatformTools.MakeDirectoryAccessableToEveryOne(System.String)">
             <summary>
             Does nothing.
@@ -20229,6 +21438,25 @@
             </summary>
             <param name="file">Ignored.</param>
             <returns>Always null (reported as success).</returns>
+        </member>
+        <member name="M:SysWeaver.DummyPlatformTools.MachineSeal(System.ReadOnlySpan{System.Byte})">
+            <summary>
+            Not supported.
+            </summary>
+            <param name="secret">Ignored.</param>
+            <returns>Never returns.</returns>
+            <exception cref="T:System.NotSupportedException">Always</exception>
+        </member>
+        <member name="M:SysWeaver.DummyPlatformTools.MachineUnseal(System.ReadOnlySpan{System.Byte})">
+            <summary>
+            Not supported.
+            </summary>
+            <param name="sealedData">Ignored.</param>
+            <returns>Never returns.</returns>
+            <exception cref="T:System.NotSupportedException">Always</exception>
+        </member>
+        <member name="M:SysWeaver.DummyPlatformTools.GetMachineSealInfo">
+            <inheritdoc/>
         </member>
         <member name="M:SysWeaver.DummyPlatformTools.GetStats">
             <summary>
@@ -20264,6 +21492,35 @@
             The given string must start with one of the pre-defined prefixes or the behaviour is undefined (it may return a wrong prefix, String.Empty or throw an IndexOutOfRangeException).
             If no prefixes are given the function always returns String.Empty, if one is given that prefix is always returned.
             When several prefixes match, the longest one is returned</returns>
+        </member>
+        <member name="T:SysWeaver.PruneThrottle">
+            <summary>
+            Limits how often a cache folder is pruned, shared by all processes using a marker file in the folder (the last write time of the marker is the last prune).
+            </summary>
+            <remarks>
+            Pruning a large cache folder means enumerating every file in it, many short lived processes (ex: build tools) using the same cache
+            would otherwise spend most of their time pruning the same folder at exit.
+            The claim isn't atomic: processes racing for an expired marker may all prune, that is harmless (deletes of already deleted files are ignored).
+            </remarks>
+        </member>
+        <member name="F:SysWeaver.PruneThrottle.MarkerName">
+            <summary>
+            The name of the marker file, starts with a dot so that it never looks like a cache entry (hash names and meta data names).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.PruneThrottle.DefaultInterval">
+            <summary>
+            The default minimum time between prunes of a folder.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.PruneThrottle.TryClaim(System.String,System.Nullable{System.TimeSpan})">
+            <summary>
+            Claim the right to prune a folder, returns false if the folder was pruned (by any process) less than <paramref name="minInterval"/> ago.
+            A successful claim marks the folder as pruned now.
+            </summary>
+            <param name="folder">The folder to prune</param>
+            <param name="minInterval">The minimum time between prunes, defaults to <see cref="F:SysWeaver.PruneThrottle.DefaultInterval"/></param>
+            <returns>True if the caller should prune the folder now</returns>
         </member>
         <member name="T:SysWeaver.PushMessage">
             <summary>
@@ -21017,70 +22274,83 @@
             Typically used for file system operations that can fail temporarily (files locked by another process, anti virus scanners etc).
             </summary>
             <remarks>
-            Any exception triggers a retry (there is no filtering), when all attempts have failed the last exception is re-thrown.
+            By default any exception triggers a retry, pass a shouldRetry filter to only retry some exceptions (others are thrown at once, ex: <see cref="F:SysWeaver.Retry.UnlessNotFound"/>).
+            When all attempts have failed the last exception is re-thrown.
             </remarks>
         </member>
-        <member name="M:SysWeaver.Retry.Op(System.Action,System.Int32,System.Int32)">
+        <member name="F:SysWeaver.Retry.UnlessNotFound">
+            <summary>
+            A retry filter that doesn't retry when a file or folder doesn't exist (<see cref="T:System.IO.FileNotFoundException"/> and <see cref="T:System.IO.DirectoryNotFoundException"/>, waiting won't make it appear),
+            all other exceptions are retried.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Retry.Op(System.Action,System.Int32,System.Int32,System.Func{System.Exception,System.Boolean})">
             <summary>
             Retry an operation
             </summary>
             <param name="op">The operation to perform</param>
             <param name="retryCount">The maximum number of attempts in total (not the number of retries), values less than two means a single attempt</param>
             <param name="delayInMs">Number of milli seconds to wait between attempts</param>
+            <param name="shouldRetry">Decides if an exception is retried (else it's thrown at once), null to retry all exceptions</param>
             <exception cref="T:System.Exception">The exception thrown by the last attempt</exception>
             <remarks>Blocks the calling thread between attempts (<see cref="M:System.Threading.Thread.Sleep(System.Int32)"/>)</remarks>
         </member>
-        <member name="M:SysWeaver.Retry.Op``1(System.Func{``0},System.Int32,System.Int32)">
+        <member name="M:SysWeaver.Retry.Op``1(System.Func{``0},System.Int32,System.Int32,System.Func{System.Exception,System.Boolean})">
             <summary>
             Retry an operation
             </summary>
             <param name="op">The operation to perform</param>
             <param name="retryCount">The maximum number of attempts in total (not the number of retries), values less than two means a single attempt</param>
             <param name="delayInMs">Number of milli seconds to wait between attempts</param>
+            <param name="shouldRetry">Decides if an exception is retried (else it's thrown at once), null to retry all exceptions</param>
             <typeparam name="R">The result type</typeparam>
             <returns>The result of the first successful attempt</returns>
             <exception cref="T:System.Exception">The exception thrown by the last attempt</exception>
             <remarks>Blocks the calling thread between attempts (<see cref="M:System.Threading.Thread.Sleep(System.Int32)"/>)</remarks>
         </member>
-        <member name="M:SysWeaver.Retry.OpAsync(System.Func{System.Threading.Tasks.Task},System.Int32,System.Int32)">
+        <member name="M:SysWeaver.Retry.OpAsync(System.Func{System.Threading.Tasks.Task},System.Int32,System.Int32,System.Func{System.Exception,System.Boolean})">
             <summary>
             Retry an operation
             </summary>
             <param name="op">The operation to perform</param>
             <param name="retryCount">The maximum number of attempts in total (not the number of retries), values less than two means a single attempt</param>
             <param name="delayInMs">Number of milli seconds to wait between attempts</param>
+            <param name="shouldRetry">Decides if an exception is retried (else it's thrown at once), null to retry all exceptions</param>
             <returns>A task that completes when an attempt succeeded, it faults with the exception of the last attempt if all attempts failed</returns>
         </member>
-        <member name="M:SysWeaver.Retry.OpAsync``1(System.Func{System.Threading.Tasks.Task{``0}},System.Int32,System.Int32)">
+        <member name="M:SysWeaver.Retry.OpAsync``1(System.Func{System.Threading.Tasks.Task{``0}},System.Int32,System.Int32,System.Func{System.Exception,System.Boolean})">
             <summary>
             Retry an operation
             </summary>
             <param name="op">The operation to perform</param>
             <param name="retryCount">The maximum number of attempts in total (not the number of retries), values less than two means a single attempt</param>
             <param name="delayInMs">Number of milli seconds to wait between attempts</param>
+            <param name="shouldRetry">Decides if an exception is retried (else it's thrown at once), null to retry all exceptions</param>
             <typeparam name="R">The result type</typeparam>
             <returns>The result of the first successful attempt, the task faults with the exception of the last attempt if all attempts failed</returns>
         </member>
-        <member name="M:SysWeaver.Retry.OpAsync(System.Func{System.Threading.Tasks.ValueTask},System.Int32,System.Int32)">
+        <member name="M:SysWeaver.Retry.OpAsync(System.Func{System.Threading.Tasks.ValueTask},System.Int32,System.Int32,System.Func{System.Exception,System.Boolean})">
             <summary>
             Retry an operation
             </summary>
             <param name="op">The operation to perform</param>
             <param name="retryCount">The maximum number of attempts in total (not the number of retries), values less than two means a single attempt</param>
             <param name="delayInMs">Number of milli seconds to wait between attempts</param>
+            <param name="shouldRetry">Decides if an exception is retried (else it's thrown at once), null to retry all exceptions</param>
             <returns>A value task that completes when an attempt succeeded, it faults with the exception of the last attempt if all attempts failed</returns>
             <remarks>
             If the first attempt returns a successfully completed value task it's returned as is (no allocation).
             If the first attempt throws synchronously and it's the last attempt, the exception is thrown synchronously (instead of returning a faulted value task).
             </remarks>
         </member>
-        <member name="M:SysWeaver.Retry.OpAsync``1(System.Func{System.Threading.Tasks.ValueTask{``0}},System.Int32,System.Int32)">
+        <member name="M:SysWeaver.Retry.OpAsync``1(System.Func{System.Threading.Tasks.ValueTask{``0}},System.Int32,System.Int32,System.Func{System.Exception,System.Boolean})">
             <summary>
             Retry an operation
             </summary>
             <param name="op">The operation to perform</param>
             <param name="retryCount">The maximum number of attempts in total (not the number of retries), values less than two means a single attempt</param>
             <param name="delayInMs">Number of milli seconds to wait between attempts</param>
+            <param name="shouldRetry">Decides if an exception is retried (else it's thrown at once), null to retry all exceptions</param>
             <typeparam name="R">The result type</typeparam>
             <returns>The result of the first successful attempt, the value task faults with the exception of the last attempt if all attempts failed</returns>
             <remarks>
@@ -21088,23 +22358,25 @@
             If the first attempt throws synchronously and it's the last attempt, the exception is thrown synchronously (instead of returning a faulted value task).
             </remarks>
         </member>
-        <member name="M:SysWeaver.Retry.OpAsync(System.Action,System.Int32,System.Int32)">
+        <member name="M:SysWeaver.Retry.OpAsync(System.Action,System.Int32,System.Int32,System.Func{System.Exception,System.Boolean})">
             <summary>
             Retry an operation
             </summary>
             <param name="op">The operation to perform</param>
             <param name="retryCount">The maximum number of attempts in total (not the number of retries), values less than two means a single attempt</param>
             <param name="delayInMs">Number of milli seconds to wait between attempts</param>
+            <param name="shouldRetry">Decides if an exception is retried (else it's thrown at once), null to retry all exceptions</param>
             <returns>A task that completes when an attempt succeeded, it faults with the exception of the last attempt if all attempts failed</returns>
             <remarks>The operation is synchronous, but the delay between attempts is async (no thread is blocked while waiting)</remarks>
         </member>
-        <member name="M:SysWeaver.Retry.OpAsync``1(System.Func{``0},System.Int32,System.Int32)">
+        <member name="M:SysWeaver.Retry.OpAsync``1(System.Func{``0},System.Int32,System.Int32,System.Func{System.Exception,System.Boolean})">
             <summary>
             Retry an operation
             </summary>
             <param name="op">The operation to perform</param>
             <param name="retryCount">The maximum number of attempts in total (not the number of retries), values less than two means a single attempt</param>
             <param name="delayInMs">Number of milli seconds to wait between attempts</param>
+            <param name="shouldRetry">Decides if an exception is retried (else it's thrown at once), null to retry all exceptions</param>
             <typeparam name="R">The result type</typeparam>
             <returns>The result of the first successful attempt, the task faults with the exception of the last attempt if all attempts failed</returns>
             <remarks>The operation is synchronous, but the delay between attempts is async (no thread is blocked while waiting)</remarks>
@@ -21139,6 +22411,23 @@
         <member name="F:SysWeaver.Roles.Service">
             <summary>
             API's that is intended to be consumed by some service
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Roles.ServiceSync">
+            <summary>
+            API's that folder synchronization clients (ex: SwSyncTool, FolderSyncer) use to push and pull folders.
+            A scoped service token ("service_sync"), so an API key with only this token can sync folders but not call other service API's.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Roles.AnyUser">
+            <summary>
+            Any logged in user: an ordinary user, or an API key that has the "*" token.
+            Same as "" alone, but can be combined with other tokens, ex: <see cref="F:SysWeaver.Roles.ServiceOrAnyUser"/>.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Roles.ServiceOrAnyUser">
+            <summary>
+            API's that any logged in user and any service (an API key with a "service" token) may use
             </summary>
         </member>
         <member name="F:SysWeaver.Roles.AdminOps">
@@ -21204,6 +22493,11 @@
         <member name="F:SysWeaver.Roles.DevAdminOpsTokens">
             <summary>
             The lower cased tokens of <see cref="F:SysWeaver.Roles.DevAdminOps"/>.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Roles.ServiceSyncTokens">
+            <summary>
+            The lower cased tokens of <see cref="F:SysWeaver.Roles.ServiceSync"/>.
             </summary>
         </member>
         <member name="T:SysWeaver.Scheduler">
@@ -21442,6 +22736,78 @@
             The entry being executed by the current async flow (used to detect an entry disposing itself)
             </summary>
         </member>
+        <member name="T:SysWeaver.SealedValue">
+            <summary>
+            Helpers for secret values (passwords, API keys) sealed to this machine using <see cref="M:SysWeaver.PlatformTools.Encrypt(System.ReadOnlySpan{System.Byte})"/>.
+            A sealed value is the text <see cref="F:SysWeaver.SealedValue.Prefix"/> followed by the Base64 encoded encrypted UTF-8 bytes of the value.
+            </summary>
+            <remarks>
+            Sealed values are transparently unsealed by <see cref="T:SysWeaver.ApiKeyParams"/>, <see cref="T:SysWeaver.CredentialParams"/> and the SimpleAuthorizer (user lines), so a credentials file (or an inline value) can be sealed in place.
+            The prefix never starts with '#' (a comment in credential files) and never contains ':' or '|' (field separators), and Base64 contains neither.
+            A sealed value can be any part of a line, ex: "user:!SwSealed1!..." or "user:!SwSealed1!...:tokens:domain", <see cref="M:SysWeaver.SealedValue.UnsealText(System.String)"/> replaces every sealed value in a text with it's plain text,
+            so the unsealed line is identical to the line before it was sealed (and parsed the same way).
+            </remarks>
+        </member>
+        <member name="F:SysWeaver.SealedValue.Prefix">
+            <summary>
+            The prefix of a sealed value
+            </summary>
+        </member>
+        <member name="M:SysWeaver.SealedValue.IsSealed(System.String)">
+            <summary>
+            Check if a value is sealed (starts with <see cref="F:SysWeaver.SealedValue.Prefix"/>)
+            </summary>
+            <param name="value">The value, may be null</param>
+            <returns>True if sealed</returns>
+        </member>
+        <member name="M:SysWeaver.SealedValue.ContainsSealed(System.String)">
+            <summary>
+            Check if a text contains a sealed value (anywhere)
+            </summary>
+            <param name="text">The text, may be null</param>
+            <returns>True if the text contains a sealed value</returns>
+        </member>
+        <member name="M:SysWeaver.SealedValue.Seal(System.String)">
+            <summary>
+            Seal a value (to this machine), returns the value unchanged if it's already sealed (or null / empty).
+            </summary>
+            <param name="value">The value to seal</param>
+            <returns>The sealed value</returns>
+        </member>
+        <member name="M:SysWeaver.SealedValue.Unseal(System.String)">
+            <summary>
+            Unseal a value, returns the value unchanged if it's not sealed.
+            </summary>
+            <param name="value">The (possibly) sealed value</param>
+            <returns>The unsealed value</returns>
+            <exception cref="T:System.Exception">The value is sealed but can't be unsealed (corrupt or sealed on another machine)</exception>
+        </member>
+        <member name="M:SysWeaver.SealedValue.FindSealed(System.String,System.Int32,System.Int32@)">
+            <summary>
+            Find the next sealed value in a text.
+            </summary>
+            <param name="text">The text</param>
+            <param name="start">The index to start searching at</param>
+            <param name="length">The length of the sealed value (prefix and Base64 data)</param>
+            <returns>The index of the sealed value, or -1 if no more sealed values are found</returns>
+        </member>
+        <member name="M:SysWeaver.SealedValue.UnsealText(System.String)">
+            <summary>
+            Unseal all sealed values in a text (a line), the rest of the text is unchanged.
+            </summary>
+            <param name="text">The text</param>
+            <returns>The text with all sealed values replaced by the plain text values (the same instance if nothing was sealed)</returns>
+            <exception cref="T:System.Exception">A sealed value can't be unsealed (corrupt or sealed on another machine)</exception>
+        </member>
+        <member name="M:SysWeaver.SealedValue.UnsealCredentialLine(System.String)">
+            <summary>
+            Unseal a credential line, ex: "key", "user:password" or "user:password:tokens:domain" where (a part of) the key / password is sealed.
+            Same as <see cref="M:SysWeaver.SealedValue.UnsealText(System.String)"/>.
+            </summary>
+            <param name="line">The line</param>
+            <returns>The line with the sealed parts unsealed</returns>
+            <exception cref="T:System.Exception">A sealed value can't be unsealed (corrupt or sealed on another machine)</exception>
+        </member>
         <member name="T:SysWeaver.Search.ITextRanker">
             <summary>
             Interface to a similarity ranker, ranks texts against the search text that the ranker was created with (see <see cref="M:SysWeaver.Search.ITextSearch.CreateRanker(System.String)"/>)
@@ -21554,6 +22920,60 @@
             <summary>
             A thread safe searcher that ranks all content (a linear scan) on every search using a <see cref="T:SysWeaver.Search.SimpleTextSearch.Ranker"/>.
             </summary>
+        </member>
+        <member name="T:SysWeaver.SecureFile">
+            <summary>
+            Helpers for files that only administrators may read or change (ex: the machine key file).
+            </summary>
+        </member>
+        <member name="M:SysWeaver.SecureFile.RestrictDirectoryToAdministrators(System.String)">
+            <summary>
+            Restrict a directory (and what is created in it) to administrators: on Windows SYSTEM and Administrators get full control (inherited by the content),
+            nothing is inherited from the parent and the owner is set to Administrators; on Unix the owner is set to root (when running as root) and the mode to 0700.
+            Must be called by an elevated process.
+            </summary>
+            <param name="directory">The directory</param>
+            <exception cref="T:System.UnauthorizedAccessException">Not allowed to change the access rules or the owner</exception>
+        </member>
+        <member name="M:SysWeaver.SecureFile.IsDirectoryRestrictedToAdministrators(System.String)">
+            <summary>
+            Check if a directory is restricted to administrators (see <see cref="M:SysWeaver.SecureFile.RestrictDirectoryToAdministrators(System.String)"/>): owned by Administrators or SYSTEM (root on Unix)
+            and no access for anyone else.
+            </summary>
+            <param name="directory">The directory</param>
+            <returns>True if restricted</returns>
+        </member>
+        <member name="M:SysWeaver.SecureFile.EnsureAdministratorDirectory(System.String)">
+            <summary>
+            Create a directory that only administrators can access (see <see cref="M:SysWeaver.SecureFile.RestrictDirectoryToAdministrators(System.String)"/>), or secure an existing one:
+            if an existing directory isn't restricted (ex: created by another user first), it and all of it's content is restricted (and owned by Administrators / root).
+            Must be called by an elevated process.
+            </summary>
+            <param name="directory">The directory</param>
+            <exception cref="T:System.UnauthorizedAccessException">Not an elevated process, or the access rules couldn't be changed</exception>
+        </member>
+        <member name="M:SysWeaver.SecureFile.RestrictToAdministrators(System.String)">
+            <summary>
+            Restrict a file to administrators: on Windows SYSTEM and Administrators get full control, nothing is inherited and the owner is set to Administrators (if allowed);
+            on Unix the mode is set to 0600 (read / write for the owner only).
+            </summary>
+            <param name="fileName">The file</param>
+            <exception cref="T:System.UnauthorizedAccessException">Not allowed to change the access rules</exception>
+        </member>
+        <member name="M:SysWeaver.SecureFile.IsRestrictedToAdministrators(System.String)">
+            <summary>
+            Check if a file is restricted to administrators (see <see cref="M:SysWeaver.SecureFile.RestrictToAdministrators(System.String)"/>): on Windows no access rule for anyone but SYSTEM and Administrators,
+            on Unix no access for the group or others.
+            </summary>
+            <param name="fileName">The file</param>
+            <returns>True if restricted</returns>
+        </member>
+        <member name="M:SysWeaver.SecureFile.TryRestrictToAdministrators(System.String)">
+            <summary>
+            Restrict a file to administrators if it isn't, ignoring failures (ex: not elevated).
+            </summary>
+            <param name="fileName">The file</param>
+            <returns>True if the file is restricted (now or already)</returns>
         </member>
         <member name="T:SysWeaver.SecureRngExt">
             <summary>
@@ -23298,7 +24718,8 @@
             <param name="name">The name of the statistics</param>
             <param name="value">The value (may be null)</param>
             <param name="desc">A description of the statistics</param>
-            <param name="format">The raw "TypeName|Format" string, null to use the clean type name of the value (String if the value is null)</param>
+            <param name="format">The raw "TypeName|Format" string, null to use the clean type name of the value (String if the value is null).
+            A bare format (ex: a <see cref="T:SysWeaver.Data.TableDataFormat"/> value, "Url;{0};{2};...") is not valid here: pass the attribute instead (ex: <see cref="F:SysWeaver.Data.TableDataUrlAttribute.Default"/>), that overload adds the type name</param>
         </member>
         <member name="F:SysWeaver.Stats.System">
             <summary>
@@ -28833,7 +30254,9 @@
             <returns>A shared http client</returns>
             <exception cref="T:System.ArgumentOutOfRangeException">If <paramref name="timeOutInSeconds"/> is less than 1 or greater than 2147483 (Int32.MaxValue milliseconds)</exception>
             <exception cref="T:System.InvalidOperationException">If <paramref name="useTor"/> is true and SysWeaver.Tor isn't available</exception>
-            <remarks>Thread safe, no allocations are made once the client is created</remarks>
+            <remarks>Thread safe, no allocations are made once the client is created. Inside a <see cref="M:SysWeaver.WebTools.UntrustedUrls"/> scope a client without tor is
+            a <see cref="P:SysWeaver.WebTools.PublicHttpClient"/> with the same timeout; a tor client is kept (a tor exit can't reach this server's network, and a direct
+            connection would reveal the server's address).</remarks>
         </member>
         <member name="P:SysWeaver.WebTools.HttpClient">
             <summary>
@@ -28841,6 +30264,7 @@
             Do NOT dispose!
             Do NOT modify the state of the client!
             </summary>
+            <remarks>Inside a <see cref="M:SysWeaver.WebTools.UntrustedUrls"/> scope this is <see cref="P:SysWeaver.WebTools.PublicHttpClient"/>.</remarks>
         </member>
         <member name="M:SysWeaver.WebTools.GetSharedHttpClient(System.Boolean,System.Boolean,System.Boolean)">
             <summary>
@@ -28902,6 +30326,116 @@
             </summary>
             <param name="markdown">The markdown text</param>
             <returns>The Slack mrkdwn text</returns>
+        </member>
+        <member name="M:SysWeaver.WebTools.IsPublicAddress(System.Net.IPAddress)">
+            <summary>
+            True if an address is a public internet address: not loopback, unspecified, a private network (10/8, 172.16/12, 192.168/16, fc00::/7),
+            shared address space (100.64/10), link local (169.254/16 with the cloud metadata address 169.254.169.254, fe80::/10), site local (fec0::/10),
+            multicast, broadcast, reserved (0/8, 240/4) or a documentation / benchmark range. IPv4 inside IPv6 (mapped, NAT64, 6to4) is checked as IPv4.
+            </summary>
+            <param name="a">The address</param>
+            <returns>True for a public address</returns>
+        </member>
+        <member name="M:SysWeaver.WebTools.ResolveAsync(System.String,System.Threading.CancellationToken)">
+            <summary>
+            The addresses of a host (the host itself when it is an ip address)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.WebTools.IsPublicUrlAsync(System.String,System.Threading.CancellationToken)">
+            <summary>
+            True if an url is an http(s) url whose host only resolves to public internet addresses (<see cref="M:SysWeaver.WebTools.IsPublicAddress(System.Net.IPAddress)"/>).
+            Use it before handing an untrusted url to something that fetches it by itself (ex: ffmpeg, a browser); fetch with
+            <see cref="P:SysWeaver.WebTools.PublicHttpClient"/> where possible, which checks the address it really connects to (also after a redirect or a DNS change).
+            </summary>
+            <param name="url">The url</param>
+            <param name="ct">Cancellation</param>
+            <returns>True if the url may be fetched</returns>
+        </member>
+        <member name="M:SysWeaver.WebTools.ConnectPublic(System.Net.Http.SocketsHttpConnectionContext,System.Threading.CancellationToken)">
+            <summary>
+            Connect only to public addresses (the connect callback of <see cref="P:SysWeaver.WebTools.PublicHttpClient"/>)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.WebTools.PublicHandler">
+            <summary>
+            The handler of the public address clients (one connection pool for all their timeouts)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.WebTools.GetPublicHttpClient(System.Int32)">
+            <summary>
+            A <see cref="P:SysWeaver.WebTools.PublicHttpClient"/> with another timeout (the same connection pool), used by <see cref="M:SysWeaver.WebTools.GetHttpClient(System.Int32,System.Boolean)"/> inside an <see cref="M:SysWeaver.WebTools.UntrustedUrls"/> scope
+            </summary>
+            <param name="timeOutInSeconds">The request time out in seconds (validated by the caller)</param>
+            <returns>A shared client, do NOT dispose or modify it</returns>
+        </member>
+        <member name="P:SysWeaver.WebTools.PublicHttpClient">
+            <summary>
+            A shared http client for urls that come from users, AI models or other untrusted sources (server side request forgery protection):
+            it only connects to public internet addresses (<see cref="M:SysWeaver.WebTools.IsPublicAddress(System.Net.IPAddress)"/>), checked on the address it really connects to, so a redirect or
+            a DNS name that changes its address can't reach the server itself, the LAN or a cloud metadata service. No proxy, at most 5 redirects, 30 s timeout.
+            A refused address fails the request with a <see cref="T:SysWeaver.NonPublicAddressException"/> (inside an HttpRequestException).
+            Do NOT dispose, do NOT modify its state.
+            </summary>
+        </member>
+        <member name="P:SysWeaver.WebTools.InUntrustedUrlScope">
+            <summary>
+            True inside an <see cref="M:SysWeaver.WebTools.UntrustedUrls"/> scope (the url being processed came from someone who may not reach internal addresses)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.WebTools.UntrustedUrls">
+            <summary>
+            Start a scope (this async flow and what it starts) where the url being processed is untrusted: <see cref="P:SysWeaver.WebTools.HttpClient"/> and
+            <see cref="M:SysWeaver.WebTools.GetHttpClient(System.Int32,System.Boolean)"/> return <see cref="P:SysWeaver.WebTools.PublicHttpClient"/>, so code that downloads with the shared clients (ex: a file hash or an image
+            of a thumbnail) can only reach public internet addresses, also after a redirect. Code that can't use those clients (ex: a video decoder
+            that opens the url itself) should refuse web urls when <see cref="P:SysWeaver.WebTools.InUntrustedUrlScope"/> is true.
+            </summary>
+            <returns>Dispose to end the scope (the previous state is restored)</returns>
+        </member>
+        <member name="M:SysWeaver.WebTools.GetPublicBytesAsync(System.String,System.Int64,System.Threading.CancellationToken)">
+            <summary>
+            Read the body of an untrusted http(s) url (<see cref="P:SysWeaver.WebTools.PublicHttpClient"/>), at most a number of bytes.
+            </summary>
+            <param name="url">The url</param>
+            <param name="maxBytes">The most bytes to read</param>
+            <param name="ct">Cancellation</param>
+            <returns>The data</returns>
+            <exception cref="T:System.Net.Http.HttpRequestException">Not an http(s) url, not a public address, an error status, or a larger body</exception>
+        </member>
+        <member name="T:SysWeaver.NonPublicAddressException">
+            <summary>
+            Thrown when an outbound request would reach an address that isn't public (loopback, a private or link local network, cloud metadata ...),
+            see <see cref="P:SysWeaver.WebTools.PublicHttpClient"/>
+            </summary>
+        </member>
+        <member name="M:SysWeaver.NonPublicAddressException.#ctor(System.String)">
+            <summary>
+            Create the exception
+            </summary>
+            <param name="host">The host that only resolved to non public addresses</param>
+        </member>
+        <member name="F:SysWeaver.NonPublicAddressException.Host">
+            <summary>
+            The host
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Wildcard">
+            <summary>
+            File name wildcard matching (* and ?) using Windows or Unix style rules.
+            </summary>
+            <remarks>Each call builds and evaluates a <see cref="T:System.Text.RegularExpressions.Regex"/> (no caching), so avoid it in hot loops.</remarks>
+        </member>
+        <member name="M:SysWeaver.Wildcard.Match(System.String,System.String,System.Boolean)">
+            <summary>
+            <para>Tests if a file name matches the given wildcard pattern, uses the same rule as shell commands.</para>
+            </summary>
+            <param name="fileName">The file name to test, without folder.</param>
+            <param name="pattern">A wildcard pattern which can use char * to match any amount of characters; or char ? to match one character.</param>
+            <param name="unixStyle">
+            If true, use the *nix style wildcard rules (case sensitive, * matches anything, ? exactly one character);
+            otherwise use Windows style rules (case insensitive, ? matches zero or one non-dot character, special handling of trailing dots and ".*",
+            ex: "*.*" and "name.*" also match names without an extension, "name." matches "name", and a pattern with ".." followed by a non-dot char never matches).
+            </param>
+            <returns>true if the file name matches the pattern, false otherwise.</returns>
         </member>
         <member name="T:System.Text.RegularExpressions.Generated.SecretKeyValueRegex_0">
             <summary>Custom <see cref="T:System.Text.RegularExpressions.Regex"/>-derived type for the SecretKeyValueRegex method.</summary>

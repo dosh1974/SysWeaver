@@ -28,12 +28,14 @@ namespace SysWeaver.IpLocation.Caches
         /// When it was added to the cache
         /// </summary>
         [DbIndex]
+        [DbPrecision(0)]   // MIGRATION: the legacy column type of the old DbSimpleStack (no DDL needed on existing tables, new tables get the same type)
         public DateTime Added { get; set; }
 
         /// <summary>
-        /// The max length of <see cref="Data"/> (a longer location is not cached)
+        /// The max length of <see cref="Data"/> (a longer location is not cached).
+        /// 16383: the old [StringLength(16384)] created a TEXT column (65535 bytes = 16383 utf8mb4 chars), so this matches existing tables exactly
         /// </summary>
-        public const int MaxDataLength = 16384;
+        public const int MaxDataLength = 16383;
 
         /// <summary>
         /// The location as json, null if no location was found for the ip address

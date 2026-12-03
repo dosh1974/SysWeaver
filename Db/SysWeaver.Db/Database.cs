@@ -335,7 +335,7 @@ namespace SysWeaver.Db
 
         /// <summary>
         /// Serialize + compress a value by hand, the stored form of a [DbBlob] member with the same names and level (the same defaults: json,
-        /// zstd, Balanced). Prefer [DbBlob] columns.
+        /// zstd, Balanced), with its <see cref="DbBinaryHeader"/> when compressed). Prefer [DbBlob] columns.
         /// </summary>
         /// <param name="data">The value</param>
         /// <param name="compressor">CompManager name, null / empty = uncompressed</param>
@@ -345,18 +345,17 @@ namespace SysWeaver.Db
         {
             var ser = DbCodecs.Serializer(serializer);
             var comp = DbCodecs.Compressor(compressor);
-            if (comp == null)
-                return DbCodecs.Exact(ser.Serialize(data));
             using var w = SysWeaver.Serialization.SerBufferWriter.Rent();
             ser.Serialize(data, w);
-            return DbCodecs.Compress(w.WrittenSpan, comp, level);
+            return DbCodecs.Encode(w.WrittenSpan, comp, comp == null ? DbBinaryHeader.Uncompressed : DbBinaryHeader.Of(compressor), level);
         }
 
         /// <summary>
-        /// Decompress + deserialize a blob written by <see cref="ToBlob"/> / a [DbBlob] member with the same compressor and serializer
+        /// Decompress + deserialize a blob written by <see cref="ToBlob"/> / a [DbBlob] member with the same serializer. The blob has a
+        /// <see cref="DbBinaryHeader"/> and is read by it (any compressor: the compressor argument is only kept for compatibility).
         /// </summary>
         public static T FromBlob<T>(ReadOnlySpan<Byte> data, String compressor = DbBinaryAttribute.DefaultCompressor, String serializer = DbBlobAttribute.DefaultSerializer)
-            => DbCodecs.Deserialize<T>(data, DbCodecs.Compressor(compressor), DbCodecs.Serializer(serializer));
+            => DbCodecs.DeserializeHeadered<T>(data, DbCodecs.Serializer(serializer));
 
         #endregion//Blob
 

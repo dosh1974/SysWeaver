@@ -14,9 +14,11 @@ namespace SysWeaver
         public void SetFileInfo(String filename, long minTime)
         {
             var fi = new FileInfo(filename);
-            fi.CreationTimeUtc = new DateTime(CreationTimeUtc + minTime, DateTimeKind.Utc);
-            fi.LastWriteTimeUtc = new DateTime(LastWriteTimeUtc + minTime, DateTimeKind.Utc);
-            fi.LastAccessTimeUtc = new DateTime(LastAccessTimeUtc + minTime, DateTimeKind.Utc);
+            //  The times first (a read only file can't be opened for writing)
+            PathExt.SetFileTimes(fi,
+                new DateTime(CreationTimeUtc + minTime, DateTimeKind.Utc),
+                new DateTime(LastWriteTimeUtc + minTime, DateTimeKind.Utc),
+                new DateTime(LastAccessTimeUtc + minTime, DateTimeKind.Utc));
             fi.Attributes = (FileAttributes)Attributes;
         }
 

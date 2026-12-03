@@ -463,6 +463,11 @@ namespace SysWeaver.MicroService
             }
         }
 
+        /// <summary>
+        /// The stored form of a [DbBinary] value for raw SQL (null stays NULL): the header byte, uncompressed (any header reads back)
+        /// </summary>
+        static Byte[] Stored(Byte[] value) => value == null ? null : DbBinaryHeader.Encode(value, null);
+
         static async Task<bool> TableExists(DbSession c, String table) => (await GetColumns(c, table).ConfigureAwait(false)) != null;
 
         static async Task<bool> IsOldFormat(DbSession c, String table, String plainColumn)
@@ -516,8 +521,8 @@ namespace SysWeaver.MicroService
                 foreach (var u in rows)
                 {
                     Protect(u);
-                    //  MIGRATION: a null NickEnc is sent as a NULL parameter (was DBNull.Value), the byte[] values are raw parameters (not compressed)
-                    await c.ExecuteAsync($"UPDATE {t} SET {rndCol}={u.Rnd}, {keyCol}={u.NameKey}, {nameEncCol}={u.NameEnc}, {nickEncCol}={u.NickEnc} WHERE {idCol}={u.Id}").ConfigureAwait(false);
+                    //  MIGRATION: a null NickEnc is sent as a NULL parameter (was DBNull.Value); the byte[] values are written in their stored form ([DbBinary]: header byte + bytes)
+                    await c.ExecuteAsync($"UPDATE {t} SET {rndCol}={Stored(u.Rnd)}, {keyCol}={u.NameKey}, {nameEncCol}={Stored(u.NameEnc)}, {nickEncCol}={Stored(u.NickEnc)} WHERE {idCol}={u.Id}").ConfigureAwait(false);
                     ++count;
                 }
             }
@@ -532,7 +537,7 @@ namespace SysWeaver.MicroService
                 while (await r.ReadAsync().ConfigureAwait(false))
                 {
                     var plain = ir.IsDBNull(0) ? "" : ir.GetString(0);
-                    if (Pii.Decrypt(KindUserName, (Byte[])ir.GetValue(1), (Byte[])ir.GetValue(2)) != plain)
+                    if (Pii.Decrypt(KindUserName, DbBinaryHeader.Decode((Byte[])ir.GetValue(1)), DbBinaryHeader.Decode((Byte[])ir.GetValue(2))) != plain)
                         throw new Exception("The migrated user names don't match");
                 }
             }

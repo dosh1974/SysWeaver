@@ -197,6 +197,22 @@ namespace SysWeaver.AI
             public long Requests;
 
             /// <summary>
+            /// The server is never removed before this time (UTC ticks, see ExtendDebugMcp), 0 if it hasn't been extended
+            /// </summary>
+            public long KeepUntilTicks;
+
+            /// <summary>
+            /// When the server is removed unless it's used: the lifetime after the last request, or a later time it was extended to
+            /// </summary>
+            /// <param name="lifetime">McpParams.TempServerLifetimeMinutes</param>
+            public DateTime Expires(TimeSpan lifetime)
+            {
+                var e = LastUse + lifetime;
+                var k = Interlocked.Read(ref KeepUntilTicks);
+                return k > e.Ticks ? new DateTime(k, DateTimeKind.Utc) : e;
+            }
+
+            /// <summary>
             /// The authorization of the API key, recreated when the change counter of the authorizer changes
             /// </summary>
             public volatile Task<Authorization> Auth;
@@ -343,15 +359,18 @@ namespace SysWeaver.AI
             /// <param name="webApis">The names of the [WebApi] methods to expose, null for all</param>
             /// <param name="aiTools">The names of the AI tool methods to expose, null for none (unless allAiTools)</param>
             /// <param name="allAiTools">Expose all AI tool methods (aiTools is ignored)</param>
-            public TempServerSource(Object instanceOrTypeName, IReadOnlySet<String> webApis, IReadOnlySet<String> aiTools, bool allAiTools = false)
+            /// <param name="instanceName">The name of the instance (shown in the module table), null for none</param>
+            public TempServerSource(Object instanceOrTypeName, IReadOnlySet<String> webApis, IReadOnlySet<String> aiTools, bool allAiTools = false, String instanceName = null)
             {
                 InstanceOrTypeName = instanceOrTypeName;
                 WebApis = webApis;
                 AiTools = aiTools;
                 AllAiTools = allAiTools;
+                InstanceName = instanceName;
             }
 
             public readonly Object InstanceOrTypeName;
+            public readonly String InstanceName;
             public readonly IReadOnlySet<String> WebApis;
             public readonly IReadOnlySet<String> AiTools;
             public readonly bool AllAiTools;
@@ -388,7 +407,7 @@ namespace SysWeaver.AI
                 Url = url,
                 Auth = token,
                 ServerName = ServerName,
-                Instructions = instructions ?? p.Instructions,
+                Instructions = AddLifetimeNote(instructions ?? p.Instructions),
                 AllowedOrigins = p.AllowedOrigins,
                 ServiceTools = false,
                 FileLifetimeMinutes = p.FileLifetimeMinutes,
@@ -427,6 +446,8 @@ namespace SysWeaver.AI
                 }
                 if (instance == null)
                     continue;
+                if (!String.IsNullOrWhiteSpace(source.InstanceName))
+                    service.InstanceNames[instance] = source.InstanceName.Trim();
                 var n = ((source.WebApis == null) || (source.WebApis.Count > 0)) ? service.AddWebApiTools(instance, true, onlyForAuths, token, source.IncludeWebApi) : 0;
                 var a = source.HasAiTools ? service.AddAiTools(instance, onlyForAuths, token, source.IncludeAiTool) : 0;
                 var desc = String.Concat(instance.GetType().FullName, " (", n, n == 1 ? " API" : " API's");
@@ -434,6 +455,8 @@ namespace SysWeaver.AI
                     desc = String.Concat(desc, ", ", a, a == 1 ? " AI tool" : " AI tools");
                 services.Add(desc + ")");
             }
+            //  The keep alive tool, so that an agent can keep the server while it's idle
+            service.AddAiTools(new McpTempServerTools(this, guid), null, token, null);
             var key = SecureRng.GetHashGuid24();
             var temp = new TempServer(service, guid, userGuid, key, token, services.ToArray(), warnings.ToArray());
             //  Bound before the API key works, so no tool can run as the API key session
@@ -501,6 +524,7 @@ namespace SysWeaver.AI
             nameof(StartDebugMcp),
             nameof(GetDebugMcpServices),
             nameof(CheckDebugMcp),
+            nameof(ExtendDebugMcp),
             nameof(RemoveTempServer),
         };
 
@@ -748,7 +772,7 @@ namespace SysWeaver.AI
             {
                 foreach (var c in candidates)
                     if (c.Default)
-                        sources.Add(new TempServerSource(c.Instance, new HashSet<String>(c.WebApis.Keys, StringComparer.Ordinal), null));
+                        sources.Add(new TempServerSource(c.Instance, new HashSet<String>(c.WebApis.Keys, StringComparer.Ordinal), null, false, c.InstanceName));
             }
             else
             {
@@ -769,7 +793,7 @@ namespace SysWeaver.AI
                     var web = PickDebugMethods(c, c.WebApis, s.WebApis, "API", warnings);
                     var ai = PickDebugMethods(c, c.AiTools, s.AiTools, "AI tool", warnings);
                     if ((web.Count + ai.Count) > 0)
-                        sources.Add(new TempServerSource(c.Instance, web, ai));
+                        sources.Add(new TempServerSource(c.Instance, web, ai, false, c.InstanceName));
                 }
             }
             if (sources.Count <= 0)
@@ -798,7 +822,7 @@ namespace SysWeaver.AI
                 return new McpTempServerStatus { Guid = guid };
             var s = t.Service;
             var last = t.LastUse;
-            var expires = last + TempLifetime;
+            var expires = t.Expires(TempLifetime);
             var lastCall = Interlocked.Read(ref s.LastCallTicks);
             var lastError = Interlocked.Read(ref s.LastErrorTicks);
             return new McpTempServerStatus
@@ -822,6 +846,67 @@ namespace SysWeaver.AI
                 Warnings = t.Warnings,
             };
         }
+
+        /// <summary>
+        /// The longest time ahead that a temporary server can be kept (see <see cref="ExtendDebugMcp"/>)
+        /// </summary>
+        static readonly TimeSpan MaxKeepAhead = TimeSpan.FromHours(24);
+
+        /// <summary>
+        /// Keep a temporary MCP server (see StartDebugMcp) for another McpParams.TempServerLifetimeMinutes (default 60) after the time it would be removed,
+        /// at most 24 hours from now. Only the user that created the server can extend it.
+        /// </summary>
+        /// <param name="guid">The guid of the temporary server</param>
+        /// <param name="context">The request</param>
+        /// <returns>The new state, Running is false if the server doesn't exist (any more)</returns>
+        /// <exception cref="HttpResponseException">403 if the server was created by another user</exception>
+        [WebApi]
+        [WebApiAuth(Roles.Admin)]
+        public McpTempServerStatus ExtendDebugMcp(String guid, HttpServerRequest context)
+        {
+            var t = TryGetTempServer(guid);
+            if (t == null)
+                return new McpTempServerStatus { Guid = guid };
+            var user = context?.Session?.Auth?.Guid;
+            if ((user == null) || !String.Equals(t.UserGuid, user, StringComparison.Ordinal))
+                throw new HttpResponseException(403, "Only the user that started the temporary MCP server can extend it");
+            var max = (DateTime.UtcNow + MaxKeepAhead).Ticks;
+            for (; ; )
+            {
+                var was = Interlocked.Read(ref t.KeepUntilTicks);
+                var keep = Math.Min(max, (t.Expires(TempLifetime) + TempLifetime).Ticks);
+                if (keep <= was)
+                    break;
+                if (Interlocked.CompareExchange(ref t.KeepUntilTicks, keep, was) == was)
+                {
+                    Msg?.AddMessage(MessageLevels.Debug, $"{LogPrefix}The temporary MCP server {t.Service.Url.ToQuoted()} is kept until {new DateTime(keep, DateTimeKind.Utc):u}");
+                    break;
+                }
+            }
+            return CheckDebugMcp(guid, context);
+        }
+
+        /// <summary>
+        /// Add a note about the lifetime of a temporary server (and its keep alive tool) to its instructions
+        /// </summary>
+        /// <param name="instructions">The instructions, null for none</param>
+        /// <returns>The instructions with the note</returns>
+        String AddLifetimeNote(String instructions)
+        {
+            var note = String.Concat(
+                "This is a temporary MCP server: it's removed (and the connection closed) ", ((int)Math.Round(TempLifetime.TotalMinutes)).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                " minutes after the last request to it. Every request keeps it, call the ", McpTempServerTools.KeepAliveToolName,
+                " tool to keep it while you are otherwise idle (ex: waiting for the user or for a long task).");
+            return String.IsNullOrWhiteSpace(instructions) ? note : String.Concat(instructions.TrimEnd(), "\n\n", note);
+        }
+
+        /// <summary>
+        /// Get the time a temporary server is removed unless it's used (for the keep alive tool)
+        /// </summary>
+        /// <param name="guid">The guid of the temporary server</param>
+        /// <returns>The time (UTC), null if the server is gone</returns>
+        internal DateTime? GetTempExpires(String guid)
+            => TryGetTempServer(guid)?.Expires(TempLifetime);
 
         /// <summary>
         /// Remove a temporary server, the API key stops working at once (sessions using it are logged out)
@@ -848,7 +933,7 @@ namespace SysWeaver.AI
             {
                 var now = DateTime.UtcNow;
                 foreach (var x in TempServers)
-                    if ((x.Value.LastUse + TempLifetime) <= now)
+                    if (x.Value.Expires(TempLifetime) <= now)
                         RemoveTemp(x.Key, "it wasn't used for " + TempLifetime.TotalMinutes + " minutes");
             }
             catch (Exception ex)
@@ -1029,6 +1114,60 @@ namespace SysWeaver.AI
         /// On the debug server every tool only requires the API key of the server.
         /// </summary>
         public String Auth;
+    }
+
+
+    /// <summary>
+    /// The tools that every temporary MCP server serves (see McpService.CreateTempServer)
+    /// </summary>
+    [AiToolPrefix("Mcp")]
+    public sealed class McpTempServerTools
+    {
+        /// <summary>
+        /// The name of the keep alive tool
+        /// </summary>
+        public const String KeepAliveToolName = "McpKeepAlive";
+
+        internal McpTempServerTools(McpService owner, String guid)
+        {
+            Owner = owner;
+            Guid = guid;
+        }
+
+        readonly McpService Owner;
+        readonly String Guid;
+
+        /// <summary>
+        /// Keep this temporary MCP server: it's removed (and the connection closed) when no request has been made to it for a while (60 minutes by default).
+        /// Every request keeps it, call this when you'll otherwise be idle for a long time (ex: waiting for the user or for a long running task).
+        /// </summary>
+        /// <returns>When the server is removed unless another request is made</returns>
+        [AiTool("⏰")]
+        public McpKeepAliveResult KeepAlive()
+        {
+            var e = Owner.GetTempExpires(Guid) ?? throw new InvalidOperationException("The temporary MCP server has been removed");
+            return new McpKeepAliveResult
+            {
+                Expires = e,
+                MinutesLeft = Math.Max(0, Math.Round((e - DateTime.UtcNow).TotalMinutes, 1)),
+            };
+        }
+    }
+
+    /// <summary>
+    /// The result of the keep alive tool of a temporary MCP server
+    /// </summary>
+    public sealed class McpKeepAliveResult
+    {
+        /// <summary>
+        /// When the server is removed unless another request is made (UTC)
+        /// </summary>
+        public DateTime Expires;
+
+        /// <summary>
+        /// The number of minutes until the server is removed (unless another request is made)
+        /// </summary>
+        public double MinutesLeft;
     }
 
 

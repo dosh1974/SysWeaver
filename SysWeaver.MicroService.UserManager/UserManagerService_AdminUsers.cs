@@ -258,8 +258,8 @@ namespace SysWeaver.MicroService
             long uid;
             await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
-                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Snapshot keeps REPEATABLE READ): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
                 var a = await AdminFind(c, r?.User).ConfigureAwait(false);
                 name = a.User.UserName;
                 await RefuseMorePowerfulAccount(c, context, a.User.Id, name, "unlock").ConfigureAwait(false);
@@ -299,8 +299,8 @@ namespace SysWeaver.MicroService
             DbUser user;
             await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
-                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Snapshot keeps REPEATABLE READ): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
                 var a = await AdminFind(c, r?.User).ConfigureAwait(false);
                 user = a.User;
                 RefuseOwnAccount(context, user, "disable");
@@ -336,8 +336,8 @@ namespace SysWeaver.MicroService
             DbUser user;
             await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
-                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Snapshot keeps REPEATABLE READ): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
                 var a = await AdminFind(c, r?.User).ConfigureAwait(false);
                 user = a.User;
                 await RefuseMorePowerfulAccount(c, context, user.Id, user.UserName, "enable").ConfigureAwait(false);
@@ -373,8 +373,8 @@ namespace SysWeaver.MicroService
             DbUser user;
             await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
-                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Snapshot keeps REPEATABLE READ): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
                 var a = await AdminFind(c, r?.User).ConfigureAwait(false);
                 user = a.User;
                 RefuseOwnAccount(context, user, "delete");

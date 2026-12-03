@@ -204,9 +204,9 @@ namespace SysWeaver.MicroService
                 var ser = JsonSer;
                 await using (var c = await Db.OpenAsync().ConfigureAwait(false))
                 {
-                    // MIGRATION: isolation (old: REPEATABLE READ, new DbTxMode.Default: READ COMMITTED), the client rows are read (GetClient) and
+                    // MIGRATION: isolation (old: REPEATABLE READ, new DbTxMode.Snapshot: REPEATABLE READ too), the client rows are read (GetClient) and
                     // then written (counted) in this transaction
-                    await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+                    await using var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
                     var clients = new Dictionary<(String, String, String, String, String), BatchClient>();
                     for (int i = 0; i < count; ++ i)
                     {
@@ -401,10 +401,11 @@ namespace SysWeaver.MicroService
                 RemoveAllButLast(ref r.Filters, nameof(DbAuditApiCall.ClientId));
             }
             //  MIGRATION: DbTableData refuses unindexed filters, caps the skip (MaxSkip), cuts text cells to MaxCellBytes and has a 10 s timeout +
-            //  EXPLAIN guard (old GetAsTableData: none of these). No AllowUnindexed (table or column): every stored column is indexed, the column
+            //  EXPLAIN guard (old GetAsTableData: none of these). No [DbAllowSort] / [DbAllowFilter] on DbAuditApiCall: every stored column is indexed, the column
             //  props make the UI offer only the seeking filters (no Contains / EndsWith / NotEqual / NoneOf on this big table)
             return await DbTableData.GetAsync(Db.Table<DbAuditApiCall>(), r, o =>
             {
+                o.Legacy();              // MIGRATION: the old DbData limits (DbTableDataOptions.Legacy)
                 o.RefreshRate = 2000;
                 o.MaxAllowedRows = 100000;
                 o.Hide(x => x.ClientId, r.Param != null);
@@ -435,10 +436,11 @@ namespace SysWeaver.MicroService
                 RemoveAllButLast(ref r.Filters, nameof(DbAuditApiClient.Id));
             }
             //  MIGRATION: DbTableData refuses unindexed filters, caps the skip (MaxSkip), cuts text cells to MaxCellBytes and has a 10 s timeout +
-            //  EXPLAIN guard (old GetAsTableData: none of these). No AllowUnindexed: LastId / FirstId (Last / First are indexed and sort the
+            //  EXPLAIN guard (old GetAsTableData: none of these). No [DbAllowSort] / [DbAllowFilter] on DbAuditApiClient: LastId / FirstId (Last / First are indexed and sort the
             //  same way) and UserAgent (up to 4096 chars) would scan the whole client table, the UI offers no filter / sort on them
             return await DbTableData.GetAsync(Db.Table<DbAuditApiClient>(), r, o =>
             {
+                o.Legacy();              // MIGRATION: the old DbData limits (DbTableDataOptions.Legacy)
                 o.RefreshRate = 2000;
                 o.MaxAllowedRows = 100000;
                 o.Hide(x => x.Id, r.Param != null);

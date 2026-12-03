@@ -344,6 +344,17 @@
             <param name="plain">The data</param>
             <returns>The encrypted data (nonce + cipher text + tag)</returns>
         </member>
+        <member name="M:SysWeaver.Security.DataProtection.EncryptBytesDeterministic(System.String,System.ReadOnlySpan{System.Byte},System.ReadOnlySpan{System.Byte})">
+            <summary>
+            Encrypt binary data DETERMINISTICALLY: the nonce is HMAC-SHA256(key, plain) (a synthetic IV), so equal data gives equal bytes (a
+            database can find a row by its encrypted value, exactly like a lookup hash: it reveals which rows have equal values, nothing else).
+            Decrypted by <see cref="M:SysWeaver.Security.DataProtection.DecryptBytes(System.String,System.ReadOnlySpan{System.Byte},System.ReadOnlySpan{System.Byte})"/>. Use the random nonce form (<see cref="M:SysWeaver.Security.DataProtection.EncryptBytes(System.String,System.ReadOnlySpan{System.Byte},System.ReadOnlySpan{System.Byte})"/>) unless equality lookups are needed.
+            </summary>
+            <param name="kind">The kind of value</param>
+            <param name="random">The random value of the row (or a constant, ex: the table name, for a findable column)</param>
+            <param name="plain">The data</param>
+            <returns>The encrypted data (nonce + cipher text + tag)</returns>
+        </member>
         <member name="M:SysWeaver.Security.DataProtection.DecryptBytes(System.String,System.ReadOnlySpan{System.Byte},System.ReadOnlySpan{System.Byte})">
             <summary>
             Decrypt binary data
@@ -395,7 +406,7 @@
             <remarks>
             Meta data is keyed by the content hash of the file (see <see cref="T:SysWeaver.FileHash"/>), so identical files share meta data and any change invalidates it.
             The meta data is stored as gzip compressed json in a folder per key type (configurable using "FileMetaDataFolders" and "FileMetaData[KeyType]Folders" in the config),
-            and is pruned at process exit when it hasn't been used for the configured number of days.
+            and is pruned at process exit when it hasn't been used for the configured number of days (each folder at most once per hour, see <see cref="T:SysWeaver.PruneThrottle"/>).
             Processing of a given content hash is serialized across processes using a <see cref="T:SysWeaver.SystemLock"/> keyed by the key type, the key suffix and the content hash,
             so a process callback may process the same content using another key type or key suffix (ex: using <see cref="T:SysWeaver.CompressedFile"/> on the same file),
             but processing the same content with the same key type and key suffix from inside a callback dead locks (the lock isn't re-entrant).
@@ -485,7 +496,7 @@
         </member>
         <member name="M:SysWeaver.FileMetaData.Touch(System.IO.FileInfo)">
             <summary>
-            Update the last access time of a meta data file (used to decide when to prune it), at most once per hour to avoid excessive file system writes
+            Update the last access time of a meta data file (used to decide when to prune it), at most every 4 hours to avoid excessive file system writes (see <see cref="M:SysWeaver.PathExt.TouchAccess(System.IO.FileSystemInfo)"/>)
             </summary>
             <param name="fi">The meta data file</param>
         </member>
@@ -498,6 +509,23 @@
             <summary>
             Find the base name that owns a data file, the longest base name that the file name starts with
             (base names of different key suffixes can be prefixes of each other, ex: "hash" and "hash_x").
+            </summary>
+        </member>
+        <member name="M:SysWeaver.FileMetaData.GroupByHash(System.Collections.Generic.IEnumerable{System.String})">
+            <summary>
+            Group base names by their content hash (the first <see cref="F:SysWeaver.FileMetaData.HashLength"/> chars, case insensitive), every base name starts with a hash
+            so a file can only be owned by a base name with the same hash as the start of the file name.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.FileMetaData.GetOwner(System.String,System.Collections.Generic.Dictionary{System.String,System.Collections.Generic.List{System.String}})">
+            <summary>
+            Same as <see cref="M:SysWeaver.FileMetaData.GetOwner(System.String,System.Collections.Generic.IEnumerable{System.String})"/> using base names grouped by <see cref="M:SysWeaver.FileMetaData.GroupByHash(System.Collections.Generic.IEnumerable{System.String})"/>,
+            only compares the base names with the same hash (instead of all base names in the folder).
+            </summary>
+        </member>
+        <member name="M:SysWeaver.FileMetaData.IsOld(System.IO.FileInfo,System.DateTime)">
+            <summary>
+            Check if a file from an enumeration hasn't been used since a time, the times are read again if the enumeration says it's old (it may have been used since)
             </summary>
         </member>
         <member name="M:SysWeaver.FileMetaData.CleanFolder(System.String,System.DateTime)">
@@ -1066,7 +1094,8 @@
             <remarks>
             The lock file name is an MD5 hash of the key, stored in the "SystemLock" <see cref="T:SysWeaver.TempFolder"/>.
             Locks are NOT re-entrant, taking the same lock twice from the same thread / async flow will dead lock.
-            Waiting is done by polling every 10 ms (no fairness).
+            Within a process only one thread / async flow per key tries to take the lock file, the others wait on an in-process semaphore (woken on release, no file system access),
+            waiting for a lock held by another process is done by polling every 10 ms (no fairness).
             A lock object that isn't disposed is released by its finalizer.
             On Unix the exclusivity relies on advisory file locking, so all participants must use this class.
             On Unix a lock file is only considered taken if the opened file is still the one linked at the path (a waiter may open the old file just before
@@ -1080,6 +1109,32 @@
             <param name="key">The key to lock on (MD5 checksum of the string is what's actually being used to allow for any text here)</param>
             <returns>A lock object, dispose to unlock</returns>
             <exception cref="T:System.Exception">Opening the lock file failed with a non IO exception (ex: access denied) more than 10 times.</exception>
+        </member>
+        <member name="T:SysWeaver.SystemLock.Gate">
+            <summary>
+            The in-process part of a lock: only one thread / async flow per process tries to take the lock file of a key,
+            the others wait here (woken when the lock is released, without touching the file system).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.SystemLock.Gate.Users">
+            <summary>
+            The number of users (holders and waiters), locked on <see cref="F:SysWeaver.SystemLock.Gates"/>
+            </summary>
+        </member>
+        <member name="F:SysWeaver.SystemLock.Gates">
+            <summary>
+            The gates in use, by lock file name
+            </summary>
+        </member>
+        <member name="M:SysWeaver.SystemLock.ReleaseGate(SysWeaver.SystemLock.Gate,System.String)">
+            <summary>
+            Release a taken gate and stop using it
+            </summary>
+        </member>
+        <member name="M:SysWeaver.SystemLock.RemoveGateUser(SysWeaver.SystemLock.Gate,System.String)">
+            <summary>
+            Stop using a gate (without releasing it, it wasn't taken)
+            </summary>
         </member>
         <member name="M:SysWeaver.SystemLock.IsLocked(System.String)">
             <summary>
@@ -1129,6 +1184,11 @@
         <member name="F:SysWeaver.SystemLock.Lock.UnlinkName">
             <summary>
             Unix only: the path to unlink before closing the file (null on Windows where delete on close is used)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.SystemLock.Lock.G">
+            <summary>
+            The in-process gate held by this lock (released after the file), null if none
             </summary>
         </member>
         <member name="T:SysWeaver.TempFolder">

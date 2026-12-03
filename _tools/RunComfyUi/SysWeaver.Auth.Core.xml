@@ -119,23 +119,44 @@
             A completed task with the result (returned by cache hits, so they don't allocate)
             </summary>
         </member>
-        <member name="M:SysWeaver.Auth.AuthManager.GetFakeSalt(System.String)">
+        <member name="M:SysWeaver.Auth.AuthManager.FakeName(System.String)">
             <summary>
-            Get a deterministic fake salt for an unknown user.
-            If all authorizers are <see cref="T:SysWeaver.Auth.SimpleAuthorizer"/>'s the salt is computed the same way as for a known user (same format), 
+            The user name as used by the fake answers: trimmed and lower cased, as the authorizers look users up
+            (else "Bob" and "bob", or "bob" and " bob", got different fake answers while a real user gets the same answer, telling them apart).
+            </summary>
+            <param name="username">The user name</param>
+            <returns>The normalized name</returns>
+        </member>
+        <member name="M:SysWeaver.Auth.AuthManager.GetFakeAuthorizer(System.String)">
+            <summary>
+            Get the authorizer that an unknown user is made to look like (its salt format, SCRAM parameters and password policy are used in the fake answers).
+            The choice is deterministic per user name and application: an HMAC of the normalized user name (<see cref="M:SysWeaver.Auth.AuthManager.FakeName(System.String)"/>) keyed with <see cref="F:SysWeaver.Auth.AuthManager.FakeSaltKey"/>, the last 3 bytes
+            as an integer, modulo the number of authorizers that have password users (<see cref="P:SysWeaver.Auth.AuthorizerBase.HasPasswordLogins"/>; all authorizers if none has).
+            Repeated questions get the same answer, and nobody can compute which authorizer an unknown
+            user maps to (answers from one fixed authorizer would reveal the users of the other authorizers).
+            </summary>
+            <param name="username">The user name</param>
+            <returns>The authorizer, null if there are no authorizers</returns>
+        </member>
+        <member name="M:SysWeaver.Auth.AuthManager.GetFakeSalt(System.String,SysWeaver.Auth.AuthorizerBase)">
+            <summary>
+            Get a deterministic fake salt for an unknown user, in the format of the authorizer the user maps to (see <see cref="M:SysWeaver.Auth.AuthManager.GetFakeAuthorizer(System.String)"/>).
+            For a <see cref="T:SysWeaver.Auth.SimpleAuthorizer"/> the salt is computed the same way as for a known user,
             else a 24 char salt is returned (the format used by random salts, <see cref="M:SysWeaver.Auth.AuthTools.GetRandomSalt"/>), keyed with
             <see cref="F:SysWeaver.Auth.AuthManager.FakeSaltKey"/> so that nobody can compute it (an unkeyed hash of the user name told who has an account: a salt that
             differs from the computed one is a real one). The key is persisted (see <see cref="F:SysWeaver.Auth.AuthManager.FakeSaltKey"/>), so the fake salt is stable across restarts.
             </summary>
             <param name="username">The user name</param>
+            <param name="fake">The authorizer the user maps to</param>
             <returns>A fake salt</returns>
         </member>
-        <member name="M:SysWeaver.Auth.AuthManager.GetFakeScram(System.String)">
+        <member name="M:SysWeaver.Auth.AuthManager.GetFakeScram(System.String,SysWeaver.Auth.AuthorizerBase)">
             <summary>
-            Get fake SCRAM parameters for an unknown user (same shape as a real answer), null if no authorizer supports SCRAM.
-            The salt is keyed with <see cref="F:SysWeaver.Auth.AuthManager.FakeSaltKey"/> (stable, nobody can compute it), the iteration count and binding are the defaults of the first SCRAM authorizer.
+            Get fake SCRAM parameters for an unknown user (same shape as a real answer), null if the authorizer the user maps to doesn't support SCRAM.
+            The salt is keyed with <see cref="F:SysWeaver.Auth.AuthManager.FakeSaltKey"/> (stable, nobody can compute it), the iteration count and binding are the defaults of that authorizer.
             </summary>
             <param name="username">The user name</param>
+            <param name="fake">The authorizer the user maps to (see <see cref="M:SysWeaver.Auth.AuthManager.GetFakeAuthorizer(System.String)"/>)</param>
             <returns>Fake SCRAM parameters or null</returns>
         </member>
         <member name="F:SysWeaver.Auth.AuthManager.FakeSaltKey">
@@ -145,14 +166,24 @@
             Falls back to a random key per process if it can't be stored.
             </summary>
         </member>
+        <member name="M:SysWeaver.Auth.AuthManager.FakeAnswerHash(System.String,System.String)">
+            <summary>
+            A keyed hash for the made up answers of other services about unknown users (ex: the user image of an unknown guid): stable across restarts
+            and nobody can compute it (the same persisted key as the fake salts, see <see cref="F:SysWeaver.Auth.AuthManager.FakeSaltKey"/>, with a separate input domain).
+            </summary>
+            <param name="purpose">What the hash is for (separates the uses), ex: "image"</param>
+            <param name="value">The value, ex: a user guid</param>
+            <returns>32 bytes</returns>
+        </member>
         <member name="M:SysWeaver.Auth.AuthManager.GetLoginParams(System.String,SysWeaver.Auth.AuthorizerBase)">
             <summary>
             Get the salt and the SCRAM parameters for a user (from the first authorizer that knows the user).
             For unknown users a deterministic fake salt (and fake SCRAM parameters if any authorizer supports SCRAM) is returned, and a random delay is always added, to make user enumeration harder.
             </summary>
             <param name="username">The user name to auth</param>
-            <param name="only">If non-null, only this authorizer is asked (and no fake answer is made if the user is unknown)</param>
-            <returns>The salt (null only if <paramref name="only"/> doesn't know the user) and the SCRAM parameters (null if the user must use the legacy login)</returns>
+            <param name="only">If non-null, only this authorizer is asked, and an unknown user gets fake parameters shaped like a user of this authorizer
+            (a signed in caller can't use it to tell what users of its own authorizer exist)</param>
+            <returns>The salt and the SCRAM parameters (null if the user must use the legacy login)</returns>
         </member>
         <member name="M:SysWeaver.Auth.AuthManager.ScramAuth(System.String,System.String,System.String,System.String)">
             <summary>
@@ -240,6 +271,18 @@
             All authorizers, in priority order
             </summary>
         </member>
+        <member name="F:SysWeaver.Auth.AuthManager.PasswordAuths">
+            <summary>
+            The authorizers with password users (<see cref="P:SysWeaver.Auth.AuthorizerBase.HasPasswordLogins"/>), in priority order
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.AuthManager.LegacyLogins">
+            <summary>
+            True if an authorizer with password users doesn't support SCRAM (<see cref="P:SysWeaver.Auth.AuthorizerBase.ScramDefaults"/> is null): its users sign in with the
+            legacy one time hash. When false the sign in page refuses a salt answer without SCRAM (an active man in the middle that strips the SCRAM fields
+            would get a proof that is cheap to crack), see auth/Auth.js.
+            </summary>
+        </member>
         <member name="F:SysWeaver.Auth.AuthManager.HttpCache">
             <summary>
             Successful Authorization header results, keyed by the SHA256 hash of the header value (so no credentials are kept in memory)
@@ -267,7 +310,10 @@
         </member>
         <member name="M:SysWeaver.Auth.AuthManager.GetPasswordPolicy(System.String)">
             <summary>
-            Get the password policy for a user (return the policy for the authorizer of the user, or the common policy if the user is unknown).
+            Get the password policy for a user: the policy of the authorizer of the user.
+            An unknown user gets the policy of the authorizer it maps to (deterministic per user name, see <see cref="M:SysWeaver.Auth.AuthManager.GetFakeAuthorizer(System.String)"/>),
+            so the answer doesn't tell a known user from an unknown one (answering unknown users with one fixed policy did, when authorizers have different policies).
+            An empty user name gets the common policy (<see cref="P:SysWeaver.Auth.AuthManager.CommonPasswordPolicy"/>).
             </summary>
             <param name="username">The user name to get password policy for</param>
             <returns>The password policy</returns>
@@ -370,7 +416,28 @@
             </summary>
             <param name="requiredTokens">A list of comma separated tokens (case insensitive, white spaces are trimmed)</param>
             <returns>A readonly list of unique lower case tokens.
-            Null if <paramref name="requiredTokens"/> is null (no auth required), <see cref="F:SysWeaver.Auth.AuthTools.Empty"/> if it's empty (any logged in user) and <see cref="F:SysWeaver.Auth.AuthTools.NoAuth"/> if it's "-" (no one).</returns>
+            A requirement with a service token ("service" or "service_&lt;scope&gt;") also gets the <see cref="P:SysWeaver.Auth.Authorization.ServiceImpliedTokens"/> ("debug" and "dev", appended if missing).
+            The <see cref="F:SysWeaver.Auth.Authorization.AnyUserToken"/> ("*") is kept as a token (any logged in user, see <see cref="M:SysWeaver.Auth.AuthExt.IsValid(SysWeaver.Auth.Authorization,System.Collections.Generic.IReadOnlyList{System.String})"/>), unless it's the only token.
+            Null if <paramref name="requiredTokens"/> is null (no auth required), <see cref="F:SysWeaver.Auth.AuthTools.Empty"/> if it's empty or "*" (any logged in user) and <see cref="F:SysWeaver.Auth.AuthTools.NoAuth"/> if it's "-" (no one).</returns>
+        </member>
+        <member name="F:SysWeaver.Auth.Authorization.AnyUserToken">
+            <summary>
+            The "any logged in user" token.
+            In a requirement (ex: [WebApiAuth("Service,*")]) it's fulfilled by any logged in user that isn't an API key, and by an API key that has the "*" token.
+            A requirement of "*" alone is the same as "".
+            As a token of an API key it gives the key access to everything that any logged in user may use ("" and "*" requirements), see <see cref="P:SysWeaver.Auth.Authorization.IsApiKey"/>.
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.Authorization.IsAnyUser">
+            <summary>
+            True if this authorization fulfills the "any logged in user" requirement ("" or the <see cref="F:SysWeaver.Auth.Authorization.AnyUserToken"/>):
+            any user that isn't an API key, or an API key with the <see cref="F:SysWeaver.Auth.Authorization.AnyUserToken"/>.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.Authorization.AddServiceImplied(System.String[])">
+            <summary>
+            Append the <see cref="P:SysWeaver.Auth.Authorization.ServiceImpliedTokens"/> (if missing) to unique lower case tokens that contains a service token
+            </summary>
         </member>
         <member name="F:SysWeaver.Auth.Authorization.MaxLinearUniqueSearch">
             <summary>
@@ -418,7 +485,8 @@
         </member>
         <member name="F:SysWeaver.Auth.Authorization.ServiceToken">
             <summary>
-            The lower case "service" token: a requirement that is fulfilled by "service" and by any "service_&lt;scope&gt;" token
+            The lower case "service" token. Each service token ("service" or "service_&lt;scope&gt;") is a token of its own: a "service" requirement is only fulfilled by "service".
+            A requirement with a service token is also fulfilled by the "debug" and "dev" tokens (see <see cref="M:SysWeaver.Auth.Authorization.GetRequiredTokens(System.String)"/>).
             </summary>
         </member>
         <member name="F:SysWeaver.Auth.Authorization.ServiceScopePrefix">
@@ -426,10 +494,22 @@
             The start of a scoped service token ("service_&lt;scope&gt;", ex: an API key that may only call some services)
             </summary>
         </member>
-        <member name="F:SysWeaver.Auth.Authorization.HasServiceScope">
+        <member name="P:SysWeaver.Auth.Authorization.ServiceImpliedTokens">
             <summary>
-            True if the tokens have a scoped service token ("service_&lt;scope&gt;"): it also fulfills a "service" requirement.
+            The lower case tokens that are added to every requirement with a service token ("service" or "service_&lt;scope&gt;"): developers may call any service API
             </summary>
+        </member>
+        <member name="T:SysWeaver.Auth.Authorization.ImpliedTokens">
+            <summary>
+            Holds <see cref="P:SysWeaver.Auth.Authorization.ServiceImpliedTokens"/> (initialized before the static fields of Authorization that parse requirements)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.Authorization.IsServiceToken(System.ReadOnlySpan{System.Char})">
+            <summary>
+            Check if a token is a service token ("service" or "service_&lt;scope&gt;"), case insensitive (same result as lower casing the token with ToLowerInvariant first)
+            </summary>
+            <param name="token">The token</param>
+            <returns>True for a service token</returns>
         </member>
         <member name="F:SysWeaver.Auth.Authorization.WeakMethod">
             <summary>
@@ -446,7 +526,7 @@
         <member name="P:SysWeaver.Auth.Authorization.IsApiKey">
             <summary>
             True for an API key: it only fulfills requirements that name one of its tokens (ex: "Service"),
-            never the "any logged in user" requirement (an empty token list), see <see cref="M:SysWeaver.Auth.AuthExt.IsValid(SysWeaver.Auth.Authorization,System.String)"/>.
+            the "any logged in user" requirement ("" or "*", see <see cref="F:SysWeaver.Auth.Authorization.AnyUserToken"/>) only if the key has the "*" token (see <see cref="P:SysWeaver.Auth.Authorization.IsAnyUser"/> and <see cref="M:SysWeaver.Auth.AuthExt.IsValid(SysWeaver.Auth.Authorization,System.String)"/>).
             </summary>
         </member>
         <member name="M:SysWeaver.Auth.Authorization.IsAddressAllowed(System.String)">
@@ -480,6 +560,20 @@
             <summary>
             Raised when request logout is called
             </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.Authorization.SessionCount">
+            <summary>
+            The number of listeners of <see cref="E:SysWeaver.Auth.Authorization.OnRequestLogout"/>: every http session signed in with this authorization listens until it signs out
+            or ends, so this is the number of active sessions using it (a session that holds back roles uses a copy, and isn't counted here).
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.Authorization.WithoutTokens(System.Collections.Generic.IReadOnlySet{System.String})">
+            <summary>
+            A copy of this authorization without some tokens (ex: privileged roles held back until the user signs in with a passkey).
+            Everything else is kept (the authorizer, the user, the authorizer data, the address restrictions).
+            </summary>
+            <param name="remove">The lower case tokens to remove</param>
+            <returns>This instance if it has none of the tokens, else a new authorization</returns>
         </member>
         <member name="M:SysWeaver.Auth.Authorization.Dispose">
             <summary>
@@ -550,6 +644,13 @@
             <param name="rootUrl">Depends on where the link will be used, this value should "point" to the web root</param>
             <returns>An url to the specified image</returns>
         </member>
+        <member name="M:SysWeaver.Auth.Authorization.GuidFromUserImage(System.String)">
+            <summary>
+            Get the user guid from a user image url made by <see cref="M:SysWeaver.Auth.Authorization.GetUserImage(System.String,System.String)"/> (the inverse: the hex of the guid's UTF-8 bytes)
+            </summary>
+            <param name="userImageUrl">A user image url, any root</param>
+            <returns>The user guid, or null if the url isn't a user image url (or is malformed)</returns>
+        </member>
         <member name="T:SysWeaver.Auth.AuthExt">
             <summary>
             Extensions for checking if an <see cref="T:SysWeaver.Auth.Authorization"/> fulfills a token requirement.
@@ -561,8 +662,9 @@
             </summary>
             <param name="auth">The authorization, null means not logged in</param>
             <param name="requiredTokens">A list of comma separated tokens (case insensitive).
-            Null means no auth required (always true), empty means that any logged in user except an API key (<see cref="P:SysWeaver.Auth.Authorization.IsApiKey"/>) is valid and "-" means that no one is valid</param>
-            <returns>True if the requirement is fulfilled, i.e. at least one of the tokens is present ("service" is also fulfilled by a "service_&lt;scope&gt;" token, see <see cref="F:SysWeaver.Auth.Authorization.HasServiceScope"/>)</returns>
+            Null means no auth required (always true), empty (or "*") means that any logged in user is valid (an API key only if it has the "*" token, see <see cref="P:SysWeaver.Auth.Authorization.IsAnyUser"/>) and "-" means that no one is valid.
+            A "*" among other tokens (ex: "Service,*") is fulfilled the same way (<see cref="F:SysWeaver.Auth.Authorization.AnyUserToken"/>).</param>
+            <returns>True if the requirement is fulfilled, i.e. at least one of the tokens is present (each service token is a token of its own, a requirement with a service token is also fulfilled by "debug" and "dev", see <see cref="P:SysWeaver.Auth.Authorization.ServiceImpliedTokens"/>)</returns>
         </member>
         <member name="M:SysWeaver.Auth.AuthExt.IsValid(SysWeaver.Auth.Authorization,System.Collections.Generic.IReadOnlyList{System.String})">
             <summary>
@@ -570,8 +672,9 @@
             </summary>
             <param name="auth">The authorization, null means not logged in</param>
             <param name="requiredTokens">Tokens as returned by <see cref="M:SysWeaver.Auth.Authorization.GetRequiredTokens(System.String)"/> (must be all lower case).
-            Null means no auth required (always true), empty means that any logged in user except an API key (<see cref="P:SysWeaver.Auth.Authorization.IsApiKey"/>) is valid and <see cref="F:SysWeaver.Auth.AuthTools.NoAuth"/> (reference equality) means that no one is valid</param>
-            <returns>True if the requirement is fulfilled, i.e. at least one of the tokens is present ("service" is also fulfilled by a "service_&lt;scope&gt;" token, see <see cref="F:SysWeaver.Auth.Authorization.HasServiceScope"/>)</returns>
+            Null means no auth required (always true), empty means that any logged in user is valid (an API key only if it has the "*" token, see <see cref="P:SysWeaver.Auth.Authorization.IsAnyUser"/>)
+            and <see cref="F:SysWeaver.Auth.AuthTools.NoAuth"/> (reference equality) means that no one is valid. A "*" token (<see cref="F:SysWeaver.Auth.Authorization.AnyUserToken"/>) is fulfilled the same way.</param>
+            <returns>True if the requirement is fulfilled, i.e. at least one of the tokens is present (each service token is a token of its own, a requirement with a service token is also fulfilled by "debug" and "dev", see <see cref="P:SysWeaver.Auth.Authorization.ServiceImpliedTokens"/>)</returns>
         </member>
         <member name="T:SysWeaver.Auth.AuthorizationInfo">
             <summary>
@@ -739,6 +842,14 @@
             </summary>
             <param name="userName">The plain text username</param>
             <returns>The salt, or null if the user is unknown to this authorizer</returns>
+        </member>
+        <member name="P:SysWeaver.Auth.AuthorizerBase.HasPasswordLogins">
+            <summary>
+            True if users of this authorizer can sign in with a password (the sign in page asks it for salts).
+            The default is true when <see cref="M:SysWeaver.Auth.AuthorizerBase.GetSaltAsync(System.String)"/> is overridden; an authorizer that only takes tokens or keys (ex: bearer tokens) is false.
+            Only these authorizers shape the made up answers for unknown users (an unknown user that looks like a user of a token only authorizer
+            would get an answer that no real user gets), and decide if the sign in page may use the legacy (non SCRAM) proof (<see cref="P:SysWeaver.Auth.AuthManager.LegacyLogins"/>).
+            </summary>
         </member>
         <member name="F:SysWeaver.Auth.AuthorizerBase.NoScram">
             <summary>
@@ -927,6 +1038,43 @@
             <param name="credential">The verified passkey, the user handle should be set</param>
             <param name="context">The request (the http server request)</param>
             <returns>The result, with the new user (not signed in) on success</returns>
+        </member>
+        <member name="M:SysWeaver.Auth.AuthorizerBase.GetPassKeyProof(SysWeaver.Auth.Authorization,System.String)">
+            <summary>
+            The signed in user just proved itself again with one of its own passkeys (the passkey service's verify ceremony, ex: before it changes or
+            removes its password): create a short lived, single use proof that the authorizer's own APIs accept in place of the current password.
+            </summary>
+            <param name="user">The signed in user (an authorization from this authorizer, the passkey is one of its own)</param>
+            <param name="credentialId">The passkey that was used</param>
+            <returns>The proof, null if not supported (the default)</returns>
+        </member>
+        <member name="M:SysWeaver.Auth.AuthorizerBase.GetProfileFactsAsync(SysWeaver.Auth.Authorization)">
+            <summary>
+            The facts of a user for the profile page (phone number, when the account was created ...). The default knows nothing (null).
+            </summary>
+            <param name="auth">A user of this authorizer (signed in, not an API key)</param>
+            <returns>The facts, null if the authorizer knows nothing more</returns>
+        </member>
+        <member name="F:SysWeaver.Auth.AuthorizerBase.NoProfileFacts">
+            <summary>
+            A completed task with no profile facts
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.AuthorizerBase.CanChangeNickName(SysWeaver.Auth.Authorization)">
+            <summary>
+            True if the user may change the nick name (<see cref="M:SysWeaver.Auth.AuthorizerBase.ChangeNickNameAsync(SysWeaver.Auth.Authorization,System.String)"/>). The default is false.
+            </summary>
+            <param name="auth">A user of this authorizer</param>
+            <returns>True if the nick name can be changed</returns>
+        </member>
+        <member name="M:SysWeaver.Auth.AuthorizerBase.ChangeNickNameAsync(SysWeaver.Auth.Authorization,System.String)">
+            <summary>
+            Change the nick name of a user (only called when <see cref="M:SysWeaver.Auth.AuthorizerBase.CanChangeNickName(SysWeaver.Auth.Authorization)"/> is true). The sessions of the user get the new name.
+            </summary>
+            <param name="auth">A user of this authorizer</param>
+            <param name="nickName">The new nick name (trimmed, not empty)</param>
+            <returns>The nick name the user has now (also when it already was the name)</returns>
+            <exception cref="T:System.Exception">The name is refused (the message says why)</exception>
         </member>
         <member name="T:SysWeaver.Auth.UserData">
             <summary>
@@ -1135,6 +1283,24 @@
             The nick name, may be null
             </summary>
         </member>
+        <member name="T:SysWeaver.Auth.UserProfileFacts">
+            <summary>
+            What an authorizer knows about one of its users besides the <see cref="T:SysWeaver.Auth.Authorization"/> (shown on the profile page, auth/Profile.html).
+            Every value is optional (null: not known or not used by the authorizer).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.UserProfileFacts.Phone">
+            <summary>The phone number of the account, null for none</summary>
+        </member>
+        <member name="F:SysWeaver.Auth.UserProfileFacts.Created">
+            <summary>When the account was created (UTC), null if not known</summary>
+        </member>
+        <member name="F:SysWeaver.Auth.UserProfileFacts.Kind">
+            <summary>
+            A short name of the kind of account, ex: "Built-in user" (a user of the server configuration) or "User account", null for none.
+            English, translated by the page.
+            </summary>
+        </member>
         <member name="T:SysWeaver.Auth.AuthTools">
             <summary>
             Hashing, salt and token helpers used by the authorization system.
@@ -1285,6 +1451,22 @@
             An empty (frozen) token set.
             </summary>
         </member>
+        <member name="F:SysWeaver.Auth.AuthTools.AllTokensToken">
+            <summary>
+            The token that may give and manage every token (see <see cref="M:SysWeaver.Auth.AuthTools.TokensNotHeld(SysWeaver.Auth.Authorization,System.Collections.Generic.IEnumerable{System.String})"/>)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.AuthTools.TokensNotHeld(SysWeaver.Auth.Authorization,System.Collections.Generic.IEnumerable{System.String})">
+            <summary>
+            The tokens that a caller doesn't have itself, and so may not give to an account, nor manage an account that has them
+            (the rule against role escalation: an administrator can't make an account more powerful than itself, ex: an "admin" without the
+            "usermanagement" token can't give it, and a "usermanagement" user can't disable or reset an "admin" account).
+            A caller with the "debug" token has every token. Tokens are compared lower cased, empty ones are ignored.
+            </summary>
+            <param name="caller">The caller, null has no tokens (internal calls without a caller can't give tokens)</param>
+            <param name="tokens">The tokens to give, or the tokens of the account to manage</param>
+            <returns>The tokens the caller doesn't have (lower cased, no duplicates), empty if it has them all</returns>
+        </member>
         <member name="F:SysWeaver.Auth.AuthTools.NoAuth">
             <summary>
             A token list that no one can fulfill (the result of the "-" requirement), compared by reference in <see cref="M:SysWeaver.Auth.AuthExt.IsValid(SysWeaver.Auth.Authorization,System.Collections.Generic.IReadOnlyList{System.String})"/>.
@@ -1361,135 +1543,6 @@
             Maximum number of chars in a generated nick name.
             </summary>
         </member>
-        <member name="T:SysWeaver.Auth.DataProtection">
-            <summary>
-            Protects stored personal / secret values (e-mail addresses, phone numbers, user names, API keys ...) using a random program secret
-            that is stored outside of the data (in <see cref="F:SysWeaver.KeyValueStore.AllApp"/>, unique per application and computer).
-            A leaked database (or data file) doesn't reveal the values without the secret, which needs access to the machine.
-            </summary>
-            <remarks>
-            For every protected value:
-            <list type="bullet">
-            <item>A lookup hash (<see cref="M:SysWeaver.Auth.DataProtection.Lookup(System.String,System.String)"/>): HMAC-SHA256(secret, kind + "\0" + normalized value), indexable, used to find a row from a value (ex: e-mail => user id).</item>
-            <item>A per row random value (<see cref="M:SysWeaver.Auth.DataProtection.NewRandom"/>), replaced on every change.</item>
-            <item>The encrypted value (<see cref="M:SysWeaver.Auth.DataProtection.Encrypt(System.String,System.ReadOnlySpan{System.Byte},System.String)"/>): AES-256-GCM with the key HMAC-SHA256(secret, "enc\0" + kind + "\0" + random) and a random nonce,
-            stored as nonce (12 bytes) + cipher text + tag (16 bytes). Used to get the value back (ex: the e-mail address of a user).</item>
-            </list>
-            IMPORTANT: if the secret is lost (ex: the key value store folder is deleted, or the data is moved to another computer) the protected values can't be read or found.
-            Applications (or computers) that share the same data must use the same secret (see <see cref="M:SysWeaver.Auth.DataProtection.FromBase64(System.String)"/>).
-            Thread safe.
-            </remarks>
-        </member>
-        <member name="F:SysWeaver.Auth.DataProtection.SecretKey">
-            <summary>
-            The key value store key of the default secret
-            </summary>
-        </member>
-        <member name="F:SysWeaver.Auth.DataProtection.SecretSize">
-            <summary>
-            The size of the secret in bytes
-            </summary>
-        </member>
-        <member name="F:SysWeaver.Auth.DataProtection.LookupSize">
-            <summary>
-            The size of a lookup hash in bytes
-            </summary>
-        </member>
-        <member name="F:SysWeaver.Auth.DataProtection.RandomSize">
-            <summary>
-            The size of the per row random value in bytes
-            </summary>
-        </member>
-        <member name="F:SysWeaver.Auth.DataProtection.Overhead">
-            <summary>
-            The extra bytes of an encrypted value (nonce + tag)
-            </summary>
-        </member>
-        <member name="M:SysWeaver.Auth.DataProtection.#ctor(System.ReadOnlySpan{System.Byte})">
-            <summary>
-            Create using a secret
-            </summary>
-            <param name="secret">The secret (at least 16 bytes)</param>
-            <exception cref="T:System.ArgumentException">The secret is too short</exception>
-        </member>
-        <member name="M:SysWeaver.Auth.DataProtection.FromBase64(System.String)">
-            <summary>
-            Create using a base64 encoded secret (ex: from a configuration, so that several applications or computers can share data)
-            </summary>
-            <param name="secret">The base64 encoded secret (at least 16 bytes)</param>
-            <returns>The instance</returns>
-        </member>
-        <member name="P:SysWeaver.Auth.DataProtection.Default">
-            <summary>
-            The default instance, the secret is stored in <see cref="F:SysWeaver.KeyValueStore.AllApp"/> (created on first use).
-            </summary>
-        </member>
-        <member name="P:SysWeaver.Auth.DataProtection.Fingerprint">
-            <summary>
-            A short, non secret fingerprint of the secret (to detect that data was protected with another secret), 8 hex chars
-            </summary>
-        </member>
-        <member name="M:SysWeaver.Auth.DataProtection.NewRandom">
-            <summary>
-            Create a new random value (one per row, replace it on every change)
-            </summary>
-            <returns>16 random bytes</returns>
-        </member>
-        <member name="M:SysWeaver.Auth.DataProtection.Lookup(System.String,System.String)">
-            <summary>
-            Compute the lookup hash of a value, the value must be normalized by the caller (ex: lower case e-mail).
-            </summary>
-            <param name="kind">The kind of value (ex: "email"), so that equal values of different kinds have different hashes</param>
-            <param name="normalizedValue">The normalized value</param>
-            <returns>The lookup hash (32 bytes)</returns>
-        </member>
-        <member name="M:SysWeaver.Auth.DataProtection.Encrypt(System.String,System.ReadOnlySpan{System.Byte},System.String)">
-            <summary>
-            Encrypt a value
-            </summary>
-            <param name="kind">The kind of value (ex: "email")</param>
-            <param name="random">The random value of the row (see <see cref="M:SysWeaver.Auth.DataProtection.NewRandom"/>)</param>
-            <param name="value">The value, null returns null</param>
-            <returns>The encrypted value (nonce + cipher text + tag), null if the value is null</returns>
-        </member>
-        <member name="M:SysWeaver.Auth.DataProtection.Decrypt(System.String,System.ReadOnlySpan{System.Byte},System.Byte[])">
-            <summary>
-            Decrypt a value
-            </summary>
-            <param name="kind">The kind of value (ex: "email"), must be the same as when it was encrypted</param>
-            <param name="random">The random value of the row, must be the same as when it was encrypted</param>
-            <param name="data">The encrypted value, null returns null</param>
-            <returns>The value, null if the data is null</returns>
-            <exception cref="T:System.Security.Cryptography.CryptographicException">The data was changed, or encrypted with another secret, kind or random value</exception>
-        </member>
-        <member name="M:SysWeaver.Auth.DataProtection.EncryptBytes(System.String,System.ReadOnlySpan{System.Byte},System.ReadOnlySpan{System.Byte})">
-            <summary>
-            Encrypt binary data (same scheme as <see cref="M:SysWeaver.Auth.DataProtection.Encrypt(System.String,System.ReadOnlySpan{System.Byte},System.String)"/>)
-            </summary>
-            <param name="kind">The kind of value</param>
-            <param name="random">The random value of the row</param>
-            <param name="plain">The data</param>
-            <returns>The encrypted data (nonce + cipher text + tag)</returns>
-        </member>
-        <member name="M:SysWeaver.Auth.DataProtection.DecryptBytes(System.String,System.ReadOnlySpan{System.Byte},System.ReadOnlySpan{System.Byte})">
-            <summary>
-            Decrypt binary data
-            </summary>
-            <param name="kind">The kind of value, must be the same as when it was encrypted</param>
-            <param name="random">The random value of the row, must be the same as when it was encrypted</param>
-            <param name="data">The encrypted data</param>
-            <returns>The data</returns>
-            <exception cref="T:System.Security.Cryptography.CryptographicException">The data was changed, or encrypted with another secret, kind or random value</exception>
-        </member>
-        <member name="M:SysWeaver.Auth.DataProtection.TryDecrypt(System.String,System.ReadOnlySpan{System.Byte},System.Byte[])">
-            <summary>
-            Try to decrypt a value
-            </summary>
-            <param name="kind">The kind of value</param>
-            <param name="random">The random value of the row</param>
-            <param name="data">The encrypted value</param>
-            <returns>The value, or null if the data is null or can't be decrypted</returns>
-        </member>
         <member name="T:SysWeaver.Auth.IAuthorizedRequest">
             <summary>
             The caller of a web api, for services that can't reference the http server (ex: <see cref="T:SysWeaver.Auth.SimpleAuthorizer"/>, to log who created an API key).
@@ -1501,6 +1554,446 @@
             <summary>
             The authorization of the caller (the signed in user or API key of the request's session), null if no one is signed in.
             </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.IAuthorizedRequest.CallerIp">
+            <summary>
+            The client address of the caller as text (ex: "192.168.1.5", told by a trusted proxy when there is one), null if unknown.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.IAuthorizedRequest.SignIn(SysWeaver.Auth.Authorization)">
+            <summary>
+            Sign in a user on the request's session, as a password sign in does (the session token is rotated and the on login handlers run).
+            </summary>
+            <param name="auth">The authorization to give the session</param>
+            <returns>True when signed in, false if there is no session, someone is already signed in or <paramref name="auth"/> is null</returns>
+        </member>
+        <member name="P:SysWeaver.Auth.IAuthorizedRequest.CallerPassKey">
+            <summary>
+            The credential id of the passkey the caller signed in with, null if it signed in some other way (or isn't signed in).
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.IAuthorizedRequest.SignIn(SysWeaver.Auth.Authorization,System.String)">
+            <summary>
+            Sign in a user on the request's session again after its sessions were signed out (ex: it changed its password): as <see cref="M:SysWeaver.Auth.IAuthorizedRequest.SignIn(SysWeaver.Auth.Authorization)"/>,
+            and the session keeps that it signed in with a passkey (the roles that need a passkey sign in, the passkey on this device).
+            </summary>
+            <param name="auth">The authorization to give the session</param>
+            <param name="passKey">The passkey the session signed in with (<see cref="P:SysWeaver.Auth.IAuthorizedRequest.CallerPassKey"/> before), null for none</param>
+            <returns>True when signed in, false if there is no session, someone is already signed in or <paramref name="auth"/> is null</returns>
+        </member>
+        <member name="T:SysWeaver.Auth.MachineSecretsBackup">
+            <summary>
+            Backup and restore of the machine key (see <see cref="M:SysWeaver.PlatformTools.Encrypt(System.ReadOnlySpan{System.Byte})"/>) and the data protection secrets (see <see cref="T:SysWeaver.Security.DataProtection"/>)
+            of all applications on this computer, to / from a password protected zip file.
+            Used by the "backup_tpm" / "restore_tpm" service host verbs and the SwBackupSecrets tool (see <see cref="T:SysWeaver.Auth.MachineSecretsBackupConsole"/> for the console flows).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.MachineSecretsBackup.PasswordPolicy">
+            <summary>
+            The password policy of backups
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.MachineSecretsBackup.KdfIterations">
+            <summary>
+            The number of PBKDF2-SHA256 iterations used to derive the zip password
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.MachineSecretsBackup.SharedScope">
+            <summary>
+            The scope of the shared store (<see cref="F:SysWeaver.KeyValueStore.AllShared"/>)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.MachineSecretsBackup.AppScopePrefix">
+            <summary>
+            The prefix of the scope of an application store, followed by the application key (see <see cref="M:SysWeaver.KeyValueStore.GetApplicationDataAll"/>)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.MachineSecretsBackup.BackupTextSize">
+            <summary>
+            Approximate total size of the machine key text, the noise makes the backup file large (about 15 MiB compressed) to deter info stealers that skip large files.
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Auth.MachineSecretsBackup.Secret">
+            <summary>
+            A data protection secret
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.MachineSecretsBackup.Secret.Scope">
+            <summary>
+            The scope, <see cref="F:SysWeaver.Auth.MachineSecretsBackup.SharedScope"/> or <see cref="F:SysWeaver.Auth.MachineSecretsBackup.AppScopePrefix"/> followed by the application key
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.MachineSecretsBackup.Secret.Key">
+            <summary>
+            The key in the store (see <see cref="M:SysWeaver.Security.DataProtection.IsSecretKey(System.String)"/>)
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.MachineSecretsBackup.Secret.Value">
+            <summary>
+            The secret (unsealed)
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.MachineSecretsBackup.Secret.IsSealed">
+            <summary>
+            True if the secret is stored sealed (only for secrets read from a store)
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.MachineSecretsBackup.Secret.Fingerprint">
+            <summary>
+            The (non secret) fingerprint of the secret
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.MachineSecretsBackup.Secret.Name">
+            <summary>
+            A display name, ex: "shared / SysWeaver.DataProtection.Secret.Hypnos"
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.MachineSecretsBackup.Secret.ToString">
+            <inheritdoc/>
+        </member>
+        <member name="T:SysWeaver.Auth.MachineSecretsBackup.Contents">
+            <summary>
+            The contents of a backup
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.MachineSecretsBackup.Contents.MachineKey">
+            <summary>
+            The machine key (32 bytes)
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.MachineSecretsBackup.Contents.Secrets">
+            <summary>
+            The data protection secrets
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.MachineSecretsBackup.Contents.HasSecrets">
+            <summary>
+            False if the backup only contains the machine key (no list of secrets)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.MachineSecretsBackup.Contents.Dispose">
+            <summary>
+            Zero all secrets
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Auth.MachineSecretsBackup.MachineKeyAction">
+            <summary>
+            What happens to the machine key when restoring
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.MachineSecretsBackup.MachineKeyAction.Same">
+            <summary>
+            The current machine key is identical, nothing is done
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.MachineSecretsBackup.MachineKeyAction.Install">
+            <summary>
+            There is no machine key, the key from the backup is installed
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.MachineSecretsBackup.MachineKeyAction.ReplaceUnreadable">
+            <summary>
+            The current machine key can't be read (unsealed), it's replaced
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.MachineSecretsBackup.MachineKeyAction.Replace">
+            <summary>
+            A different (working) machine key exists, it's replaced (requires confirmation), current sealed secrets are re-sealed with the new key
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Auth.MachineSecretsBackup.SecretAction">
+            <summary>
+            What happens to a data protection secret when restoring
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.MachineSecretsBackup.SecretAction.Same">
+            <summary>
+            The current secret is identical, nothing is done
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.MachineSecretsBackup.SecretAction.Add">
+            <summary>
+            The secret doesn't exist, it's added (sealed)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.MachineSecretsBackup.SecretAction.Conflict">
+            <summary>
+            A different (or unreadable) secret exists, it's only replaced if confirmed (else it's kept, and re-sealed if the machine key is replaced)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.MachineSecretsBackup.SecretAction.Reseal">
+            <summary>
+            The current secret is kept, but it's sealed with the current machine key that is replaced, so it's re-sealed with the new machine key
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.MachineSecretsBackup.SecretAction.Lost">
+            <summary>
+            The current secret is sealed with the current machine key that is replaced, but it can't be read (it will stay unreadable)
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Auth.MachineSecretsBackup.PlannedSecret">
+            <summary>
+            A secret in a restore plan
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.MachineSecretsBackup.PlannedSecret.Action">
+            <summary>
+            The action
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.MachineSecretsBackup.PlannedSecret.Scope">
+            <summary>
+            The scope
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.MachineSecretsBackup.PlannedSecret.Key">
+            <summary>
+            The key
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.MachineSecretsBackup.PlannedSecret.BackupValue">
+            <summary>
+            The secret from the backup (null for <see cref="F:SysWeaver.Auth.MachineSecretsBackup.SecretAction.Reseal"/> and <see cref="F:SysWeaver.Auth.MachineSecretsBackup.SecretAction.Lost"/>)
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.MachineSecretsBackup.PlannedSecret.CurrentValue">
+            <summary>
+            The current secret (null if missing or unreadable)
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.MachineSecretsBackup.PlannedSecret.CurrentError">
+            <summary>
+            Why the current secret can't be read (null if readable or missing)
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.MachineSecretsBackup.PlannedSecret.CurrentSealed">
+            <summary>
+            True if the current secret is stored sealed
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.MachineSecretsBackup.PlannedSecret.NewApplication">
+            <summary>
+            True if the application folder doesn't exist (it's created)
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.MachineSecretsBackup.PlannedSecret.Name">
+            <summary>
+            A display name
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Auth.MachineSecretsBackup.RestorePlan">
+            <summary>
+            A restore plan (see <see cref="M:SysWeaver.Auth.MachineSecretsBackup.PlanRestore(SysWeaver.Auth.MachineSecretsBackup.Contents)"/>), nothing is changed until <see cref="M:SysWeaver.Auth.MachineSecretsBackup.ApplyRestore(SysWeaver.Auth.MachineSecretsBackup.RestorePlan,System.Boolean,System.Action{System.String})"/> is called
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.MachineSecretsBackup.RestorePlan.Backup">
+            <summary>
+            The backup
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.MachineSecretsBackup.RestorePlan.MachineKey">
+            <summary>
+            What happens to the machine key
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.MachineSecretsBackup.RestorePlan.MachineKeyError">
+            <summary>
+            Why the current machine key can't be read (for <see cref="F:SysWeaver.Auth.MachineSecretsBackup.MachineKeyAction.ReplaceUnreadable"/>)
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.MachineSecretsBackup.RestorePlan.Secrets">
+            <summary>
+            The secrets (from the backup, and the current sealed secrets that are affected by a machine key change)
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.MachineSecretsBackup.RestorePlan.SealedFiles">
+            <summary>
+            Files in the key folder with sealed values (see <see cref="T:SysWeaver.SealedValue"/>), they can't be read after the machine key is replaced
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.MachineSecretsBackup.RestorePlan.Warnings">
+            <summary>
+            Problems found when reading the current secrets
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.MachineSecretsBackup.RestorePlan.HasConflicts">
+            <summary>
+            True if there are conflicts (different secrets exist)
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.MachineSecretsBackup.RestorePlan.HasChanges">
+            <summary>
+            True if anything is changed (not counting conflicts, they are only replaced if confirmed)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.MachineSecretsBackup.GetStore(System.String)">
+            <summary>
+            Get the store of a scope
+            </summary>
+            <param name="scope">The scope, <see cref="F:SysWeaver.Auth.MachineSecretsBackup.SharedScope"/> or <see cref="F:SysWeaver.Auth.MachineSecretsBackup.AppScopePrefix"/> followed by the application key</param>
+            <returns>The store (application folders are created if missing)</returns>
+            <exception cref="T:System.ArgumentException">Invalid scope</exception>
+        </member>
+        <member name="M:SysWeaver.Auth.MachineSecretsBackup.GetAllUsersStore(System.String)">
+            <summary>
+            Get the all users store of a scope, where secrets may still be (they are moved to <see cref="M:SysWeaver.Auth.MachineSecretsBackup.GetStore(System.String)"/> when read)
+            </summary>
+            <param name="scope">The scope</param>
+            <returns>The store, null if the application has no all users store</returns>
+        </member>
+        <member name="M:SysWeaver.Auth.MachineSecretsBackup.SecretStoreExists(System.String)">
+            <summary>
+            True if the administrator only store of a scope exists (opening it creates it)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.MachineSecretsBackup.GetSecretKeys(System.String,System.Boolean)">
+            <summary>
+            Get the secret keys of a scope: the keys in the administrator only store, and the keys that are only in the all users store
+            </summary>
+            <param name="scope">The scope</param>
+            <param name="openStores">If false, a missing administrator only store isn't created (nothing is changed)</param>
+            <returns>The store and the key of every secret</returns>
+        </member>
+        <member name="M:SysWeaver.Auth.MachineSecretsBackup.GetScopes">
+            <summary>
+            Get all scopes on this computer: the shared store and the store of every application (for all users)
+            </summary>
+            <returns>The scopes</returns>
+        </member>
+        <member name="M:SysWeaver.Auth.MachineSecretsBackup.CollectSecrets(System.Collections.Generic.List{System.String}@)">
+            <summary>
+            Read all data protection secrets of all applications on this computer (unsealed).
+            </summary>
+            <param name="errors">Secrets that couldn't be read</param>
+            <returns>The secrets</returns>
+        </member>
+        <member name="M:SysWeaver.Auth.MachineSecretsBackup.CreateBackup(System.String,System.ReadOnlySpan{System.Byte},System.Collections.Generic.IReadOnlyList{SysWeaver.Auth.MachineSecretsBackup.Secret})">
+            <summary>
+            Create a backup (zip file data, verified by reading it back).
+            </summary>
+            <param name="password">The password (see <see cref="F:SysWeaver.Auth.MachineSecretsBackup.PasswordPolicy"/>)</param>
+            <param name="machineKey">The machine key</param>
+            <param name="secrets">The secrets</param>
+            <returns>The zip file data</returns>
+            <exception cref="T:System.ArgumentException">The password doesn't meet the <see cref="F:SysWeaver.Auth.MachineSecretsBackup.PasswordPolicy"/></exception>
+            <exception cref="T:System.Security.Cryptography.CryptographicException">The verification failed</exception>
+        </member>
+        <member name="M:SysWeaver.Auth.MachineSecretsBackup.WriteNewFile(System.String,System.ReadOnlySpan{System.Byte})">
+            <summary>
+            Write a new file (never overwrites, written to a temp file and moved in place)
+            </summary>
+            <param name="fileName">The file name</param>
+            <param name="data">The data</param>
+            <exception cref="T:System.IO.IOException">The file exists or can't be written</exception>
+        </member>
+        <member name="M:SysWeaver.Auth.MachineSecretsBackup.ReadBackup(System.Byte[],System.String)">
+            <summary>
+            Read a backup
+            </summary>
+            <param name="zipData">The zip file data</param>
+            <param name="password">The password</param>
+            <returns>The contents (dispose to zero the secrets)</returns>
+            <exception cref="T:System.IO.InvalidDataException">Not a backup</exception>
+            <exception cref="T:System.Security.Cryptography.CryptographicException">Wrong password, or a corrupt backup</exception>
+        </member>
+        <member name="M:SysWeaver.Auth.MachineSecretsBackup.ExportMachineKey">
+            <summary>
+            Get a copy of the machine key (created if it doesn't exist)
+            </summary>
+            <returns>The key (32 bytes)</returns>
+        </member>
+        <member name="P:SysWeaver.Auth.MachineSecretsBackup.MachineKeyExists">
+            <summary>
+            True if a machine key exists
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.MachineSecretsBackup.MachineKeyFile">
+            <summary>
+            The full name of the machine key file
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.MachineSecretsBackup.PlanRestore(SysWeaver.Auth.MachineSecretsBackup.Contents)">
+            <summary>
+            Plan a restore (nothing is changed): compare the backup with the current machine key and secrets.
+            </summary>
+            <param name="backup">The backup</param>
+            <returns>The plan</returns>
+        </member>
+        <member name="M:SysWeaver.Auth.MachineSecretsBackup.ApplyRestore(SysWeaver.Auth.MachineSecretsBackup.RestorePlan,System.Boolean,System.Action{System.String})">
+            <summary>
+            Apply a restore plan: install the machine key, re-seal the current sealed secrets (if the machine key is replaced), add the missing secrets and optionally replace conflicting secrets.
+            Every written secret is verified (read back).
+            </summary>
+            <param name="plan">The plan (see <see cref="M:SysWeaver.Auth.MachineSecretsBackup.PlanRestore(SysWeaver.Auth.MachineSecretsBackup.Contents)"/>)</param>
+            <param name="replaceConflicts">If true, conflicting secrets are replaced with the secrets from the backup (data protected by the current secrets can't be read), else they are kept</param>
+            <param name="log">Called for every change</param>
+            <returns>The name of the previous machine key file (kept as a backup), null if none</returns>
+            <exception cref="T:System.Exception">A step failed, the steps before it are done</exception>
+        </member>
+        <member name="T:SysWeaver.Auth.MachineSecretsBackupConsole">
+            <summary>
+            The console flows of backing up and restoring the machine key and the data protection secrets (see <see cref="T:SysWeaver.Auth.MachineSecretsBackup"/>),
+            used by the "backup_tpm" / "restore_tpm" service host verbs and the SwBackupSecrets tool.
+            The caller must make sure that the process is elevated and run by a human (see <see cref="M:SysWeaver.InteractiveGuard.Check"/>).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.MachineSecretsBackupConsole.ExitSuccess">
+            <summary>
+            Exit code: success
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.MachineSecretsBackupConsole.ExitGenericError">
+            <summary>
+            Exit code: an error
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.MachineSecretsBackupConsole.ExitInvalidArguments">
+            <summary>
+            Exit code: invalid arguments (ex: the zip file exists, or an invalid password)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.MachineSecretsBackupConsole.ExitCancelled">
+            <summary>
+            Exit code: cancelled by the user (or the wrong code was typed)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.MachineSecretsBackupConsole.CheckPassword(System.String)">
+            <summary>
+            Check a backup password against the policy, the problem and the rules are written to the console.
+            </summary>
+            <param name="password">The password</param>
+            <returns>True if valid</returns>
+        </member>
+        <member name="M:SysWeaver.Auth.MachineSecretsBackupConsole.ReadNewPassword">
+            <summary>
+            Let the user type a new backup password (twice), validated against the policy.
+            </summary>
+            <returns>The password, null if cancelled</returns>
+        </member>
+        <member name="M:SysWeaver.Auth.MachineSecretsBackupConsole.Backup(System.String,System.String,System.Boolean)">
+            <summary>
+            Back up the machine key and all data protection secrets of all applications to a new zip file.
+            </summary>
+            <param name="zip">The zip file name (must not exist)</param>
+            <param name="password">The password, null to let the user type it (twice)</param>
+            <param name="preview">If true, only show what would be backed up (nothing is written, no password is needed)</param>
+            <returns>The exit code</returns>
+        </member>
+        <member name="M:SysWeaver.Auth.MachineSecretsBackupConsole.Restore(System.String,System.String,System.Boolean)">
+            <summary>
+            Restore the machine key and the data protection secrets from a backup: a preview of exactly what will change is always shown first,
+            then the user must type a random code (and confirm replacing a different machine key or conflicting secrets).
+            </summary>
+            <param name="zip">The zip file name</param>
+            <param name="password">The password, null to let the user type it</param>
+            <param name="preview">If true, only show the preview</param>
+            <returns>The exit code</returns>
+        </member>
+        <member name="M:SysWeaver.Auth.MachineSecretsBackupConsole.ShowPlan(SysWeaver.Auth.MachineSecretsBackup.RestorePlan)">
+            <summary>
+            Write a restore plan to the console
+            </summary>
+            <param name="plan">The plan</param>
         </member>
         <member name="T:SysWeaver.Auth.NameGen">
             <summary>
@@ -1616,6 +2109,21 @@
             </summary>
             <param name="policies">The policies, an empty sequence gives a new default <see cref="T:SysWeaver.Auth.PasswordPolicy"/></param>
             <returns>A policy with the lowest common restriction of the inputs</returns>
+        </member>
+        <member name="M:SysWeaver.Auth.PasswordPolicyExt.Describe(SysWeaver.Auth.PasswordPolicy)">
+            <summary>
+            Get a human readable description of the rules of a password policy, ex: "Password must be 12 to 128 characters, with both upper and lower case letters and at least one number."
+            </summary>
+            <param name="policy">The policy</param>
+            <returns>The description</returns>
+        </member>
+        <member name="M:SysWeaver.Auth.PasswordPolicyExt.Describe(SysWeaver.Auth.PasswordStatus,SysWeaver.Auth.PasswordPolicy)">
+            <summary>
+            Get a human readable description of a password status, ex: "Password is too short (min 12 characters)!".
+            </summary>
+            <param name="status">The status</param>
+            <param name="policy">The policy that was used</param>
+            <returns>The description</returns>
         </member>
         <member name="M:SysWeaver.Auth.PasswordPolicyExt.Check(SysWeaver.Auth.PasswordPolicy,System.String)">
             <summary>
@@ -1940,27 +2448,40 @@
             The password is a SCRAM verifier ("$s1$...", see <see cref="T:SysWeaver.Auth.ScramVerifier"/>, the "Generate password hash" debug page can compute it)
             or clear text (validated against the password policy). Password hashes (44 char base64) are refused.
             API keys are only accepted as header auth (bearer / basic), never as a one time token (<see cref="M:SysWeaver.Auth.AuthorizerBase.TokenAuth(System.String)"/>).
-            API keys are stored encrypted in <see cref="F:SysWeaver.KeyValueStore.AllApp"/> (see <see cref="T:SysWeaver.Auth.DataProtection"/>), optionally restricted to some client addresses, and are accepted as bearer tokens (and basic auth).
+            API keys are stored encrypted in <see cref="F:SysWeaver.KeyValueStore.AllApp"/> (see <see cref="T:SysWeaver.Security.DataProtection"/>), optionally restricted to some client addresses, and are accepted as bearer tokens (and basic auth).
             Header auth (basic / bearer) is only allowed for API keys, unless <see cref="F:SysWeaver.Auth.SimpleAuthorizerParams.AllowBasicAuth"/> is true.
             The user guids are "SI:" followed by a hash of the user name.
             Thread safe, user changes are applied atomically and users whose password or tokens changed are asked to log out.
             </remarks>
             <summary>
-            API keys: stored encrypted in <see cref="F:SysWeaver.KeyValueStore.AllApp"/> (see <see cref="T:SysWeaver.Auth.DataProtection"/>, the secret is stored outside of the key list).
-            Every key has its own tokens (at least one, each "service" or "service_&lt;scope&gt;", see <see cref="M:SysWeaver.Auth.SimpleAuthorizer.NormalizeApiKeyTokens(System.String)"/>)
+            API keys: stored encrypted in <see cref="F:SysWeaver.KeyValueStore.AllApp"/> (see <see cref="T:SysWeaver.Security.DataProtection"/>, the secret is stored outside of the key list).
+            Every key has its own tokens (at least one, each "service", "service_&lt;scope&gt;" or "*", see <see cref="M:SysWeaver.Auth.SimpleAuthorizer.NormalizeApiKeyTokens(System.String)"/>)
             and an optional list of allowed client addresses / networks.
-            An API key only gets access to what requires one of its tokens (<see cref="P:SysWeaver.Auth.Authorization.IsApiKey"/>).
+            An API key only gets access to what requires one of its tokens (<see cref="P:SysWeaver.Auth.Authorization.IsApiKey"/>), the "*" token gives access to what any logged in user may use.
+            </summary>
+            <summary>
+            Invitations: a user manager (<see cref="F:SysWeaver.Roles.Admin"/>) creates a random token (the link "auth/accept.html?t=token"), the invited person opens the
+            link, chooses a name (unless it's forced) and a password, and becomes a stored user (with the tokens and the domain of the invitation), signed in.
+            The invitations are kept in memory only (a restart ends them all), keyed by the SHA256 of the token: the token itself is never stored, logged or listed.
+            Enabled by <see cref="F:SysWeaver.Auth.SimpleAuthorizerParams.AllowStoredUsers"/> and <see cref="F:SysWeaver.Auth.SimpleAuthorizerParams.InviteExpirationMinutes"/>.
             </summary>
             <summary>
             Passkey storage of the simple authorizer (the <see cref="T:SysWeaver.Auth.AuthorizerBase"/> passkey methods).
             The passkeys of all users are stored as one array in <see cref="F:SysWeaver.KeyValueStore.AllApp"/> (few users, so a simple storage is fine).
-            Enabled by <see cref="F:SysWeaver.Auth.SimpleAuthorizerParams.AllowPasskeys"/>, the token based methods (QR code, links, sign up) aren't supported.
+            Enabled by <see cref="F:SysWeaver.Auth.SimpleAuthorizerParams.AllowPasskeys"/>; the token based methods (a QR code / link that adds a passkey on another device, a new user from
+            an invitation) are in SimpleAuthorizer_Passwordless.cs.
             </summary>
             <summary>
-            Stored users: users added at run time (web API / the "Users" page), stored encrypted in <see cref="F:SysWeaver.KeyValueStore.AllApp"/> like the API keys.
+            Stored users without a password (they sign in with passkeys), the passkey tokens (a new user from an invitation, a passkey added on another
+            device from a QR code) and the password of the signed in stored user (add, change, remove: auth/MyPassword.html).
+            </summary>
+            <summary>
+            Stored users: users added at run time (web API / the "Built-in users" page, or an invitation), stored encrypted in <see cref="F:SysWeaver.KeyValueStore.AllApp"/> like the API keys.
             A stored user has a SCRAM verifier ("$s1$...", made by the "Generate password hash" page or the "hash" verb of the service host) and tokens.
-            Managed by users with the <see cref="F:SysWeaver.Roles.Admin"/> tokens ("admin" or "debug"); an "admin" without "debug" can't give the "debug" token,
-            and can't change or remove a user that has it.
+            A user that accepted an invitation with a passkey has no password (an empty verifier): it signs in with its passkeys, and can add a password on
+            auth/MyPassword.html (<see cref="M:SysWeaver.Auth.SimpleAuthorizer.SetOwnPassword(SysWeaver.Auth.SetOwnPasswordRequest,SysWeaver.Auth.IAuthorizedRequest)"/>). The passkeys of a removed user are removed with it.
+            Managed by users with the <see cref="F:SysWeaver.Roles.Admin"/> tokens ("admin" or "debug"). A caller may only give the tokens it has itself, and may only change
+            or remove a user whose tokens it all has (no role escalation, see <see cref="M:SysWeaver.Auth.AuthTools.TokensNotHeld(SysWeaver.Auth.Authorization,System.Collections.Generic.IEnumerable{System.String})"/>; "debug" has every token).
             The users of the configuration and the user file can't be changed here, and a stored user can't replace them.
             </summary>
         </member>
@@ -1994,6 +2515,11 @@
         <member name="M:SysWeaver.Auth.SimpleAuthorizer.Dispose">
             <summary>
             Stop monitoring the user file.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.UserFileLocation">
+            <summary>
+            The (resolved) location of the user file, null until it was read
             </summary>
         </member>
         <member name="M:SysWeaver.Auth.SimpleAuthorizer.IsPasswordHash(System.String)">
@@ -2036,6 +2562,21 @@
             True for an API key user: every sign in method gives the weak authorization (<see cref="F:SysWeaver.Auth.SimpleAuthorizer.UserEntry.BasicAuth"/>), so a key never gets a strong session (ex: can't add passkeys)
             </summary>
         </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.UserEntry.Source">
+            <summary>
+            Where the user is defined
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.UserEntry.Creation">
+            <summary>
+            When and by whom a stored user or an API key was added, null if unknown or not a stored user or an API key
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.UserEntry.NoPassword">
+            <summary>
+            True for a stored user without a password: it signs in with passkeys, <see cref="F:SysWeaver.Auth.SimpleAuthorizer.UserEntry.Verifier"/> is <see cref="P:SysWeaver.Auth.SimpleAuthorizer.NoPasswordVerifier"/>
+            </summary>
+        </member>
         <member name="P:SysWeaver.Auth.SimpleAuthorizer.UserEntry.SignInAuth">
             <summary>
             The authorization to give after a successful sign in (password / proof): the weak one for API keys
@@ -2056,33 +2597,130 @@
         <member name="M:SysWeaver.Auth.SimpleAuthorizer.ToString">
             <inheritdoc/>
         </member>
-        <member name="F:SysWeaver.Auth.SimpleAuthorizer.Info.Icon">
+        <member name="T:SysWeaver.Auth.SimpleAuthorizer.UserSources">
+            <summary>
+            Where a user of the simple authorizer is defined
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.UserSources.Config">
+            <summary>
+            The service configuration (<see cref="F:SysWeaver.Auth.SimpleAuthorizerParams.Users"/>, the *.Services.json file)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.UserSources.File">
+            <summary>
+            The (monitored) user file (<see cref="F:SysWeaver.ManagedFileParams.Location"/>)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.UserSources.Stored">
+            <summary>
+            Added at run time (the "Built-in users" page or an invitation), see <see cref="F:SysWeaver.Auth.SimpleAuthorizerParams.AllowStoredUsers"/>
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.UserSources.ApiKey">
+            <summary>
+            An API key (the "API-key management" page)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.ConfigFileTime">
+            <summary>
+            The last write time (UTC) of the service manifest ("[ExecutableBase].Services.[Platform].json", else "[ExecutableBase].Services.json",
+            as ServiceManager.GetManifestFileName), null if there is none
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.UserFileTime">
+            <summary>
+            The last write time (UTC) of the user file, null if there is none
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.EscapeActionPart(System.String)">
+            <summary>
+            Escape a value for the comma separated actions value of a table row ('%' and ',' are escaped, decodeURIComponent in the page decodes it)
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Auth.SimpleAuthorizer.UserRow">
+            <summary>
+            A row of the users table
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.UserRow.Icon">
             <summary>
             Icon for the user
             </summary>
         </member>
-        <member name="F:SysWeaver.Auth.SimpleAuthorizer.Info.Name">
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.UserRow.Name">
             <summary>
             The name of the user
             </summary>
         </member>
-        <member name="F:SysWeaver.Auth.SimpleAuthorizer.Info.Auth">
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.UserRow.Type">
+            <summary>
+            Where the user is defined: "Config" (the service configuration, the *.Services.json file), "File" (the user file), "Stored" (added
+            in the app or by an invitation) or "ApiKey" (an API key)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.UserRow.Auth">
             <summary>
             The auth token that this user have
             </summary>
         </member>
-        <member name="F:SysWeaver.Auth.SimpleAuthorizer.Info.Domain">
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.UserRow.Domain">
             <summary>
              The domain for this user
             </summary>
         </member>
-        <member name="M:SysWeaver.Auth.SimpleAuthorizer.UsersTable(SysWeaver.Data.TableDataRequest)">
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.UserRow.Created">
             <summary>
-            The built-in users: the users of the server configuration (handled by the simple authorizer), they can't be changed here
+            When the user was created: the last write time of the configuration ("Config") or of the user file ("File"), when it was added ("Stored" and
+            "ApiKey", empty for users and keys added before this was recorded)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.UserRow.CreatedBy">
+            <summary>
+            The name of the user that added the user or API key (for an invited user: that created the invitation), empty for the users of the configuration and the user file
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.UserRow.CreatedByIp">
+            <summary>
+            The client address of the user that added the user or API key (for an invited user: that created the invitation)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.UserRow.AcceptedIp">
+            <summary>
+            The client address the invitation was accepted from, empty if the user wasn't invited
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.UserRow.Sessions">
+            <summary>
+            The number of sessions that are signed in as this user right now
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.UserRow.Passkeys">
+            <summary>
+            The number of passkeys of the user
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.UserRow.Password">
+            <summary>
+            True if the user signs in with a password (false: a stored user that signs in with passkeys only), null for an API key
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.UserRow.Actions">
+            <summary>
+            Actions on the user
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.UsersTable(SysWeaver.Data.TableDataRequest,SysWeaver.Auth.IAuthorizedRequest)">
+            <summary>
+            The built-in users: the users of the service configuration, the user file, the stored users (added in the app) and the API keys.
+            A caller that may manage users (<see cref="F:SysWeaver.Roles.Admin"/>) gets the actions of the stored users (change tokens, remove), a caller that may
+            manage API keys (<see cref="F:SysWeaver.Auth.SimpleAuthorizerParams.ApiKeyManagementAuth"/>) gets the actions of the API keys (change tokens, remove).
             </summary>
             <param name="r">Parameters</param>
+            <param name="context">The caller (handled internally by the web api)</param>
             <returns>The users</returns>
-            <remarks>Shown as Administration > "Built-in users", so it never clashes with the user accounts of a user manager (Administration > Users).</remarks>
+            <remarks>Shown on the "Built-in users" page (auth/UserMan.html), so it never clashes with the user accounts of a user manager (Administration > Users).
+            Not cached: the actions depend on the caller, and the sessions change all the time.</remarks>
         </member>
         <member name="M:SysWeaver.Auth.SimpleAuthorizer.GetAuthSalt(System.String)">
             <summary>
@@ -2164,9 +2802,15 @@
             (random and encryptedKey are base64, tokens is a comma separated list, addresses is an optional comma separated list of addresses / networks)
             </summary>
         </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.ApiKeyCreationStoreKey">
+            <summary>
+            The key value store key of when and by whom the API keys were created, one line per key: "name:creation" (see <see cref="M:SysWeaver.Auth.SimpleAuthorizer.CreationInfo.Format"/>).
+            Kept apart from <see cref="F:SysWeaver.Auth.SimpleAuthorizer.ApiKeyStoreKey"/>, whose last part (the addresses) may contain ':', so the key lines stay readable by older versions.
+            </summary>
+        </member>
         <member name="F:SysWeaver.Auth.SimpleAuthorizer.ApiKeyKind">
             <summary>
-            The kind of protected value (see <see cref="T:SysWeaver.Auth.DataProtection"/>)
+            The kind of protected value (see <see cref="T:SysWeaver.Security.DataProtection"/>)
             </summary>
         </member>
         <member name="F:SysWeaver.Auth.SimpleAuthorizer.ManagementAuthDisabled">
@@ -2199,6 +2843,11 @@
             A stored API key
             </summary>
         </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.ApiKeyRecord.Creation">
+            <summary>
+            When and by whom the key was created, null for keys created before it was recorded
+            </summary>
+        </member>
         <member name="P:SysWeaver.Auth.SimpleAuthorizer.MethodAuths">
             <summary>
             Runtime auth overrides for the API key and user management methods (<see cref="F:SysWeaver.Auth.SimpleAuthorizerParams.ApiKeyManagementAuth"/>,
@@ -2212,7 +2861,8 @@
         </member>
         <member name="M:SysWeaver.Auth.SimpleAuthorizer.IsApiKeyToken(System.String)">
             <summary>
-            True if a (lower case) token is a valid API key token: "service" or "service_" followed by letters, digits, '_', '-' or '.'
+            True if a (lower case) token is a valid API key token: "service", "service_" followed by letters, digits, '_', '-' or '.',
+            or "*" (<see cref="F:SysWeaver.Auth.Authorization.AnyUserToken"/>: the key may also use what any logged in user may use)
             </summary>
             <param name="token">The lower case token</param>
             <returns>True if valid</returns>
@@ -2223,7 +2873,7 @@
             </summary>
             <param name="tokens">The tokens, ex: "Service, service_translate"</param>
             <returns>The normalized list, ex: "service,service_translate"</returns>
-            <exception cref="T:System.ArgumentException">No token, or a token that isn't "service" or "service_&lt;scope&gt;" (scope: letters, digits, '_', '-', '.')</exception>
+            <exception cref="T:System.ArgumentException">No token, or a token that isn't "service", "service_&lt;scope&gt;" or "*" (scope: letters, digits, '_', '-', '.')</exception>
         </member>
         <member name="M:SysWeaver.Auth.SimpleAuthorizer.ReadApiKeyRecords">
             <summary>
@@ -2257,6 +2907,11 @@
             The quoted user name of a web api caller for log lines, "an unknown caller" when unknown (ex: a call from code).
             </summary>
         </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.CallerIpText(SysWeaver.Auth.IAuthorizedRequest)">
+            <summary>
+            " from &lt;address&gt;" with the client address of a web api caller for log lines, "" when unknown.
+            </summary>
+        </member>
         <member name="M:SysWeaver.Auth.SimpleAuthorizer.AppInfo">
             <summary>
             Get app information (for the API key management page).
@@ -2273,10 +2928,78 @@
         </member>
         <member name="M:SysWeaver.Auth.SimpleAuthorizer.GetApiKeys">
             <summary>
-            Get ALL API keys (decrypted, in clear text: they are stored encrypted, see <see cref="T:SysWeaver.Auth.DataProtection"/>), with their tokens and allowed addresses.
+            Get ALL API keys (decrypted, in clear text: they are stored encrypted, see <see cref="T:SysWeaver.Security.DataProtection"/>), with their tokens and allowed addresses.
             Requires <see cref="F:SysWeaver.Auth.SimpleAuthorizerParams.ApiKeyManagementAuth"/> (disabled if API keys are disabled).
             </summary>
             <returns>The keys (empty if there are none)</returns>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.GetApiKey(System.String)">
+            <summary>
+            Get one API key (decrypted, in clear text), for the copy, show and download actions of the API keys table (<see cref="M:SysWeaver.Auth.SimpleAuthorizer.ApiKeysTable(SysWeaver.Data.TableDataRequest)"/>, which never has the keys).
+            Requires <see cref="F:SysWeaver.Auth.SimpleAuthorizerParams.ApiKeyManagementAuth"/> (disabled if API keys are disabled).
+            </summary>
+            <param name="keyName">The name of the key</param>
+            <returns>The key as "name:key" (the credentials, as used for basic auth)</returns>
+            <exception cref="T:SysWeaver.Net.HttpResponseException">410: there is no API key with that name (it may be removed)</exception>
+        </member>
+        <member name="T:SysWeaver.Auth.SimpleAuthorizer.ApiKeyRow">
+            <summary>
+            A row of the API keys table (never the key itself: the actions get it with <see cref="M:SysWeaver.Auth.SimpleAuthorizer.GetApiKey(System.String)"/>)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.ApiKeyRow.Icon">
+            <summary>
+            Icon for the key
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.ApiKeyRow.Name">
+            <summary>
+            The name of the key (the user name), typically the name of the service that uses it
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.ApiKeyRow.Auth">
+            <summary>
+            The tokens of the key: it only reaches what requires one of them
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.ApiKeyRow.Addresses">
+            <summary>
+            The client addresses / networks the key may be used from, empty = any address
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.ApiKeyRow.Created">
+            <summary>
+            When the key was created, empty for keys created before it was recorded
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.ApiKeyRow.CreatedBy">
+            <summary>
+            The name of the user that created the key
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.ApiKeyRow.CreatedByIp">
+            <summary>
+            The client address of the user that created the key
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.ApiKeyRow.Sessions">
+            <summary>
+            The number of sessions that are signed in with the key right now
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.ApiKeyRow.Actions">
+            <summary>
+            Actions on the key
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.ApiKeysTable(SysWeaver.Data.TableDataRequest)">
+            <summary>
+            The API keys (never the keys themselves), shown on the API key management page (auth/KeyMan.html).
+            Requires <see cref="F:SysWeaver.Auth.SimpleAuthorizerParams.ApiKeyManagementAuth"/> (disabled if API keys are disabled).
+            </summary>
+            <param name="r">Parameters</param>
+            <returns>The keys</returns>
+            <remarks>Not cached: the sessions change all the time.</remarks>
         </member>
         <member name="M:SysWeaver.Auth.SimpleAuthorizer.AddApiKey(SysWeaver.Auth.AddApiKeyRequest,SysWeaver.Auth.IAuthorizedRequest)">
             <summary>
@@ -2284,7 +3007,7 @@
             Requires <see cref="F:SysWeaver.Auth.SimpleAuthorizerParams.ApiKeyManagementAuth"/> (disabled if API keys are disabled).
             </summary>
             <param name="request">The name of the new key (used as user name, please use only letters, digits, '_' and '-') and its tokens
-            (comma separated, each "service" or "service_&lt;scope&gt;", empty or null for <see cref="F:SysWeaver.Auth.SimpleAuthorizerParams.ApiKeyAuth"/>)</param>
+            (comma separated, each "service", "service_&lt;scope&gt;" or "*", empty or null for <see cref="F:SysWeaver.Auth.SimpleAuthorizerParams.ApiKeyAuth"/>)</param>
             <param name="context">The caller (handled internally by the web api), named in the log line, may be null</param>
             <returns>The new key as "name:key"</returns>
             <exception cref="T:System.ArgumentNullException">The request is null.</exception>
@@ -2300,6 +3023,17 @@
             <param name="context">The caller (handled internally by the web api), named in the log line, may be null</param>
             <returns>True when the key was removed (never false: a key that doesn't exist is a 409 with the reason)</returns>
             <exception cref="T:SysWeaver.Net.HttpResponseException">409 with the reason: there is no API key with that name (it may already be removed)</exception>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.RemoveApiKeyRow(System.String,SysWeaver.Auth.IAuthorizedRequest)">
+            <summary>
+            Remove an API key from the "Remove" action of the users table (<see cref="M:SysWeaver.Auth.SimpleAuthorizer.UsersTable(SysWeaver.Data.TableDataRequest,SysWeaver.Auth.IAuthorizedRequest)"/>), as <see cref="M:SysWeaver.Auth.SimpleAuthorizer.RemoveApiKey(System.String,SysWeaver.Auth.IAuthorizedRequest)"/>.
+            The row token can't be guessed, so a plain link or GET request (ex: an image on another site) can't remove a key.
+            Requires <see cref="F:SysWeaver.Auth.SimpleAuthorizerParams.ApiKeyManagementAuth"/> (disabled if API keys are disabled).
+            </summary>
+            <param name="rowToken">The row token of the key (from the users table)</param>
+            <param name="context">The caller (handled internally by the web api), named in the log line, may be null</param>
+            <returns>True when removed</returns>
+            <exception cref="T:SysWeaver.Net.HttpResponseException">410: there is no API key with the token (it may already be removed)</exception>
         </member>
         <member name="M:SysWeaver.Auth.SimpleAuthorizer.SetApiKeyAddresses(SysWeaver.Auth.ApiKeyAddressesRequest,SysWeaver.Auth.IAuthorizedRequest)">
             <summary>
@@ -2317,11 +3051,272 @@
             Change the tokens of an API key (sessions signed in with the key are asked to sign out).
             Requires <see cref="F:SysWeaver.Auth.SimpleAuthorizerParams.ApiKeyManagementAuth"/> (disabled if API keys are disabled).
             </summary>
-            <param name="request">The key name and the tokens (comma separated, at least one, each "service" or "service_&lt;scope&gt;")</param>
+            <param name="request">The key name and the tokens (comma separated, at least one, each "service", "service_&lt;scope&gt;" or "*")</param>
             <param name="context">The caller (handled internally by the web api), named in the log line, may be null</param>
             <returns>True when changed</returns>
             <exception cref="T:System.ArgumentException">The tokens are invalid</exception>
             <exception cref="T:SysWeaver.Net.HttpResponseException">409 with the reason: the key doesn't exist (it may be removed)</exception>
+        </member>
+        <member name="T:SysWeaver.Auth.SimpleAuthorizer.CreationInfo">
+            <summary>
+            When and by whom a stored user or an API key was created, stored with it (the audit log has it too, but it's pruned and only kept when an audit service runs).
+            Stored as "ticks|createdBy|createdByIp|acceptedIp" (each text part escaped with <see cref="M:System.Uri.EscapeDataString(System.String)"/>, so it has no ':' or '|'),
+            trailing empty parts are left out: a record without a creator is just the ticks (the format of older versions, which read the ticks only).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.CreationInfo.Time">
+            <summary>
+            When it was created (UTC), null if unknown (created before it was recorded)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.CreationInfo.By">
+            <summary>
+            The name of the user that created it (added the user or the API key, or created the invitation), null if unknown (ex: created by code)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.CreationInfo.ByIp">
+            <summary>
+            The client address of the user that created it (when adding the user or the API key, or creating the invitation), null if unknown
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.CreationInfo.AcceptedIp">
+            <summary>
+            The client address of the invited person when the invitation was accepted, null if the user wasn't invited (or unknown)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.CreationInfo.MaxIpLength">
+            <summary>
+            The longest client address that is kept (a longer value isn't an address)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.CreationInfo.CleanIp(System.String)">
+            <summary>
+            A client address to keep: trimmed, null if empty or too long
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.CreationInfo.Now(SysWeaver.Auth.IAuthorizedRequest)">
+            <summary>
+            Created now by the caller of a web api (its user name and client address, when known)
+            </summary>
+            <param name="context">The caller, may be null (ex: a call from code)</param>
+            <returns>The creation info</returns>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.CreationInfo.Invited(System.String,System.String,SysWeaver.Auth.IAuthorizedRequest)">
+            <summary>
+            Created now from an invitation: by the creator of the invitation (and its address), accepted from the address of the caller
+            </summary>
+            <param name="createdBy">The name of the user that created the invitation, may be null</param>
+            <param name="createdByIp">The address of the user that created the invitation, may be null</param>
+            <param name="context">The caller that accepted the invitation, may be null</param>
+            <returns>The creation info</returns>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.CreationInfo.Format">
+            <summary>
+            The stored text: "ticks|createdBy|createdByIp|acceptedIp" (trailing empty parts left out, "" when nothing is known)
+            </summary>
+            <returns>The text (no ':' or '|' in a part)</returns>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.CreationInfo.TryParse(System.String)">
+            <summary>
+            Read a stored text (see <see cref="M:SysWeaver.Auth.SimpleAuthorizer.CreationInfo.Format"/>), an older value with only the ticks is read too
+            </summary>
+            <param name="s">The stored text</param>
+            <returns>The creation info, null if the text isn't one (ex: empty, or the ticks aren't a number)</returns>
+        </member>
+        <member name="T:SysWeaver.Auth.SimpleAuthorizer.InviteData">
+            <summary>
+            An active invitation
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.InviteData.Id">
+            <summary>
+            The hash of the token (<see cref="M:SysWeaver.Auth.SimpleAuthorizer.InviteTokenHash(System.String)"/>)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.InviteData.ForcedName">
+            <summary>
+            The name the new user must have, null if the invited person chooses it
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.InviteData.Tokens">
+            <summary>
+            The tokens of the new user (normalized, may be empty)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.InviteData.Domain">
+            <summary>
+            The domain of the new user (may be empty)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.InviteData.CreatedBy">
+            <summary>
+            The name of the user that created the invitation
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.InviteData.CreatedByGuid">
+            <summary>
+            The guid of the user that created the invitation
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.InviteData.CreatedByIp">
+            <summary>
+            The client address of the user that created the invitation, null if unknown
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.InviteData.Created">
+            <summary>
+            When the invitation was created (UTC)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.InviteData.Expires">
+            <summary>
+            When the invitation expires (UTC)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.Invites">
+            <summary>
+            The active invitations, keyed by <see cref="M:SysWeaver.Auth.SimpleAuthorizer.InviteTokenHash(System.String)"/>, they expire at <see cref="F:SysWeaver.Auth.SimpleAuthorizer.InviteData.Expires"/>
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.InviteTokenHash(System.String)">
+            <summary>
+            The id of an invitation: the SHA256 of the token (64 lower case hex chars), the token itself is never stored
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.NewInviteToken">
+            <summary>
+            A new random invitation token: 24 url safe chars (144 bits from a secure RNG)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.MaskInviteToken(System.String)">
+            <summary>
+            The hash (for the audit log and messages) of a token, null stays null
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.InvitesSupported">
+            <summary>
+            Check if invitations can be created (<see cref="F:SysWeaver.Auth.SimpleAuthorizerParams.AllowStoredUsers"/> and <see cref="F:SysWeaver.Auth.SimpleAuthorizerParams.InviteExpirationMinutes"/>).
+            Requires the "admin" or "debug" token.
+            </summary>
+            <returns>The number of minutes an invitation can be used</returns>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.CreateInvite(SysWeaver.Auth.CreateInviteRequest,SysWeaver.Auth.IAuthorizedRequest)">
+            <summary>
+            Create an invitation, the link to send is "auth/accept.html?t=" followed by the returned token.
+            The invited person chooses a password (and a name, unless it's forced) and becomes a stored user with the tokens and the domain of the invitation.
+            Requires the "admin" or "debug" token, only the tokens the caller has itself may be given.
+            The invitation expires after <see cref="F:SysWeaver.Auth.SimpleAuthorizerParams.InviteExpirationMinutes"/> minutes, can be used once and is kept in memory only.
+            </summary>
+            <param name="request">The forced name (optional), the tokens (comma separated, may be empty) and the domain (may be empty)</param>
+            <param name="context">The caller (handled internally by the web api), stored as the creator of the invitation</param>
+            <returns>The random token (the audit log only has its hash)</returns>
+            <exception cref="T:System.ArgumentException">The name, the tokens or the domain are invalid</exception>
+            <exception cref="T:SysWeaver.Net.HttpResponseException">409 with the reason: invitations are disabled, or a user with the forced name exists; 403: a token the caller doesn't have</exception>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.GetInviteInfo(System.String)">
+            <summary>
+            Get what an invitation gives (for the accept invitation page), and the password policy.
+            An unknown, used or expired token gets a made up answer of the same shape (no forced name, no tokens and no domain): it can't be told
+            from a real invitation, only accepting it fails.
+            </summary>
+            <param name="token">The token of the invitation link</param>
+            <returns>The invitation</returns>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.CheckInvite(SysWeaver.Auth.AcceptInviteRequest,SysWeaver.Auth.IAuthorizedRequest)">
+            <summary>
+            Check an invitation and the chosen name before the invited person creates a passkey for the new user (the passkey ceremony can't say why it
+            failed). The passkey token of the invitation is the token, followed by ':' and the name unless the invitation forces a name
+            (see <see cref="M:SysWeaver.Auth.SimpleAuthorizer.CreateUserWithPassKey(System.String,SysWeaver.Auth.PassKeyData,SysWeaver.Auth.IAuthorizedRequest)"/>). Nothing is used up.
+            </summary>
+            <param name="request">The token and the name (ignored when the invitation forces a name), the verifier isn't used</param>
+            <param name="context">The request (handled internally by the web api)</param>
+            <returns>The name of the new user</returns>
+            <exception cref="T:System.ArgumentException">The name is invalid</exception>
+            <exception cref="T:SysWeaver.Net.HttpResponseException">410: the invitation is unknown, used, removed or expired; 409 with the reason: passkeys are disabled,
+            someone is signed in, or a user with the name exists</exception>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.AcceptInvite(SysWeaver.Auth.AcceptInviteRequest,SysWeaver.Auth.IAuthorizedRequest)">
+            <summary>
+            Accept an invitation: the invitation is used up (removed), the stored user is added (with the tokens and the domain of the invitation) and signed in on the calling session.
+            The password is never sent, only its SCRAM verifier ("$s1$...", computed in the page as on the "Generate password hash" page, using <see cref="M:SysWeaver.Auth.SimpleAuthorizer.GetAuthSalt(System.String)"/>
+            of the name and the <see cref="P:SysWeaver.Auth.InviteInfo.Iterations"/> and <see cref="P:SysWeaver.Auth.InviteInfo.Binding"/> of <see cref="M:SysWeaver.Auth.SimpleAuthorizer.GetInviteInfo(System.String)"/>).
+            </summary>
+            <param name="request">The token, the name (ignored when the invitation forces a name) and the password verifier</param>
+            <param name="context">The request (handled internally by the web api), the new user is signed in on its session</param>
+            <returns>True when the user was added and signed in (false: added but the sign in failed, the user can sign in with the password)</returns>
+            <exception cref="T:System.ArgumentException">The name or the verifier is invalid</exception>
+            <exception cref="T:SysWeaver.Net.HttpResponseException">410: the invitation is unknown, used, removed or expired; 409 with the reason: someone is signed in, or a user with the name exists</exception>
+        </member>
+        <member name="T:SysWeaver.Auth.SimpleAuthorizer.InviteRow">
+            <summary>
+            A row of the invitations table
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.InviteRow.Id">
+            <summary>
+            The id of the invitation: the SHA256 of the token (the token itself is never stored)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.InviteRow.Icon">
+            <summary>
+            The user that created the invitation
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.InviteRow.CreatedBy">
+            <summary>
+            The name of the user that created the invitation
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.InviteRow.CreatedByIp">
+            <summary>
+            The client address of the user that created the invitation
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.InviteRow.Created">
+            <summary>
+            When the invitation was created
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.InviteRow.ForcedName">
+            <summary>
+            The name the new user will have, empty if the invited person chooses it
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.InviteRow.Auth">
+            <summary>
+            The tokens the new user will have
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.InviteRow.Domain">
+            <summary>
+            The domain the new user will have
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.InviteRow.Expires">
+            <summary>
+            When the invitation expires (it can't be used after this time)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.InviteRow.Actions">
+            <summary>
+            Actions on the invitation
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.InvitesTable(SysWeaver.Data.TableDataRequest)">
+            <summary>
+            The active invitations (not used, removed or expired) of the simple authorizer, shown on the "Invitations" tab of the "Built-in users" page
+            </summary>
+            <param name="r">Parameters</param>
+            <returns>The invitations</returns>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.RemoveInvite(System.String,SysWeaver.Auth.IAuthorizedRequest)">
+            <summary>
+            Remove an invitation (from the invitations table), the link stops working at once.
+            </summary>
+            <param name="id">The id of the invitation (the hash of the token, see <see cref="M:SysWeaver.Auth.SimpleAuthorizer.InvitesTable(SysWeaver.Data.TableDataRequest)"/>)</param>
+            <param name="context">The caller (handled internally by the web api), named in the log line, may be null</param>
+            <returns>True when removed (never false: an invitation that doesn't exist is a 410 with the reason)</returns>
+            <exception cref="T:SysWeaver.Net.HttpResponseException">410: the invitation doesn't exist (it was used, removed or has expired)</exception>
         </member>
         <member name="F:SysWeaver.Auth.SimpleAuthorizer.MaxPassKeyCredentialIdLength">
             <summary>
@@ -2381,21 +3376,184 @@
         <member name="M:SysWeaver.Auth.SimpleAuthorizer.AddPassKey(SysWeaver.Auth.Authorization,SysWeaver.Auth.PassKeyData)">
             <inheritdoc/>
         </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.AddPassKeyOfGuid(System.String,SysWeaver.Auth.PassKeyData)">
+            <summary>
+            Store a new passkey of a user (also of a user that is being created, see <see cref="M:SysWeaver.Auth.SimpleAuthorizer.CreateUserWithPassKey(System.String,SysWeaver.Auth.PassKeyData,SysWeaver.Auth.IAuthorizedRequest)"/>)
+            </summary>
+            <param name="g">The user guid</param>
+            <param name="credential">The credential</param>
+            <returns>False if the credential is already stored, or the user has the maximum number of passkeys</returns>
+            <exception cref="T:System.ArgumentException">The credential id is invalid</exception>
+        </member>
         <member name="M:SysWeaver.Auth.SimpleAuthorizer.RenamePassKey(SysWeaver.Auth.Authorization,System.String,System.String)">
             <inheritdoc/>
         </member>
         <member name="M:SysWeaver.Auth.SimpleAuthorizer.DeletePassKey(SysWeaver.Auth.Authorization,System.String)">
             <inheritdoc/>
-            <remarks>The users of the simple authorizer always have a password, so any passkey can be removed.</remarks>
+            <remarks>The last passkey of a stored user without a password can't be removed (<see cref="F:SysWeaver.Auth.PassKeyDeleteResults.LastSignInMethod"/>): it adds a password first.</remarks>
+        </member>
+        <member name="P:SysWeaver.Auth.SimpleAuthorizer.NoPasswordVerifier">
+            <summary>
+            The verifier of a stored user without a password: made from a random secret of this process that is never stored or sent, so no proof
+            matches it. A sign in attempt costs and answers the same as for a user with a password (who has no password can't be told from outside).
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.UserGuidOf(System.String)">
+            <summary>
+            The guid of a user of this authorizer
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.RemovePassKeysOf(System.String)">
+            <summary>
+            Remove the passkeys of a user (a removed stored user: a new user with the same name gets the same guid and must not get them)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.PassKeyCountOf(System.String)">
+            <summary>
+            The number of passkeys of a user
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.ShareTokenLifeTime">
+            <summary>
+            How long a passkey share token (the QR code of "Add a passkey on another device") can be used
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.PassKeyShares">
+            <summary>
+            The passkey share tokens, keyed by <see cref="M:SysWeaver.Auth.SimpleAuthorizer.InviteTokenHash(System.String)"/> of the token, kept in memory only
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.SimpleAuthorizer.SupportPasskeyTokens">
+            <inheritdoc/>
+            <remarks>Passkey share tokens (QR codes) for every user that may use passkeys, and new stored users from invitations (when invitations are enabled).</remarks>
+        </member>
+        <member name="P:SysWeaver.Auth.SimpleAuthorizer.PassKeyShareTokenLifeTime">
+            <inheritdoc/>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.GetPassKeyShareToken(SysWeaver.Auth.Authorization)">
+            <inheritdoc/>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.GetPassKeyTokenUser(System.String,SysWeaver.Auth.IAuthorizedRequest)">
+            <inheritdoc/>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.AddPassKeyUsingToken(System.String,SysWeaver.Auth.PassKeyData,SysWeaver.Auth.IAuthorizedRequest)">
+            <inheritdoc/>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.TryGetPasskeyInvite(System.String,System.String@,System.String@)">
+            <summary>
+            The passkey token of an invitation: the invitation token, followed by ':' and the chosen name unless the invitation forces a name
+            (invitation tokens and names never have a ':').
+            </summary>
+            <param name="token">The passkey token</param>
+            <param name="inviteId">The id of the invitation</param>
+            <param name="name">The name of the new user</param>
+            <returns>The invitation, null if the token is invalid, the invitation is unknown or has expired, or the name is invalid</returns>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.GetPassKeyNewUserInfo(System.String,SysWeaver.Auth.IAuthorizedRequest)">
+            <inheritdoc/>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.CreateUserWithPassKey(System.String,SysWeaver.Auth.PassKeyData,SysWeaver.Auth.IAuthorizedRequest)">
+            <inheritdoc/>
+            <remarks>Accept an invitation with a passkey instead of a password: the stored user is added without a password (see <see cref="M:SysWeaver.Auth.SimpleAuthorizer.AcceptInvite(SysWeaver.Auth.AcceptInviteRequest,SysWeaver.Auth.IAuthorizedRequest)"/>).</remarks>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.CanChangeOwnPassword(SysWeaver.Auth.Authorization,SysWeaver.MicroService.WebMenuItem)">
+            <summary>
+            Menu User/MyPassword "Change password": a signed in stored user with a password
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.CanAddOwnPassword(SysWeaver.Auth.Authorization,SysWeaver.MicroService.WebMenuItem)">
+            <summary>
+            Menu User/AddMyPassword "Add a password": a signed in stored user without a password (it signs in with passkeys)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.OwnStoredUser(SysWeaver.Auth.Authorization)">
+            <summary>
+            The stored user of a (strong) authorization of this authorizer, null if it isn't one
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.PassKeyProofLifeTime">
+            <summary>
+            How long a passkey proof (<see cref="M:SysWeaver.Auth.SimpleAuthorizer.GetPassKeyProof(SysWeaver.Auth.Authorization,System.String)"/>) can be used
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.PassKeyProofs">
+            <summary>
+            The passkey proofs, keyed by <see cref="M:SysWeaver.Auth.SimpleAuthorizer.InviteTokenHash(System.String)"/> of the proof, kept in memory only
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.GetPassKeyProof(SysWeaver.Auth.Authorization,System.String)">
+            <inheritdoc/>
+            <remarks>Only for a signed in stored user (the My password page): <see cref="M:SysWeaver.Auth.SimpleAuthorizer.SetOwnPassword(SysWeaver.Auth.SetOwnPasswordRequest,SysWeaver.Auth.IAuthorizedRequest)"/> and <see cref="M:SysWeaver.Auth.SimpleAuthorizer.RemoveOwnPassword(SysWeaver.Auth.OwnPasswordProof,SysWeaver.Auth.IAuthorizedRequest)"/> accept the
+            proof (<see cref="P:SysWeaver.Auth.OwnPasswordProof.PassKeyProof"/>) in place of the current password, once, within 2 minutes.</remarks>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.CheckOwnProof(SysWeaver.Auth.SimpleAuthorizer.UserEntry,SysWeaver.Auth.OwnPasswordProof)">
+            <summary>
+            Refuse (403) unless the caller proved who it is: a passkey proof (<see cref="M:SysWeaver.Auth.SimpleAuthorizer.GetPassKeyProof(SysWeaver.Auth.Authorization,System.String)"/>, used up) or the proof of the current password
+            (a user without a password must use a passkey)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.CheckCurrentPassword(SysWeaver.Auth.SimpleAuthorizer.UserEntry,System.String)">
+            <summary>
+            Refuse (403) when the proof of the current password is wrong
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.GetOwnPassword(SysWeaver.Auth.IAuthorizedRequest)">
+            <summary>
+            The password of the signed in stored user (auth/MyPassword.html): if it has one, its passkeys and what the page needs to prove the current password
+            and to make a new verifier.
+            </summary>
+            <param name="context">The caller (handled internally by the web api)</param>
+            <returns>The password information</returns>
+            <exception cref="T:SysWeaver.Net.HttpResponseException">403: the caller isn't a stored user</exception>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.SetOwnVerifier(SysWeaver.Auth.IAuthorizedRequest,SysWeaver.Auth.SimpleAuthorizer.UserEntry,System.String,System.String)">
+            <summary>
+            Write a new verifier of the signed in stored user ("" = no password), apply it and sign the caller in again
+            (the change signs out every session of the user, see <see cref="M:SysWeaver.Auth.SimpleAuthorizer.UpdateUsers"/>)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.SetOwnPassword(SysWeaver.Auth.SetOwnPasswordRequest,SysWeaver.Auth.IAuthorizedRequest)">
+            <summary>
+            Add or change the password of the signed in stored user. The password is never sent, only its SCRAM verifier (as <see cref="M:SysWeaver.Auth.SimpleAuthorizer.AcceptInvite(SysWeaver.Auth.AcceptInviteRequest,SysWeaver.Auth.IAuthorizedRequest)"/>).
+            The caller proves who it is (<see cref="T:SysWeaver.Auth.OwnPasswordProof"/>): with a passkey proof (the passkey service's verify ceremony, see
+            <see cref="M:SysWeaver.Auth.SimpleAuthorizer.GetPassKeyProof(SysWeaver.Auth.Authorization,System.String)"/>; a user that forgot its password, or has none) or the proof of the current password: the base64 SCRAM stored
+            key of it (made with the <see cref="P:SysWeaver.Auth.OwnPasswordInfo.Salt"/> and <see cref="P:SysWeaver.Auth.OwnPasswordInfo.CurrentIterations"/> of <see cref="M:SysWeaver.Auth.SimpleAuthorizer.GetOwnPassword(SysWeaver.Auth.IAuthorizedRequest)"/>).
+            The other sessions of the user are signed out, the calling session stays signed in.
+            </summary>
+            <param name="request">The proof and the new verifier</param>
+            <param name="context">The caller (handled internally by the web api)</param>
+            <returns>True when the password was set</returns>
+            <exception cref="T:System.ArgumentException">The verifier is invalid</exception>
+            <exception cref="T:SysWeaver.Net.HttpResponseException">403: the caller isn't a stored user, the proof is wrong or has expired, or a user without
+            a password didn't use a passkey</exception>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.RemoveOwnPassword(SysWeaver.Auth.OwnPasswordProof,SysWeaver.Auth.IAuthorizedRequest)">
+            <summary>
+            Remove the password of the signed in stored user: it signs in with its passkeys only (it must have one).
+            The other sessions of the user are signed out, the calling session stays signed in.
+            </summary>
+            <param name="proof">Who the caller is: a passkey proof or the proof of the current password (see <see cref="M:SysWeaver.Auth.SimpleAuthorizer.SetOwnPassword(SysWeaver.Auth.SetOwnPasswordRequest,SysWeaver.Auth.IAuthorizedRequest)"/>)</param>
+            <param name="context">The caller (handled internally by the web api)</param>
+            <returns>True when the password was removed</returns>
+            <exception cref="T:SysWeaver.Net.HttpResponseException">403: the caller isn't a stored user, or the proof is wrong or has expired; 409: the user has no password or no passkey</exception>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.GetProfileFactsAsync(SysWeaver.Auth.Authorization)">
+            <summary>
+            The users of a simple authorizer are users of the server configuration (or stored at run time by an administrator): "Built-in user"
+            </summary>
+            <param name="auth">A user of this authorizer</param>
+            <returns>The facts</returns>
         </member>
         <member name="F:SysWeaver.Auth.SimpleAuthorizer.StoredUsersStoreKey">
             <summary>
-            The key value store key of the stored users, one line per user: "name:random:encryptedVerifier:tokens" (random and encryptedVerifier are base64)
+            The key value store key of the stored users, one line per user: "name:random:encryptedVerifier:tokens:created:domain" (random and encryptedVerifier are base64,
+            created is when and by whom the user was added (<see cref="M:SysWeaver.Auth.SimpleAuthorizer.CreationInfo.Format"/>: the UTC ticks, then optionally "|createdBy|createdByIp|acceptedIp"),
+            the domain is last so it may contain ':'; older lines end after the tokens). An empty verifier is a user without a password.
             </summary>
         </member>
         <member name="F:SysWeaver.Auth.SimpleAuthorizer.StoredUserKind">
             <summary>
-            The kind of protected value (see <see cref="T:SysWeaver.Auth.DataProtection"/>)
+            The kind of protected value (see <see cref="T:SysWeaver.Security.DataProtection"/>)
             </summary>
         </member>
         <member name="F:SysWeaver.Auth.SimpleAuthorizer.UserManagementAuth">
@@ -2403,14 +3561,14 @@
             The auth required to manage the stored users: "admin" or "debug"
             </summary>
         </member>
-        <member name="F:SysWeaver.Auth.SimpleAuthorizer.DebugToken">
-            <summary>
-            The token that only a "debug" user may give, change or remove
-            </summary>
-        </member>
         <member name="T:SysWeaver.Auth.SimpleAuthorizer.StoredUserRecord">
             <summary>
             A stored user
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.StoredUserRecord.Creation">
+            <summary>
+            When and by whom the user was added, null for users stored before it was recorded
             </summary>
         </member>
         <member name="M:SysWeaver.Auth.SimpleAuthorizer.NormalizeUserTokens(System.String)">
@@ -2420,6 +3578,15 @@
             <param name="tokens">The tokens</param>
             <returns>The normalized list ("" for none)</returns>
             <exception cref="T:System.ArgumentException">A token has a ':', '|' or white space, or is too long</exception>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.ValidateDomain(System.String,System.String)">
+            <summary>
+            Validate and normalize the (application specific) domain of a stored user or an invitation: white spaces trimmed, may be empty.
+            </summary>
+            <param name="domain">The domain, null is empty</param>
+            <param name="paramName">The parameter name for the exception</param>
+            <returns>The trimmed domain ("" for none)</returns>
+            <exception cref="T:System.ArgumentException">The domain is too long or has control characters (ex: a line break)</exception>
         </member>
         <member name="M:SysWeaver.Auth.SimpleAuthorizer.ReadStoredUserRecords">
             <summary>
@@ -2432,9 +3599,15 @@
             Write the stored users (the verifiers encrypted, a new random value per user and write)
             </summary>
         </member>
-        <member name="M:SysWeaver.Auth.SimpleAuthorizer.CallerIsDebug(SysWeaver.Auth.IAuthorizedRequest)">
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.NotHeld(SysWeaver.Auth.IAuthorizedRequest,System.String)">
             <summary>
-            True if the caller has the "debug" token (may give, change and remove it)
+            The tokens (of a normalized list) that the caller doesn't have: it may not give them, nor change or remove a user that has them
+            (see <see cref="M:SysWeaver.Auth.AuthTools.TokensNotHeld(SysWeaver.Auth.Authorization,System.Collections.Generic.IEnumerable{System.String})"/>, a "debug" caller has them all)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.RefuseNotHeld(System.String[],System.String)">
+            <summary>
+            Refuse (403) when the caller doesn't have some of the tokens
             </summary>
         </member>
         <member name="M:SysWeaver.Auth.SimpleAuthorizer.StoredUsersSupported">
@@ -2455,34 +3628,80 @@
         <member name="M:SysWeaver.Auth.SimpleAuthorizer.AddStoredUser(SysWeaver.Auth.AddStoredUserRequest,SysWeaver.Auth.IAuthorizedRequest)">
             <summary>
             Add a stored user.
-            Requires the "admin" or "debug" token, only a "debug" user may give the "debug" token.
+            Requires the "admin" or "debug" token, only the tokens the caller has itself may be given.
             </summary>
-            <param name="request">The user line ("username : $s1$...", as made by the "Generate password hash" page or the "hash" verb of the service host) and the tokens (comma separated)</param>
+            <param name="request">The user line ("username : $s1$...", as made by the "Generate password hash" page or the "hash" verb of the service host), the tokens (comma separated) and an optional domain</param>
             <param name="context">The caller (handled internally by the web api), named in the log line, may be null</param>
             <returns>True when added</returns>
-            <exception cref="T:System.ArgumentException">The line, the name, the verifier or the tokens are invalid</exception>
-            <exception cref="T:SysWeaver.Net.HttpResponseException">409 with the reason: a user or API key with that name exists; 403: the "debug" token given by a user without it</exception>
+            <exception cref="T:System.ArgumentException">The line, the name, the verifier, the tokens or the domain are invalid</exception>
+            <exception cref="T:SysWeaver.Net.HttpResponseException">409 with the reason: a user or API key with that name exists; 403: a token the caller doesn't have itself</exception>
         </member>
         <member name="M:SysWeaver.Auth.SimpleAuthorizer.RemoveStoredUser(System.String,SysWeaver.Auth.IAuthorizedRequest)">
             <summary>
             Remove a stored user (the sessions of the user are asked to sign out).
-            Requires the "admin" or "debug" token, only a "debug" user may remove a user with the "debug" token.
+            Requires the "admin" or "debug" token, only a user whose tokens the caller all has may be removed.
             </summary>
             <param name="userName">The name of the user</param>
             <param name="context">The caller (handled internally by the web api), named in the log line, may be null</param>
             <returns>True when removed</returns>
-            <exception cref="T:SysWeaver.Net.HttpResponseException">409 with the reason: there is no stored user with that name; 403: the user has the "debug" token and the caller doesn't</exception>
+            <exception cref="T:SysWeaver.Net.HttpResponseException">409 with the reason: there is no stored user with that name; 403: the user has a token the caller doesn't have</exception>
         </member>
         <member name="M:SysWeaver.Auth.SimpleAuthorizer.SetStoredUserTokens(SysWeaver.Auth.StoredUserTokensRequest,SysWeaver.Auth.IAuthorizedRequest)">
             <summary>
             Change the tokens of a stored user (the sessions of the user are asked to sign out).
-            Requires the "admin" or "debug" token, only a "debug" user may change a user with the "debug" token or give it.
+            Requires the "admin" or "debug" token, only a user whose tokens the caller all has may be changed, and only to tokens the caller has.
             </summary>
             <param name="request">The user name and the tokens (comma separated)</param>
             <param name="context">The caller (handled internally by the web api), named in the log line, may be null</param>
             <returns>True when changed</returns>
             <exception cref="T:System.ArgumentException">The tokens are invalid</exception>
-            <exception cref="T:SysWeaver.Net.HttpResponseException">409 with the reason: there is no stored user with that name; 403: the "debug" token is involved and the caller doesn't have it</exception>
+            <exception cref="T:SysWeaver.Net.HttpResponseException">409 with the reason: there is no stored user with that name; 403: a token (old or new) the caller doesn't have</exception>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.RemoveStoredUserRow(System.String,SysWeaver.Auth.IAuthorizedRequest)">
+            <summary>
+            Remove a stored user from the "Remove" action of the users table (<see cref="M:SysWeaver.Auth.SimpleAuthorizer.UsersTable(SysWeaver.Data.TableDataRequest,SysWeaver.Auth.IAuthorizedRequest)"/>), as <see cref="M:SysWeaver.Auth.SimpleAuthorizer.RemoveStoredUser(System.String,SysWeaver.Auth.IAuthorizedRequest)"/>.
+            The row token can't be guessed, so a plain link or GET request (ex: an image on another site) can't remove a user.
+            Requires the "admin" or "debug" token, only a user whose tokens the caller all has may be removed.
+            </summary>
+            <param name="rowToken">The row token of the user (from the users table)</param>
+            <param name="context">The caller (handled internally by the web api), named in the log line, may be null</param>
+            <returns>True when removed</returns>
+            <exception cref="T:SysWeaver.Net.HttpResponseException">410: there is no stored user with the token (it may already be removed); 403: the user has a token the caller doesn't have</exception>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizer.RowTokenKey">
+            <summary>
+            The per process key of the row tokens (<see cref="M:SysWeaver.Auth.SimpleAuthorizer.UserRowToken(System.String)"/>)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.UserRowToken(System.String)">
+            <summary>
+            The row token of a user in the users table: an HMAC of the (lower case) user name with a per process key, 22 url safe chars.
+            It can't be guessed, so a plain link or GET request can't use a row action.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.ApiKeyRowToken(System.String)">
+            <summary>
+            The row token of an API key in the users table (as <see cref="M:SysWeaver.Auth.SimpleAuthorizer.UserRowToken(System.String)"/>, never the same as the token of a user with the same name)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.RefuseExistingUser(System.Collections.Generic.List{SysWeaver.Auth.SimpleAuthorizer.StoredUserRecord},System.String,System.String)">
+            <summary>
+            Refuse (409) when a stored user, a configured user or an API key with the name exists (names are case insensitive).
+            Must be called with <see cref="F:SysWeaver.Auth.SimpleAuthorizer.ApiKeyLock"/> held.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Auth.SimpleAuthorizer.AddStoredUserLocked(System.Collections.Generic.List{SysWeaver.Auth.SimpleAuthorizer.StoredUserRecord},System.String,System.String,System.String,System.String,SysWeaver.Auth.SimpleAuthorizer.CreationInfo,System.String)">
+            <summary>
+            Add a stored user, write the users and apply them.
+            Must be called with <see cref="F:SysWeaver.Auth.SimpleAuthorizer.ApiKeyLock"/> held, after <see cref="M:SysWeaver.Auth.SimpleAuthorizer.RefuseExistingUser(System.Collections.Generic.List{SysWeaver.Auth.SimpleAuthorizer.StoredUserRecord},System.String,System.String)"/>.
+            </summary>
+            <param name="stored">The stored users (the new one is added)</param>
+            <param name="name">The user name</param>
+            <param name="verifier">The password verifier</param>
+            <param name="tokens">The normalized tokens</param>
+            <param name="domain">The domain</param>
+            <param name="creation">When, by whom and from where the user was added</param>
+            <param name="how">How the user was added, for the log line (ex: "by \"admin\" from 10.0.0.5")</param>
         </member>
         <member name="T:SysWeaver.Auth.SimpleAuthorizerParams">
             <summary>
@@ -2531,17 +3750,25 @@
         <member name="F:SysWeaver.Auth.SimpleAuthorizerParams.ApiKeyAuth">
             <summary>
             If non-null, API keys can be created and deleted, and this is the tokens of a new key when none are given (comma separated).
-            Every key has its own tokens: at least one, each "service" or "service_&lt;scope&gt;" (see <see cref="M:SysWeaver.Auth.SimpleAuthorizer.NormalizeApiKeyTokens(System.String)"/>),
+            Every key has its own tokens: at least one, each "service", "service_&lt;scope&gt;" or "*" (see <see cref="M:SysWeaver.Auth.SimpleAuthorizer.NormalizeApiKeyTokens(System.String)"/>),
             an invalid value here disables API keys (with an error message).
             API keys can be used as bearer tokens, and they are allowed to use basic auth (http server still need to allow for it).
-            An API key only gets access to what requires one of its tokens, never to what any logged in user may use (an empty requirement, see <see cref="P:SysWeaver.Auth.Authorization.IsApiKey"/>).
-            A "service_&lt;scope&gt;" token also fulfills a "service" requirement, only the "service_&lt;scope&gt;" token fulfills a "service_&lt;scope&gt;" requirement.
+            An API key only gets access to what requires one of its tokens. What any logged in user may use ("" or "*" requirements) requires the "*" token (see <see cref="P:SysWeaver.Auth.Authorization.IsApiKey"/>).
+            Each service token is a token of its own: "service_&lt;scope&gt;" does not fulfill a "service" requirement and "service" does not fulfill a "service_&lt;scope&gt;" requirement.
+            A requirement with a service token is also fulfilled by "debug" and "dev" (see <see cref="P:SysWeaver.Auth.Authorization.ServiceImpliedTokens"/>).
             </summary>
         </member>
         <member name="F:SysWeaver.Auth.SimpleAuthorizerParams.AllowStoredUsers">
             <summary>
-            If true (the default) users can be added and removed at run time and their tokens changed (the "Stored users" page, by users with the "admin" or "debug" token),
+            If true (the default) users can be added and removed at run time and their tokens changed (the "Built-in users" page, by users with the "admin" or "debug" token),
             they are stored encrypted in <see cref="F:SysWeaver.KeyValueStore.AllApp"/> (see <see cref="M:SysWeaver.Auth.SimpleAuthorizer.AddStoredUser(SysWeaver.Auth.AddStoredUserRequest,SysWeaver.Auth.IAuthorizedRequest)"/>).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Auth.SimpleAuthorizerParams.InviteExpirationMinutes">
+            <summary>
+            The number of minutes an invitation link (see <see cref="M:SysWeaver.Auth.SimpleAuthorizer.CreateInvite(SysWeaver.Auth.CreateInviteRequest,SysWeaver.Auth.IAuthorizedRequest)"/>) can be used, the default is 4 hours.
+            Invitations are kept in memory only (a restart ends them all), 0 or less disables invitations.
+            Requires <see cref="F:SysWeaver.Auth.SimpleAuthorizerParams.AllowStoredUsers"/>.
             </summary>
         </member>
         <member name="F:SysWeaver.Auth.SimpleAuthorizerParams.ApiKeyManagementAuth">
@@ -2588,12 +3815,27 @@
         </member>
         <member name="P:SysWeaver.Auth.ApiKeyInfo.Tokens">
             <summary>
-            The tokens of the key (comma separated, each "service" or "service_&lt;scope&gt;")
+            The tokens of the key (comma separated, each "service", "service_&lt;scope&gt;" or "*")
             </summary>
         </member>
         <member name="P:SysWeaver.Auth.ApiKeyInfo.Addresses">
             <summary>
             The allowed client addresses / networks (comma separated), empty = any address
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.ApiKeyInfo.Created">
+            <summary>
+            When the key was created (UTC), null for keys created before it was recorded
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.ApiKeyInfo.CreatedBy">
+            <summary>
+            The name of the user that created the key, null if unknown
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.ApiKeyInfo.CreatedByIp">
+            <summary>
+            The client address of the user that created the key, null if unknown
             </summary>
         </member>
         <member name="T:SysWeaver.Auth.AddApiKeyRequest">
@@ -2608,7 +3850,7 @@
         </member>
         <member name="P:SysWeaver.Auth.AddApiKeyRequest.Tokens">
             <summary>
-            The tokens (comma separated, each "service" or "service_&lt;scope&gt;"), empty or null for <see cref="F:SysWeaver.Auth.SimpleAuthorizerParams.ApiKeyAuth"/>
+            The tokens (comma separated, each "service", "service_&lt;scope&gt;" or "*"), empty or null for <see cref="F:SysWeaver.Auth.SimpleAuthorizerParams.ApiKeyAuth"/>
             </summary>
         </member>
         <member name="T:SysWeaver.Auth.ApiKeyAddressesRequest">
@@ -2638,7 +3880,164 @@
         </member>
         <member name="P:SysWeaver.Auth.ApiKeyTokensRequest.Tokens">
             <summary>
-            The tokens (comma separated, at least one, each "service" or "service_&lt;scope&gt;")
+            The tokens (comma separated, at least one, each "service", "service_&lt;scope&gt;" or "*")
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Auth.CreateInviteRequest">
+            <summary>
+            The parameters of <see cref="M:SysWeaver.Auth.SimpleAuthorizer.CreateInvite(SysWeaver.Auth.CreateInviteRequest,SysWeaver.Auth.IAuthorizedRequest)"/>
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.CreateInviteRequest.ForcedName">
+            <summary>
+            The name the new user must have, null or empty to let the invited person choose it
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.CreateInviteRequest.Tokens">
+            <summary>
+            The tokens of the new user (comma separated), null or empty for none
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.CreateInviteRequest.Domain">
+            <summary>
+            The (application specific) domain of the new user, null or empty for none
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Auth.InviteInfo">
+            <summary>
+            What an invitation gives (see <see cref="M:SysWeaver.Auth.SimpleAuthorizer.GetInviteInfo(System.String)"/>)
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.InviteInfo.ForcedName">
+            <summary>
+            The name the new user must have, null if the invited person chooses it
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.InviteInfo.Domain">
+            <summary>
+            The (application specific) domain of the new user, empty for none
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.InviteInfo.Tokens">
+            <summary>
+            The tokens of the new user (comma separated), empty for none
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.InviteInfo.PasswordPolicy">
+            <summary>
+            The password policy
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.InviteInfo.Iterations">
+            <summary>
+            The PBKDF2 iteration count of the password verifier
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.InviteInfo.Binding">
+            <summary>
+            The binding string of the password verifier
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.InviteInfo.Passkeys">
+            <summary>
+            True if the invited person may create a passkey instead of choosing a password (<see cref="M:SysWeaver.Auth.SimpleAuthorizer.CheckInvite(SysWeaver.Auth.AcceptInviteRequest,SysWeaver.Auth.IAuthorizedRequest)"/>, then the
+            passkey service creates the user)
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Auth.AcceptInviteRequest">
+            <summary>
+            The parameters of <see cref="M:SysWeaver.Auth.SimpleAuthorizer.AcceptInvite(SysWeaver.Auth.AcceptInviteRequest,SysWeaver.Auth.IAuthorizedRequest)"/>
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.AcceptInviteRequest.Token">
+            <summary>
+            The token of the invitation link
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.AcceptInviteRequest.Name">
+            <summary>
+            The name of the new user (ignored when the invitation forces a name)
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.AcceptInviteRequest.Verifier">
+            <summary>
+            The SCRAM verifier of the password ("$s1$iterations$salt$storedKey")
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Auth.OwnPasswordInfo">
+            <summary>
+            The password of the signed in stored user (see <see cref="M:SysWeaver.Auth.SimpleAuthorizer.GetOwnPassword(SysWeaver.Auth.IAuthorizedRequest)"/>)
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.OwnPasswordInfo.Name">
+            <summary>
+            The user name
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.OwnPasswordInfo.HasPassword">
+            <summary>
+            True if the user has a password (false: it signs in with passkeys only)
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.OwnPasswordInfo.PassKeys">
+            <summary>
+            The number of passkeys of the user
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.OwnPasswordInfo.AuthSalt">
+            <summary>
+            The salt of the simple hash of the password (password + "|" + AuthSalt)
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.OwnPasswordInfo.Salt">
+            <summary>
+            The base64 salt of the current verifier, null without a password
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.OwnPasswordInfo.CurrentIterations">
+            <summary>
+            The PBKDF2 iteration count of the current verifier, 0 without a password
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.OwnPasswordInfo.Iterations">
+            <summary>
+            The PBKDF2 iteration count of a new verifier
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.OwnPasswordInfo.Binding">
+            <summary>
+            The binding string of the verifiers
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.OwnPasswordInfo.PasswordPolicy">
+            <summary>
+            The password policy
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Auth.OwnPasswordProof">
+            <summary>
+            How the signed in stored user proves who it is before it changes or removes its password (<see cref="M:SysWeaver.Auth.SimpleAuthorizer.SetOwnPassword(SysWeaver.Auth.SetOwnPasswordRequest,SysWeaver.Auth.IAuthorizedRequest)"/>,
+            <see cref="M:SysWeaver.Auth.SimpleAuthorizer.RemoveOwnPassword(SysWeaver.Auth.OwnPasswordProof,SysWeaver.Auth.IAuthorizedRequest)"/>): one of the two
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.OwnPasswordProof.Current">
+            <summary>
+            The proof of the current password (the base64 SCRAM stored key of it)
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.OwnPasswordProof.PassKeyProof">
+            <summary>
+            A passkey proof: the result of the passkey service's verify ceremony (auth/passkey/Verify), single use, 2 minutes
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Auth.SetOwnPasswordRequest">
+            <summary>
+            The parameters of <see cref="M:SysWeaver.Auth.SimpleAuthorizer.SetOwnPassword(SysWeaver.Auth.SetOwnPasswordRequest,SysWeaver.Auth.IAuthorizedRequest)"/>
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.SetOwnPasswordRequest.Verifier">
+            <summary>
+            The SCRAM verifier of the new password ("$s1$...")
             </summary>
         </member>
         <member name="T:SysWeaver.Auth.StoredUserInfo">
@@ -2656,9 +4055,39 @@
             The tokens (comma separated, lower case)
             </summary>
         </member>
+        <member name="P:SysWeaver.Auth.StoredUserInfo.Domain">
+            <summary>
+            The (application specific) domain, empty for none
+            </summary>
+        </member>
         <member name="P:SysWeaver.Auth.StoredUserInfo.CanChange">
             <summary>
-            True if the caller may change or remove the user (false: the user has the "debug" token and the caller doesn't)
+            True if the caller may change or remove the user (false: the user has a token the caller doesn't have)
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.StoredUserInfo.Created">
+            <summary>
+            When the user was added (UTC), null for users added before it was recorded
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.StoredUserInfo.CreatedBy">
+            <summary>
+            The name of the user that added the user (or created the invitation it was added with), null if unknown
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.StoredUserInfo.CreatedByIp">
+            <summary>
+            The client address of the user that added the user (or created the invitation it was added with), null if unknown
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.StoredUserInfo.AcceptedIp">
+            <summary>
+            The client address the invitation was accepted from, null if the user wasn't invited (or unknown)
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.StoredUserInfo.HasPassword">
+            <summary>
+            True if the user has a password (false: it signs in with passkeys only)
             </summary>
         </member>
         <member name="T:SysWeaver.Auth.AddStoredUserRequest">
@@ -2674,6 +4103,11 @@
         <member name="P:SysWeaver.Auth.AddStoredUserRequest.Tokens">
             <summary>
             The tokens (comma separated, may be empty)
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Auth.AddStoredUserRequest.Domain">
+            <summary>
+            An optional (application specific) domain, null or empty for none
             </summary>
         </member>
         <member name="T:SysWeaver.Auth.StoredUserTokensRequest">

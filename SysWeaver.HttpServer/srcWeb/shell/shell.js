@@ -1081,8 +1081,8 @@
             //  (the shell window owns the list: the listener lives as long as the app; the remover is kept for Dispose-like use)
             if (Sw.Activity && Sw.Activity.On)
                 t.ActivityDirtyOff = Sw.Activity.On(() => {
-                    //  (server jobs go on on the server: they are not counted, SAF-10)
-                    const n = Sw.Activity.List().filter(j => j.Running && !j.ServerId).length;
+                    //  (server jobs and requests that finish anyway (EndsWithPage false, ex: Sw.Activity.Send) are not counted, SAF-10)
+                    const n = Sw.Activity.List().filter(j => j.Running && j.EndsWithPage && !j.ServerId).length;
                     Sw.Page.SetDirty("sw-shell-activity", n > 0 ? _TF("Background work that runs in this tab may not finish.", "Text of the browser's question when the tab is closed while background work of the activity list runs in the tab (server jobs are not counted: they go on)") : null, { Work: true });
                     t.UpdateContentDirty();
                 });
@@ -2150,6 +2150,25 @@
             }
             const ok = !!m && m.Entries.some(en => !en.Separator && en.Url === abs && en.Item && en.Item.Type === Shell.MenuTypes.Embedded);
             return ok ? abs : null;
+        }
+
+        /**
+         * A page in the content frame changed its own address without loading (history.replaceState, ex: it dropped a one time flag such
+         * as "?start=1" of the Add passkey page): the shell's history entry follows, so a reload or Back opens the page as it is now, not
+         * as it was opened. Only the shown frame's own window, only a same origin page (SafeContentUrl).
+         * @param {Window} win The page's window.
+         * @param {string} url The page's new address.
+         * @returns {boolean} True when the history entry was replaced.
+         */
+        ContentUrlReplaced(win, url) {
+            const h = this.Host;
+            if (!h || !h.Frame || h.Frame.contentWindow !== win || !h.O || !h.O.History)
+                return false;
+            const u = this.SafeContentUrl(url);
+            if (!u || !Sw.Url.SafeSameOrigin(u, document.baseURI))
+                return false;
+            h.ReplaceState(u);
+            return true;
         }
 
         /**

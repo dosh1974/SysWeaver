@@ -259,9 +259,9 @@ namespace SysWeaver.FileDatabase
                         w.EnableRaisingEvents = true;
                         ws.Add(w);
                         //  Update current state
-                        foreach (var x in Directory.GetFiles(folder, "*", SearchOption.AllDirectories))
+                        //  The sizes and times are from the enumeration (no file system call per file), later changes are reported by the watcher
+                        foreach (var fi in new DirectoryInfo(folder).GetFiles("*", SearchOption.AllDirectories))
                         {
-                            var fi = new FileInfo(x);
                             var fname = fi.FullName;
                             if (fname.Length > DbFileData.MaxNameLen)
                             {
@@ -467,8 +467,8 @@ namespace SysWeaver.FileDatabase
             if (el > 0)
                 ext = ext.Substring(1);
             await using var c = await Db.OpenAsync().ConfigureAwait(false);
-            // MIGRATION: isolation (old: REPEATABLE READ, new DbTxMode.Default: READ COMMITTED), the row is read and then inserted / updated
-            await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+            // MIGRATION: isolation (old: REPEATABLE READ, new DbTxMode.Snapshot: REPEATABLE READ too), the row is read and then inserted / updated
+            await using var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
             var data = await c.FirstOrDefaultAsync<T>(x => x.FullPath == fname).ConfigureAwait(false);
             bool isNew = data == null;
             data ??= new T
@@ -498,11 +498,18 @@ namespace SysWeaver.FileDatabase
 
         async Task<bool> ProcessUpdates()
         {
+            var updates = Updates;
+            //  Nothing to do (the common case, this runs every 100 ms): don't open a connection
+            if (updates.IsEmpty)
+            {
+                if (!CompletedFiles.IsEmpty)
+                    Interlocked.Exchange(ref CompletedFiles, new ConcurrentDictionary<string, bool>(StringComparer.Ordinal));
+                return true;
+            }
             using var _ = PerfMon.Track(nameof(ProcessUpdates));
             List<Update> toEnque = new List<Update>();
 
             var completedFiles = Interlocked.Exchange(ref CompletedFiles, new ConcurrentDictionary<string, bool>(StringComparer.Ordinal));
-            var updates = Updates;
             try
             {
                 var entryFn = EntryFn;
@@ -573,10 +580,10 @@ namespace SysWeaver.FileDatabase
                                 }
                             }
                         }
-                        // MIGRATION: isolation (old: REPEATABLE READ, new DbTxMode.Default: READ COMMITTED), the row is read and then inserted / updated.
+                        // MIGRATION: isolation (old: REPEATABLE READ, new DbTxMode.Snapshot: REPEATABLE READ too), the row is read and then inserted / updated.
                         // MIGRATION: a failed UpdateAsync / InsertAsync is caught inside the transaction and CommitAsync still runs (as before): check
                         // that the session / transaction is still usable after a failed statement
-                        await using (var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false))
+                        await using (var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false))
                         {
                             var data = await c.FirstOrDefaultAsync<T>(x => x.FullPath == fname).ConfigureAwait(false);
                             if (data != null)
@@ -703,6 +710,7 @@ namespace SysWeaver.FileDatabase
             //  EXPLAIN guard (old GetAsTableData: none of these)
             return await DbTableData.GetAsync(Db.Table<T>(), r, o =>
             {
+                o.Legacy();              // MIGRATION: the old DbData limits (DbTableDataOptions.Legacy)
                 o.RefreshRate = refreshRate;
                 o.MaxAllowedRows = 100000;
             }).ConfigureAwait(false);
@@ -762,9 +770,8 @@ namespace SysWeaver.FileDatabase
             await using var c = await Db.OpenAsync().ConfigureAwait(false);
             var res = await DbTableData.GetTypedAsync(c, Db.Table<T>(), copy, o =>
             {
+                o.Legacy();              // MIGRATION: the old DbData limits (DbTableDataOptions.Legacy)
                 o.MaxAllowedRows = rows;
-                o.MaxBytes = 0;
-                o.MaxCellBytes = int.MaxValue;
             }).ConfigureAwait(false);
             return res.Rows.ToList();
         }

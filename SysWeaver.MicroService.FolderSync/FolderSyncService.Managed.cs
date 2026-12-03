@@ -68,9 +68,6 @@ namespace SysWeaver.MicroService
                     return ex4;
                 }
             }
-            var cmd = folder.OnDeactivate;
-            if (cmd != null)
-                await RunCommands(cmd).ConfigureAwait(false);
             var a = folder.OnDeactivateAsync;
             if (a != null)
             {
@@ -97,9 +94,6 @@ namespace SysWeaver.MicroService
             {
                 Manager.AddMessage(MessageLevels.Warning, $"{LogPrefix}Failed to backup \"{target}\" to \"{bakName}\" and didn't replace it with \"{from}\"", ex);
             }
-            cmd = folder.OnActivate;
-            if (cmd != null)
-                await RunCommands(cmd).ConfigureAwait(false);
             a = folder.OnActivateAsync;
             if (a != null)
             {
@@ -207,8 +201,9 @@ namespace SysWeaver.MicroService
                 var ex = await PathExt.EnsureCanWriteFileAsync(dest).ConfigureAwait(false);
                 if (ex != null)
                     throw ex;
-
-                using (var destStream = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None))
+                //  FileMode.Create is denied for an existing read only, hidden or system file (Windows)
+                PathExt.ClearBlockingFileAttributes(dest);
+                using (var destStream = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16, FileOptions.Asynchronous))
                 {
                     if (cmp == null)
                     {
@@ -325,7 +320,9 @@ namespace SysWeaver.MicroService
                 var ex = await PathExt.EnsureCanWriteFileAsync(dest).ConfigureAwait(false);
                 if (ex != null)
                     throw ex;
-                using (var destStream = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None))
+                //  FileMode.Create is denied for an existing read only, hidden or system file (Windows)
+                PathExt.ClearBlockingFileAttributes(dest);
+                using (var destStream = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16, FileOptions.Asynchronous))
                 {
                     for (int i = 0; i < hashDataLen; i += hashSize)
                     {
@@ -403,8 +400,10 @@ namespace SysWeaver.MicroService
                         var ex = await PathExt.EnsureCanWriteFileAsync(dest).ConfigureAwait(false);
                         if (ex != null)
                             throw ex;
+                        //  FileMode.Create is denied for an existing read only, hidden or system file (Windows)
+                        PathExt.ClearBlockingFileAttributes(dest);
                         var hashDataLen = hashData.Length;
-                        using (var destStream = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None))
+                        using (var destStream = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16, FileOptions.Asynchronous))
                         {
                             for (int i = 0; i < hashDataLen; i += hashSize)
                             {
@@ -809,17 +808,6 @@ namespace SysWeaver.MicroService
                 b.AppendLine("Comment :").AppendLine(c);
             await File.WriteAllTextAsync(Path.Combine(folder, ManifestName), b.ToString()).ConfigureAwait(false);
 
-            var cmd = ff.OnNewFolder;
-            if (cmd != null)
-            {
-                var x = new Dictionary<String, String>(StringComparer.Ordinal);
-                x.Add("name", ff.Name);
-                x.Add("target", folder);
-                x.Add("targetname", Path.GetFileName(folder));
-                x.Add("targetdir", Path.GetDirectoryName(folder));
-                var rcmd = cmd.Convert(c => PathTemplate.Resolve(c, x));
-                await RunCommands(rcmd).ConfigureAwait(false);
-            }
             var a = ff.OnNewFolderAsync;
             if (a != null)
             {
@@ -949,6 +937,9 @@ namespace SysWeaver.MicroService
                         PathExt.CreateDataFolder(Path.GetDirectoryName(destFile));
                         var sourceFile = Path.Combine(dest, name);
                         File.Copy(sourceFile, destFile);
+                        //  The copy keeps the attributes: a read only (hidden, system) file would block deleting or replacing the synced folder later,
+                        //  and an uploaded file never has them
+                        PathExt.ClearBlockingFileAttributes(destFile);
                         copySize += new FileInfo(sourceFile).Length;
                     }
                 }
@@ -1017,12 +1008,12 @@ namespace SysWeaver.MicroService
             var parent = Path.GetDirectoryName(path);
             var temp = Path.Combine(parent, name + "_Temp");
             var mp = ManifestParsers;
-            return Directory.GetDirectories(parent, name + "*", SearchOption.TopDirectoryOnly)
-            .Where(x => !x.FastStartsWith(temp))
-            .Select(dir =>
+            //  The times are from the enumeration
+            return new DirectoryInfo(parent).GetDirectories(name + "*", SearchOption.TopDirectoryOnly)
+            .Where(x => !x.FullName.FastStartsWith(temp))
+            .Select(di =>
             {
-                var fn = Path.GetFileName(dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-                var di = new DirectoryInfo(dir);
+                var fn = di.Name;
                 var lastTime = di.LastWriteTimeUtc;
                 var acc = di.LastAccessTimeUtc;
                 if (acc > lastTime)

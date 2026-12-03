@@ -26,8 +26,10 @@ namespace SysWeaver.Auth
     /// Thread safe, user changes are applied atomically and users whose password or tokens changed are asked to log out.
     /// </remarks>
     [WebMenuEmbedded(null, "Admin/GenPwd", "Generate password hash", "auth/index.html", "Generate password hashes to be used for the simple authorizer", "IconLock", 3, Roles.Ops)]
-    [WebMenuEmbedded(null, "Admin/KeyMan", "API-key management", "auth/KeyMan.html", "Manage API-keys", "IconKey", 2, "", false, nameof(CanManageKeys))]
-    [WebMenuEmbedded(null, "Admin/UserMan", "Built-in users", "auth/UserMan.html", "The users of the service: add, invite and remove users and change their tokens", "IconUsers", 2, "", false, nameof(CanManageUsers))]
+    [WebMenuEmbedded(null, "Admin/KeyMan", "API keys", "auth/KeyMan.html", "Create and manage the API keys of the service", "IconKey", 2, "", false, nameof(CanManageKeys))]
+    [WebMenuEmbedded(null, "Admin/UserMan", "Accounts", "auth/UserMan.html", "The users and API keys of the service: add, invite and remove users, create API keys and change their tokens", "IconUsers", 2, "", false, nameof(CanOpenAccounts))]
+    [WebMenuEmbedded("User", "User/AddMyPassword", "Add a password", "auth/MyPassword.html", "Add a password, so you can also sign in without a passkey", "IconAddPassword", 30, "", false, nameof(CanAddOwnPassword))]
+    [WebMenuEmbedded("User", "User/MyPassword", "Change password", "auth/MyPassword.html", "Change or remove your password", "IconChangePassword", 34, "", false, nameof(CanChangeOwnPassword))]
     public sealed partial class SimpleAuthorizer : AuthorizerBase, IDisposable, IRunTimeWebApiAuth
     {
         /// <inheritdoc/>
@@ -36,16 +38,32 @@ namespace SysWeaver.Auth
         /// <inheritdoc/>
         public override string GuidPrefix => "SI";
 
+        /// <summary>
+        /// May the user manage the API keys (API keys are enabled and it has <see cref="SimpleAuthorizerParams.ApiKeyManagementAuth"/>)
+        /// </summary>
+        bool IsKeyManager(Authorization auth)
+            => (auth != null) && (ApiKeyDefaultTokens != null) && auth.IsValid(ManagementTokens);
+
+        /// <summary>
+        /// May the user open the Accounts page (auth/UserMan.html: the users table needs <see cref="Roles.AdminOps"/>), as a user manager or
+        /// an API key manager
+        /// </summary>
+        bool IsAccountsUser(Authorization auth)
+            => (auth != null) && auth.IsValid(Authorization.RoleAdminOps)
+                && ((Params.AllowStoredUsers && auth.IsValid(UserManagementAuth)) || IsKeyManager(auth));
+
+        /// <summary>
+        /// The menu item of the API keys page (auth/KeyMan.html): only for an API key manager that can't open the Accounts page, where the
+        /// keys are managed with the users
+        /// </summary>
         Task<bool> CanManageKeys(Authorization auth, WebMenuItem item)
-        {
-            if (auth == null)
-                return TaskExt.FalseTask;
-            if (ApiKeyDefaultTokens == null)
-                return TaskExt.FalseTask;
-            if (auth.IsValid(ManagementTokens))
-                return TaskExt.TrueTask;
-            return TaskExt.FalseTask;
-        }
+            => IsKeyManager(auth) && !IsAccountsUser(auth) ? TaskExt.TrueTask : TaskExt.FalseTask;
+
+        /// <summary>
+        /// The menu item of the Accounts page (auth/UserMan.html)
+        /// </summary>
+        Task<bool> CanOpenAccounts(Authorization auth, WebMenuItem item)
+            => IsAccountsUser(auth) ? TaskExt.TrueTask : TaskExt.FalseTask;
 
         /// <summary>
         /// Create a simple authorizer, users are loaded immediately (and reloaded if the user file changes).
@@ -211,7 +229,11 @@ namespace SysWeaver.Auth
                                     msg?.AddMessage(MessageLevels.Warning, $"{LogPrefix}Ignoring the stored user {rec.Name.ToQuoted()}, a user with that name already exists");
                                     continue;
                                 }
-                                AddUser(a, guidMap, String.Join(':', rec.Name, rec.Verifier, rec.Tokens ?? "", rec.Domain ?? ""), aba, UserSources.Stored, true, created: rec.Created);
+                                //  A user without a password (signs in with passkeys) gets a verifier nobody can match (NoPasswordVerifier)
+                                var noPwd = String.IsNullOrEmpty(rec.Verifier);
+                                var added = AddUser(a, guidMap, String.Join(':', rec.Name, noPwd ? NoPasswordVerifier : rec.Verifier, rec.Tokens ?? "", rec.Domain ?? ""), aba, UserSources.Stored, true, creation: rec.Creation);
+                                if (noPwd && (added != null) && a.TryGetValue(rec.Name.Trim().FastToLower(), out var ue))
+                                    ue.NoPassword = true;
                             }
                         }
                     }
@@ -243,7 +265,7 @@ namespace SysWeaver.Auth
                                     msg?.AddMessage(MessageLevels.Warning, $"{LogPrefix}The allowed addresses of the api key {keyName.ToQuoted()} are invalid, the key can't be used: {ex.Message}");
                                     nets = [];
                                 }
-                                var auth = AddUser(a, guidMap, String.Join(':', rec.Name, rec.Key, rec.Tokens), true, UserSources.ApiKey, true, true, nets);
+                                var auth = AddUser(a, guidMap, String.Join(':', rec.Name, rec.Key, rec.Tokens), true, UserSources.ApiKey, true, true, nets, rec.Creation);
                                 if (auth == null)
                                     continue;
                                 bearerAuths[rec.Key] = Task.FromResult(auth);
@@ -313,7 +335,7 @@ namespace SysWeaver.Auth
                 AddUser(a, guidMap, x, allowBasicAuth, source, ignorePolicy);
         }
 
-        Authorization AddUser(Dictionary<String, UserEntry> a, Dictionary<String, AuthorizationInfo> guidMap, String u, bool allowBasicAuth, UserSources source, bool ignorePolicy = false, bool isApiKey = false, IReadOnlyList<System.Net.IPNetwork> networks = null, DateTime? created = null)
+        Authorization AddUser(Dictionary<String, UserEntry> a, Dictionary<String, AuthorizationInfo> guidMap, String u, bool allowBasicAuth, UserSources source, bool ignorePolicy = false, bool isApiKey = false, IReadOnlyList<System.Net.IPNetwork> networks = null, CreationInfo creation = null)
         {
             var ud = u?.Trim();
             if (String.IsNullOrEmpty(ud))
@@ -386,7 +408,7 @@ namespace SysWeaver.Auth
                 //  API keys are long random strings, a low iteration count is enough (and keeps updates fast)
                 verifier = GetDerivedVerifier(hash, isApiKey ? ScramTools.MinIterations : Params.ScramIterations);
             }
-            var guid = String.Concat(GuidPrefix, ':', HashTools.GetHashString(user));
+            var guid = UserGuidOf(user);
             Authorization auth;
             Authorization basicAuth;
             AuthorizationInfo info;
@@ -414,7 +436,7 @@ namespace SysWeaver.Auth
                 PwdKey = verifier.ToString(),
                 IsApiKey = isApiKey,
                 Source = source,
-                Created = created,
+                Creation = creation,
             };
             Msg?.AddMessage(MessageLevels.Debug, $"{LogPrefix}Added user \"{user}\"");
             return basicAuth ?? auth;
@@ -454,9 +476,13 @@ namespace SysWeaver.Auth
             /// </summary>
             public UserSources Source;
             /// <summary>
-            /// When a stored user was added (UTC), null if unknown or not a stored user
+            /// When and by whom a stored user or an API key was added, null if unknown or not a stored user or an API key
             /// </summary>
-            public DateTime? Created;
+            public CreationInfo Creation;
+            /// <summary>
+            /// True for a stored user without a password: it signs in with passkeys, <see cref="Verifier"/> is <see cref="NoPasswordVerifier"/>
+            /// </summary>
+            public bool NoPassword;
 
             /// <summary>
             /// The authorization to give after a successful sign in (password / proof): the weak one for API keys
@@ -514,11 +540,11 @@ namespace SysWeaver.Auth
             /// </summary>
             File,
             /// <summary>
-            /// Added at run time (the "Built-in users" page or an invitation), see <see cref="SimpleAuthorizerParams.AllowStoredUsers"/>
+            /// Added at run time (the "Accounts" page or an invitation), see <see cref="SimpleAuthorizerParams.AllowStoredUsers"/>
             /// </summary>
             Stored,
             /// <summary>
-            /// An API key (the "API-key management" page)
+            /// An API key (the "Accounts" page, or the "API keys" page)
             /// </summary>
             ApiKey,
         }
@@ -587,8 +613,13 @@ namespace SysWeaver.Auth
             /// Where the user is defined: "Config" (the service configuration, the *.Services.json file), "File" (the user file), "Stored" (added
             /// in the app or by an invitation) or "ApiKey" (an API key)
             /// </summary>
-            [TableDataTags]
+            [TableDataTags(looks: TypeLooks)]
             public readonly String Type;
+
+            /// <summary>
+            /// The icon, colour and words of each <see cref="Type"/> (the card "user" of auth/cards.html uses the same icons, colours and words)
+            /// </summary>
+            internal const String TypeLooks = "Config=settings/6/Configuration,File=fileText/3/User file,Stored=user/2/User,ApiKey=key/4/API key";
 
             /// <summary>
             /// The auth token that this user have
@@ -602,10 +633,40 @@ namespace SysWeaver.Auth
             public readonly String Domain;
 
             /// <summary>
-            /// When the user was created: the last write time of the configuration ("Config") or of the user file ("File"), when it was added ("Stored", empty for
-            /// users added before this was recorded), empty for API keys
+            /// The client addresses or networks an API key may be used from (empty: any address), null for a user or when the caller can't manage API keys
+            /// </summary>
+            [TableDataHide]
+            public readonly String Addresses;
+
+            /// <summary>
+            /// True for the caller's own account: the row and its card stand out, its menu has "Show profile"
+            /// </summary>
+            [TableDataHide]
+            [TableDataMarkRow]
+            public readonly bool Me;
+
+            /// <summary>
+            /// When the user was created: the last write time of the configuration ("Config") or of the user file ("File"), when it was added ("Stored" and
+            /// "ApiKey", empty for users and keys added before this was recorded)
             /// </summary>
             public readonly DateTime? Created;
+
+            /// <summary>
+            /// The name of the user that added the user or API key (for an invited user: that created the invitation), empty for the users of the configuration and the user file
+            /// </summary>
+            public readonly String CreatedBy;
+
+            /// <summary>
+            /// The client address of the user that added the user or API key (for an invited user: that created the invitation)
+            /// </summary>
+            [TableDataIp]
+            public readonly String CreatedByIp;
+
+            /// <summary>
+            /// The client address the invitation was accepted from, empty if the user wasn't invited
+            /// </summary>
+            [TableDataIp]
+            public readonly String AcceptedIp;
 
             /// <summary>
             /// The number of sessions that are signed in as this user right now
@@ -618,21 +679,79 @@ namespace SysWeaver.Auth
             public readonly int Passkeys;
 
             /// <summary>
+            /// True if the user signs in with a password (false: a stored user that signs in with passkeys only), null for an API key
+            /// </summary>
+            [TableDataDesc("True if the user can sign in with a password; false: a built-in user that signs in with passkeys only (it can add a password on the \"My password\" page)")]
+            public readonly bool? Password;
+
+            /// <summary>
             /// Actions on the user
             /// </summary>
-            //  The value is "rowToken,name,canChange,tokens,removeApi,canRemove,tokensAction" ({0}, {2}, {3}, {4}, {5}, {6} and {7}; the name and the
-            //  tokens are escaped, see EscapeActionPart), null (no actions) for users that aren't stored users or API keys, or when the caller can't
-            //  manage them. removeApi is RemoveStoredUserRow (stored users) or RemoveApiKeyRow (API keys); tokensAction is the client action of the
-            //  page: simpleAuthTokens (stored users, SetStoredUserTokens) or simpleAuthKeyTokens (API keys, SetApiKeyTokens: service tokens only).
-            //  The row token can't be guessed (an HMAC with a per process key), so a plain link or GET request can't remove a user. Remove is final;
-            //  Change tokens is a client action of the page (a dialog).
-            [TableDataActionsFull(new[] { TableDataActionFlags.None, TableDataActionFlags.Final },
+            //  The value is "rowToken,name,canChange,tokens,removeApi,canRemove,tokensAction,isKey,addresses,isMe" ({0}, {2}, {3}, {4}, {5}, {6}, {7},
+            //  {8}, {9} and {10}; the name, the tokens and the addresses are escaped, see EscapeActionPart), null (no actions) for users that aren't
+            //  stored users or API keys, or when the caller can't manage them, but the caller's own account (only Show profile then). removeApi is
+            //  RemoveStoredUserRow (stored users) or RemoveApiKeyRow (API keys); tokensAction is the client action of the page: simpleAuthTokens
+            //  (stored users, SetStoredUserTokens) or simpleAuthKeyTokens (API keys, SetApiKeyTokens: service tokens only); isKey is "1" for an API
+            //  key: Copy key, Copy basic authentication value, Copy authorization header, Show key and Allowed addresses (client actions of the
+            //  page, they read the key with GetApiKey); isMe is "1" for the caller's own account: Show profile (the profile page of the auth manager
+            //  service, auth/Profile.html, in the same tab). The row token can't be guessed (an HMAC with a per process key), so a plain link or GET
+            //  request can't remove a user. Remove is final; the others are client actions of the page (dialogs). The first action a row shows is its
+            //  main one (the table shows it as a button, the others in the row's menu): Copy key for a key, Change tokens for a user.
+            [TableDataActionsFull(new[] { TableDataActionFlags.None, TableDataActionFlags.None, TableDataActionFlags.None, TableDataActionFlags.None, TableDataActionFlags.None, TableDataActionFlags.None, TableDataActionFlags.None, TableDataActionFlags.Final },
+                "Copy key",
+                "Copy the key (\"name:key\") to the clipboard",
+                "!simpleAuthKeyCopy:{2}",
+                "../icons/copy.svg",
+                "-",
+                "{8}",
+                "The key of {2} was copied",
+
+                "Copy basic authentication value",
+                "Copy the value of a basic authorization header made from the key to the clipboard: \"Basic [Base64(name:key)]\"",
+                "!simpleAuthKeyCopyBasic:{2}",
+                "../icons/copy.svg",
+                "-",
+                "{8}",
+                "The basic authentication value of {2} was copied",
+
+                "Copy authorization header",
+                "Copy the http authorization header with the key to the clipboard: \"Authorization: Basic [Base64(name:key)]\"",
+                "!simpleAuthKeyCopyHeader:{2}",
+                "../icons/copy.svg",
+                "-",
+                "{8}",
+                "The authorization header of {2} was copied",
+
                 "Change tokens",
                 "Change the tokens (roles) of the user or API key, it is signed out when they change",
                 "!{7}:{2}:{4}",
                 "../icons/lock.svg",
                 "-",
                 "{3}",
+                "",
+
+                "Show profile",
+                "Show your profile: your account, sign in methods, sessions and devices",
+                "&Profile.html",
+                "../icons/user.svg",
+                "-",
+                "{10}",
+                "",
+
+                "Show key",
+                "Show the key, and download a credentials file",
+                "!simpleAuthKeyShow:{2}",
+                "../icons/eye.svg",
+                "-",
+                "{8}",
+                "",
+
+                "Allowed addresses",
+                "Change the client addresses the key may be used from",
+                "!simpleAuthKeyAddresses:{2}:{9}",
+                "../icons/network.svg",
+                "-",
+                "{8}",
                 "",
 
                 "Remove",
@@ -645,23 +764,29 @@ namespace SysWeaver.Auth
             [TableDataOrder(100)]
             public readonly String Actions;
 
-            public UserRow(UserEntry e, DateTime? configTime, DateTime? fileTime, Dictionary<String, int> passkeys, String actions)
+            public UserRow(UserEntry e, DateTime? configTime, DateTime? fileTime, Dictionary<String, int> passkeys, String actions, String addresses, bool me)
             {
                 var a = e.Auth;
                 Icon = a.Guid.ToHex();
                 Name = a.Username;
+                Me = me;
                 Type = e.Source.ToString();
                 var t = a.Tokens;
                 Auth = t == null || (t.Count == 0) ? null : String.Join(',', t);
                 Domain = a.Domain;
+                Addresses = addresses;
                 Created = e.Source switch
                 {
                     UserSources.Config => configTime,
                     UserSources.File => fileTime,
-                    _ => e.Created,
+                    _ => e.Creation?.Time,
                 };
+                CreatedBy = e.Creation?.By;
+                CreatedByIp = e.Creation?.ByIp;
+                AcceptedIp = e.Creation?.AcceptedIp;
                 Sessions = a.SessionCount + (e.BasicAuth?.SessionCount ?? 0);
                 Passkeys = (passkeys != null) && passkeys.TryGetValue(a.Guid, out var pk) ? pk : 0;
+                Password = e.IsApiKey ? null : !e.NoPassword;
                 Actions = actions;
             }
         }
@@ -669,12 +794,13 @@ namespace SysWeaver.Auth
         /// <summary>
         /// The built-in users: the users of the service configuration, the user file, the stored users (added in the app) and the API keys.
         /// A caller that may manage users (<see cref="Roles.Admin"/>) gets the actions of the stored users (change tokens, remove), a caller that may
-        /// manage API keys (<see cref="SimpleAuthorizerParams.ApiKeyManagementAuth"/>) gets the actions of the API keys (change tokens, remove).
+        /// manage API keys (<see cref="SimpleAuthorizerParams.ApiKeyManagementAuth"/>) gets the actions of the API keys (copy, show, change tokens,
+        /// allowed addresses, remove) and their allowed addresses.
         /// </summary>
         /// <param name="r">Parameters</param>
         /// <param name="context">The caller (handled internally by the web api)</param>
         /// <returns>The users</returns>
-        /// <remarks>Shown on the "Built-in users" page (auth/UserMan.html), so it never clashes with the user accounts of a user manager (Administration > Users).
+        /// <remarks>Shown on the "Accounts" page (auth/UserMan.html), so it never clashes with the user accounts of a user manager (Administration > Users).
         /// Not cached: the actions depend on the caller, and the sessions change all the time.</remarks>
         [WebApi("debug/simpleAuth/{0}")]
         [WebApiAuth(Roles.AdminOps)]
@@ -693,23 +819,45 @@ namespace SysWeaver.Auth
                 foreach (var p in PassKeys)
                     passkeys[p.UserGuid] = passkeys.TryGetValue(p.UserGuid, out var c) ? c + 1 : 1;
             }
+            //  The allowed addresses of the API keys (only for a caller that may manage them)
+            Dictionary<String, String> keyAddresses = null;
+            if (manageKeys)
+            {
+                List<ApiKeyRecord> keys;
+                lock (ApiKeyLock)
+                    keys = ReadApiKeyRecords();
+                keyAddresses = new Dictionary<String, String>(StringComparer.Ordinal);
+                foreach (var k in keys)
+                    keyAddresses[k.Name.Trim().FastToLower()] = k.Addresses ?? "";
+            }
+            //  The caller's own account (marked, "Show profile" in its menu): the same user of this authorizer
+            var callerGuid = caller?.Guid;
             return TableDataTools.Get(r, 5000, Auths.Values.Select(x =>
             {
                 String actions = null;
+                String addresses = null;
+                var me = (callerGuid != null) && (x.Source != UserSources.ApiKey) && String.Equals(x.Auth.Guid, callerGuid, StringComparison.Ordinal);
+                var isMe = me ? "1" : "0";
                 if (manage && (x.Source == UserSources.Stored))
                 {
                     var t = x.Auth.Tokens;
                     var tokens = t == null ? "" : String.Join(',', t.Order(StringComparer.Ordinal));
                     var canChange = NotHeld(context, tokens).Length == 0 ? "1" : "0";
-                    actions = String.Join(',', UserRowToken(x.Auth.Username), EscapeActionPart(x.Auth.Username), canChange, EscapeActionPart(tokens), nameof(RemoveStoredUserRow), canChange, "simpleAuthTokens");
+                    actions = String.Join(',', UserRowToken(x.Auth.Username), EscapeActionPart(x.Auth.Username), canChange, EscapeActionPart(tokens), nameof(RemoveStoredUserRow), canChange, "simpleAuthTokens", "0", "", isMe);
                 }
                 else if (manageKeys && (x.Source == UserSources.ApiKey))
                 {
                     var t = x.Auth.Tokens;
                     var tokens = t == null ? "" : String.Join(',', t.Order(StringComparer.Ordinal));
-                    actions = String.Join(',', ApiKeyRowToken(x.Auth.Username), EscapeActionPart(x.Auth.Username), "1", EscapeActionPart(tokens), nameof(RemoveApiKeyRow), "1", "simpleAuthKeyTokens");
+                    addresses = keyAddresses.TryGetValue(x.Auth.Username.FastToLower(), out var ka) ? ka : "";
+                    actions = String.Join(',', ApiKeyRowToken(x.Auth.Username), EscapeActionPart(x.Auth.Username), "1", EscapeActionPart(tokens), nameof(RemoveApiKeyRow), "1", "simpleAuthKeyTokens", "1", EscapeActionPart(addresses), isMe);
                 }
-                return new UserRow(x, configTime, fileTime, passkeys, actions);
+                else if (me)
+                {
+                    //  (an account the caller can't change, ex: a user of the configuration: only Show profile)
+                    actions = String.Join(',', "", EscapeActionPart(x.Auth.Username), "0", "", "", "0", "", "0", "", isMe);
+                }
+                return new UserRow(x, configTime, fileTime, passkeys, actions, addresses, me);
             }));
         }
 

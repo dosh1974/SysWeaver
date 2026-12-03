@@ -2,7 +2,7 @@
 
 [⬆ SysWeaver.MicroService.UserManager](../README.md)
 
-> Database row types (SimpleStack ORM) for the user manager's MySQL tables: users, sign-in methods, communication methods, action tokens, session tokens and per-user data.
+> Database row types (SysWeaver.Db) for the user manager's MySQL tables: users, sign-in methods, communication methods, action tokens, session tokens and per-user data.
 
 | | |
 |---|---|
@@ -11,7 +11,7 @@
 
 ## Purpose
 
-`UserManagerService` creates these tables (`InitTable<T>`) and works with them through the classes in the `SysWeaver.MicroService.Db` namespace. Attributes set the table names (`[Alias]`), keys, indices and partitioning. A user owns one or more sign-in methods (passwords, passkeys), which derive from `DbAuthMethod`, and one or more communication methods (e-mail addresses, phone numbers). Pending account actions are stored as tokens with an expiry until the user confirms them.
+`UserManagerService` creates these tables when it starts (`EnsureAsync`: missing tables, columns and indices are added) and works with them through the classes in the `SysWeaver.MicroService.Db` namespace. Attributes set the table names (`[DbTable]`), keys, indices and partitioning. A user owns one or more sign-in methods (passwords, passkeys), which derive from `DbAuthMethod`, and one or more communication methods (e-mail addresses, phone numbers). Pending account actions are stored as tokens with an expiry until the user confirms them.
 
 ## Contents
 
@@ -33,5 +33,5 @@
 ## Relationships
 
 - **Part of:** [SysWeaver.MicroService.UserManager](../README.md)
-- **Uses:** [SysWeaver.DbSimpleStack.MySql](../../SysWeaver.DbSimpleStack.MySql/README.md)
+- **Uses:** [SysWeaver.Db](../../Db/SysWeaver.Db/), [SysWeaver.Db.MySql](../../Db/SysWeaver.Db.MySql/)
 - **Related:** passkey rows are used by [SysWeaver.MicroService.PassKey](../../SysWeaver.MicroService.PassKey/README.md) through the `AuthorizerBase` passkey methods of the user manager

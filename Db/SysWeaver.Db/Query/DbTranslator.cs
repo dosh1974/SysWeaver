@@ -607,7 +607,7 @@ namespace SysWeaver.Db
                     var r0 = StripConvert(r);
                     r = (Nullable.GetUnderlyingType(r0.Type) ?? r0.Type) == typeof(char) ? r0 : Expression.Convert(r, ls.Type);
                 }
-                RejectOpaque(left, b);
+                RejectOpaque(left, b, eq);
                 if (col?.Column?.Converter is { } conv)
                     r = Stored(r, conv);
                 // a typed JSON path: the value in the document's representation (DateTime / Guid text, enum numbers)
@@ -842,12 +842,17 @@ namespace SysWeaver.Db
         #endregion//Stored forms
 
         /// <summary>
-        /// Compressed / serialized bytes can't be compared, ordered or grouped by the server
+        /// Compressed / serialized / encrypted bytes can't be compared, ordered or grouped by the server (IS NULL works); equality only columns (an
+        /// uncompressed String, [DbProtect(Find = true)]): == / != / IN against a value (equality = true), nothing else
         /// </summary>
-        internal static void RejectOpaque(DbExprNode n, Expression e)
+        internal static void RejectOpaque(DbExprNode n, Expression e, bool equality = false)
         {
-            if (n is DbColumnNode { Column.Member.Converter: IDbCodec { Opaque: true } codec } c)
-                throw new DbTranslationException(String.Concat("\"", e?.ToString(), "\": ", c.Column.Name, " is stored as ", codec.Format, ": the server can't compare such bytes (a comparable binary member: [DbBinary(Compressor = null)])"), e, c.Column.Name);
+            if (n is not DbColumnNode { Column.Member.Converter: IDbCodec codec } c)
+                return;
+            if (codec.Opaque)
+                throw new DbTranslationException(String.Concat("\"", e?.ToString(), "\": ", c.Column.Name, " is stored as ", codec.Format, ": the server can't compare such bytes (comparable: [DbBinary(Compressor = null)], findable encrypted: [DbProtect(Find = true)])"), e, c.Column.Name);
+            if (codec.EqualityOnly && !equality)
+                throw new DbTranslationException(String.Concat("\"", e?.ToString(), "\": ", c.Column.Name, " is stored as ", codec.Format, ": only == / != / Contains (IN) against a value work on it (no order, range or string function)"), e, c.Column.Name);
         }
 
         static bool IsIntegerType(Type t) => DbMapping.IsInteger(t) || (Nullable.GetUnderlyingType(t) ?? t).IsEnum;
@@ -943,7 +948,11 @@ namespace SysWeaver.Db
                     return new DbFunctionNode { Function = f.Value, Args = [NativeDate(Expr(m.Expression), m.Expression.Type)], Type = f == DbSqlFunction.Date ? new DbColumnType(DbTypeKind.Date) : new DbColumnType(DbTypeKind.Int32) };
             }
             if (decl == typeof(String) && name == "Length")
-                return new DbFunctionNode { Function = DbSqlFunction.Length, Args = [Expr(m.Expression)], Type = new DbColumnType(DbTypeKind.Int32) };
+            {
+                var s = Expr(m.Expression);
+                RejectOpaque(s, m);
+                return new DbFunctionNode { Function = DbSqlFunction.Length, Args = [s], Type = new DbColumnType(DbTypeKind.Int32) };
+            }
             throw Unsupported(m, String.Concat("the member ", decl?.Name, ".", name));
         }
 
@@ -995,7 +1004,7 @@ namespace SysWeaver.Db
                 return f == null ? null : (typeof(String), s => DbListConvert.Apply(s, element, typeof(String), f));
             }
             if (i is MemberExpression m && StripConvert(m.Expression) is ParameterExpression p && ScopeOf(p) is { } scope
-                && scope.Def.Map.Find(m.Member.Name) is { } mm && (scope.Def.ByMember[mm.Index]?.Converter ?? mm.Converter) is { } conv && conv is not IDbCodec && conv.ClrType == element)
+                && scope.Def.Map.Find(m.Member.Name) is { } mm && (scope.Def.ByMember[mm.Index]?.Converter ?? mm.Converter) is { } conv && conv is not IDbCodec { Opaque: true } && conv.ClrType == element)
             {
                 f = conv.GetType().GetMethod("ToProvider", [conv.ClrType]).CreateDelegate(typeof(Func<,>).MakeGenericType(element, conv.ProviderType), conv);
                 return (conv.ProviderType, s => DbListConvert.Apply(s, element, conv.ProviderType, f));
@@ -1022,7 +1031,7 @@ namespace SysWeaver.Db
             // a column in a stored form: compared as stored (the list is converted by ListConversion); a ticks expression as a server date
             var value = Expr(item);
             value = Stored(value) is DbColumnNode { Column.Stored: not DbStoredForm.None } sc ? sc : NativeDate(value, StripConvert(item).Type);
-            RejectOpaque(value, whole);
+            RejectOpaque(value, whole, true);
             var bool_ = new DbColumnType(DbTypeKind.Bool);
             if (code == 0)
             {
@@ -1074,6 +1083,12 @@ namespace SysWeaver.Db
             var args = c.Arguments;
             if (decl == typeof(String))
             {
+                // a String stored as binary ([DbBinary]: compressed UTF-8 with a header): no string function of the server applies
+                if (c.Object != null && StripConvert(c.Object) is MemberExpression)
+                    RejectOpaque(Expr(c.Object), c);
+                foreach (var a0 in args)
+                    if (StripConvert(a0) is MemberExpression && !IsRowFree(a0))
+                        RejectOpaque(Expr(a0), c);
                 if (c.Object != null && args.Count == 1 && args[0].Type == typeof(String) && (name == nameof(String.StartsWith) || name == nameof(String.EndsWith) || name == nameof(String.Contains)))
                 {
                     var target = Expr(c.Object);

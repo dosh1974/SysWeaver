@@ -151,6 +151,8 @@ namespace SysWeaver.Data
         /// {3} = The url (after formatting).
         /// Fourth and fifth arguments are the max width and max height of the image (ignored if zero or less).
         /// The sixth argument is a prefix to add to relative image urls.
+        /// The optional seventh argument is the rounding of the corners in percent [0, 100] (0 square, 100 round: border-radius rounding * 0.5%),
+        /// the optional eighth argument the width of a border around the image in px [0, 8] (0 none), see <see cref="TableDataImgAttribute"/>.
         /// </summary>
         Img,
 
@@ -185,6 +187,33 @@ namespace SysWeaver.Data
         /// Format a string value as a web color
         /// </summary>
         WebColor,
+
+    }
+
+
+    public static class TableDataFormat
+    {
+        public static readonly string Url = TableDataUrlAttribute.Default.Value;
+        public static readonly string Percentage = TableDataNumberAttribute.Percentage.Value;
+        public static readonly string Multiplier = TableDataNumberAttribute.Multiplier.Value;
+        public static readonly string IsoCountry = TableDataIsoCountryAttribute.Default.Value;
+        public static readonly string IsoCurrency = TableDataIsoCurrencyAttribute.Default.Value;
+        public static readonly string IsoLanguage = TableDataIsoLanguageAttribute.Default.Value;
+        public static readonly string Phone = TableDataPhoneAttribute.Default.Value;
+        public static readonly string UserAgent = TableDataUserAgentAttribute.Default.Value;
+        public static readonly string Wikipedia = TableDataWikipediaAttribute.Default.Value;
+
+        public static readonly string Google = TableDataGoogleSearchAttribute.Default.Value;
+
+        public static readonly string Mime = TableDataMimeAttribute.Default.Value;
+
+        public static readonly string Encoding = TableDataEncodingAttribute.Default.Value;
+
+
+        public static readonly string Ip = TableDataIpAttribute.Default.Value;
+
+
+
 
     }
 

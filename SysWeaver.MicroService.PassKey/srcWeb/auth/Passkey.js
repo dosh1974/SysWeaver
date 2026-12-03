@@ -8,7 +8,8 @@
  *  - class PassKey (static): support detection (IsSupported, IsAvailable: the service runs), server error codes 0..11 (+ client side Cancelled -1, AlreadyOnDevice -2)
  *    and their translated texts, Get / Create wrappers (base64 <-> ArrayBuffer, browser error mapping,
  *    signalUnknownCredential), conditional mediation autofill (Autofill), device hints in localStorage, factories
- *    SignIn / Attach / AttachUsingToken / NewAccount, GetPassKeys / Rename / Remove, GetLoggedInUser.
+ *    SignIn / Verify (the signed in user proves itself again: a Proof) / Attach / AttachExternal (a security key or another device, not
+ *    this one) / AttachUsingToken / NewAccount, GetPassKeys / Rename / Remove, GetLoggedInUser.
  *  - Sw.PassKey = PassKey, Sw.PassKeyChallenge = PassKeyChallenge.
  *
  * Loading: classic `defer` script after ../sw/core.js (or common/common.js) and Auth.js. An optional plug-in of the
@@ -17,7 +18,7 @@
  *
  * Globals: PassKey, PassKeyChallenge (classes, also on window and Sw).
  * Server: POST Api/auth/passkey/{GetAuthChallenge, GetUserAuthChallenge, GetCreateChallenge, GetResetChallenge,
- * GetNewChallenge, Auth, Create, New, GetPassKeys, RenamePassKey, DeletePassKey, GetQRLifeTime}, Api/auth/GetUser.
+ * GetNewChallenge, GetVerifyChallenge, Auth, Verify, Create, New, GetPassKeys, RenamePassKey, DeletePassKey, GetQRLifeTime}, Api/auth/GetUser.
  * DTOs use lowercase WebAuthn names, byte[] as standard base64.
  * Storage: sessionStorage "SysWeaver.User" (AuthInfo after a ceremony that signed in), localStorage
  * "SysWeaver.PassKey.Hint" ("1" once a platform passkey was created / used here), "SysWeaver.PassKey.Local" (JSON array,
@@ -128,6 +129,8 @@
             this.Options = null;
             /** @type {number} When Options were fetched (Date.now()). */
             this.Fetched = 0;
+            /** @type {boolean} A registration on a security key or another device, not this one (PassKey.AttachExternal). */
+            this.External = false;
         }
 
         /**
@@ -159,6 +162,11 @@
             this.Options = null;
             if (c.error)
                 return { Error: c.error };
+            if (this.IsCreate && this.External) {
+                //  Not this device: a security key (USB, NFC) or another device (a phone), the browser offers those first
+                c.publicKey.hints = ["security-key", "hybrid"];
+                c.publicKey.authenticatorSelection = Object.assign({}, c.publicKey.authenticatorSelection, { authenticatorAttachment: "cross-platform" });
+            }
             return this.IsCreate ? await PassKey.Create(c, this.SubmitName) : await PassKey.Get(c, this.SubmitName);
         }
 
@@ -542,11 +550,30 @@
         }
 
         /**
+         * The signed in user proves itself again with one of its own passkeys (ex: before it changes its password). The session is not
+         * changed; on success the result has Proof (short lived, single use), the user's authorizer accepts it in place of the current password.
+         * @returns {PassKeyChallenge}
+         */
+        static Verify() {
+            return new PassKeyChallenge("GetVerifyChallenge", null, "Verify", false);
+        }
+
+        /**
          * Add a passkey to the signed in user.
          * @returns {PassKeyChallenge}
          */
         static Attach() {
             return new PassKeyChallenge("GetCreateChallenge", null, "Create", true);
+        }
+
+        /**
+         * Add a passkey to the signed in user on a security key (USB, NFC) or another device, not this one (the user already has a passkey here).
+         * @returns {PassKeyChallenge}
+         */
+        static AttachExternal() {
+            const c = new PassKeyChallenge("GetCreateChallenge", null, "Create", true);
+            c.External = true;
+            return c;
         }
 
         /**

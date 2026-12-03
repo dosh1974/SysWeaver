@@ -117,6 +117,20 @@ namespace SysWeaver.Data
         /// </summary>
         SeekFiltersOnly = 32768,
 
+        /// <summary>
+        /// A true value of the column (true, 1, "1", "true") marks its row (ex: the caller's own account in a list of accounts): renderers make
+        /// the row and its card stand out (the explore table: an accent tint and edge, an accent outline around a card). Hidden or not, the
+        /// column only marks. Set using <see cref="TableDataMarkRowAttribute"/>.
+        /// </summary>
+        MarkRow = 65536,
+
+        /// <summary>
+        /// A number column where zero or less means "no value" (ex: a count that is not known, an id that is not set): renderers show such a
+        /// value as a dimmed "-" instead of the number (sorting, filtering and exports still use the value).
+        /// Set using <see cref="TableDataInvalidZeroAttribute"/>.
+        /// </summary>
+        InvalidZero = 131072,
+
 
         //  Computed
         /// <summary>

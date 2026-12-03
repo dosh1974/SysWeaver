@@ -551,7 +551,187 @@ namespace SysWeaver
 
 
         /// <summary>
-        /// Delete a file if it exists.
+        /// The Windows attributes that make a file system call fail with "access denied" (<see cref="UnauthorizedAccessException"/>):
+        /// <see cref="FileAttributes.ReadOnly"/> blocks deleting and overwriting a file (and deleting a folder),
+        /// <see cref="FileAttributes.Hidden"/> and <see cref="FileAttributes.System"/> block overwriting a file (<see cref="FileMode.Create"/>, <see cref="File.Copy(string, string, bool)"/>).
+        /// </summary>
+        const FileAttributes BlockingAttributes = FileAttributes.ReadOnly | FileAttributes.Hidden | FileAttributes.System;
+
+        /// <summary>
+        /// Remove the attributes that block deleting or overwriting a file or folder on Windows: <see cref="FileAttributes.ReadOnly"/>, <see cref="FileAttributes.Hidden"/> and <see cref="FileAttributes.System"/>.
+        /// Does nothing on other platforms (there the file permissions decide, and writing the attributes may change the mode bits).
+        /// </summary>
+        /// <param name="info">The file or folder (it's refreshed)</param>
+        /// <returns>True if any attribute was removed</returns>
+        /// <exception cref="UnauthorizedAccessException">If the attributes can't be changed</exception>
+        /// <exception cref="IOException">If the attributes can't be changed</exception>
+        static bool ClearBlockingAttributes(FileSystemInfo info)
+        {
+            if (!OperatingSystem.IsWindows())
+                return false;
+            info.Refresh();
+            if (!info.Exists)
+                return false;
+            var a = info.Attributes;
+            if ((a & BlockingAttributes) == 0)
+                return false;
+            info.Attributes = a & ~BlockingAttributes;
+            return true;
+        }
+
+        /// <summary>
+        /// Remove the attributes that block deleting or overwriting a file on Windows (<see cref="FileAttributes.ReadOnly"/>, <see cref="FileAttributes.Hidden"/> and <see cref="FileAttributes.System"/>), if the file exists.
+        /// Does nothing on other platforms.
+        /// </summary>
+        /// <param name="filename">The file</param>
+        /// <returns>True if any attribute was removed</returns>
+        /// <exception cref="UnauthorizedAccessException">If the attributes can't be changed</exception>
+        /// <exception cref="IOException">If the attributes can't be changed</exception>
+        public static bool ClearBlockingFileAttributes(String filename)
+            => ClearBlockingAttributes(new FileInfo(filename));
+
+        /// <summary>
+        /// Remove the attributes that block deleting a folder and its content on Windows (<see cref="FileAttributes.ReadOnly"/>, <see cref="FileAttributes.Hidden"/> and <see cref="FileAttributes.System"/>),
+        /// from the folder and all files and sub folders in it (hidden and system entries included).
+        /// Links (reparse points, ex: a junction) are cleared but not followed, so nothing outside the folder is changed (<see cref="Directory.Delete(string, bool)"/> removes a link, not its target).
+        /// Does nothing on other platforms.
+        /// </summary>
+        /// <param name="directory">The folder</param>
+        /// <returns>True if any attribute was removed</returns>
+        /// <remarks>Entries that can't be changed are skipped (the delete reports them).</remarks>
+        public static bool ClearBlockingFolderAttributes(String directory)
+        {
+            if (!OperatingSystem.IsWindows())
+                return false;
+            bool changed = false;
+            var folders = new Stack<DirectoryInfo>();
+            folders.Push(new DirectoryInfo(directory));
+            //  Every entry: the default options skip hidden and system entries
+            var opt = new EnumerationOptions
+            {
+                AttributesToSkip = 0,
+                IgnoreInaccessible = true,
+                RecurseSubdirectories = false,
+            };
+            while (folders.TryPop(out var d))
+            {
+                try
+                {
+                    changed |= ClearBlockingAttributes(d);
+                    if ((d.Attributes & FileAttributes.ReparsePoint) != 0)
+                        continue;
+                    foreach (var x in d.EnumerateFileSystemInfos("*", opt))
+                    {
+                        if ((x is DirectoryInfo sub) && ((x.Attributes & FileAttributes.ReparsePoint) == 0))
+                        {
+                            folders.Push(sub);
+                            continue;
+                        }
+                        try
+                        {
+                            changed |= ClearBlockingAttributes(x);
+                        }
+                        catch
+                        {
+                        }
+                    }
+                }
+                catch
+                {
+                }
+            }
+            return changed;
+        }
+
+        /// <summary>
+        /// Delete a file if it exists, a read only file is deleted too (on Windows the attribute is removed if the delete is denied)
+        /// </summary>
+        /// <param name="filename">The file to delete</param>
+        static void InternalDeleteFile(String filename)
+        {
+            if (!File.Exists(filename))
+                return;
+            try
+            {
+                File.Delete(filename);
+            }
+            catch (UnauthorizedAccessException) when (ClearBlockingFileAttributes(filename))
+            {
+                File.Delete(filename);
+            }
+            if (File.Exists(filename))
+                throw new IOException("Failed to delete file " + filename.ToQuoted());
+        }
+
+        /// <summary>
+        /// Delete a directory if it exists, read only content is deleted too (on Windows the attribute is removed if the delete is denied)
+        /// </summary>
+        /// <param name="directory">The directory to delete</param>
+        /// <param name="onlyEmpty">Only delete the directory if it's empty</param>
+        /// <returns>Null if the directory doesn't exists, a <see cref="DirectoryNotEmptyException"/> if <paramref name="onlyEmpty"/> is true and the directory isn't empty</returns>
+        static Exception InternalDeleteDirectory(String directory, bool onlyEmpty)
+        {
+            if (!Directory.Exists(directory))
+                return null;
+            try
+            {
+                try
+                {
+                    Directory.Delete(directory, !onlyEmpty);
+                }
+                //  A read only file is UnauthorizedAccessException, a read only folder is IOException (also used for a file in use and a folder that isn't empty).
+                //  Only an empty folder is changed when only empty folders are deleted
+                catch (Exception ex) when (((ex is UnauthorizedAccessException) || (ex is IOException))
+                    && (onlyEmpty ? ((!HaveEntries(directory)) && ClearBlockingAttributes(new DirectoryInfo(directory))) : ClearBlockingFolderAttributes(directory)))
+                {
+                    Directory.Delete(directory, !onlyEmpty);
+                }
+            }
+            catch (IOException)
+            {
+                if (onlyEmpty)
+                {
+                    if (Directory.EnumerateFileSystemEntries(directory).Any())
+                        return new DirectoryNotEmptyException(directory);
+                }
+                throw;
+            }
+            if (Directory.Exists(directory))
+                throw new IOException("Failed to delete directory " + directory.ToQuoted());
+            return null;
+        }
+
+        /// <summary>
+        /// Copy a file, overwriting the destination, also if it's read only, hidden or system (on Windows those attributes are removed from the destination first)
+        /// </summary>
+        /// <param name="source">The file to copy</param>
+        /// <param name="dest">The file to overwrite or create</param>
+        static void CopyOverwrite(String source, String dest)
+        {
+            PrepareOverwrite(new FileInfo(dest));
+            File.Copy(source, dest, true);
+        }
+
+        /// <summary>
+        /// Make an existing file overwritable: on Windows the read only, hidden and system attributes are removed (see <see cref="ClearBlockingAttributes(FileSystemInfo)"/>),
+        /// on other platforms a read only file is made writable.
+        /// </summary>
+        /// <param name="file">The file that is about to be overwritten (may not exist)</param>
+        static void PrepareOverwrite(FileInfo file)
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                ClearBlockingAttributes(file);
+                return;
+            }
+            file.Refresh();
+            if (file.Exists && file.IsReadOnly)
+                file.IsReadOnly = false;
+        }
+
+
+        /// <summary>
+        /// Delete a file if it exists, a read only file is deleted too (on Windows the attribute is removed).
         /// If it fails, it's retried (up to retryCount attempts in total).
         /// On Windows a file that is open without <see cref="FileShare.Delete"/> can't be deleted, on Linux an open file can always be deleted (unlinked, open handles stay valid).
         /// </summary>
@@ -564,15 +744,7 @@ namespace SysWeaver
         {
             try
             {
-                Retry.Op(() =>
-                {
-                    if (File.Exists(filename))
-                    {
-                        File.Delete(filename);
-                        if (File.Exists(filename))
-                            throw new IOException("Failed to delete file " + filename.ToQuoted());
-                    }
-                }, retryCount, delayInMs);
+                Retry.Op(() => InternalDeleteFile(filename), retryCount, delayInMs, Retry.UnlessNotFound);
                 return null;
             }
             catch (Exception ex)
@@ -582,7 +754,7 @@ namespace SysWeaver
         }
 
         /// <summary>
-        /// Delete a file if it exists.
+        /// Delete a file if it exists, a read only file is deleted too (on Windows the attribute is removed).
         /// If it fails, it's retried (up to retryCount attempts in total).
         /// On Windows a file that is open without <see cref="FileShare.Delete"/> can't be deleted, on Linux an open file can always be deleted (unlinked, open handles stay valid).
         /// </summary>
@@ -595,15 +767,7 @@ namespace SysWeaver
         {
             try
             {
-                await Retry.OpAsync(() =>
-                {
-                    if (File.Exists(filename))
-                    {
-                        File.Delete(filename);
-                        if (File.Exists(filename))
-                            throw new IOException("Failed to delete file " + filename.ToQuoted());
-                    }
-                }, retryCount, delayInMs).ConfigureAwait(false);
+                await Retry.OpAsync(() => InternalDeleteFile(filename), retryCount, delayInMs, Retry.UnlessNotFound).ConfigureAwait(false);
                 return null;
             }
             catch (Exception ex)
@@ -613,6 +777,48 @@ namespace SysWeaver
         }
 
 
+        /// <summary>
+        /// Set the creation, last write and last access times of a file.
+        /// On Windows the file is opened once for all three (setting them one by one opens the file three times),
+        /// if it can't be opened for writing (ex: read only, or opened by someone else without write sharing) the times are set one by one.
+        /// On other platforms the times are set one by one (the creation time first: on Linux it can't be set, .NET sets the last write time instead).
+        /// </summary>
+        /// <param name="file">The file</param>
+        /// <param name="creationTimeUtc">The creation time (UTC)</param>
+        /// <param name="lastWriteTimeUtc">The last write time (UTC)</param>
+        /// <param name="lastAccessTimeUtc">The last access time (UTC)</param>
+        public static void SetFileTimes(FileInfo file, DateTime creationTimeUtc, DateTime lastWriteTimeUtc, DateTime lastAccessTimeUtc)
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                Microsoft.Win32.SafeHandles.SafeFileHandle h = null;
+                try
+                {
+                    h = File.OpenHandle(file.FullName, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+                }
+                catch (UnauthorizedAccessException)
+                {
+                }
+                catch (IOException ex) when (!((ex is FileNotFoundException) || (ex is DirectoryNotFoundException)))
+                {
+                }
+                if (h != null)
+                {
+                    using (h)
+                    {
+                        File.SetCreationTimeUtc(h, creationTimeUtc);
+                        File.SetLastWriteTimeUtc(h, lastWriteTimeUtc);
+                        File.SetLastAccessTimeUtc(h, lastAccessTimeUtc);
+                    }
+                    //  Note: the (cached) times of the FileInfo are not updated, call Refresh if they are needed
+                    return;
+                }
+            }
+            file.CreationTimeUtc = creationTimeUtc;
+            file.LastWriteTimeUtc = lastWriteTimeUtc;
+            file.LastAccessTimeUtc = lastAccessTimeUtc;
+        }
+
         static void InternalCopy(String source, String dest)
         {
             var fi = new FileInfo(source);
@@ -620,17 +826,12 @@ namespace SysWeaver
             var lwt = fi.LastWriteTimeUtc;
             var la = fi.LastAccessTimeUtc;
             var di = new FileInfo(dest);
-            if (di.Exists && di.IsReadOnly)
-                di.IsReadOnly = false;
+            PrepareOverwrite(di);
             var dir = di.Directory;
             if (!dir.Exists)
                 dir.Create();
             File.Copy(source, dest, true);
-            //di = new FileInfo(dest);
-            //  The creation time first: on Linux it can't be set, .NET sets the last write time instead
-            di.CreationTimeUtc = ct;
-            di.LastWriteTimeUtc = lwt;
-            di.LastAccessTimeUtc = la;
+            SetFileTimes(di, ct, lwt, la);
         }
 
         /// <summary>
@@ -660,17 +861,14 @@ namespace SysWeaver
                     Ct = fi.CreationTimeUtc;
                     Lwt = fi.LastWriteTimeUtc;
                     La = fi.LastAccessTimeUtc;
-                    if (di.Exists && di.IsReadOnly)
-                        di.IsReadOnly = false;
+                    PrepareOverwrite(di);
                     var dir = di.Directory;
                     if (!dir.Exists)
                         dir.Create();
                     File.Move(Source, Dest, true);
                     Moved = true;
                 }
-                di.CreationTimeUtc = Ct;
-                di.LastWriteTimeUtc = Lwt;
-                di.LastAccessTimeUtc = La;
+                SetFileTimes(di, Ct, Lwt, La);
             }
         }
 
@@ -682,8 +880,7 @@ namespace SysWeaver
             var lwt = fi.LastWriteTimeUtc;
             var la = fi.LastAccessTimeUtc;
             var di = new FileInfo(dest);
-            if (di.Exists && di.IsReadOnly)
-                di.IsReadOnly = false;
+            PrepareOverwrite(di);
             var dir = di.Directory;
             if (!dir.Exists)
                 dir.Create();
@@ -693,10 +890,7 @@ namespace SysWeaver
                 using var x = new GZipStream(dst, level);
                 src.CopyTo(x);
             }
-            //di = new FileInfo(dest);
-            di.CreationTimeUtc = ct;
-            di.LastWriteTimeUtc = lwt;
-            di.LastAccessTimeUtc = la;
+            SetFileTimes(di, ct, lwt, la);
         }
 
         static async Task InternalCompressAsync(String source, String dest, CompressionLevel level)
@@ -706,8 +900,7 @@ namespace SysWeaver
             var lwt = fi.LastWriteTimeUtc;
             var la = fi.LastAccessTimeUtc;
             var di = new FileInfo(dest);
-            if (di.Exists && di.IsReadOnly)
-                di.IsReadOnly = false;
+            PrepareOverwrite(di);
             var dir = di.Directory;
             if (!dir.Exists)
                 dir.Create();
@@ -717,10 +910,7 @@ namespace SysWeaver
                 using var x = new GZipStream(dst, level);
                 await src.CopyToAsync(x).ConfigureAwait(false);
             }
-            //di = new FileInfo(dest);
-            di.CreationTimeUtc = ct;
-            di.LastWriteTimeUtc = lwt;
-            di.LastAccessTimeUtc = la;
+            SetFileTimes(di, ct, lwt, la);
         }
 
         /// <summary>
@@ -738,7 +928,7 @@ namespace SysWeaver
         {
             try
             {
-                Retry.Op(() => InternalCopy(source, dest), retryCount, delayInMs);
+                Retry.Op(() => InternalCopy(source, dest), retryCount, delayInMs, Retry.UnlessNotFound);
                 return null;
             }
             catch (Exception ex)
@@ -762,7 +952,7 @@ namespace SysWeaver
         {
             try
             {
-                await Retry.OpAsync(() => InternalCopy(source, dest), retryCount, delayInMs).ConfigureAwait(false);
+                await Retry.OpAsync(() => InternalCopy(source, dest), retryCount, delayInMs, Retry.UnlessNotFound).ConfigureAwait(false);
                 return null;
             }
             catch (Exception ex)
@@ -785,7 +975,7 @@ namespace SysWeaver
         {
             try
             {
-                Retry.Op(new InternalMoveOp(source, dest).Run, retryCount, delayInMs);
+                Retry.Op(new InternalMoveOp(source, dest).Run, retryCount, delayInMs, Retry.UnlessNotFound);
 /*                Retry.Op(() => 
                 {
                     using (new FileStream(dest, FileMode.Open, FileAccess.Read, FileShare.None)) ;
@@ -812,7 +1002,7 @@ namespace SysWeaver
         {
             try
             {
-                await Retry.OpAsync(new InternalMoveOp(source, dest).Run, retryCount, delayInMs).ConfigureAwait(false);
+                await Retry.OpAsync(new InternalMoveOp(source, dest).Run, retryCount, delayInMs, Retry.UnlessNotFound).ConfigureAwait(false);
 /*                await Retry.OpAsync(() =>
                 {
                     using (new FileStream(dest, FileMode.Open, FileAccess.Read, FileShare.None))
@@ -843,7 +1033,7 @@ namespace SysWeaver
         {
             try
             {
-                Retry.Op(() => InternalCompress(source, dest, compressionLevel), retryCount, delayInMs);
+                Retry.Op(() => InternalCompress(source, dest, compressionLevel), retryCount, delayInMs, Retry.UnlessNotFound);
                 return null;
             }
             catch (Exception ex)
@@ -867,7 +1057,7 @@ namespace SysWeaver
         {
             try
             {
-                await Retry.OpAsync(() => InternalCompressAsync(source, dest, compressionLevel), retryCount, delayInMs).ConfigureAwait(false);
+                await Retry.OpAsync(() => InternalCompressAsync(source, dest, compressionLevel), retryCount, delayInMs, Retry.UnlessNotFound).ConfigureAwait(false);
                 return null;
             }
             catch (Exception ex)
@@ -879,7 +1069,7 @@ namespace SysWeaver
 
 
         /// <summary>
-        /// Delete a directory if it exists.
+        /// Delete a directory if it exists, read only, hidden and system content is deleted too (on Windows those attributes are removed if the delete is denied).
         /// If it fails, it's retried (up to retryCount attempts in total).
         /// </summary>
         /// <param name="directory">The directory to delete</param>
@@ -892,27 +1082,7 @@ namespace SysWeaver
         {
             try
             {
-                return Retry.Op<Exception>(() =>
-                {
-                    if (!Directory.Exists(directory))
-                        return null;
-                    try
-                    {
-                        Directory.Delete(directory, !onlyEmpty);
-                    }
-                    catch (IOException)
-                    {
-                        if (onlyEmpty)
-                        {
-                            if (Directory.EnumerateFileSystemEntries(directory).Any())
-                                return new DirectoryNotEmptyException(directory);
-                        }
-                        throw;
-                    }
-                    if (Directory.Exists(directory))
-                        throw new IOException("Failed to delete directory " + directory.ToQuoted());
-                    return null;
-                }, retryCount, delayInMs);
+                return Retry.Op<Exception>(() => InternalDeleteDirectory(directory, onlyEmpty), retryCount, delayInMs, Retry.UnlessNotFound);
             }
             catch (Exception ex)
             {
@@ -923,7 +1093,7 @@ namespace SysWeaver
 
 
         /// <summary>
-        /// Delete a directory if it exists.
+        /// Delete a directory if it exists, read only, hidden and system content is deleted too (on Windows those attributes are removed if the delete is denied).
         /// If it fails, it's retried (up to retryCount attempts in total).
         /// </summary>
         /// <param name="directory">The directory to delete</param>
@@ -936,27 +1106,7 @@ namespace SysWeaver
         {
             try
             {
-                return await Retry.OpAsync<Exception>(() =>
-                {
-                    if (!Directory.Exists(directory))
-                        return null;
-                    try
-                    {
-                        Directory.Delete(directory, !onlyEmpty);
-                    }
-                    catch (IOException)
-                    {
-                        if (onlyEmpty)
-                        {
-                            if (Directory.EnumerateFileSystemEntries(directory).Any())
-                                return new DirectoryNotEmptyException(directory);
-                        }
-                        throw;
-                    }
-                    if (Directory.Exists(directory))
-                        throw new IOException("Failed to delete directory " + directory.ToQuoted());
-                    return null;
-                }, retryCount, delayInMs).ConfigureAwait(false);
+                return await Retry.OpAsync<Exception>(() => InternalDeleteDirectory(directory, onlyEmpty), retryCount, delayInMs, Retry.UnlessNotFound).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -1107,10 +1257,71 @@ namespace SysWeaver
         /// </summary>
         /// <param name="dir">The directory</param>
         /// <returns>True if the directory have any files or sub directories</returns>
-        static bool HaveEntries(String dir)
+        public static bool HaveEntries(String dir)
         {
             using var e = Directory.EnumerateFileSystemEntries(dir, "*").GetEnumerator();
             return e.MoveNext();
+        }
+
+        /// <summary>
+        /// The minimum time between updates of the last access time by <see cref="TouchAccess(FileSystemInfo)"/>: 4 hours.
+        /// </summary>
+        public static readonly TimeSpan TouchInterval = TimeSpan.FromHours(4);
+
+        /// <summary>
+        /// Mark a file (or folder) as used now, for pruning by last access time: sets the last access time to now unless it's already less than <see cref="TouchInterval"/> old.
+        /// Setting the time is a file system write (an open and a metadata update), so a file that is used often is only updated every few hours,
+        /// the pruning periods (days) are much longer. Failures are ignored.
+        /// </summary>
+        /// <param name="fi">The file or folder, the current last access time is read from it (it's refreshed by the file system on first use if needed)</param>
+        /// <returns>True if the time was set</returns>
+        public static bool TouchAccess(FileSystemInfo fi)
+        {
+            try
+            {
+                var now = DateTime.UtcNow;
+                var a = fi.LastAccessTimeUtc;
+                if ((a <= now) && ((now - a) < TouchInterval))
+                    return false;
+                fi.LastAccessTimeUtc = now;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Check if a file hasn't been accessed since a time, for pruning files found by an enumeration (DirectoryInfo.GetFiles / EnumerateFiles):
+        /// the time from the enumeration is used, and if the file looks unused the time is read again (the file may have been used since the enumeration).
+        /// So only the files to delete cost a file system call.
+        /// </summary>
+        /// <param name="fi">A file from an enumeration (or any file info, refreshed if needed)</param>
+        /// <param name="utc">The time (UTC)</param>
+        /// <returns>True if the file exists and the last access time is before <paramref name="utc"/></returns>
+        public static bool IsUnusedSince(FileInfo fi, DateTime utc)
+        {
+            if (fi.LastAccessTimeUtc >= utc)
+                return false;
+            fi.Refresh();
+            return fi.Exists && (fi.LastAccessTimeUtc < utc);
+        }
+
+        /// <summary>
+        /// Check if a file hasn't been written since a time, for pruning files found by an enumeration (DirectoryInfo.GetFiles / EnumerateFiles):
+        /// the time from the enumeration is used, and if the file looks unchanged the time is read again (the file may have been written since the enumeration).
+        /// So only the files to delete cost a file system call.
+        /// </summary>
+        /// <param name="fi">A file from an enumeration (or any file info, refreshed if needed)</param>
+        /// <param name="utc">The time (UTC)</param>
+        /// <returns>True if the file exists and the last write time is before <paramref name="utc"/></returns>
+        public static bool IsUnchangedSince(FileInfo fi, DateTime utc)
+        {
+            if (fi.LastWriteTimeUtc >= utc)
+                return false;
+            fi.Refresh();
+            return fi.Exists && (fi.LastWriteTimeUtc < utc);
         }
 
         /// <summary>
@@ -1221,8 +1432,8 @@ namespace SysWeaver
             {
                 if (replaceTo)
                     TryDeleteDirectory(to, false, retryCount, delayInMs);
-                Retry.Op(() => Directory.Move(from, to), retryCount, delayInMs);
-                //Retry.Op(() => IsFolderReady(to), retryCount, delayInMs);
+                Retry.Op(() => Directory.Move(from, to), retryCount, delayInMs, Retry.UnlessNotFound);
+                //Retry.Op(() => IsFolderReady(to), retryCount, delayInMs, Retry.UnlessNotFound);
                 return null;
             }
             catch (Exception ex)
@@ -1247,8 +1458,8 @@ namespace SysWeaver
             {
                 if (replaceTo)
                     await TryDeleteDirectoryAsync(to, false, retryCount, delayInMs).ConfigureAwait(false);
-                await Retry.OpAsync(() => Directory.Move(from, to), retryCount, delayInMs).ConfigureAwait(false);
-                //await Retry.OpAsync(() => IsFolderReady(to), retryCount, delayInMs).ConfigureAwait(false);
+                await Retry.OpAsync(() => Directory.Move(from, to), retryCount, delayInMs, Retry.UnlessNotFound).ConfigureAwait(false);
+                //await Retry.OpAsync(() => IsFolderReady(to), retryCount, delayInMs, Retry.UnlessNotFound).ConfigureAwait(false);
                 return null;
             }
             catch (Exception ex)
@@ -1271,15 +1482,15 @@ namespace SysWeaver
                 var dir = Path.GetDirectoryName(dest);
                 if (!Directory.Exists(dir))
                     Directory.CreateDirectory(dir);
-                File.Copy(f, dest, true);
+                CopyOverwrite(f, dest);
             }
-            foreach (var f in Directory.GetDirectories(t, "*", SearchOption.AllDirectories).OrderByDescending(x => x.Length))
+            //  The attributes and times are from the enumeration
+            foreach (var fi in new DirectoryInfo(t).GetDirectories("*", SearchOption.AllDirectories).OrderByDescending(x => x.FullName.Length))
             {
-                var dest = Path.Combine(to, f.Substring(tl));
+                var dest = Path.Combine(to, fi.FullName.Substring(tl));
                 if (!Directory.Exists(dest))
                     Directory.CreateDirectory(dest);
                 var di = new DirectoryInfo(dest);
-                var fi = new DirectoryInfo(f);
                 di.Attributes = fi.Attributes;
                 //  The creation time first: on Linux it can't be set, .NET sets the last write time instead
                 di.CreationTimeUtc = fi.CreationTimeUtc;
@@ -1305,7 +1516,7 @@ namespace SysWeaver
             {
                 if (replaceTo)
                     await TryDeleteDirectoryAsync(to, false, retryCount, delayInMs).ConfigureAwait(false);
-                await Retry.OpAsync(() => DirectoryCopy(from, to), retryCount, delayInMs).ConfigureAwait(false);
+                await Retry.OpAsync(() => DirectoryCopy(from, to), retryCount, delayInMs, Retry.UnlessNotFound).ConfigureAwait(false);
                 return null;
             }
             catch (Exception ex)
@@ -1510,19 +1721,59 @@ namespace SysWeaver
         /// If the folder exist and <paramref name="forceSetup"/> is false nothing will be done.
         /// </summary>
         /// <param name="path">The folder to setup</param>
-        /// <param name="forceSetup">If true the enabling of all access and disabling indexing will be enforced, if false it will only be applied if the folder was created (failures to set up the folder are ignored)</param>
+        /// <param name="forceSetup">If true and the folder exists, the folder itself is checked and set up if needed (see <see cref="EnsureAllAccess(string)"/>, cheap),
+        /// if false nothing is done to an existing folder. A created folder is always set up (failures to set up the folder are ignored)</param>
         /// <returns>The full path, or null if the folder couldn't be created (never throws)</returns>
         public static String CreateDataFolder(String path, bool forceSetup = true)
         {
-            bool isNew = forceSetup || (!Path.Exists(path));
+            bool isNew = !Path.Exists(path);
             var ex = PathExt.EnsureFolderExist(path);
             if (ex != null)
                 return null;
             path = new DirectoryInfo(path).FullName;
             if (isNew)
+            {
                 SetupDataFolder(path);
+            }
+            else if (forceSetup)
+            {
+                //  Existing folder: only check the folder itself (cheap), the content is only processed if the folder isn't set up
+                EnsureAllAccess(path);
+                DisableIndexing(path);
+            }
             return path;
+        }
 
+        /// <summary>
+        /// Make an existing folder accessible to everyone if it isn't already, checking only the folder itself.
+        /// On Windows this is <see cref="AllowAllAccess(string)"/> (it only reads the rules of the folder, and only writes them if the rule is missing).
+        /// On other platforms the mode bits of the folder are checked, and only if they don't give everyone full access is <see cref="AllowAllAccess(string)"/> used
+        /// (on Linux that processes all of the content, which is slow for large folders).
+        /// </summary>
+        /// <param name="folder">The folder</param>
+        /// <returns>True if successful (or if the folder doesn't exist), false on error (never throws)</returns>
+        public static bool EnsureAllAccess(String folder)
+        {
+            if (OperatingSystem.IsWindows())
+                return AllowAllAccess(folder);
+            try
+            {
+                var di = new DirectoryInfo(folder);
+                if (!di.Exists)
+                    return true;
+                const UnixFileMode all = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+                    | UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute
+                    | UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute;
+#pragma warning disable CA1416
+                if ((di.UnixFileMode & all) == all)
+                    return true;
+#pragma warning restore CA1416
+            }
+            catch
+            {
+                return false;
+            }
+            return AllowAllAccess(folder);
         }
 
 

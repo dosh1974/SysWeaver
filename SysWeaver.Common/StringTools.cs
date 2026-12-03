@@ -19,7 +19,7 @@ namespace SysWeaver
     /// Most methods avoid temporary allocations (stack or pooled buffers) and return the input instance if nothing changes.
     /// Unless stated otherwise, the string arguments may not be null. All methods are thread safe.
     /// </remarks>
-    public static class StringTools
+    public static partial class StringTools
     {
         /// <summary>
         /// Temporary char buffers up to this length are allocated on the stack (larger buffers are rented from the shared array pool)

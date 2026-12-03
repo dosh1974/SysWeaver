@@ -45,12 +45,14 @@ namespace SysWeaver.MicroService.Db
         /// State, 0 = In progress, 1 = Completed, 2 = Exception
         /// </summary>
         [DbIndex]
+        [DbType(DbTypeKind.Int8)]   // MIGRATION: the legacy column type of the old DbSimpleStack (no DDL needed on existing tables, new tables get the same type)
         public byte State { get; set; }
 
         /// <summary>
         /// Time when the execution began
         /// </summary>
         [DbIndex]
+        [DbPrecision(0)]   // MIGRATION: the legacy column type of the old DbSimpleStack (no DDL needed on existing tables, new tables get the same type)
         public DateTime Begin { get; set; }
 
         /// <summary>
@@ -59,6 +61,7 @@ namespace SysWeaver.MicroService.Db
         // MIGRATION: a new call (InsertAsync in WriteData) has End = default(DateTime): the old layer stored 0001-01-01, the new one throws
         // DbValidationException (DateTime not set) on typed writes, so that insert is raw SQL (MySqlApiAuditService.InsertCall), storing 0001-01-01 as before
         [DbIndex]
+        [DbPrecision(0)]   // MIGRATION: the legacy column type of the old DbSimpleStack (no DDL needed on existing tables, new tables get the same type)
         public DateTime End { get; set; }
 
         /// <summary>

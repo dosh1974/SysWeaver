@@ -34,12 +34,13 @@ namespace SysWeaver.MicroService
         public String Hash { get; set; }
 
         /// <summary>
-        /// The compressed translated text
+        /// The translated text, stored as UTF-8 compressed with brotli (Best) behind a DbBinaryHeader (values without a header are raw brotli:
+        /// HeaderlessCompressor, they get header 3 on the first ensure). Opaque: never compared or searched on the server.
         /// </summary>
-        //  Stored as is: the bytes are already compressed by ToBlob (brotli, see below), the new library's default zstd compression is off
         [DbNotNull]
-        [DbBinary(Compressor = null)]
-        public Byte[] Translated { get; set; }
+        [DbBinary(Compressor = "br", Level = CompEncoderLevels.Best, HeaderlessCompressor = "br")]
+        [DbLength(16777215)]   // MIGRATION: the legacy column type of the old DbSimpleStack (no DDL needed on existing tables, new tables get the same type)
+        public String Translated { get; set; }
 
         /// <summary>
         /// Time stamp (UTC ticks) when the translation expires, <see cref="DbInput.Max"/> for a manual translation
@@ -99,35 +100,6 @@ namespace SysWeaver.MicroService
         /// The max number of bytes to hash that <see cref="ComputeHash(string, string, string, string)"/> encodes on the stack
         /// </summary>
         const int MaxStackHashBytes = 1024;
-
-
-        static readonly Encoding Enc = Encoding.UTF8;
-        static readonly ICompType BlobComp = CompManager.GetFromHttp("br");
-
-        /// <summary>
-        /// Compress a translated text to be stored in <see cref="Translated"/>
-        /// </summary>
-        /// <param name="text">The text</param>
-        /// <returns>The UTF-8 encoded, brotli compressed text</returns>
-        public static Byte[] ToBlob(String text)
-        {
-            var temp = GC.AllocateUninitializedArray<Byte>(text.Length * 5);
-            var len = Enc.GetBytes(text, temp);
-            var v = BlobComp.GetCompressed(temp.AsSpan(0, len), CompEncoderLevels.Best);
-            return v.ToArray();
-        }
-
-        /// <summary>
-        /// Decompress a text compressed by <see cref="ToBlob"/>
-        /// </summary>
-        /// <param name="data">The compressed data</param>
-        /// <returns>The text</returns>
-        public static String FromBlob(Byte[] data)
-        {
-            using var d = BlobComp.GetUnmanagedDecompressed(data);
-            var s = Enc.GetString(d.Memory.Span);
-            return s;
-        }
 
     }
 

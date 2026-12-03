@@ -222,10 +222,25 @@ namespace SysWeaver.Db
                 kv.Value.Reset();
         }
 
+        /// <summary>
+        /// The most statement ids with stats: raw SQL with values embedded in the text has a new id per value (the stats would grow for the
+        /// Database's lifetime). Beyond this, a new statement keeps its own counters but isn't listed.
+        /// </summary>
+        internal const int MaxStats = 16384;
+
+        int StatsFull;
+
         DbStatementStats StatsOf(DbStatement st)
         {
             if (st.StatsRegistered)
                 return st.Stats;
+            if (StatsById.Count >= MaxStats && !StatsById.ContainsKey(st.Id))
+            {
+                st.StatsRegistered = true;
+                if (Interlocked.Exchange(ref StatsFull, 1) == 0)
+                    Db.Msg?.AddMessage(String.Concat(Db.LogPrefix, MaxStats.ToString(), " distinct statements: new ones are not added to the statement stats (values embedded in raw SQL text?)"), MessageLevels.Info);
+                return st.Stats;
+            }
             var s = StatsById.GetOrAdd(st.Id, st.Stats);
             st.Stats = s;
             st.StatsRegistered = true;

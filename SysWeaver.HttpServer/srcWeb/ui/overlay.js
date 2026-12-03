@@ -3036,7 +3036,7 @@
     /** A footer button of a dialog (Button is set by the dialog: its Sw.Button). */
     const DialogButtonSchema = {
         Text: "string", Kind: "string", Icon: "any", Title: { Type: "string" }, Label: "string", Labels: "array", Value: "any", Close: "boolean",
-        Dismiss: "boolean|string", OnClick: "function", Class: "string", Disabled: "any", WhileBusy: "boolean", Cancellable: "boolean", Button: "any",
+        Dismiss: "boolean|string", OnClick: "function", Class: "string", Disabled: "any", WhileBusy: "boolean", Cancellable: "boolean", Button: "any", Leave: "boolean|string",
     };
     /** The options of Sw.Dialog.Confirm (the 4th argument; the options form adds Title, Text and OkText). */
     const ConfirmSchema = {
@@ -3067,7 +3067,7 @@
         "Sw.Dialog.Select": { Title: "string", Tip: "string", Placeholder: "string", StartText: "string", GetAll: "boolean", Items: "function", Wide: "boolean", Id: "string" },
         "Sw.Dialog.Working": {
             Title: { Type: "string" }, Text: "string", Icon: "string", Cancel: "function", Background: "boolean|function", Promise: "promise|object", Progress: { Type: "number", Min: 0, Max: 1 },
-            CloseText: "string", Stop: "function", Id: "string", NoMove: "boolean",
+            CloseText: "string", Stop: "function", Id: "string", NoMove: "boolean", StopsWithPage: "boolean",
         },
         "Sw.Dialog.DangerTitle": { Name: "boolean" },
         "Sw.Toast": {
@@ -3334,7 +3334,9 @@
          * or a selector inside the body, false for none; default: the whole body of an "alertdialog", else the first ".sw-dialog-text" of the
          * body), Owner (the dialog / pop-up this one belongs to: it closes with it, ex: a question about the dialog's state), OnShow(close, box, body),
          * OnClose(value) }. Button keys: Text, Kind, Icon, Title, Label (accessible name), Value, Close, Dismiss, OnClick(close, value, { Signal, Dialog }),
-         * Class, Disabled (true, or the reason as a text: disabled with that reason), WhileBusy (acts while the dialog is busy), Cancellable (true: the
+         * Class, Disabled (true, or the reason as a text: disabled with that reason), WhileBusy (acts while the dialog is busy), Leave (its work is lost with the page:
+         * true, or the kind "upload" / "export" / "download" / "save" / "local"; leaving the page while it runs asks; default: never, a server
+         * request finishes anyway), Cancellable (true: the
          * work can really be stopped although it sent a request, ex: a read or a server job that honours the abort). Unknown keys give a developer warning.
          * @returns {{Box: HTMLElement, Body: HTMLElement, Tools: HTMLElement, Close: function(*):void, Result: Promise<*>,
          * SetDirty: function(boolean):void, IsDirty: function():boolean, SetBusy: function((Promise|boolean), object=):void, IsBusy: function():boolean,
@@ -3690,7 +3692,7 @@
             //  A tap on the app shell's scrim (the page is framed) acts like a tap on this scrim
             entry.Outside = () => attempt("outside");
             entry.Attempt = kind => attempt(kind);
-            entry.Unload = () => st.Dirty || (st.Busy && !(st.Ex && st.Ex.O.StopsWithPage === false));
+            entry.Unload = () => st.Dirty || workStops();
             frameModal(1);
             pushStack(entry);
             notifyDialogs();
@@ -3712,11 +3714,13 @@
             const codeOld = new Map();
             const codeOldState = new Map();
             const FieldSel = "input, textarea, select, [contenteditable='true'], [contenteditable='']";
+            const losable = f => !!(Sw.Page && typeof Sw.Page.IsLosable === "function" && Sw.Page.IsLosable(f));
             const valueOf = f => f.isContentEditable ? f.textContent
                 : (f.type === "checkbox" || f.type === "radio") ? f.checked
                     : (f.tagName === "SELECT" && f.multiple) ? Array.from(f.selectedOptions).map(x => x.value).join("\n") : f.value;
+            //  (never an input that may be lost: data-sw-nodirty, credentials (a user name, a password, a code: Sw.Page.IsLosable))
             const tracked = f => f && f.matches && f.matches(FieldSel) && body.contains(f) && !f.closest("[data-sw-nodirty]") &&
-                !/^(search|hidden|button|submit|reset|image|file)$/.test(f.type || "") && (!f.readOnly || lockedRO.has(f));
+                !/^(search|hidden|button|submit|reset|image|file)$/.test(f.type || "") && (!f.readOnly || lockedRO.has(f)) && !losable(f);
             /** @type {Set<Element>} The fields this dialog made read only while its work runs (they still count as the user's data). */
             const lockedRO = new Set();
             const snap = f => {
@@ -3925,7 +3929,7 @@
             //  A bubbling "sw-change" from a control's element: a Sw control says whether its value differs from its base
             //  (detail.Changed, ui/controls.js); else compared by value when the control exposes it (E.SwControl) or by its state
             //  elements; an unknown component without any of these keeps the dialog dirty until saved. Not user data (never tracked):
-            //  data-sw-nodirty on the control, on its input or anywhere on the event path, a control with Dirty: false.
+            //  data-sw-nodirty on the control, on its input or anywhere on the event path, a control with Dirty: false, credentials (Sw.Page.IsLosable).
             body.addEventListener("sw-change", e => {
                 const t = e.target;
                 if (!t || !t.closest || t.closest("[data-sw-nodirty]") || noDirtyPath(e))
@@ -3937,7 +3941,7 @@
                     userEdit(t);
                 else if (!(dt && dt.User === false) && userOn(t, 1500))
                     userEdit(t);
-                if ((dt && dt.NoData) || (sc && ((sc.O && sc.O.Dirty === false) || (sc.Input && sc.Input.closest && sc.Input.closest("[data-sw-nodirty]")) || (t.querySelector && t.querySelector("[data-sw-nodirty]"))))) {
+                if ((dt && dt.NoData) || (sc && ((sc.O && sc.O.Dirty === false) || (sc.Input && sc.Input.closest && (sc.Input.closest("[data-sw-nodirty]") || losable(sc.Input))) || (t.querySelector && t.querySelector("[data-sw-nodirty]"))))) {
                     if (reported.delete(t))
                         recompute();
                     return;
@@ -4003,6 +4007,19 @@
                 dirtyPage(v);
                 hideReject();
             };
+            /**
+             * True when the running work of the dialog is lost with the page (leaving asks): SetBusy with StopsWithPage: true, or a footer
+             * button whose work stops with the page (Leave: true or its kind: "upload", "export", "download", "save", "local"). A server
+             * request (it finishes anyway), a sign in, waiting for the person: never (the default).
+             * @returns {boolean} True when leaving asks.
+             */
+            function workStops() {
+                if (!st.Busy)
+                    return false;
+                if (st.Ex && st.Ex.O.StopsWithPage === true)
+                    return true;
+                return st.Jobs.some(j => j.Def && (j.Def.Leave === true || (typeof j.Def.Leave === "string" && /^(upload|export|download|save|local)$/i.test(j.Def.Leave))));
+            }
             /** @type {{Dirty: boolean, Work: boolean}} What this dialog reported to the page (Sw.Page.SetDirty "dlg:<id>"). */
             const pageRep = { Dirty: false, Work: false };
             /**
@@ -4885,7 +4902,7 @@
                 box.toggleAttribute("aria-busy", st.Busy);
                 if (st.Busy)
                     box.setAttribute("aria-busy", "true");
-                busyPage(st.Busy && !(st.Ex && st.Ex.O.StopsWithPage === false));
+                busyPage(workStops());
                 box.classList.toggle("sw-dialog-busy", st.Busy);
                 const canCancel = st.Busy && busyCancellable();
                 const offerBg = st.Busy && !!O.Background && hasActivity();
@@ -5576,7 +5593,7 @@
                  * is offered when the activity list exists, Sw.Activity), InputSent (the unsaved input went with the job: "Continue in
                  * background" doesn't ask), Text (what it waits for, shown and announced at the start), Progress (0..1, determinate),
                  * CloseText (the label of the 10 s Close that names the consequence, ex: "Close (the upload stops)"), Stop() (called by
-                 * that Close), StopsWithPage (default true: closing the tab asks), Announce (default true), Key, Title (of the background
+                 * that Close), StopsWithPage (true: the work is lost with the page, ex: a file built or sent by the page, closing the tab asks; default false: a server request finishes anyway), Announce (default true), Key, Title (of the background
                  * job), NoClose (no 10 s Close) }.
                  */
                 SetBusy(x, bo) {
@@ -6373,7 +6390,9 @@
          * @param {object|string} [o] Options { Title, Text, Icon (an extra icon below the text), Cancel() (the work can be stopped; the
          * dialog closes after it), Background (true, or a function({Promise, Cancel, Title}) that hands the job to the activity list),
          * Promise (the work: the dialog closes by itself when it settles), Progress (0..1), CloseText (the 10 s Close, ex:
-         * "Close (the upload stops)"), Stop() (called by that Close), Id, NoMove (no dialog menu: a short wait, ex: before a question) }, or (old signature) the title.
+         * "Close (the upload stops)"), Stop() (called by that Close), Id, NoMove (no dialog menu: a short wait, ex: before a question),
+         * StopsWithPage (true: the work is lost with the page, ex: an image rendered and saved by the page, leaving asks; default false) }, or
+         * (old signature) the title.
          * @param {string} [text] Old signature: the text.
          * @param {string} [icon] Old signature: the icon.
          * @returns {function():void} Closes the dialog; it also has Handle (the Sw.Dialog.Open handle), Result, SetText(text) (a phase
@@ -6419,6 +6438,7 @@
                 //  a running promise can go on in the background by default (offered only where the activity list exists)
                 Background: o.Background ?? (hasP ? true : undefined),
                 Text: o.Text, ShowText: false, Progress: o.Progress, CloseText: o.CloseText, Stop: o.Stop, Title: o.Title, Key: o.Key,
+                StopsWithPage: o.StopsWithPage === true,
             });
             fn = () => h.Close(null);
             fn.Handle = h;

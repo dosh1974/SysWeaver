@@ -166,9 +166,7 @@ namespace SysWeaver.MicroService
                     file = Path.GetDirectoryName(file);
                     if (file.Length <= stopAtPathLen)
                         return true;
-                    if (Directory.GetDirectories(file, "*").Length > 0)
-                        return true;
-                    if (Directory.GetFiles(file, "*").Length > 0)
+                    if (PathExt.HaveEntries(file))
                         return true;
                     Directory.Delete(file);
                 }
@@ -248,8 +246,10 @@ namespace SysWeaver.MicroService
                             continue;
                         var maxRemove = path.Length + 1;
                         var pl = folder.Length + 1;
-                        foreach (var filename in Directory.GetFiles(folder, "*", SearchOption.AllDirectories))
+                        //  The sizes and times are from the enumeration, the time is read again for a file to delete (it may have been used since)
+                        foreach (var fi in new DirectoryInfo(folder).GetFiles("*", SearchOption.AllDirectories))
                         {
+                            var filename = fi.FullName;
                             var local = filename.Substring(pl);
                             var parts = local.Split(Path.DirectorySeparatorChar);
                             if (parts.Length != 3)
@@ -267,12 +267,16 @@ namespace SysWeaver.MicroService
                                     time = times[(int)UserStorageScopes.Public];
                             }
                             //  Check if it's time to delete
-                            var fi = new FileInfo(filename);
-                            if (!fi.Exists)
-                                continue;
                             var rng = parts[1];
                             bool isLink = rng.Length == 1 && rng.FastEquals("l");
                             var lastAcc = fi.LastAccessTimeUtc;
+                            if (now >= lastAcc.Add(time))
+                            {
+                                fi.Refresh();
+                                if (!fi.Exists)
+                                    continue;
+                                lastAcc = fi.LastAccessTimeUtc;
+                            }
                             var exp = lastAcc.Add(time);
                             if (now < exp)
                             {
@@ -761,7 +765,7 @@ namespace SysWeaver.MicroService
             }
             mime = MimeTypeMap.GetMimeType((ext ?? fi.Extension).FastToLower());
             if (markAsAccessed)
-                fi.LastAccessTimeUtc = DateTime.UtcNow;
+                PathExt.TouchAccess(fi);
             return true;
         }
 
@@ -777,7 +781,7 @@ namespace SysWeaver.MicroService
                 return null;
             var qs = context.QueryStringStart;
             if ((qs <= 0) || (!context.Url.AsSpan(qs).SequenceEqual("peak")))
-                fi.LastAccessTimeUtc = DateTime.UtcNow;
+                PathExt.TouchAccess(fi);
             //  Validated everything, return file data
             if (isLink)
             {
@@ -935,14 +939,13 @@ namespace SysWeaver.MicroService
                 var pc = Path.Combine(paths[i], userPath);
                 if (!Directory.Exists(pc))
                     continue;
-                var discFiles = Directory.GetFiles(pc, "*", SearchOption.AllDirectories);
+                //  The sizes and times are from the enumeration (no file system call per file)
+                var discFiles = new DirectoryInfo(pc).GetFiles("*", SearchOption.AllDirectories);
                 var pcl = pc.Length + 1;
                 var dl = discFiles.Length;
                 for (int di = 0; di < dl; ++di)
                 {
-                    var fi = new FileInfo(discFiles[di]);
-                    if (!fi.Exists)
-                        continue;
+                    var fi = discFiles[di];
                     var parts = fi.FullName.Substring(pcl).Split(Path.DirectorySeparatorChar);
                     if (parts.Length != 3)
                         continue;
@@ -1169,14 +1172,13 @@ namespace SysWeaver.MicroService
                 var pc = Path.Combine(paths[i], userPath);
                 if (!Directory.Exists(pc))
                     continue;
-                var discUrls = Directory.GetFiles(pc, "*", SearchOption.AllDirectories);
+                //  The sizes and times are from the enumeration (no file system call per file)
+                var discUrls = new DirectoryInfo(pc).GetFiles("*", SearchOption.AllDirectories);
                 var pcl = pc.Length + 1;
                 var dl = discUrls.Length;
                 for (int di = 0; di < dl; ++di)
                 {
-                    var fi = new FileInfo(discUrls[di]);
-                    if (!fi.Exists)
-                        continue;
+                    var fi = discUrls[di];
                     var parts = fi.FullName.Substring(pcl).Split(Path.DirectorySeparatorChar);
                     if (parts.Length != 3)
                         continue;

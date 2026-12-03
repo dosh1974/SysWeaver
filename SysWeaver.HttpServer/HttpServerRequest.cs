@@ -58,15 +58,42 @@ namespace SysWeaver.Net
         SysWeaver.Auth.Authorization SysWeaver.Auth.IAuthorizedRequest.CallerAuth => Session?.Auth;
 
         /// <summary>
+        /// The client address (<see cref="GetIpAddress"/>), null when it's unknown ("?"), for services that can't reference the http server.
+        /// </summary>
+        String SysWeaver.Auth.IAuthorizedRequest.CallerIp
+        {
+            get
+            {
+                var ip = GetIpAddress();
+                return String.IsNullOrEmpty(ip) || (ip == "?") ? null : ip;
+            }
+        }
+
+        /// <summary>
         /// Sign in a user on the session (<see cref="HttpSession.SetAuth(SysWeaver.Auth.Authorization)"/>; <see cref="HttpServerBase.RunOnLogin(HttpSession, HttpServerRequest)"/>
         /// rotates the session token; the session cache is invalidated), for services that can't reference the http server.
         /// </summary>
-        async Task<bool> SysWeaver.Auth.IAuthorizedRequest.SignIn(SysWeaver.Auth.Authorization auth)
+        Task<bool> SysWeaver.Auth.IAuthorizedRequest.SignIn(SysWeaver.Auth.Authorization auth) => InternalSignIn(auth, null);
+
+        /// <summary>
+        /// The passkey the session signed in with (<see cref="HttpSession.SignInPassKey"/>), for services that can't reference the http server.
+        /// </summary>
+        String SysWeaver.Auth.IAuthorizedRequest.CallerPassKey => Session?.SignInPassKey;
+
+        /// <summary>
+        /// Sign in a user on the session again, keeping the passkey it signed in with (<see cref="HttpSession.SetPassKeyAuth"/>), see the other SignIn.
+        /// </summary>
+        Task<bool> SysWeaver.Auth.IAuthorizedRequest.SignIn(SysWeaver.Auth.Authorization auth, String passKey) => InternalSignIn(auth, passKey);
+
+        async Task<bool> InternalSignIn(SysWeaver.Auth.Authorization auth, String passKey)
         {
             var s = Session;
             if ((s == null) || (auth == null) || (s.Auth != null))
                 return false;
-            s.SetAuth(auth);
+            if (String.IsNullOrEmpty(passKey))
+                s.SetAuth(auth);
+            else
+                s.SetPassKeyAuth(auth, passKey);
             await Server.RunOnLogin(s, this).ConfigureAwait(false);
             s.InvalidateCache();
             return true;

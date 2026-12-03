@@ -13,7 +13,8 @@
             so the assembly only needs to be deployed with the application.</para>
             <para>Uses WMI for the OS name, a "Processor Information" performance counter for CPU usage, GlobalMemoryStatusEx for memory,
             FlushFileBuffers, ExitWindowsEx and directory ACLs.</para>
-            <para>The type initializer creates the performance counter and the constructor queries WMI; if the counter can't be created <see cref="M:SysWeaver.WindowsPlatformTools.GetCpuUsage(System.Double@)"/> returns false,
+            <para>The performance counter is created on the first <see cref="M:SysWeaver.WindowsPlatformTools.GetCpuUsage(System.Double@)"/> and WMI is queried on the first <see cref="P:SysWeaver.WindowsPlatformTools.OsFriendlyName"/> (both are slow, so not at creation);
+            if the counter can't be created <see cref="M:SysWeaver.WindowsPlatformTools.GetCpuUsage(System.Double@)"/> returns false,
             and if WMI fails <see cref="P:SysWeaver.WindowsPlatformTools.OsFriendlyName"/> falls back to <see cref="P:System.Runtime.InteropServices.RuntimeInformation.OSDescription"/>.</para>
             </remarks>
             <summary>
@@ -35,6 +36,11 @@
             The WMI caption of the OS with build number and bitness, ex: "Microsoft Windows 11 Pro build 26100 (64 bits)".
             </summary>
         </member>
+        <member name="F:SysWeaver.WindowsPlatformTools.OsName">
+            <summary>
+            The OS name is queried (WMI, slow) on first use, not when the platform tools are created.
+            </summary>
+        </member>
         <member name="M:SysWeaver.WindowsPlatformTools.FlushToDisc(System.Runtime.InteropServices.SafeHandle)">
             <summary>
             Flushes the OS buffers of a file to disc using FlushFileBuffers.
@@ -49,6 +55,12 @@
             <param name="availableBytes">Receives the available physical memory in bytes, 0 on failure.</param>
             <param name="totalBytes">Receives the total physical memory in bytes, 0 on failure.</param>
             <returns>True if successful, false on failure (the exception is tracked in the stats).</returns>
+        </member>
+        <member name="T:SysWeaver.WindowsPlatformTools.Cpu">
+            <summary>
+            Holds the CPU usage counter, created (and primed) on the first use of <see cref="M:SysWeaver.WindowsPlatformTools.GetCpuUsage(System.Double@)"/>, not when the platform tools are created
+            (most processes never ask for the CPU usage, and creating the counter is slow).
+            </summary>
         </member>
         <member name="M:SysWeaver.WindowsPlatformTools.GetCpuUsage(System.Double@)">
             <summary>

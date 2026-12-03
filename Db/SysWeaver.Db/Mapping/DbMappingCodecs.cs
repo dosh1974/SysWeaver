@@ -7,11 +7,11 @@ namespace SysWeaver.Db
     internal static partial class DbMapping
     {
         /// <summary>
-        /// The column type of binary data
+        /// The column type of binary data: [DbLength(n)] is the stored size (header included), a fixed length is the value: n + 1 with the header
         /// </summary>
-        static DbColumnType Binary(DbLengthAttribute len) => len == null || len.Length == int.MaxValue
+        static DbColumnType Binary(DbLengthAttribute len, bool headered = true) => len == null || len.Length == int.MaxValue
             ? new DbColumnType(DbTypeKind.Blob, len?.Length ?? 0)
-            : new DbColumnType(len.Fixed ? DbTypeKind.FixedBinary : DbTypeKind.Binary, len.Length);
+            : len.Fixed ? new DbColumnType(DbTypeKind.FixedBinary, headered ? len.Length + 1 : len.Length) : new DbColumnType(DbTypeKind.Binary, len.Length);
 
         /// <summary>
         /// The column type of a [DbJson] member (null = it has no [DbJson])
@@ -66,18 +66,37 @@ namespace SysWeaver.Db
             // (both [DbBlob] and [DbBinary]: an error when the table is bound, see Problem)
             var bins = Attribute.GetCustomAttributes(info, typeof(DbBinaryAttribute), true);
             var bin = bins.Length == 0 ? null : (DbBinaryAttribute)bins[0];
-            // a computed column is written by the server: never compressed by default
-            var comp = bin != null ? bin.Compressor : Attribute.IsDefined(info, typeof(DbComputedAttribute), true) ? null : DbBinaryAttribute.DefaultCompressor;
+            // a computed column is written by the server: its raw bytes (no header, never compressed)
+            var computed = Attribute.IsDefined(info, typeof(DbComputedAttribute), true);
+            var comp = bin != null ? bin.Compressor : computed ? null : DbBinaryAttribute.DefaultCompressor;
             var level = bin?.Level ?? DbBinaryAttribute.DefaultLevel;
+            var prot = (DbProtectAttribute)Attribute.GetCustomAttribute(info, typeof(DbProtectAttribute), true);
+            IDbValueConverter codec = null;
             if (t == typeof(byte[]))
-                return String.IsNullOrEmpty(comp) ? conv : new DbArrayCodec(info.Name, dbType, comp, level);
-            if (t == typeof(ReadOnlyMemory<byte>))
-                return new DbReadOnlyMemoryCodec(info.Name, dbType, comp, level);
-            if (t == typeof(Memory<byte>))
-                return new DbMemoryCodec(info.Name, dbType, comp, level);
-            if (bin is DbBlobAttribute blob)
-                return (IDbValueConverter)Activator.CreateInstance(typeof(DbBlobCodec<>).MakeGenericType(t), info.Name, dbType, blob.Serializer, comp, level);
-            return conv;
+                codec = computed ? null : new DbArrayCodec(info.Name, dbType, comp, level);
+            else if (t == typeof(ReadOnlyMemory<byte>))
+                codec = new DbReadOnlyMemoryCodec(info.Name, dbType, comp, level, computed);
+            else if (t == typeof(Memory<byte>))
+                codec = new DbMemoryCodec(info.Name, dbType, comp, level, computed);
+            else if (t == typeof(String) && ((bin != null && bin is not DbBlobAttribute) || prot != null))
+                codec = new DbStringCodec(info.Name, dbType, comp, level);
+            else if (bin is DbBlobAttribute blob)
+                codec = (IDbValueConverter)Activator.CreateInstance(typeof(DbBlobCodec<>).MakeGenericType(t), info.Name, dbType, blob.Serializer, comp, level);
+            if (codec == null)
+                return conv;
+            // [DbProtect]: the stored form is encrypted, the key from the kind and the default table name of the type (stable for every table of it)
+            if (prot != null && codec is IDbProtectable p)
+                p.Protect(String.IsNullOrEmpty(prot.Kind) ? info.Name : prot.Kind, ProtectTable(info.ReflectedType ?? info.DeclaringType), prot.Find, prot.Hidden);
+            return codec;
+        }
+
+        /// <summary>
+        /// The table part of the key of a [DbProtect] member: the [DbTable] name of the type (no schema), else the type name
+        /// </summary>
+        static String ProtectTable(Type t)
+        {
+            var a = (DbTableAttribute)Attribute.GetCustomAttribute(t, typeof(DbTableAttribute), true);
+            return String.IsNullOrEmpty(a?.Name) ? t.Name : a.Name;
         }
 
         /// <summary>
@@ -102,8 +121,17 @@ namespace SysWeaver.Db
                 if (Attribute.IsDefined(info, typeof(DbComputedAttribute), true))
                     return "has [DbRoundtrip] and [DbComputed]: the server computes the value in its own type, remove [DbRoundtrip]";
             }
-            if (bins.Length == 1 && bins[0] is not DbBlobAttribute && !DbJson.IsBinaryType(t))
-                return String.Concat("has [DbBinary] but is a ", t.Name, ": it is for byte[], Memory<byte> and ReadOnlyMemory<byte> (use [DbBlob] or [DbJson])");
+            if (bins.Length == 1 && bins[0] is not DbBlobAttribute && !DbJson.IsBinaryType(t) && t != typeof(String))
+                return String.Concat("has [DbBinary] but is a ", t.Name, ": it is for byte[], Memory<byte>, ReadOnlyMemory<byte> and String (its UTF-8 bytes) (use [DbBlob] or [DbJson])");
+            if (Attribute.IsDefined(info, typeof(DbProtectAttribute), true))
+            {
+                if (json != null)
+                    return "has [DbProtect] and [DbJson]: an encrypted document can't be queried, use [DbBlob] (or drop [DbProtect])";
+                if (Attribute.IsDefined(info, typeof(DbComputedAttribute), true))
+                    return "has [DbProtect] and [DbComputed]: the server computes the value, it can't be encrypted";
+                if (!(m.Converter is IDbProtectable { Protected: true }))
+                    return String.Concat("has [DbProtect] but is a ", t.Name, ": it is for String, byte[], Memory<byte>, ReadOnlyMemory<byte> and [DbBlob] members");
+            }
             if (m.Converter is not IDbCodec codec)
                 return null;
             try

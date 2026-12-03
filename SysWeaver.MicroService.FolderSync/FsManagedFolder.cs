@@ -34,21 +34,6 @@ namespace SysWeaver.MicroService
         public int RemoveBackupsDays = 30;
 
         /// <summary>
-        /// Optional commands to execute before deactivating (before old folder is renamed to back-up name)
-        /// </summary>
-        public String OnDeactivate;
-
-        /// <summary>
-        /// Optional commands to execute to activate (after the folder have been replaced with old content)
-        /// </summary>
-        public String OnActivate;
-
-        /// <summary>
-        /// Optional commands to execute when a new folder is uploaded
-        /// </summary>
-        public String OnNewFolder;
-
-        /// <summary>
         /// If true, folder versions are compressed.
         /// Activating (swapping) is slower but disc usage is reduced a lot (especially for many versions).
         /// </summary>
@@ -73,18 +58,26 @@ namespace SysWeaver.MicroService
         /// <returns>null on success, else the exception (for activate and deactivate the activation is stopped and the exception is returned, for a new folder it is only reported)</returns>
         public delegate Task<Exception> ActivationHandler(String name, String folderDiscPath, Func<String, Task<int>> commandRunner);
 
+        // There are deliberately no command line hooks (formerly OnActivate, OnDeactivate and OnNewFolder strings):
+        // this class is filled from the service configuration, which an administrator can save through the API,
+        // so a command line here would let anyone holding the admin role run code as the service account.
+        // Hooks can only be set from code, using the handlers below.
+
         /// <summary>
-        /// Optional code to run when the folder is activated (after <see cref="OnActivate"/>)
+        /// Optional code to run when the folder is activated (after the folder swap).
+        /// Can only be set from code, never from the configuration.
         /// </summary>
         public ActivationHandler OnActivateAsync;
 
         /// <summary>
-        /// Optional code to run before the folder is deactivated (after <see cref="OnDeactivate"/>)
+        /// Optional code to run before the folder is deactivated (before the folder swap).
+        /// Can only be set from code, never from the configuration.
         /// </summary>
         public ActivationHandler OnDeactivateAsync;
 
         /// <summary>
-        /// Optional code to run when a new folder is uploaded (after <see cref="OnNewFolder"/>)
+        /// Optional code to run when a new folder is uploaded.
+        /// Can only be set from code, never from the configuration.
         /// </summary>
         public ActivationHandler OnNewFolderAsync;
 
@@ -96,7 +89,7 @@ namespace SysWeaver.MicroService
         /// <param name="backupFolder">The name that the active folder should get (no trailing separator)</param>
         /// <param name="newFolder">The folder that should replace the active folder (no trailing separator, already decompressed)</param>
         /// <returns>null to let the folder sync service do the activation (in process), else the task of the external activation: it's result is null on success (ex: the swap was started) or the exception.
-        /// When a task is returned, <see cref="OnDeactivate"/>, <see cref="OnDeactivateAsync"/>, the folder swap, <see cref="OnActivate"/>, <see cref="OnActivateAsync"/> and the compression of the backup are skipped,
+        /// When a task is returned, <see cref="OnDeactivateAsync"/>, the folder swap, <see cref="OnActivateAsync"/> and the compression of the backup are skipped,
         /// the handler is responsible for all of it.</returns>
         public delegate Task<Exception> SwapHandler(String name, String targetFolder, String backupFolder, String newFolder);
 

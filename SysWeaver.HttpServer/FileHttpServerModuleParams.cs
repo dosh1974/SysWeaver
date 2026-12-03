@@ -31,6 +31,22 @@ namespace SysWeaver.Net
         /// </summary>
         public int CacheSeconds = 5;
 
+        /// <summary>
+        /// If true, a url must name a file and its folders in the letter case they have on disc, else nothing is served (a 404), also where the
+        /// file system ignores the case (Windows, macOS): a link in the wrong case (ex: "app/home.html" for "app/Home.html") fails while developing
+        /// as it would when deployed on Linux. If false, the file system decides (on Windows any case finds the file).
+        /// The default is true in DEBUG builds, else false.
+        /// Where the file system is case sensitive (Linux) nothing is checked. Elsewhere only a url that found a file is checked, once per
+        /// <see cref="CacheSeconds"/> (the handler lookups are cached per url, in its letter case), against the names of its folders, which are
+        /// read once and kept as long (read per check when <see cref="CacheSeconds"/> isn't positive).
+        /// </summary>
+        public bool CaseSensitive =
+#if DEBUG
+            true;
+#else
+            false;
+#endif
+
     }
 
 

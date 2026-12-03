@@ -183,6 +183,9 @@ namespace SysWeaver.Data
                     if (x.GetCustomAttribute<TableDataIgnoreAttribute>() != null)
                         continue;
                 }
+                //  A protected member is never searched (a search would reveal the hidden part)
+                if (x.GetCustomAttribute<TableDataProtectAttribute>() != null)
+                    continue;
                 var w = sa?.Weight ?? 1.0;
                 if (w <= 0.0)
                     continue;
@@ -207,10 +210,19 @@ namespace SysWeaver.Data
                 SearchWeights = weights;
             }
             Dictionary<MemberInfo, int> memberCols = new (MemberInfoComparer.Inst);
+            List<(MemberInfo Member, bool IsRowMember)> protectedMembers = new();
             foreach (var x in TableDataTools.GetInstanceMembers(t))//t.GetMembers(BindingFlags.Public | BindingFlags.Instance | BindingFlags.FlattenHierarchy))
             {
-                GetColumn(x, memberCols, cols, colTypes, filters, singleFilters, nameToColumnIndex, extract, op, op, ep, keys, key, primaryKey, primaryKeys, sort, sortDesc, thenBy, thenByDesc);
+                try
+                {
+                    GetColumn(x, memberCols, cols, colTypes, filters, singleFilters, nameToColumnIndex, extract, op, op, ep, keys, key, primaryKey, primaryKeys, sort, sortDesc, thenBy, thenByDesc, protectedMembers);
+                }
+                catch (AmbiguousMatchException e)
+                {
+                    throw MemberAttributeError(x, e);
+                }
             }
+            ProtectRow = GetProtectRow(protectedMembers, out ProtectRowError);
             //  Have invalid names in primary key
             if (primaryKeys.Count > 0)
                 throw new InvalidOperationException("The following table data column-names are not available in " + t.FullName.ToQuoted() + ": \"" + String.Join("\", \"", primaryKeys) + "\"");
@@ -521,6 +533,20 @@ namespace SysWeaver.Data
         }
 
         /// <summary>
+        /// The error of a member whose attributes conflict, ex: two format attributes (TableDataNumber and TableDataAmountUSD both derive from
+        /// TableDataRawFormatAttribute, so a member with both is ambiguous). The reflection error names only the attribute type: this names
+        /// the row type and the member too (the original error is the inner exception).
+        /// </summary>
+        /// <param name="x">The member.</param>
+        /// <param name="e">The reflection error.</param>
+        /// <returns>The error to throw.</returns>
+        static InvalidOperationException MemberAttributeError(MemberInfo x, AmbiguousMatchException e)
+            => new InvalidOperationException(String.Concat(
+                "The table row type ", typeof(T).FullName, " can't be used: its member \"", x.Name, "\" (declared in ", x.DeclaringType?.FullName ?? "?",
+                ") has conflicting attributes. ", e.Message,
+                " A member may have only one attribute of each kind, ex: one format attribute (TableDataNumber, TableDataAmountUSD, TableDataByteSize, TableDataDuration, TableDataUrl ... all derive from TableDataRawFormatAttribute)."), e);
+
+        /// <summary>
         /// Add the column (or columns, for expanded members) for a member, including its extraction, sort and filter functions.
         /// </summary>
         /// <returns>True if a column was added for the member itself, false if it was ignored or expanded.</returns>
@@ -543,6 +569,7 @@ namespace SysWeaver.Data
             List<Func<IEnumerable<T>, IEnumerable<T>>> sortDesc,
             List<Func<IEnumerable<T>, IEnumerable<T>>> thenBy,
             List<Func<IEnumerable<T>, IEnumerable<T>>> thenByDesc,
+            List<(MemberInfo Member, bool IsRowMember)> protectedMembers,
             String namePrefix = "",
             String titlePrefix = ""
             )
@@ -608,7 +635,15 @@ namespace SysWeaver.Data
                         var newTitlePrefix = String.Format(exp.TitlePrefix ?? "{1} ", name, title);
                         foreach (var newX in TableDataTools.GetInstanceMembers(mt))
                         {
-                            GetColumn(newX, members, cols, colTypes, filters, singleFilters, nameToColumnIndex, extract, newCurrentObj, op, ep, keys, key, primaryKey, primaryKeys, sort, sortDesc, thenBy, thenByDesc, newNamePrefix, newTitlePrefix);
+                            //  (the innermost member is named: an expanded member's own error, not the member it was expanded from)
+                            try
+                            {
+                                GetColumn(newX, members, cols, colTypes, filters, singleFilters, nameToColumnIndex, extract, newCurrentObj, op, ep, keys, key, primaryKey, primaryKeys, sort, sortDesc, thenBy, thenByDesc, protectedMembers, newNamePrefix, newTitlePrefix);
+                            }
+                            catch (AmbiguousMatchException e)
+                            {
+                                throw MemberAttributeError(newX, e);
+                            }
                         }
                     }
                     return false;
@@ -620,6 +655,14 @@ namespace SysWeaver.Data
                     textToObj = nullableTextToObj;
             }
             var vt = ee.Type;
+            //  A protected member: served masked, never sorted, filtered or searched (that would reveal the hidden part one guess at a time)
+            bool protect = x.GetCustomAttribute<TableDataProtectAttribute>() != null;
+            if (protect)
+            {
+                if (mt != typeof(String))
+                    throw new InvalidOperationException(String.Concat("The member \"", x.Name, "\" of ", t.FullName.ToQuoted(), " has a [TableDataProtect] but is a ", mt.FullName, ", only String members can be protected"));
+                protectedMembers.Add((x, currentObj == op));
+            }
             bool canSort = x.GetCustomAttribute<TableDataNoSortAttribute>() == null;
             if (canSort)
             {
@@ -629,6 +672,8 @@ namespace SysWeaver.Data
             bool sortRev = canSort && (x.GetCustomAttribute<TableDataSortDescAttribute>() != null);
             bool hide = x.GetCustomAttribute<TableDataHideAttribute>() != null;
             bool noTitle = x.GetCustomAttribute<TableDataNoTitleAttribute>() != null;
+            bool markRow = x.GetCustomAttribute<TableDataMarkRowAttribute>() != null;
+            bool invalidZero = x.GetCustomAttribute<TableDataInvalidZeroAttribute>()?.InvalidZero ?? false;
             nameToColumnIndex[name] = cols.Count;
 
             TableDataColumnProps props = 0;
@@ -656,7 +701,10 @@ namespace SysWeaver.Data
                 format = fa.Value;
 
 
-            var ww = x.GetCustomAttribute<TableDataWordWrapAttribute>()?.WordWrap ?? false;  
+            var ww = x.GetCustomAttribute<TableDataWordWrapAttribute>()?.WordWrap ?? false;
+            //  Row action buttons: the value only feeds the buttons (ids, tokens), it can't be sorted or filtered on in a meaningful way
+            var isActions = fa is TableDataActionsAttribute or TableDataActionsExAttribute or TableDataActionsFullAttribute;
+            TableDataColumnProps sortFilter = (isActions || protect) ? 0 : (TableDataColumnProps.CanSort | TableDataColumnProps.Filter | TableDataColumnProps.TextFilter | TableDataColumnProps.OrderFilter);
 
             colTypes.Add(mt);
             //  The same member can be added multiple times when a type is expanded through multiple members (only the first one is used for translation)
@@ -669,15 +717,14 @@ namespace SysWeaver.Data
                 Type = mt.FullName,
                 Format = format,
                 Props = props
-                    | TableDataColumnProps.CanSort
+                    | sortFilter
                     | (sortRev ? TableDataColumnProps.SortedDesc : 0)
                     | (hide ? TableDataColumnProps.Hide : 0)
                     | (noTitle ? TableDataColumnProps.NoTitle : 0)
+                    | (markRow ? TableDataColumnProps.MarkRow : 0)
+                    | (invalidZero ? TableDataColumnProps.InvalidZero : 0)
                     | (isReadOnly ? TableDataColumnProps.IsReadOnly : 0)
                     | (ww ? TableDataColumnProps.WordWrap : 0)
-                    | TableDataColumnProps.Filter
-                    | TableDataColumnProps.TextFilter
-                    | TableDataColumnProps.OrderFilter
             });
             //  String value
             Expression stringValue;
@@ -688,6 +735,18 @@ namespace SysWeaver.Data
             else
             {
                 stringValue = Expression.Condition(Expression.Equal(ee, Expression.Constant(null, mt)), Expression.Constant(""), Expression.Call(ee, nameof(Object.ToString), []));
+            }
+            //  A protected column has no sort and no filter functions (sort orders and filters on it are ignored)
+            if (protect)
+            {
+                sort.Add(null);
+                sortDesc.Add(null);
+                thenBy.Add(null);
+                thenByDesc.Add(null);
+                singleFilters.Add([]);
+                filters.Add([]);
+                extract.Add(Expression.Call(ProtectMethod, ee));
+                return true;
             }
             //  Sorting
             var sortKey = canSort ? ee : stringValue;
@@ -913,6 +972,57 @@ namespace SysWeaver.Data
         /// Extract the (boxed) column values of a row, in <see cref="Cols"/> order.
         /// </summary>
         internal static readonly Func<T, Object[]> Extract;
+
+        static readonly MethodInfo ProtectMethod = typeof(StringTools).GetMethod(nameof(StringTools.Protect), BindingFlags.Public | BindingFlags.Static, [typeof(String)]);
+
+        /// <summary>
+        /// Returns a copy of a row with the <see cref="TableDataProtectAttribute"/> members masked (used for typed tables, the row objects are served as is),
+        /// null if the type has no protected members (rows are served as is).
+        /// </summary>
+        internal static readonly Func<T, T> ProtectRow;
+
+        /// <summary>
+        /// Why the rows of a type with protected members can't be served as typed rows (a protected member that can't be written, or that is a member
+        /// of an expanded member), null if they can
+        /// </summary>
+        internal static readonly String ProtectRowError;
+
+        /// <summary>
+        /// Build <see cref="ProtectRow"/>: a member wise copy of the row with every protected member replaced by its masked value
+        /// </summary>
+        static Func<T, T> GetProtectRow(List<(MemberInfo Member, bool IsRowMember)> members, out String error)
+        {
+            error = null;
+            if (members.Count == 0)
+                return null;
+            var t = typeof(T);
+            var src = Expression.Parameter(t, "row");
+            var copy = Expression.Variable(t, "copy");
+            List<Expression> body = new();
+            body.Add(t.IsValueType
+                ? Expression.Assign(copy, src)
+                : Expression.Assign(copy, Expression.Convert(Expression.Call(src, typeof(Object).GetMethod(nameof(MemberwiseClone), BindingFlags.Instance | BindingFlags.NonPublic)), t)));
+            foreach (var (m, isRowMember) in members)
+            {
+                if (!isRowMember)
+                {
+                    error = String.Concat("The protected member \"", m.Name, "\" is a member of an expanded member of ", t.FullName.ToQuoted(), ", typed rows can only mask members of the row type itself");
+                    return null;
+                }
+                var writable = m is FieldInfo fi ? !(fi.IsInitOnly || fi.IsLiteral) : ((m as PropertyInfo)?.SetMethod != null);
+                if (!writable)
+                {
+                    error = String.Concat("The protected member \"", m.Name, "\" of ", t.FullName.ToQuoted(), " is read only, typed rows can't mask it");
+                    return null;
+                }
+                body.Add(Expression.Assign(Expression.MakeMemberAccess(copy, m), Expression.Call(ProtectMethod, Expression.MakeMemberAccess(src, m))));
+            }
+            body.Add(copy);
+            Expression prog = Expression.Block([copy], body);
+            if (!t.IsValueType)
+                prog = Expression.Condition(Expression.Equal(src, Expression.Constant(null, t)), Expression.Constant(null, t), prog);
+            return Expression.Lambda<Func<T, T>>(prog, src).Compile();
+        }
 
         static readonly Func<IEnumerable<T>, IEnumerable<T>>[] SortFn;
         static readonly Func<IEnumerable<T>, IEnumerable<T>>[] SortDesc;
@@ -1140,24 +1250,29 @@ namespace SysWeaver.Data
 
         /// <summary>
         /// Same as <see cref="ExtractGet"/> but returns the row objects themselves.
+        /// A type with <see cref="TableDataProtectAttribute"/> members returns copies of the rows with those members masked.
         /// </summary>
         /// <param name="count">The number of returned rows plus the number of look ahead items found.</param>
         /// <param name="data">The data (should already be filtered, sorted and skipped).</param>
         /// <param name="limit">Maximum number of rows to return, zero or negative means no limit.</param>
         /// <param name="lookAhead">Number of additional items to count.</param>
         /// <returns>The rows, never null.</returns>
+        /// <exception cref="InvalidOperationException">The type has a protected member that a copy can't mask (read only, or a member of an expanded member).</exception>
         public static T[] ExtractTypedGet(out long count, IEnumerable<T> data, long limit = long.MaxValue, long lookAhead = 0)
         {
             count = 0;
             if (data == null)
                 return EmptyT;
+            if (ProtectRowError != null)
+                throw new InvalidOperationException(ProtectRowError);
+            var protect = ProtectRow;
             if (limit <= 0)
                 limit = long.MaxValue;
             List<T> rows = (limit <= (1L << 16)) ? new((int)limit) : new();
             using var it = data.GetEnumerator();
             while ((limit > 0) && it.MoveNext())
             {
-                rows.Add(it.Current);
+                rows.Add(protect == null ? it.Current : protect(it.Current));
                 --limit;
             }
             var rc = rows.Count;
@@ -1381,6 +1496,9 @@ namespace SysWeaver.Data
         {
             long count = 0;
             T[] rows = EmptyT;
+            //  A configuration error (a protected member a copy can't mask): thrown, not served as an empty table
+            if (ProtectRowError != null)
+                throw new InvalidOperationException(ProtectRowError);
             try
             {
                 //  Filter and sort

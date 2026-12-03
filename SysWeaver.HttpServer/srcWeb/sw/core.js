@@ -3236,15 +3236,72 @@ window.Sw.Sources["core/format.js"] = "sw/core.js";
     /** Unit prefixes of byte values (K^1..K^5, upper case K as in KB). */
     const bytePrefixes = ["K", "M", "G", "T", "E"];
 
+    // ------------------------------------------------------------------ the .NET min / max values ("not set" / "never")
+
+    /** @type {number} ms of DateTime.MinValue, 0001-01-01T00:00:00Z (parsed: Date.UTC reads the years 0 to 99 as 1900 to 1999). */
+    const dateMinMs = Date.parse("0001-01-01T00:00:00Z");
+
+    /** @type {number} ms of DateTime.MaxValue, 9999-12-31T23:59:59.9999999Z. */
+    const dateMaxMs = Date.parse("9999-12-31T23:59:59.999Z");
+
+    /** @type {number} How near a limit a value counts as the limit: a day (a min / max value moved by a time zone, ex:
+     *  DateTime.MinValue.ToLocalTime(), a DateTimeOffset with an offset, a DateOnly read as local midnight). */
+    const limitSlackMs = 864e5;
+
+    /** @type {number} Seconds of TimeSpan.MaxValue (10675199.02:48:05.4775807; TimeSpan.MinValue is minus this). */
+    const spanMaxS = 922337203685.4775807;
+
+    /**
+     * Is a date the .NET minimum (DateTime / DateTimeOffset / DateOnly MinValue: "not set") or maximum (MaxValue: "never"), give or
+     * take a day (time zones)? The formatters show the minimum as a dimmed "-" and the maximum as "∞".
+     * @param {*} v - The value: an ISO text, a Date or ms.
+     * @returns {number} -1 at the minimum, 1 at the maximum, else 0 (also for an empty or invalid value).
+     */
+    function dateLimit(v) {
+        if (typeof v === "string") {
+            let s = v.trim();
+            //  (only the years 1 and 9999 are within a day of a limit: the other values are not parsed)
+            const y = s.substring(0, 5);
+            if (y !== "0001-" && y !== "9999-")
+                return 0;
+            //  A DateOnly is a whole day: its first / last day is the limit (read as local midnight, 9999-12-31 is a day plus the zone
+            //  offset before DateTime.MaxValue)
+            if (dateOnlyRx.test(s))
+                return s === "0001-01-01" ? -1 : s === "9999-12-31" ? 1 : 0;
+            //  (.NET writes 7 fraction digits, Date.parse only promises 3)
+            s = s.replace(/(\.\d{3})\d+/, "$1");
+            v = s;
+        }
+        else if (!(v instanceof Date) && typeof v !== "number")
+            return 0;
+        const t = parseDate(v).getTime();
+        if (isNaN(t))
+            return 0;
+        return t <= dateMinMs + limitSlackMs ? -1 : t >= dateMaxMs - limitSlackMs ? 1 : 0;
+    }
+
+    /**
+     * Is a duration the .NET TimeSpan.MinValue ("not set") or MaxValue ("forever"), give or take a day?
+     * @param {number} seconds - The duration in seconds.
+     * @returns {number} -1 at the minimum, 1 at the maximum, else 0.
+     */
+    function spanLimit(seconds) {
+        const edge = spanMaxS - limitSlackMs / 1000;
+        return seconds >= edge ? 1 : seconds <= -edge ? -1 : 0;
+    }
+
 
     /**
      * Format a duration in ms as one translated unit: ms (< 100), seconds (1 decimal below 10 s), minutes,
-     * hours, days, years.
+     * hours, days, years. TimeSpan.MaxValue (give or take a day) is "∞", TimeSpan.MinValue "-".
      * @param {number} value - Duration in ms.
      * @param {boolean|string} [blankIfNeg] - For negative values return "" (true) or this string; otherwise a "-" prefix.
      * @returns {string}
      */
     function durationMs(value, blankIfNeg) {
+        const lim = spanLimit(value / 1000);
+        if (lim)
+            return lim > 0 ? "∞" : "-";
         const isNeg = value < 0;
         if (isNeg) {
             if (blankIfNeg)
@@ -3276,6 +3333,7 @@ window.Sw.Sources["core/format.js"] = "sw/core.js";
      * Format a .NET TimeSpan ("[-][d.]hh:mm:ss[.fffffff]") or a number of seconds as one translated unit:
      * years (>= 3*365 days), days (>= 3), hours (>= 10), minutes (>= 10), seconds (>= 10, 1 decimal), ms (>= 10), µs. A number of whole
      * seconds is shown without the decimal ("1 second", "30 seconds"), and over 1 500 000 000 s as "∞" (the server's "forever").
+     * TimeSpan.MaxValue (give or take a day) is "∞", TimeSpan.MinValue "-" ("not set").
      * @param {string|number} value - TimeSpan text or seconds.
      * @param {string} [zeroAsThis] - Text for a zero duration (default "0").
      * @returns {string} The text ("-" for an empty value).
@@ -3289,6 +3347,17 @@ window.Sw.Sources["core/format.js"] = "sw/core.js";
         if (isNeg)
             value = value.substring(1);
         let parts = value.split(':');
+        //  TimeSpan.MinValue / MaxValue ("-10675199.02:48:05.4775808" / "10675199.02:48:05.4775807", or as seconds)
+        {
+            let s = parts.length === 1 ? parseFloat(value) : NaN;
+            if (parts.length === 3) {
+                const dh = parts[0].split('.');
+                s = (dh.length > 1 ? parseInt(dh[0]) * 86400 : 0) + parseInt(dh[dh.length - 1]) * 3600 + parseInt(parts[1]) * 60 + parseFloat(parts[2]);
+            }
+            const lim = isNaN(s) ? 0 : spanLimit(isNeg ? -s : s);
+            if (lim)
+                return lim > 0 ? "∞" : "-";
+        }
         //  (a number of seconds: as "d.hh:mm:ss", so long ones are days / years; whole seconds without a decimal: "30 seconds"; over
         //  1 500 000 000 s (47 years: the server's "forever", ex: the static request cache of 50 years) "∞", as the explore pages)
         let whole = false;
@@ -4035,6 +4104,7 @@ window.Sw.Sources["core/format.js"] = "sw/core.js";
         "System.Byte": "Number", "System.UInt16": "Number", "System.UInt32": "Number", "System.UInt64": "Number",
         "System.Single": "Number", "System.Double": "Number", "System.Decimal": "Number",
         "System.DateTime": "DateTime", "System.TimeSpan": "Duration", "System.Boolean": "Boolean",
+        "System.DateTimeOffset": "DateTime", "System.DateOnly": "DateTime",
     });
 
     /**
@@ -4117,7 +4187,7 @@ window.Sw.Sources["core/format.js"] = "sw/core.js";
 
         /**
          * Time elapsed since (or, with invert, until) a date as text (the "Uptime" cell text).
-         * "0001-01-01T00:00:00" gives "-", a falsy value gives the translated "Now".
+         * The minimum date ("not set", DateLimit) gives "-", the maximum ("never") "∞", a falsy value gives the translated "Now".
          * @param {string|number|Date} value - The date.
          * @param {boolean|string} [blankIfNeg] - See DurationMs.
          * @param {boolean} [invert] - Time until the date.
@@ -4125,8 +4195,9 @@ window.Sw.Sources["core/format.js"] = "sw/core.js";
          * @returns {string}
          */
         Uptime(value, blankIfNeg, invert, now) {
-            if (value === "0001-01-01T00:00:00")
-                return "-";
+            const lim = dateLimit(value);
+            if (lim)
+                return lim > 0 ? "∞" : "-";
             if (!value)
                 return _TF("Now", "Text that indicate that an event happened right now");
             const dd = parseDate(value);
@@ -4135,6 +4206,19 @@ window.Sw.Sources["core/format.js"] = "sw/core.js";
 
         /** Time stamp [tooltip, text] (date, onlyDate, prefix, tab, fmt): the text as the format locale writes it. */
         TimeStamp: timeStamp,
+
+        /**
+         * Is a date the .NET minimum ("not set": shown as a dimmed "-") or maximum ("never": shown as "∞"), give or take a day (time
+         * zones)? For DateTime, DateTimeOffset and DateOnly values (ISO text, Date or ms).
+         * @returns {number} -1 at the minimum, 1 at the maximum, else 0.
+         */
+        DateLimit: dateLimit,
+
+        /**
+         * Is a duration in seconds TimeSpan.MinValue ("not set") or MaxValue ("forever"), give or take a day?
+         * @returns {number} -1 at the minimum, 1 at the maximum, else 0.
+         */
+        SpanLimit: spanLimit,
 
         /**
          * The locale used for dates and times (pass it to toLocaleString / Intl.DateTimeFormat): the user's choice (SetLocale), else the
@@ -4609,8 +4693,11 @@ window.Sw.Sources["core/format.js"] = "sw/core.js";
                         Title: "" + value,
                     };
                 case "DateTime": {
-                    if (value === "0001-01-01T00:00:00")
+                    const lim = dateLimit(value);
+                    if (lim < 0)
                         return { Kind: kind, Text: "-", Title: _TF("Not set", "Tool tip indicating that the value is not set (is undefined or null)") };
+                    if (lim > 0)
+                        return { Kind: kind, Text: "∞", Title: _TF("Never (the latest possible date)", "Tool tip of a date shown as ∞: the value is the latest possible date, used for 'never', ex: an expiry that never comes") };
                     const v = timeStamp(value ? value : new Date(), false, null, null, (f0 === "utc" || f0 === "local") ? f0 : null);
                     return { Kind: kind, Text: v[1], Title: v[0] };
                 }
@@ -4625,7 +4712,7 @@ window.Sw.Sources["core/format.js"] = "sw/core.js";
                 }
                 case "Uptime": {
                     const t = Sw.Format.Uptime(value);
-                    const title = (value && value !== "0001-01-01T00:00:00") ? timeStamp(value)[0] : "";
+                    const title = value && !dateLimit(value) ? timeStamp(value)[0] : "";
                     return { Kind: kind, Text: fmt(formats[2] ?? "{0}", t), Title: title };
                 }
             }
@@ -10965,7 +11052,9 @@ window.Sw.Sources["core/page.js"] = "sw/core.js";
  *    happens by their kind (WorkText(name, kind): "server" = the server still does it, only the result is not seen; "export" /
  *    "download" = no file; "upload"; "save"; "local" = it stops); the open question follows its entries (ConfirmLeave watches
  *    them: it updates its text and closes by itself, as Stay, when the work ended and nothing else is lost).
- *  - Replace(url): location.replace (a redirect without a history entry and without IframeNavigating).
+ *  - Replace(url): location.replace (a redirect without a history entry and without IframeNavigating). Replace and Reload
+ *    (also the reloads of the session reactions, ex: a sign in) call LeaveByCode(): the page leaves by itself, so work that still runs (the action that decided to leave) doesn't
+ *    ask "Leave site?" (unsaved input still does). IsLosable(e): an input that is never an unsaved edit (data-sw-nodirty, credentials).
  *  - Reload(flushCache, clearHash), Edit / View / EditOrOpen (open the registered editor / viewer page for an
  *    url via Api/GetExtensionEditor / Api/GetExtensionViewer, resolved against the site root).
  *  - DidInteract + "page.interacted" / body "UserInteracted" (first mousedown / keydown / touchstart),
@@ -11107,6 +11196,18 @@ window.Sw.Sources["core/page.js"] = "sw/core.js";
 
     /** @type {function(BeforeUnloadEvent):void|null} The beforeunload guard while dirty. */
     let unloadGuard = null;
+
+    /** @type {number} Until this time (Date.now()) the page leaves by itself (LeaveByCode): new work entries are ignored. */
+    let leavingUntil = 0;
+
+    /** @type {number} How long new work entries are ignored after LeaveByCode (ms; a navigation that never happened asks again then). */
+    const leavingMs = 10000;
+
+    /**
+     * The autocomplete tokens of credentials: a person types them again, so they are never unsaved edits (IsLosable).
+     * @type {RegExp}
+     */
+    const credentialAuto = /(^|\s)(username|current-password|new-password|one-time-code|webauthn)(\s|$)/i;
 
     /** Install / remove the beforeunload guard, emit "page.dirty" and tell the top window (the shell marks its title). */
     function dirtyChanged() {
@@ -11462,6 +11563,9 @@ window.Sw.Sources["core/page.js"] = "sw/core.js";
                 text = Sw.Page.WorkText(opts.Name, opts.Kind);
             const t = text === true ? "" : String(text);
             const w = !!(opts && opts.Work);
+            //  The page leaves by itself (a reload or a redirect after its work succeeded): work that reports now is not asked about
+            if (w && Date.now() < leavingUntil)
+                return;
             const d = !!(opts && opts.Draft);
             const old = dirtyKeys.get(key);
             if (old && old.Text === t && old.Work === w && old.Draft === d)
@@ -11482,6 +11586,54 @@ window.Sw.Sources["core/page.js"] = "sw/core.js";
                 dirtyKeys.delete(String(key));
             if (dirtyKeys.size !== had)
                 dirtyChanged();
+        },
+
+        /**
+         * The page leaves by itself, ex: a reload or a redirect when a sign in succeeded (Reload and Replace call it,
+         * also for the reloads of the session reactions): the work entries (SetDirty with Work) of this window and its same-origin frames are dropped, and new ones are
+         * ignored for 10 s, so the work that decided to leave (a button's action that still runs, a busy dialog) doesn't make the
+         * browser ask "Leave site?". Unsaved input (entries without Work) still asks. Call it before a location change of your own
+         * code (location.replace, location.href = ...); Navigate doesn't (it is also the way a person follows a link).
+         */
+        LeaveByCode() {
+            leavingUntil = Date.now() + leavingMs;
+            let had = false;
+            for (const [k, v] of Array.from(dirtyKeys))
+                if (v.Work) {
+                    dirtyKeys.delete(k);
+                    had = true;
+                }
+            if (had)
+                dirtyChanged();
+            for (let i = 0; i < window.frames.length; ++i) {
+                try {
+                    const p = window.frames[i].Sw && window.frames[i].Sw.Page;
+                    if (p && p !== Sw.Page && typeof p.LeaveByCode === "function")
+                        p.LeaveByCode();
+                }
+                catch {
+                    //  Another origin: it asks for itself
+                }
+            }
+        },
+
+        /**
+         * True for an input whose value may be lost without asking (never an unsaved edit: the dirty tracking of dialogs, Sw.Form and the
+         * value controls skips it): data-sw-nodirty on it or on an element around it (a filter, a type-to-confirm word; the way to say
+         * "this input can be lost"), and credentials, which a person types again: a password field, and a field with the autocomplete
+         * username, current-password, new-password, one-time-code or webauthn (a user name, a sign in code).
+         * @param {Element} e - The input (or the element of a control).
+         * @returns {boolean} True when losing it doesn't ask.
+         */
+        IsLosable(e) {
+            if (!e || !e.closest)
+                return false;
+            if (e.closest("[data-sw-nodirty]"))
+                return true;
+            if (e.tagName === "INPUT" && String(e.type).toLowerCase() === "password")
+                return true;
+            const a = e.getAttribute && e.getAttribute("autocomplete");
+            return !!a && credentialAuto.test(a);
         },
 
         /**
@@ -12008,6 +12160,7 @@ window.Sw.Sources["core/page.js"] = "sw/core.js";
          * @param {string} url - Url (relative to this page).
          */
         Replace(url) {
+            Sw.Page.LeaveByCode();
             window.location.replace(Sw.Url.AppendTheme(url));
         },
 
@@ -12029,6 +12182,7 @@ window.Sw.Sources["core/page.js"] = "sw/core.js";
          * @param {boolean} [clearHash] - Remove the hash (and the history state) first.
          */
         Reload(flushCache, clearHash) {
+            Sw.Page.LeaveByCode();
             const before = typeof Sw.Page.BeforeReload === "function" ? Sw.Page.BeforeReload : null;
             if (before) {
                 let p = null;

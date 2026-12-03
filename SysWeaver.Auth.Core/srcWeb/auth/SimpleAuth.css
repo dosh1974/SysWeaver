@@ -8,7 +8,7 @@
  * IconRemove, IconAdd) are defined in sw/ui.css. Not templated.
  */
 
-/* ===== Built-in users (UserMan.html, userManMain): a fill page, the tabs fill the rest of the page and each tab holds a table that fills it
+/* ===== Built-in users (UserMan.html, userManMain) and API keys (KeyMan.html, keyManMain): a fill page, the tabs fill the rest of the page and each tab holds a table that fills it
    (a tab panel is a block: without the flex column the table's scroll area, flex 1 1 0, collapsed to zero height) ===== */
 .auth-users-table {
     display: flex;
@@ -25,72 +25,8 @@
         margin-top: var(--sw-space-3, .75rem);
     }
 
-/* ===== Tool pages (auth-tool: index.html, KeyMan.html; SimpleAuth.js toolPage -> AuthPage.SetHeader) =====
-   The Design v2 form page layout itself (page header above a start aligned card) is shared by every auth page: Auth.css
-   ("Form page layout"). Here only the key list page, whose card uses the page width (auto, not 100 %: on phones Sw.Bleed,
-   ui/page.js, widens it over the page padding to the window edges). */
-    .auth-page.auth-tool.auth-wide form.auth-box {
-        width: auto;
-        padding: 0;
-        gap: 0;
-        overflow: hidden;
-    }
-
-/* The key list: rows divided by hairlines (name and lines left, the actions right), no boxes in a box */
-.auth-tool .auth-list.auth-keys {
-    gap: 0;
-}
-
-    .auth-tool .auth-list.auth-keys > .auth-item {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) auto;
-        align-items: center;
-        gap: 2px var(--sw-space-4, 16px);
-        padding: var(--sw-space-3, 12px) var(--sw-space-4, 16px);
-        border: 0;
-        border-top: 1px solid var(--sw-border, var(--sw-border));
-        border-radius: 0;
-        background: transparent;
-    }
-
-        .auth-tool .auth-list.auth-keys > .auth-item:first-child {
-            border-top: 0;
-        }
-
-        .auth-tool .auth-list.auth-keys > .auth-item > .auth-buttons {
-            grid-column: 2;
-            grid-row: 1 / span 2;
-            margin: 0;
-            flex-wrap: nowrap;
-        }
-
-        /* (a key has four lines: name, key, tokens and addresses) */
-        .auth-tool .auth-list.auth-keys > .auth-item > .auth-buttons {
-            grid-row: 1 / span 4;
-        }
-
-/* Phones: the actions go below the name and the lines */
-html.SwNarrow .auth-tool .auth-list.auth-keys > .auth-item {
-    grid-template-columns: minmax(0, 1fr);
-}
-
-    html.SwNarrow .auth-tool .auth-list.auth-keys > .auth-item > .auth-buttons {
-        grid-column: 1;
-        grid-row: auto;
-        /* (the four actions wrap at a large text size instead of leaving the window) */
-        flex-wrap: wrap;
-    }
-
-        /* (44 px touch targets: UX guide 15 Phones and touch) */
-        html.SwNarrow .auth-tool .auth-list.auth-keys > .auth-item > .auth-buttons .sw-button {
-            min-width: 2.75rem;
-            min-height: 2.75rem;
-        }
-
-/* The key value of an API key item (long, monospace, selectable, wraps anywhere). */
+/* The key value in the "Show key" dialog of KeyMan.html (long, monospace, selectable, wraps anywhere). */
 .auth-key {
-    /* (the screen reader text of a masked key is positioned in it, so its clip holds it: it scrolled the page sideways) */
-    position: relative;
     font-family: var(--sw-mono);
     font-size: var(--sw-mono-size);
     overflow-wrap: anywhere;
@@ -98,20 +34,6 @@ html.SwNarrow .auth-tool .auth-list.auth-keys > .auth-item {
     -webkit-user-select: all;
 }
 
-/* A masked key (dots until "Show the key" is pressed): not selectable, so the dots are never copied instead of the key. */
-.auth-key.auth-key-masked {
-    letter-spacing: 0.1em;
-    user-select: none;
-    -webkit-user-select: none;
-    /* (one line: the dots stand for the key, a wrapped "••" on a line of its own looked like a second value) */
-    overflow-wrap: normal;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    /* (never wider than its row: at 200 % text the dots made the page scroll sideways) */
-    min-width: 0;
-    max-width: 100%;
-}
 /* ===== Password hash generator (index.html, pwdGenMain): a Design v2 form page, Sw.Card + Sw.TextBox + Sw.Form =====
    One form stack gap (--sw-space-4) between the fields, the policy rules as a quiet list under the password, the generate
    button and the leak badge in one row, the result in code type with the "empty" token until the input is valid. */

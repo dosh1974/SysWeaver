@@ -258,6 +258,20 @@ namespace SysWeaver.Db
         /// </summary>
         public DbColumnRef Col<TValue>(String alias, Expression<Func<T, TValue>> member) => ColOf(Map.Resolve(member), alias);
 
+        /// <summary>
+        /// A binary member's value in the form its column stores it (header byte, compression, encryption), for raw SQL:
+        /// a plain byte[] hole binds the bytes as they are, which a [DbBinary] / [DbBlob] / [DbProtect] column doesn't hold, ex:
+        /// $"... WHERE {t.Col(x => x.Data)} = {t.Stored(x => x.Data, data)}" (null stays null).
+        /// Only equality on uncompressed (or [DbProtect(Find = true)]) values matches: compressed and encrypted bytes differ between writes.
+        /// </summary>
+        public byte[] Stored<TValue>(Expression<Func<T, TValue>> member, TValue value)
+        {
+            var m = Map.Resolve(member);
+            if (m.Converter is not DbValueConverter<TValue, byte[]> c)
+                throw new ArgumentException(String.Concat(typeof(T).Name, ".", m.Name, " is not stored as binary data by the layer: bind its value as it is"), nameof(member));
+            return value is null ? null : c.ToProvider(value);
+        }
+
         DbColumnRef ColOf(DbMember m, String alias)
         {
             var c = Def.ByMember[m.Index];

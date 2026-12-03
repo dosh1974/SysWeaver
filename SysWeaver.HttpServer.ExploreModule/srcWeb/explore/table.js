@@ -79,6 +79,10 @@
         NoTitle: 16384,
         /** Restricts the filter flags to the operations that seek an index (Ops.Seeks), Not only on the order operations (Ops.CanInvert). */
         SeekFiltersOnly: 32768,
+        /** A true value marks the row (C# TableDataMarkRowAttribute, ex: the caller's own account): sw-table-mark on the row and its card. */
+        MarkRow: 65536,
+        /** A number of zero or less means no value (C# TableDataInvalidZeroAttribute): a dimmed "-" (Sw.Cells.Update invalidZero). */
+        InvalidZero: 131072,
         AnyFilters: 8 | 16 | 32,
         AnyKey: 1792 | 128,
     });
@@ -984,6 +988,51 @@
     }
 
     /**
+     * Row action buttons as menu items (the same buttons are clicked, so their confirmations run). A button that has no box of its own
+     * (only in the menu) gets `SwActFrom` = the element the menu was opened from: the place of the action for its focus and busy state.
+     * @param {Iterable<HTMLButtonElement>} buttons The action buttons (Sw.Cells `button.sw-cell-action`).
+     * @param {?HTMLElement} from The element the menu was opened from (the row menu button, the card's menu button, the cell).
+     * @param {boolean} shown The visible text names the item (cards: the accessible name also names the card, "Remove: x").
+     * @returns {Array<object>} The menu items.
+     */
+    function actionItems(buttons, from, shown) {
+        const C = Sw.Cells;
+        return Array.from(buttons)
+            .filter(b => !b.hidden && b.style.display !== "none")
+            .map(b => {
+                const text = shown ? b.textContent.trim() || b.getAttribute("aria-label") : b.getAttribute("aria-label") || b.textContent.trim();
+                return {
+                    Text: text, Title: b.title || null, Disabled: b.disabled,
+                    //  (the button's icon: the line glyph it is drawn as, else its icon class / url)
+                    Icon: b.SwIcon || (b.querySelector(":scope > .sw-icon-mask") || {}).SwIconClass || null,
+                    Danger: b.classList.contains("sw-cell-action-danger") || b.classList.contains("sw-cell-action-final")
+                        || (!!C.IsDestructiveAction && C.IsDestructiveAction({ Text: text, Title: b.title })),
+                    OnClick: () => {
+                        //  (a button the row shows only in its menu (cards, the narrow row end): the place of the action is the menu's
+                        //  button / cell, `SwActFrom`: the focus comes back there, Sw.Cells shows the busy state there; FOC-1, FBK-2)
+                        b.SwActFrom = !b.getClientRects().length && from && from.isConnected ? from : null;
+                        b.click();
+                    },
+                };
+            });
+    }
+    /**
+     * A list of names in the page language ("Copy, Show and Remove": Intl.ListFormat, TXT-6), ex: the tool tip of a row menu button
+     * that says what the menu holds.
+     * @param {Array<string>} names The names.
+     * @returns {string} The text, "" for none.
+     */
+    function listText(names) {
+        try {
+            return new Intl.ListFormat(document.documentElement.lang || undefined, { type: "conjunction" }).format(names);
+        }
+        catch {
+            return names.join(", ");
+        }
+    }
+
+
+    /**
      * A row menu with the row's actions: the safe actions first, then the other items, the destructive actions (Danger: Kill, End
      * session, Delete ...) last after a separator, so the item a menu focuses first is never a destructive one (when there is another).
      * @param {Array<object>} acts The row action items (RowActionItems).
@@ -1595,6 +1644,18 @@
     }
 
     /**
+     * A card file that could not be loaded (a network error or an error status): the table is shown without its card template
+     * (SetupCard), so the rows stay usable.
+     * @param {string} text The message (logged, not shown).
+     * @returns {Error} The error.
+     */
+    function cardLoadError(text) {
+        const e = cardError(text);
+        e.SwCardLoad = true;
+        return e;
+    }
+
+    /**
      * Parse a card selection ("name@path").
      * @param {string} card The selection. The name may start with "-" (cards only, no table view) or "+" (the table view is the default).
      * @returns {{Name: string, Path: string, Mode: string}} Mode is "cards" (the default view), "table" ("+") or "only" ("-").
@@ -1638,11 +1699,12 @@
             try {
                 res = await fetch(key, { credentials: "same-origin" });
             }
+            //  (not shown to the viewer: SetupCard falls back to the table and logs it)
             catch (e) {
-                throw cardError(_T('The card file "{0}" could not be loaded: {1}', u.pathname, Sw.ErrorMessage(e), "Error shown instead of a data table when its card template file could not be loaded, {0} is the path, {1} the reason"));
+                throw cardLoadError('Sw.Table: the card file "' + u.pathname + '" could not be loaded: ' + Sw.ErrorMessage(e));
             }
             if (!res.ok)
-                throw cardError(_T('The card file "{0}" could not be loaded: {1}', u.pathname, String(res.status), "Error shown instead of a data table when its card template file could not be loaded, {0} is the path, {1} the reason"));
+                throw cardLoadError('Sw.Table: the card file "' + u.pathname + '" could not be loaded: ' + res.status);
             const doc = new DOMParser().parseFromString(await res.text(), "text/html");
             //  (a file without a style sheet can say so: <meta name="sw-card-css" content="none">, no request and no 404 in the console)
             if (doc.querySelector('meta[name="sw-card-css"][content="none"]'))
@@ -1761,11 +1823,19 @@
 
         /**
          * The days left until a date, as a plain number: <dd data-sw-days-left="${To}"></dd>. The whole number of days, rounded up and at least 0.
-         * A missing or invalid date leaves the element empty (the card css shows a dash).
+         * A missing or invalid date, or the minimum date (not set, Sw.Format.DateLimit), leaves the element empty (the card css shows a
+         * dash); the maximum date (never) shows "∞".
          * @param {Element} e The element.
          */
         static DaysLeft(e) {
-            const t = Date.parse(e.getAttribute("data-sw-days-left"));
+            const v = e.getAttribute("data-sw-days-left");
+            const lim = Sw.Format.DateLimit ? Sw.Format.DateLimit(v) : 0;
+            if (lim) {
+                if (lim > 0)
+                    e.textContent = "∞";
+                return;
+            }
+            const t = Date.parse(v);
             if (isNaN(t))
                 return;
             const days = Math.max(0, Math.ceil((t - Date.now()) / 864e5));
@@ -2318,6 +2388,8 @@
             this.CardMain = null;
             /** @type {?CardTemplate} The card template of compact screens ("<name>-mobile"), null = none. */
             this.CardMobile = null;
+            /** @type {boolean} The card file could not be loaded (SetupCard): the table is shown without cards, not tried again. */
+            this.CardFailed = false;
             /** @type {string} The view of a table with a card template: "cards" or "table". */
             this.View = "table";
             /** @type {boolean} Infinite scrolling instead of pages (option Scroll): Req.Row stays 0, Data.Rows has all loaded rows. */
@@ -2991,16 +3063,28 @@
 
         /**
          * Choose the card template, once, with the first answer (the option Card, table.html's "card" url parameter, comes first, then
-         * TableData.Card). A file or template that can't be found stops the table with its error (cardError).
+         * TableData.Card). A card file that can't be loaded (network error, error status) leaves the table without a card template: the
+         * rows are shown in the table and the card view is off (until the page is loaded again). A bad selection, a file on another
+         * site or a missing template stops the table with its error (cardError).
          * @param {?(string|boolean)} card "name@path"; empty: none; false: no card template, also not the server's.
          * @returns {Promise<void>}
          */
         async SetupCard(card) {
             const t = this;
-            if (!card || t.CardSpec)
+            if (!card || t.CardSpec || t.CardFailed)
                 return;
             const spec = parseCard(card);
-            const doc = await loadCardFile(spec.Path);
+            let doc;
+            try {
+                doc = await loadCardFile(spec.Path);
+            }
+            catch (e) {
+                if (!(e && e.SwCardLoad))
+                    throw e;
+                t.CardFailed = true;
+                console.warn(e.message + ". The rows are shown in the table instead.");
+                return;
+            }
             const find = name => Array.from(doc.querySelectorAll("template")).find(x => x.id === name) || null;
             const tpl = find(spec.Name);
             if (!tpl)
@@ -3169,13 +3253,16 @@
                 const value = get(row, v.Index);
                 const e = el("span.sw-card-cell");
                 e.dataset.swTitle = c.Title || c.Name;
-                Sw.Cells.Update(e, c.Type, value, null, fmt, next, onRefresh);
+                /** @type {string} What the cell was rendered from (PatchCard: an unchanged cell stays). */
+                e.SwIn = JSON.stringify([c.Name, c.Type, fmt, value, next]);
+                Sw.Cells.Update(e, c.Type, value, null, fmt, next, onRefresh, (c.Props & Props.InvalidZero) !== 0);
                 const en = fmt ? null : enumText(c.Type, value);
                 if (en !== null && en !== String(value))
                     e.textContent = en;
                 return e;
             };
             const from = Math.min(t.AppendFrom, items.length);
+            let flashed = false;
             for (let i = from; i < rows.length; ++i) {
                 const row = rows[i];
                 const key = (timeMode || "") + JSON.stringify(row);
@@ -3185,16 +3272,28 @@
                 const item = el("div.sw-table-carditem", { attrs: { role: "listitem" } });
                 item.append(tpl.Render(row, get, cell));
                 t.NameCardActions(item);
+                t.CardActMenu(item);
+                item.classList.toggle("sw-table-mark", t.IsMarked(row, get));
                 item.SwKey = key;
                 item.SwRow = row;
                 item.SwItem = t.ItemText(row, get);
                 if (old) {
-                    const focused = old.contains(document.activeElement);
-                    //  (changed values of the same item get the tint of the grid's live refresh)
-                    if (!user && old.SwItem === item.SwItem) {
-                        item.classList.add("sw-flash");
-                        setTimeout(() => item.classList.remove("sw-flash"), 1050);
+                    //  The same item: the card stays, only what changed is replaced (PatchCard), and a live refresh tints the changed
+                    //  values like the grid's cells (not the whole card; its pictures are not loaded again)
+                    const changed = old.SwItem === item.SwItem ? t.PatchCard(old, item) : null;
+                    if (changed) {
+                        old.SwKey = key;
+                        old.SwRow = row;
+                        if (!user && changed.length) {
+                            for (const c of changed) {
+                                c.classList.add("sw-flash");
+                                setTimeout(() => c.classList.remove("sw-flash"), 1050);
+                            }
+                            flashed = true;
+                        }
+                        continue;
                     }
+                    const focused = old.contains(document.activeElement);
                     old.replaceWith(item);
                     if (focused)
                         list.focus({ preventScroll: true });
@@ -3210,6 +3309,91 @@
             t.HoldE.hidden = true;
             t.Empty.hidden = rows.length > 0;
             t.UpdateFit();
+            if (flashed)
+                t.ShowChangedLegend();
+        }
+
+        /**
+         * A changed row whose card shows the same item (RenderCards): the shown card stays and only what changed is put in it: the cells
+         * whose value changed (SwIn) and the texts and attributes the template fills in. So a live refresh does not redraw (flash) the
+         * whole card, its pictures are not loaded again and its actions menu stays. A cell of the row actions stays as it is (the card's
+         * actions menu holds its buttons): when it changed, or the card changed in another way (another name, other parts, ex: a
+         * data-sw-match part), the card is replaced (null).
+         * @param {HTMLElement} old The shown item.
+         * @param {HTMLElement} item The new item of the same row (rendered, not shown).
+         * @returns {?Array<HTMLElement>} The changed elements, now in the shown item (empty: nothing to see changed), or null: replace the card.
+         */
+        PatchCard(old, item) {
+            if ((old.dataset.swName || "") !== (item.dataset.swName || ""))
+                return null;
+            const acts = Sw.Cells.Classes.Actions;
+            /** (set by the table or a control on a shown card, not by the template: kept) */
+            const own = new Set(["aria-expanded", "aria-busy"]);
+            const ownCls = new Set(["sw-flash", "sw-busy"]);
+            const ops = [];
+            const changed = [];
+            const sameAttrs = (o, n) => {
+                const names = new Set();
+                for (const a of Array.from(o.attributes).concat(Array.from(n.attributes)))
+                    if (!own.has(a.name))
+                        names.add(a.name);
+                for (const name of names) {
+                    if (name === "class") {
+                        const oc = Array.from(o.classList).filter(c => !ownCls.has(c)).sort().join(" ");
+                        const nc = Array.from(n.classList).filter(c => !ownCls.has(c)).sort().join(" ");
+                        if (oc !== nc)
+                            return false;
+                    }
+                    else if (o.getAttribute(name) !== n.getAttribute(name))
+                        return false;
+                }
+                return true;
+            };
+            const copyAttrs = (o, n) => {
+                const keep = Array.from(o.classList).filter(c => ownCls.has(c));
+                for (const a of Array.from(o.attributes))
+                    if (!own.has(a.name) && !n.hasAttribute(a.name))
+                        o.removeAttribute(a.name);
+                for (const a of Array.from(n.attributes))
+                    if (!own.has(a.name) && o.getAttribute(a.name) !== a.value)
+                        o.setAttribute(a.name, a.value);
+                keep.forEach(c => o.classList.add(c));
+            };
+            const walk = (o, n) => {
+                if (o.nodeType !== n.nodeType || o.nodeName !== n.nodeName)
+                    return false;
+                if (o.nodeType !== Node.ELEMENT_NODE) {
+                    if (o.nodeValue !== n.nodeValue) {
+                        ops.push(() => o.nodeValue = n.nodeValue);
+                        if (o.parentElement && o.parentElement !== old)
+                            changed.push(o.parentElement);
+                    }
+                    return true;
+                }
+                if (o.classList.contains("sw-card-cell")) {
+                    if (o.SwIn !== undefined && o.SwIn === n.SwIn)
+                        return true;
+                    if (o.classList.contains(acts) || n.classList.contains(acts))
+                        return false;
+                    ops.push(() => o.replaceWith(n));
+                    changed.push(n);
+                    return true;
+                }
+                if (!sameAttrs(o, n))
+                    ops.push(() => copyAttrs(o, n));
+                const oc = o.childNodes;
+                const nc = n.childNodes;
+                if (oc.length !== nc.length)
+                    return false;
+                for (let i = 0; i < oc.length; ++i)
+                    if (!walk(oc[i], nc[i]))
+                        return false;
+                return true;
+            };
+            if (!walk(old, item))
+                return null;
+            ops.forEach(f => f());
+            return Array.from(new Set(changed));
         }
 
         /**
@@ -3225,10 +3409,12 @@
                 return null;
             const obj = {};
             t.Cols.forEach((c, i) => obj[c.Name] = Array.isArray(row.Values) ? row.Values[i] : row[c.Name]);
-            return [{
+            //  (the card's actions first, as in the cell menu of the grid; a button captures its own clicks)
+            const acts = actionItems(item.querySelectorAll(".sw-card-cell button.sw-cell-action:not(.sw-table-cardacts)"), item.querySelector(".sw-table-cardacts") || target, true);
+            return safeFirst(acts, [{
                 Text: _TF("Copy row as JSON", "The text of a menu item on a table cell that copies all values of the row as JSON to the clipboard"), Icon: "IconCopy",
                 OnClick: () => Sw.Clipboard.Copy(JSON.stringify(obj, null, 4)),
-            }];
+            }]);
         }
 
         /**
@@ -4822,9 +5008,8 @@
          * icons and actions never get more than their content. When the columns need more than the frame, nothing changes (the grid
          * scrolls sideways).
          * Row actions (UX guide LST-2: always visible, quiet at rest): the Actions column is a real column with the buttons on every row,
-         * pinned at the right edge (UpdatePins). When the columns need more than the frame and a row has three or more actions, the
-         * column shows a narrow row menu button instead (ActMode "menu", sw-table-actmenu, RowActionItems), so the actions never take
-         * the room of the values.
+         * pinned at the right edge (UpdatePins). On mouse screens a row with two or more actions shows a narrow row menu button instead
+         * (sw-table-actmenu, RowActionItems), so the actions never take the room of the values.
          */
         SpreadWidths() {
             const t = this;
@@ -4839,9 +5024,6 @@
             //  filler takes it meanwhile), so a vertical bar that comes with more rows never makes the grid scroll sideways, and the
             //  horizontal bar never takes the height of a row (R1-Table-1: the bars fed each other, the page size flipped)
             const W = t.Scroll.clientWidth - (t.VBarShown() ? 0 : t.BarSize());
-            //  (the row actions mode is decided again: the buttons first)
-            /** @type {?string} The row actions mode on mouse screens: null = the buttons, "menu" = the row menu button (no room). */
-            t.ActMode = null;
             t.UpdateRnw();
             t.E.style.setProperty("--sw-table-fill", "0px");
             g.style.minWidth = "0";
@@ -4900,16 +5082,7 @@
                     t.WidthStyle.textContent = css.join("\n");
                     return true;
                 };
-                if (!shrink(Math.ceil(S - W) + 1) && t.ActMost() > 2) {
-                    //  no room for three or more action buttons per row: the row menu button (a narrow pinned column)
-                    const last = rows[0] ? rows[0].cells[rows[0].cells.length - 1] : null;
-                    const bw = last ? last.offsetWidth : 0;
-                    t.ActMode = "menu";
-                    t.UpdateRnw();
-                    const kw = last ? last.offsetWidth : 0;
-                    if (S - bw + kw > W)
-                        shrink(Math.ceil(S - bw + kw - W) + 1);
-                }
+                shrink(Math.ceil(S - W) + 1);
                 return;
             }
             const R = Math.max(12 * em, Math.min(W * 0.4, 48 * em));
@@ -5027,6 +5200,14 @@
             else
                 g.style.removeProperty("min-width");
             st.setProperty("--sw-table-fill", fill + "px");
+            //  (a pinned actions column is drawn at the frame edge, the filler before it: table.css moves the filler left by its width;
+            //  the exact width, the columns are fractional; set whether pinned or not: UpdatePins may pin it after this)
+            const hc = t.HeadRow.cells;
+            const act = fill > 0 && hc.length ? hc[hc.length - 1].getBoundingClientRect().width : 0;
+            if (act > 0)
+                st.setProperty("--sw-table-actw", act + "px");
+            else
+                st.removeProperty("--sw-table-actw");
             //  (developer guard rail: a shown column that takes no width hides its values, ex: row actions nobody can see or click)
             const dev = typeof Sw.DevMode === "function" ? Sw.DevMode() : !!Sw.DevMode;
             if (dev && Sw.DevWarn) {
@@ -6653,6 +6834,7 @@
                     tr.dataset.swItem = item;
                 else
                     delete tr.dataset.swItem;
+                tr.classList.toggle("sw-table-mark", t.IsMarked(row, get));
                 t.Vis.forEach((v, vi) => {
                     const i = v.Index;
                     const c = v.Col;
@@ -6678,7 +6860,7 @@
                     const next = i + 1 < cols.length ? get(row, i + 1) : undefined;
                     //  As the original: an enum number is shown as the number (a known enum type, EnumNames, has its name in the tool tip)
                     //  and an empty auth column stays empty
-                    Sw.Cells.Update(td, c.Type, value, flash, fmt, next, onRefresh);
+                    Sw.Cells.Update(td, c.Type, value, flash, fmt, next, onRefresh, (c.Props & Props.InvalidZero) !== 0);
                     const en = fmt ? null : enumText(c.Type, value);
                     if (en !== null && en !== String(value))
                         td.title = Sw.Format.JoinNonEmpty("\n\n", (c.Title || c.Name) + ": " + en, td.title);
@@ -6883,25 +7065,60 @@
                     const n = m.SwIconClass ? lineOf(m.SwIconClass) : null;
                     if (n) {
                         const extra = Array.from(m.classList).filter(c => c !== "sw-icon" && c !== "sw-icon-mask" && !/^Icon[A-Z0-9]/.test(c)).join(" ");
+                        //  (the button keeps the icon's name for its menu item, RowActionItems)
+                        m.parentElement.SwIcon = n;
                         m.replaceWith(Sw.Icon(n, extra || undefined));
                     }
                 }
             //  The row action buttons in one box (display: contents in the grid, hidden in the narrow row menu column, a flex row in the
             //  cards; Sw.Cells replaces the children when the actions change, then they are wrapped again)
             if (td.classList.contains(C.Classes.Actions) && td.querySelector(":scope > button.sw-cell-action")) {
-                //  ... and a row menu button (shown instead of the buttons when they have no free room at the row end, table.css
-                //  sw-table-actmenu): it lists the row's actions (CardActions)
+                //  ... and a row menu button (table.css sw-table-actmenu: a row with two or more actions shows its main action, the first
+                //  one that isn't destructive, sw-table-actfirst, and this button for the others, CardActions; a row with one action
+                //  shows that one, sw-table-actone)
+                const acts = Array.from(td.querySelectorAll(":scope > button.sw-cell-action")).filter(b => !b.hidden && b.style.display !== "none");
+                //  (a safe action that can be used now: a disabled one only when no other safe one can)
+                const safe = acts.length > 1 ? acts.filter(b => !b.classList.contains("sw-cell-action-danger") && !b.classList.contains("sw-cell-action-final")) : [];
+                const first = safe.find(b => !b.disabled && b.getAttribute("aria-disabled") !== "true") || safe[0] || null;
+                for (const b of acts)
+                    b.classList.toggle("sw-table-actfirst", b === first);
+                td.classList.toggle("sw-table-actone", acts.length === 1);
+                //  (named with the row, TIP-2; the tool tip says what the menu holds, the main action left out, TIP-1)
+                const actName = b => (b.textContent || b.getAttribute("aria-label") || "").trim();
+                //  (the grid's row menu lists the actions the row doesn't show as a button; the cards' heading menu, the narrow and touch
+                //  layouts list them all)
+                const skipShown = () => this.E.classList.contains("sw-table-actmenu") && !this.E.classList.contains("sw-table-cards") && !this.E.classList.contains("sw-table-narrow");
+                const nameMenu = () => {
+                    const others = acts.filter(b => !skipShown() || b !== first).map(actName).filter(Boolean);
+                    const rowName = this.RowName(td.parentElement);
+                    const more = first
+                        ? (rowName ? _T("More actions for {0}", rowName, "Accessible name of the menu button of a data table row that lists the row's other actions (its main action is a button next to it), {0} names the row")
+                            : _TF("More actions", "Accessible name and tool tip of the menu button of a data table row that lists the row's other actions (its main action is a button next to it)"))
+                        : (rowName ? _T("Actions for {0}", rowName, "Accessible name of the row actions menu of a card of a data table, {0} names the row")
+                            : _TF("Row actions", "Accessible name of the row actions menu of a card of a data table"));
+                    mb.setAttribute("aria-label", more);
+                    mb.title = others.length ? listText(others) : more;
+                };
                 const mb = el("button.sw-table-rowmenu", {
                     type: "button", tabIndex: -1,
-                    attrs: { "aria-haspopup": "menu", "aria-label": _TF("Row actions", "Accessible name of the row actions menu of a card of a data table") },
-                    title: _TF("Row actions", "Accessible name of the row actions menu of a card of a data table"),
+                    attrs: { "aria-haspopup": "menu", "aria-expanded": "false" },
+                    onpointerenter: () => nameMenu(),
+                    onfocus: () => nameMenu(),
                     onclick: ev => {
                         ev.stopPropagation();
-                        this.CardActions(td.parentElement, mb);
+                        if (Sw.BadClick && Sw.BadClick(ev))
+                            return;
+                        mb.setAttribute("aria-expanded", "true");
+                        this.CardActions(td.parentElement, mb, skipShown(),
+                            () => mb.setAttribute("aria-expanded", "false"));
                     },
                 }, lineIcon("kebab"));
                 td.replaceChildren(el("span.sw-table-actbox", null, ...Array.from(td.childNodes)), mb);
+                nameMenu();
             }
+            //  (a cell whose actions went away: the one action mark goes too)
+            else if (td.classList.contains("sw-table-actone") && !td.querySelector("button.sw-cell-action"))
+                td.classList.remove("sw-table-actone");
             //  File type images (ex: MIME mapping, "../icons/ext/php.svg"): the built-in multicolour file type icons, as on the explore
             //  pages, at the icon size of the grid; the extension is the accessible name
             for (const img of td.querySelectorAll("img")) {
@@ -8068,29 +8285,100 @@
         RowActionItems(tr, from) {
             if (!tr || tr.classList.contains("sw-table-actfinal"))
                 return [];
-            return Array.from(tr.querySelectorAll("td button.sw-cell-action"))
-                .filter(b => !b.hidden && b.style.display !== "none")
-                .map(b => ({
-                    Text: b.getAttribute("aria-label") || b.textContent.trim(), Title: b.title || null, Disabled: b.disabled,
-                    Danger: b.classList.contains("sw-cell-action-danger"),
-                    OnClick: () => {
-                        //  (a button the row shows only in its menu (cards, the narrow row end): the place of the action is the menu's
-                        //  button / cell, `SwActFrom`: the focus comes back there, Sw.Cells shows the busy state there; FOC-1, FBK-2)
-                        b.SwActFrom = !b.getClientRects().length && from && from.isConnected ? from : null;
-                        b.click();
-                    },
-                }));
+            return actionItems(tr.querySelectorAll("td button.sw-cell-action"), from, false);
+        }
+
+        /**
+         * Is a row marked: a MarkRow column (C# TableDataMarkRowAttribute, ex: the caller's own account on the Accounts page) holds a true
+         * value (true, 1, "1", "true", any case) for it. The row and its card get sw-table-mark (table.css: an accent edge and tint), so
+         * it is found at a glance; hidden or not, the column only marks.
+         * @param {object} row The row. @param {function(object, number):*} get Reads a value of the row by column index.
+         * @returns {boolean} True when marked.
+         */
+        IsMarked(row, get) {
+            const cols = this.Cols;
+            if (!cols)
+                return false;
+            for (let i = 0; i < cols.length; ++i)
+                if (cols[i].Props & Props.MarkRow) {
+                    const v = get(row, i);
+                    if (v === true || v === 1 || /^(1|true)$/i.test(String(v ?? "")))
+                        return true;
+                }
+            return false;
+        }
+
+        /**
+         * Template cards (`${+Actions}`): the row actions are one menu button instead of the buttons (`button.sw-table-cardacts`; the
+         * buttons stay in a hidden box, the menu runs them with their confirmations), so a row of labelled buttons never runs out of the
+         * card. In a card with a head (`.sw-card-lead` / `.sw-card-head`) it is a kebab at the end of the head (top right, where a card's
+         * menu is looked for: `.sw-table-cardkebab`), also for a single action, and the foot that held only the actions goes away, so the
+         * actions don't take a row of their own; without a head two or more actions are an "Actions" button in place of the buttons, a
+         * single action stays a button.
+         * @param {HTMLElement} item The card item.
+         */
+        CardActMenu(item) {
+            const C = Sw.Cells;
+            for (const c of item.querySelectorAll(".sw-card-cell." + C.Classes.Actions)) {
+                const bs = Array.from(c.querySelectorAll(":scope > button.sw-cell-action")).filter(b => !b.hidden && b.style.display !== "none");
+                const head = item.querySelector(".sw-card-lead, .sw-card-head");
+                //  (with a head even a single action goes to the kebab: no row of its own; without one a single action stays a button)
+                if (bs.length < (head ? 1 : 2))
+                    continue;
+                const name = item.dataset.swName || "";
+                const text = _TF("Actions", "Text of the button on a card of a data table that opens the menu with the actions of the item (ex: Copy key, Remove)");
+                const label = name ? _T("Actions for {0}", name, "Accessible name of the row actions menu of a card of a data table, {0} names the row") : text;
+                //  (the tool tip says what the menu holds, TIP-1)
+                const names = bs.map(b => (b.textContent || b.getAttribute("aria-label") || "").trim()).filter(Boolean);
+                const box = el("span.sw-table-cardactbox", { attrs: { hidden: "" } }, ...Array.from(c.childNodes));
+                if (head) {
+                    c.replaceChildren(box);
+                    //  (the foot held only the actions: it takes no room)
+                    const foot = c.closest(".sw-card-foot");
+                    //  (also a foot with several Actions cells: each holds only its hidden box once moved)
+                    if (foot && Array.from(foot.childNodes).every(n => n === c || (n.nodeType === Node.TEXT_NODE && !n.textContent.trim())
+                        || (n.nodeType === Node.ELEMENT_NODE && n.classList.contains(C.Classes.Actions) && n.childElementCount === 1 && n.firstElementChild.classList.contains("sw-table-cardactbox"))))
+                        foot.classList.add("sw-table-cardfoot-empty");
+                    //  (one menu per card: the actions of a second Actions cell join the menu that is there)
+                    const there = head.querySelector(":scope > .sw-table-cardkebab");
+                    if (there && there.SwBoxes) {
+                        there.SwBoxes.push(box);
+                        there.SwNames.push(...names);
+                        there.title = listText(there.SwNames);
+                        continue;
+                    }
+                }
+                const mb = head
+                    ? el("button.sw-table-cardacts.sw-table-cardkebab", { type: "button", title: names.length ? listText(names) : text, attrs: { "aria-label": label } }, lineIcon("kebab"))
+                    : el("button.sw-cell-action.sw-table-cardacts", { type: "button", attrs: { "aria-label": label } }, lineIcon("kebab"), el("span", { text: text }));
+                /** @type {Array<HTMLElement>} The hidden boxes with the buttons the menu lists. */
+                mb.SwBoxes = [box];
+                /** @type {Array<string>} The names of the actions, for the tool tip. */
+                mb.SwNames = names;
+                if (head)
+                    head.append(mb);
+                else
+                    c.replaceChildren(box, mb);
+                Sw.MenuButton(mb, () => safeFirst(actionItems(mb.SwBoxes.flatMap(x => Array.from(x.querySelectorAll(":scope > button.sw-cell-action"))), mb, true), []), {
+                    Menu: { Align: "start", Label: mb.getAttribute("aria-label") },
+                });
+            }
         }
 
         /**
          * The row actions menu of a card: the kebab in the card heading lists the row's actions (the same buttons, with
-         * their confirmations), so the actions are found on touch screens without opening the card.
+         * their confirmations), so the actions are found on touch screens without opening the card. The grid's row menu (sw-table-actmenu)
+         * lists the actions the row doesn't show as a button.
          * @param {HTMLTableRowElement} tr The row.
          * @param {HTMLElement} at The anchor.
+         * @param {boolean} [skipShown] Leave out the row's main action that the grid shows as a button (sw-table-actfirst).
+         * @param {function():void} [onClose] Called when the menu closes (ex: the menu button's aria-expanded).
          */
-        CardActions(tr, at) {
+        CardActions(tr, at, skipShown, onClose) {
             const t = this;
-            const acts = t.RowActionItems(tr, at);
+            const acts = skipShown && tr && !tr.classList.contains("sw-table-actfinal")
+                ? actionItems(tr.querySelectorAll("td button.sw-cell-action:not(.sw-table-actfirst)"), at, false)
+                : t.RowActionItems(tr, at);
             const more = [];
             if (!acts.length && tr.classList.contains("sw-table-actfinal") && tr.SwDone)
                 more.push({ Text: tr.SwDone.textContent, Title: tr.SwDone.title, Disabled: true });
@@ -8107,6 +8395,7 @@
             Sw.Menu.Show(at, items, {
                 Align: "end",
                 Label: name ? _T("Actions for {0}", name, "Accessible name of the row actions menu of a card of a data table, {0} names the row") : _TF("Row actions", "Accessible name of the row actions menu of a card of a data table"),
+                OnClose: onClose || undefined,
             });
         }
 
@@ -8384,12 +8673,12 @@
             const last = t.Vis && t.Vis.length > 1 ? t.Vis[t.Vis.length - 1].Col : null;
             const isAct = !!last && /^Actions(;|$)/.test(String(last.Format || "")) && !!row;
             //  The actions are a real column with the buttons on every row, quiet at rest (UX guide LST-2: always visible; the earlier
-            //  hover-only gutter of 0 px hid them, CMP-B1 / B3). On mouse screens without room for three or more buttons per row
-            //  (SpreadWidths, ActMode "menu") the column shows a narrow row menu button instead (sw-table-actmenu); one or two
-            //  actions always stay buttons, so a single Kill is one click, not a one item menu
+            //  hover-only gutter of 0 px hid them, CMP-B1 / B3). On mouse screens a row with two or more actions shows a narrow row
+            //  menu button instead (sw-table-actmenu: a row of labelled buttons took more room than the values); a single action
+            //  stays a button, so a single Kill is one click, not a one item menu
             const E = t.E.classList;
             const mouse = isAct && !E.contains("sw-table-narrow") && !!window.matchMedia && window.matchMedia("(hover: hover)").matches;
-            E.toggle("sw-table-actmenu", mouse && t.ActMode === "menu" && t.ActMost() > 2);
+            E.toggle("sw-table-actmenu", mouse && t.ActMost() > 1);
             const actW = isAct ? row.cells[row.cells.length - 1].offsetWidth : 0;
             /** @type {number} The width of the pinned row actions column (0 = not pinned; UpdateEdges keeps the right edge cue left of it). */
             t.ActPinW = actW > 0 && actW <= t.Scroll.clientWidth / 3 ? actW : 0;
@@ -8598,10 +8887,13 @@
                     ctl.Inverts.push(inv);
                     ctl.Cases.push(cs);
                     //  data-label: the column title of the control in the card layout (table.css)
+                    //  (a column without filters, ex: the row actions: its controls are hidden, table.css sw-table-fnone, so they never set
+                    //  the column's width)
                     const lab = { "data-label": label };
-                    rOps.append(el("td", { attrs: lab }, sel));
-                    rVal.append(el("td", { attrs: lab }, input));
-                    rFlags.append(el("td", { attrs: lab }, inv, cs));
+                    const tdc = any ? "td" : "td.sw-table-fnone";
+                    rOps.append(el(tdc, { attrs: lab }, sel));
+                    rVal.append(el(tdc, { attrs: lab }, input));
+                    rFlags.append(el(tdc, { attrs: lab }, inv, cs));
                 });
                 rows.push(rOps, rVal, rFlags);
             });
@@ -9188,7 +9480,12 @@
          */
         async CellMenu(target) {
             const t = this;
-            const td = target && target.closest ? target.closest("td") : null;
+            let td = target && target.closest ? target.closest("td") : null;
+            //  (the empty row end, the filler drawn by the row itself: the menu of the row, as on the row number)
+            if (!td && target && target.closest) {
+                const r = target.closest("tr");
+                td = r && r.parentElement === t.Body ? r.cells[0] : null;
+            }
             if (!td || !t.Body.contains(td))
                 return null;
             const tr = td.parentElement;

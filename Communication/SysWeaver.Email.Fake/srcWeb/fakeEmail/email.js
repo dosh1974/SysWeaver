@@ -1060,15 +1060,14 @@
             Body: $("cBody").value,
             IsHtml: State.format === "html",
         };
-        //  Sending: the dialog is busy (one send; a close attempt gives the "still working" cue) and leaving the page asks first
-        //  (UX guide SAF-10: work that stops with the page)
+        //  Sending: the dialog is busy (one send; a close attempt gives the "still working" cue); leaving the page doesn't ask: the
+        //  service sends it once it has the request (UX guide SAF-10: only work that stops with the page asks)
         State.sending = true;
         const p = call(isIn ? "FakeIncoming" : "SendEmail", req);
         dlg.SetBusy(p, {
             Text: _TF("Sending the email…", "Announced while the fake email composer sends the email"),
             CloseText: _TF("Close (the email may still be sent)", "Button of the fake email composer that appears when sending takes long: closes the dialog, the request goes on"),
         });
-        Sw.Page.SetDirty("fakeEmail.send", _TF("The email may not be sent.", "Text of the question 'Leave this page?' while a fake email is being sent"), { Work: true });
         try {
             const id = await p;
             //  FakeIncoming answers the id of the new email: no id = not sent (the form shows this once, the values stay); SendEmail
@@ -1090,7 +1089,6 @@
         }
         finally {
             State.sending = false;
-            Sw.Page.ClearDirty("fakeEmail.send");
         }
     }
 

@@ -19,7 +19,7 @@
  *    yet, with the "Withdraw invitation" row action (Api/auth/CancelInvitation); the tab badge is the number of pending invitations.
  * The page opens on the tab of the url (?tab=invitations, so InviteUser.html can link to it); the chosen tab is kept in the page state
  * (Sw.History), so Back to this page (and a reload) shows the tab the user left, while a new visit from the menu starts on Users.
- * The built-in users of the server configuration (SimpleAuthorizer) are a separate page: Administration > Built-in users.
+ * The built-in users of the server configuration (SimpleAuthorizer) are a separate page: Administration > Accounts.
  *
  * Load order: ../sw/core.js, ../sw/ui.js, ../edit/Edit.js, ../explore/table.js (Sw.Table), then this file; started by
  * `<body onload="usersMain()">`. Globals defined: `usersMain`.
@@ -320,7 +320,7 @@ function usersMain() {
             Type: "fill",
             Compact: false,
             Title: _TF("Users", "Title of the users page (the user accounts of the site)"),
-            Description: _TF("The user accounts of this site. The users of the service configuration are under Built-in users.", "Description of the users page"),
+            Description: _TF("The user accounts of this site. The users of the service configuration and the API keys are under Accounts.", "Description of the users page"),
         });
         const [canInvite, canReset, canDelete] = await Promise.all([
             Sw.Access.CanCall(root + "Api/auth/InviteUser"),

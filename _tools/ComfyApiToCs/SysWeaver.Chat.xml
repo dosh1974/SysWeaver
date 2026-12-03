@@ -91,6 +91,11 @@
             The site root relative prefix of the chat files (the files of a chat, ex: what the AI made, "file/AI/..." relative to the chat page).
             </summary>
         </member>
+        <member name="M:SysWeaver.Chat.ChatDataViews.IsContent(System.String,System.Collections.Generic.IReadOnlyList{System.String})">
+            <summary>
+            True if a site root relative path is user / chat content (starts with one of the <see cref="M:SysWeaver.Chat.ChatDataViews.ContentPrefixes(SysWeaver.MicroService.ServiceManager)"/>, case insensitive)
+            </summary>
+        </member>
         <member name="M:SysWeaver.Chat.ChatDataViews.ContentPrefixes(SysWeaver.MicroService.ServiceManager)">
             <summary>
             Get the site root relative url prefixes of user / chat content (files, not application pages): the chat files and the user storage
@@ -401,6 +406,22 @@
             </summary>
             <param name="guid">The authenticated users guid</param>
             <returns>True if the message is only visible to the supplied user</returns>
+        </member>
+        <member name="M:SysWeaver.Chat.ChatMessage.IsPrivateTo(System.String)">
+            <summary>
+            Check if this message is addressed to a specific user only (not a public message, unlike <see cref="M:SysWeaver.Chat.ChatMessage.IsFor(System.String)"/> that is also true for
+            messages to everyone)
+            </summary>
+            <param name="guid">The authenticated users guid</param>
+            <returns>True if the message is only for that user</returns>
+        </member>
+        <member name="M:SysWeaver.Chat.ChatMessage.IsAuthor(System.String)">
+            <summary>
+            Check if a signed in user posted this message: the server sets <see cref="F:SysWeaver.Chat.ChatMessage.FromImage"/> to the user image url of the poster, and that
+            url holds the user guid (<see cref="M:SysWeaver.Auth.Authorization.GuidFromUserImage(System.String)"/>)
+            </summary>
+            <param name="guid">The authenticated users guid</param>
+            <returns>True if the user posted the message</returns>
         </member>
         <member name="M:SysWeaver.Chat.ChatMessage.GetTo">
             <summary>

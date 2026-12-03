@@ -1483,16 +1483,14 @@
                 Run: async () => {
                     const h = U.UserHtml(email.Get());
                     status.Set(_TH("Sending invitation to {0} ..", h, "Message disaplyed when an invitation to join the site is being sent.{0} is replaced with the email address"), "info", { Html: true });
-                    //  Leaving while it is sent asks first (UX guide SAF-10: work that stops with the page)
+                    //  Leaving while it is sent doesn't ask: the service sends it once it has the request (UX guide SAF-10)
                     sending = true;
                     markDirty();
-                    Sw.Page.SetDirty("invite.send", _T("The invitation to {0} is being sent: if you leave now, it may not be sent.", A.Trim(email.Get()), "Text of the question 'Leave this page?' while an invitation is being sent.{0} is replaced with the email address"), { Work: true });
                     try {
                         if (!await UM.Invite(email.Get(), name.Get(), tokens ? tokens.Get() : null))
                             return false;
                     }
                     finally {
-                        Sw.Page.ClearDirty("invite.send");
                         //  (not sent: the form is unsent again and asks before leaving; sent: `sent` clears it below)
                         sending = false;
                         markDirty();

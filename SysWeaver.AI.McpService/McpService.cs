@@ -224,6 +224,7 @@ namespace SysWeaver.AI
                 Tool = tool;
                 Auth = overrideAuth ?? tool.Auth;
                 IsAuthOverridden = overrideAuth != null;
+                Instance = instance;
                 Service = (instance?.GetType() ?? method.DeclaringType)?.FullName;
                 Method = method;
                 IsWebApi = isWebApi;
@@ -248,6 +249,11 @@ namespace SysWeaver.AI
             /// Non null if the tool returns a file (a WebApiRawAttribute method with binary output), the file is attached to the tool result
             /// </summary>
             public readonly FileOutput File;
+
+            /// <summary>
+            /// The instance that implements the tool, null for a static method
+            /// </summary>
+            public readonly Object Instance;
             public readonly String Service;
             public readonly MethodInfo Method;
             public readonly bool IsWebApi;
@@ -495,7 +501,7 @@ namespace SysWeaver.AI
 
         /// <summary>
         /// Check if the auth of a method passes an auth filter (see <see cref="AddWebApiTools(object, bool, IReadOnlySet{string}, string)"/>):
-        /// open methods (no auth) are always included, methods that any logged in user may use are included if the filter contains "",
+        /// open methods (no auth) are always included, methods that any logged in user may use ("" or a "*" token) are included if the filter contains "" or "*",
         /// methods that no one may use ("-") are included if the filter contains "-", else the method is included if any of its tokens is in the filter.
         /// </summary>
         /// <param name="auth">The required tokens of the method (as returned by Authorization.GetRequiredTokens)</param>
@@ -507,10 +513,11 @@ namespace SysWeaver.AI
                 return true;
             if (ReferenceEquals(auth, AuthTools.NoAuth))
                 return filter.Contains("-");
+            var anyUser = filter.Contains("") || filter.Contains(Authorization.AnyUserToken);
             if (auth.Count <= 0)
-                return filter.Contains("");
+                return anyUser;
             foreach (var x in auth)
-                if (filter.Contains(x))
+                if (filter.Contains(x) || (anyUser && (x == Authorization.AnyUserToken)))
                     return true;
             return false;
         }
@@ -902,6 +909,122 @@ namespace SysWeaver.AI
                 };
             }).ToList();
             return TableDataTools.GetTyped(r, 10000, rows, "MCP tools at " + endPoint.ToQuoted());
+        }
+
+        /// <summary>
+        /// A module (a service instance) whose tools are served by the MCP end point, a row of <see cref="ModuleTable(TableDataRequest)"/>
+        /// </summary>
+        [TableDataDefaultOrder(nameof(Name))]
+        [TableDataPrimaryKey(nameof(Key))]
+        public sealed class ModuleRow
+        {
+            /// <summary>
+            /// The type and instance name, identifies the row
+            /// </summary>
+            [TableDataHide]
+            public String Key;
+
+            /// <summary>
+            /// The short name of the type of the service, ex: "ServiceManager"
+            /// </summary>
+            public String Name;
+
+            /// <summary>
+            /// The name of the instance, null for an instance without a name
+            /// </summary>
+            public String Instance;
+
+            /// <summary>
+            /// The number of [WebApi] methods served as tools
+            /// </summary>
+            public int Apis;
+
+            /// <summary>
+            /// The number of AI tools (methods with an AiToolAttribute or AiUseAttribute) served
+            /// </summary>
+            public int AiTools;
+
+            /// <summary>
+            /// The number of calls of the tools of the module
+            /// </summary>
+            public long Calls;
+
+            /// <summary>
+            /// The number of calls of the tools of the module that failed
+            /// </summary>
+            public long Errors;
+
+            /// <summary>
+            /// When a tool of the module was last called (UTC), null if never
+            /// </summary>
+            public DateTime? LastCall;
+
+            /// <summary>
+            /// The full name of the type of the service
+            /// </summary>
+            public String Type;
+        }
+
+        /// <summary>
+        /// The names of the instances whose tools are served (temporary servers, the service manager is used otherwise), key is the instance
+        /// </summary>
+        readonly ConcurrentDictionary<Object, String> InstanceNames = new(ReferenceEqualityComparer.Instance);
+
+        /// <summary>
+        /// The modules (service instances) whose tools are served by the MCP end point, with the number of API's and AI tools and their usage.
+        /// If the Param of the request is the guid of a temporary server (see CreateTempServer), the modules of that server are returned instead.
+        /// Shown on the MCP debug page (Admin > MCP debug).
+        /// </summary>
+        /// <param name="r">Table request parameters (paging, sorting, filtering)</param>
+        /// <returns>A table with one row per module</returns>
+        [WebApi]
+        [WebApiAuth(Roles.Admin)]
+        [WebApiClientCache(4)]
+        public TypedTableData<ModuleRow> ModuleTable(TableDataRequest r)
+            => (TryGetTempServer(r?.Param)?.Service ?? this).GetModuleTable(r);
+
+        TypedTableData<ModuleRow> GetModuleTable(TableDataRequest r)
+        {
+            Dictionary<Object, String> names = new(ReferenceEqualityComparer.Instance);
+            var man = Manager;
+            if (man != null)
+                foreach (var x in man.OrderedUniqueInfoInstances)
+                    if ((x.Key != null) && !String.IsNullOrWhiteSpace(x.Value?.Name))
+                        names[x.Key] = x.Value.Name.Trim();
+            foreach (var x in InstanceNames)
+                names[x.Key] = x.Value;
+            var rows = Tools.Values.GroupBy(x => x.Instance ?? x.Method.DeclaringType, ReferenceEqualityComparer.Instance).Select(g =>
+            {
+                var key = g.Key;
+                var type = key as Type ?? key.GetType();
+                names.TryGetValue(key, out var instanceName);
+                long last = 0;
+                int apis = 0;
+                long calls = 0;
+                long errors = 0;
+                foreach (var x in g)
+                {
+                    if (x.IsWebApi)
+                        ++apis;
+                    calls += Interlocked.Read(ref x.Calls);
+                    errors += Interlocked.Read(ref x.Errors);
+                    last = Math.Max(last, Interlocked.Read(ref x.LastCallTicks));
+                }
+                return new ModuleRow
+                {
+                    //  (two unnamed instances of a type are told apart by their identity)
+                    Key = String.Concat(type.FullName, "|", instanceName, "|", System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(key).ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                    Name = type.Name,
+                    Instance = instanceName,
+                    Apis = apis,
+                    AiTools = g.Count() - apis,
+                    Calls = calls,
+                    Errors = errors,
+                    LastCall = last == 0 ? null : new DateTime(last, DateTimeKind.Utc),
+                    Type = type.FullName,
+                };
+            }).ToList();
+            return TableDataTools.GetTyped(r, 10000, rows, "MCP modules at " + ("/" + Url).ToQuoted());
         }
 
         /// <summary>

@@ -33,10 +33,13 @@ namespace SysWeaver.Media.Psd
         /// <param name="fromFilename">Optional file name, only used in the exception message.</param>
         /// <returns>The RGBA image (R, G, B, A byte order, stride = width * 4).</returns>
         /// <exception cref="NotSupportedException">The document is not RGB, or the bit depth is not 8 or 16.</exception>
+        /// <exception cref="InvalidOperationException">The layer is not the composite image and the file was loaded without the layer image data (see <see cref="LoadContext.LoadLayerImageData"/>).</exception>
         public static ImageData32 DecodeLayer(Layer layer, String fromFilename = null)
         {
-            layer.CreateMissingChannels();
             var psd = layer.PsdFile;
+            if ((layer != psd.BaseLayer) && !psd.HasLayerImageData)
+                throw new InvalidOperationException("The layer \"" + layer.Name + "\" can't be decoded, the file was loaded without the layer image data (LoadContext.LoadLayerImageData)");
+            layer.CreateMissingChannels();
             String id = fromFilename == null ? String.Join("", '"', layer.Name, '"') : (layer == psd.BaseLayer ? String.Join("", '"', fromFilename, '"') : String.Join("", '"', layer.Name, "\" in \"", fromFilename, '"'));
             var width = layer.Rect.Width;
             var heigth = layer.Rect.Height;
@@ -334,9 +337,10 @@ namespace SysWeaver.Media.Psd
         /// <param name="filename">The PSD file.</param>
         /// <param name="onLayer">Called for each layer, return false to stop.</param>
         /// <returns>False if <paramref name="onLayer"/> returned false, else true.</returns>
-        public static bool OnPsdLayers(String filename, Func<PsdFile, Layer, bool> onLayer)
+        /// <param name="loadLayerImageData">True to load the image data of the layers (needed to decode a layer with <see cref="DecodeLayer"/>), see <see cref="LoadContext.LoadLayerImageData"/>.</param>
+        public static bool OnPsdLayers(String filename, Func<PsdFile, Layer, bool> onLayer, bool loadLayerImageData = false)
         {
-            PsdFile t = new PsdFile(filename, new LoadContext());
+            PsdFile t = new PsdFile(filename, new LoadContext { LoadLayerImageData = loadLayerImageData });
             foreach (var l in t.Layers)
                 if (!onLayer(t, l))
                     return false;
@@ -349,9 +353,10 @@ namespace SysWeaver.Media.Psd
         /// <param name="filename">The PSD file.</param>
         /// <param name="onLayer">Called for each layer, return false to stop.</param>
         /// <returns>The RGBA composite image, or null if <paramref name="onLayer"/> returned false.</returns>
-        public static ImageData32 GetImageAndProcessPsdLayers(String filename, Func<PsdFile, Layer, bool> onLayer)
+        /// <param name="loadLayerImageData">True to load the image data of the layers (needed to decode a layer with <see cref="DecodeLayer"/>), see <see cref="LoadContext.LoadLayerImageData"/>.</param>
+        public static ImageData32 GetImageAndProcessPsdLayers(String filename, Func<PsdFile, Layer, bool> onLayer, bool loadLayerImageData = false)
         {
-            PsdFile t = new PsdFile(filename, new LoadContext());
+            PsdFile t = new PsdFile(filename, new LoadContext { LoadLayerImageData = loadLayerImageData });
             foreach (var l in t.Layers)
                 if (!onLayer(t, l))
                     return null;

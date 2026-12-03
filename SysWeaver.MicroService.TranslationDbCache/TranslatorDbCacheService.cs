@@ -395,7 +395,7 @@ namespace SysWeaver.MicroService
                 if (DateTime.UtcNow.Ticks < res.Expiration)
                 {
                     Interlocked.Increment(ref DbCacheCount);
-                    var data = DbTranslation.FromBlob(res.Translated);
+                    var data = res.Translated;
                     if (RebuildInputs)
                         await c.UpsertAsync(new DbInput
                         {
@@ -443,7 +443,7 @@ namespace SysWeaver.MicroService
             Interlocked.Increment(ref CacheMissCount);
             var now = DateTime.UtcNow;
             var time = now.Ticks;
-            res.Translated = DbTranslation.ToBlob(translated);
+            res.Translated = translated;
             res.Time = time;
             var exp = now.AddTicks(DbCacheDurations[(int)retention] + GetRandomTicks()).Ticks;
             res.Expiration = exp;
@@ -507,15 +507,14 @@ namespace SysWeaver.MicroService
         [WebMenuTable(null, "Data/Translator/{0}", "Cached translations", "Translations stored in the database cache", null, 3)]
         public async Task<TableData> TranslationsTable(TableDataRequest r)
         {
-            //  MIGRATION: the computed IsManual column is served by DbTableData (ServeComputed). The text cells are not cut and the filters on indexed columns that
-            //  don't seek (Contains, EndsWith, NotEqual, NoneOf) are allowed like before (AllowUnindexed). Still new: a 10 s timeout, the EXPLAIN guard and the cap on
+            //  MIGRATION: the computed IsManual column is served by DbTableData (ServeComputed). The text cells are not cut, Text / Translated take every filter
+            //  ([DbAllowFilter]: Contains, EndsWith, NotEqual, NoneOf like before), the other columns seek only. Still new: a 10 s timeout, the EXPLAIN guard and the cap on
             //  the skip (MaxSkip), refused requests throw DbTableDataRefusedException (old GetAsTableData: none of these, bad filters were ignored)
             return await DbTableData.GetAsync(Db.Table<DbInput>(), r, o =>
             {
+                o.Legacy();              // MIGRATION: the old DbData limits (DbTableDataOptions.Legacy)
                 o.RefreshRate = 30000;
                 o.MaxAllowedRows = 100000;
-                o.AllowUnindexed = true;
-                o.MaxCellBytes = 65536;
             }).ConfigureAwait(false);
         }
 
@@ -551,7 +550,7 @@ namespace SysWeaver.MicroService
                 Time = new DateTime(inp.Time, DateTimeKind.Utc),
                 To = inp.To,
                 ToName = IsoLanguage.TryGetName(inp.To)?.Name,
-                Translated = DbTranslation.FromBlob(tr.Translated),
+                Translated = tr.Translated,
                 ContentType = (TranslationContentTypes)inp.ContentType,
                 ServiceName = inp.Service,
                 UserName = inp.User,
@@ -597,7 +596,7 @@ namespace SysWeaver.MicroService
             if (!r.OriginalTranslation.FastEquals(inp.Translated))
                 throw new Exception("The translation have changed, validate that your new translation should be used!");
             inp.Translated = text;
-            tr.Translated = DbTranslation.ToBlob(text);
+            tr.Translated = text;
             var now = DateTime.UtcNow.Ticks;
             inp.Time = now;
             tr.Time = now;
@@ -627,7 +626,8 @@ namespace SysWeaver.MicroService
         public async Task<bool> DeleteTranslation(String key, HttpServerRequest context)
         {
             await using var db = await Db.OpenAsync().ConfigureAwait(false);
-            await using var dbt = await db.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+            //  MIGRATION: isolation: was BeginTransactionAsync() = REPEATABLE READ (server default), DbTxMode.Snapshot keeps REPEATABLE READ
+            await using var dbt = await db.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
             await db.DeleteAsync<DbInput>(x => x.Hash == key).ConfigureAwait(false);
             await db.DeleteAsync<DbTranslation>(x => x.Hash == key).ConfigureAwait(false);
             await dbt.CommitAsync().ConfigureAwait(false);

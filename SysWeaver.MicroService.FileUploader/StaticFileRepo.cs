@@ -233,13 +233,14 @@ namespace SysWeaver.MicroService
                                 try
                                 {
                                     bool didDelete = false;
-                                    foreach (var f in Directory.GetFiles(d))
+                                    //  The times are from the enumeration, only read again for the files to delete
+                                    foreach (var f in new DirectoryInfo(d).GetFiles())
                                     {
                                         try
                                         {
-                                            if (new FileInfo(f).LastAccessTimeUtc < lastAccess)
+                                            if (PathExt.IsUnusedSince(f, lastAccess))
                                             {
-                                              var ex = await PathExt.TryDeleteFileAsync(f).ConfigureAwait(false);
+                                                var ex = await PathExt.TryDeleteFileAsync(f.FullName).ConfigureAwait(false);
                                                 if (ex == null)
                                                 {
                                                     ++delCount;
@@ -276,13 +277,14 @@ namespace SysWeaver.MicroService
                         }
                         else
                         {
-                            foreach (var f in Directory.GetFiles(folder))
+                            //  The times are from the enumeration, only read again for the files to delete
+                            foreach (var f in new DirectoryInfo(folder).GetFiles())
                             {
                                 try
                                 {
-                                    if (new FileInfo(f).LastAccessTimeUtc < lastAccess)
+                                    if (PathExt.IsUnusedSince(f, lastAccess))
                                     {
-                                        var ex = await PathExt.TryDeleteFileAsync(f).ConfigureAwait(false);
+                                        var ex = await PathExt.TryDeleteFileAsync(f.FullName).ConfigureAwait(false);
                                         if (ex == null)
                                         {
                                             ++delCount;
@@ -458,7 +460,7 @@ namespace SysWeaver.MicroService
                         {
                             if (FileHash.GetHash(fullName).FastEquals(hash))
                             {
-                                fi.LastAccessTimeUtc = DateTime.UtcNow;
+                                PathExt.TouchAccess(fi);
                                 String url = null;
                                 if (ServeFiles)
                                     url = String.Join('/', WebFolder, uri);
@@ -489,7 +491,7 @@ namespace SysWeaver.MicroService
                             {
                                 if (DecompressedFileHash.GetHash(comp) == hash)
                                 {
-                                    new FileInfo(comp).LastAccessTimeUtc = DateTime.UtcNow;
+                                    PathExt.TouchAccess(new FileInfo(comp));
                                     String url = null;
                                     if (ServeFiles)
                                         url = String.Join('/', WebFolder, uri);
@@ -593,7 +595,7 @@ namespace SysWeaver.MicroService
             using (s)
             {
                 EnsureFolder(Path.GetDirectoryName(fileName));
-                using (var fs = new FileStream(fileName, FileMode.Create, FileAccess.Write))
+                using (var fs = new FileStream(fileName, FileMode.Create, FileAccess.Write, FileShare.Read, 1 << 16, FileOptions.Asynchronous))
                 {
                     //  Never write more than the announced (and accepted) length (pre compressed data is smaller, the client only compresses if it's smaller)
                     var ls = new MaxLengthWriteStream(fs, length);

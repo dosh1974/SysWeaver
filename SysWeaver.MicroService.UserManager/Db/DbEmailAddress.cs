@@ -32,14 +32,16 @@ namespace SysWeaver.MicroService.Db
         /// The random value of the row (replaced on every change)
         /// </summary>
         [DbNotNull]
-        [DbBinary(Compressor = null)]
+        [DbBinary]   // stored with a DbBinaryHeader (zstd when smaller); values without one (other code) get it on the first ensure
+        [DbLength(16777215)]   // MIGRATION: the legacy column type of the old DbSimpleStack (no DDL needed on existing tables, new tables get the same type)
         public byte[] Rnd { get; set; }
 
         /// <summary>
         /// The encrypted e-mail address (original casing)
         /// </summary>
         [DbNotNull]
-        [DbBinary(Compressor = null)]
+        [DbBinary]   // stored with a DbBinaryHeader (zstd when smaller); values without one (other code) get it on the first ensure
+        [DbLength(16777215)]   // MIGRATION: the legacy column type of the old DbSimpleStack (no DDL needed on existing tables, new tables get the same type)
         public byte[] Enc { get; set; }
 
         /// <summary>

@@ -3423,6 +3423,11 @@ html.SwMobile:not([data-density]) :is(.sw-button.sw-small, .sw-chip, .sw-chip-re
     margin-bottom: 0;
 }
 
+/* Markdown free text in a rich card (`<div class="sw-card-text sw-md">${-Name}</div>`): as tall as its text */
+.sw-card-text.sw-md {
+    min-height: 0;
+}
+
 /* Label and value lines: <dl class="sw-card-fields"><dt>Label</dt><dd>Value</dd></dl> */
 .sw-card-fields {
     display: grid;
@@ -3555,6 +3560,36 @@ html.SwMobile:not([data-density]) :is(.sw-button.sw-small, .sw-chip, .sw-chip-re
         width: 1.375rem;
         height: 1.375rem;
     }
+
+/* A picture that fills the tile (ex: a user icon, `${+Icon}`), not a symbol on the tone */
+.sw-card-tile.sw-card-pic {
+    background: var(--sw-surface-sunken);
+}
+
+    .sw-card-tile.sw-card-pic :is(img, svg:not(.sw-icon)) {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+    }
+
+    .sw-card-tile.sw-card-pic :is(a, span):has(img) {
+        display: contents;
+    }
+
+    /* (a table cell picture, cells.js Img, fills the tile: important, the renderer sets its cell size limits inline, ex: 48 x 24 px, which
+       cut a square user picture to a strip) */
+    .sw-card-tile.sw-card-pic img.sw-cell-img {
+        max-width: none !important;
+        max-height: none !important;
+    }
+
+/* A picture with its own corners or border (TableDataImg rounding / border, ex: a round user picture): the picture is the shape, the
+   tile neither clips it to its own corners nor shows a background around it, and its border shows outside */
+.sw-card-tile.sw-card-pic:has(img:is(.sw-cell-img-round, .sw-cell-img-border)) {
+    overflow: visible;
+    border-radius: 0;
+    background: transparent;
+}
 
 .sw-card-tile.sw-card-mono {
     display: block;
@@ -3789,11 +3824,24 @@ html.SwMobile:not([data-density]) :is(.sw-button.sw-small, .sw-chip, .sw-chip-re
     white-space: normal;
 }
 
-/* Tags in a card are facts: quiet, a status keeps the colour */
-.sw-card-rich .sw-tag {
+/* Tags written in a card are facts: quiet, a status keeps the colour. The tags of a Tags value (cells.js Tags, .sw-fmt-Tags: ex: the roles
+   of an account) are data: they look as in the table's cells, so a value looks the same in the grid and on its card */
+.sw-card-rich .sw-tag:not(.sw-fmt-Tags *) {
     border: 1px solid var(--sw-border-strong);
     background: var(--sw-surface-sunken);
     color: var(--sw-text);
+}
+
+/* (and their size: the tag size of a table cell, .sw-tag 0.85em of the value's text, which the facts' "dd *" inherit would undo) */
+.sw-card-rich .sw-facts dd .sw-fmt-Tags .sw-tag {
+    font-size: 0.85em;
+}
+
+/* (a kind tag with a look keeps its colour and icon: cells.css .sw-tag-tone, ex: the kind of an account on its card) */
+.sw-card-rich .sw-tag.sw-tag-tone:not(.sw-fmt-Tags *) {
+    border-color: color-mix(in srgb, var(--sw-tag-tone) 55%, transparent);
+    background: color-mix(in srgb, var(--sw-tag-tone) 16%, transparent);
+    color: color-mix(in oklab, var(--sw-tag-tone) 55%, var(--sw-text));
 }
 
 /* Technical details on demand: <details class="sw-card-more"><summary>...</summary>...</details> */
@@ -5695,6 +5743,20 @@ a.sw-link.sw-link-ext.sw-link-image .sw-link-ext-icon {
     vertical-align: middle;
 }
 
+/* An image with a border (cells.js Img, formats[8] / TableDataImg border, --sw-cell-img-bw its width; ex: a user picture): an outline in the
+   theme's border colour (no layout change), wider and stronger while its link is hovered, as the user picture of the app's user menu.
+   Its corners follow the image (border-radius, TableDataImg rounding) */
+.sw-cell-img.sw-cell-img-border {
+    outline: var(--sw-cell-img-bw, 1px) solid var(--sw-border);
+}
+
+@media (hover: hover) {
+    a:hover > .sw-cell-img.sw-cell-img-border {
+        outline-width: calc(var(--sw-cell-img-bw, 1px) + 1px);
+        outline-color: var(--sw-border-strong);
+    }
+}
+
 /* The value shown instead of a picture that can't be loaded (cells.js Img): normal text, also inside an image link (line-height 0) */
 .sw-cell-img-text {
     line-height: normal;
@@ -5744,6 +5806,24 @@ a.sw-link.sw-link-ext.sw-link-image .sw-link-ext-icon {
 .sw-tag.sw-tag-open {
     background: color-mix(in oklab, var(--sw-accent2) 86%, var(--sw-fg));
     color: var(--sw-on-accent, var(--sw-bg));
+}
+
+/* A tag with a look (cells.js Tags formats[6], C# TableDataTags looks): the kind's chart colour as a soft tint, with its icon; the text
+   stays, so the colour never carries the meaning alone */
+.sw-tag.sw-tag-tone {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    vertical-align: middle;
+    border-color: color-mix(in srgb, var(--sw-tag-tone) 55%, transparent);
+    background: color-mix(in srgb, var(--sw-tag-tone) 16%, transparent);
+    color: color-mix(in oklab, var(--sw-tag-tone) 55%, var(--sw-text));
+}
+
+.sw-tag > :is(.sw-tag-icon, .sw-icon) {
+    width: 12px;
+    height: 12px;
+    flex: none;
 }
 
 .sw-tag.sw-tag-signedin {

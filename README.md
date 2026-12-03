@@ -412,8 +412,10 @@ flowchart LR
 | [SysWeaver.Storage](SysWeaver.Storage/README.md) | Local persistence primitives: a redundant file-based key/value store, cached compressed copies of files, file meta-data databases, temporary cache folders and machine-wide locks. |
 | [SysWeaver.Storage.Cdc](SysWeaver.Storage.Cdc/README.md) | Content-defined chunking (CDC) storage: files are split at content-dependent boundaries into hashed, compressed, de-duplicated chunks, and whole files or folders are represented as compact chunk lists. |
 | [SysWeaver.TableData](SysWeaver.TableData/README.md) | The table engine behind every data grid in the SysWeaver web UI: turns any sequence of objects into paged, sorted, filtered, searchable, translatable and exportable table data, driven by attributes on the row type. |
-| [SysWeaver.DbSimpleStack](SysWeaver.DbSimpleStack/README.md) | The relational database layer: a thin framework over the vendored SimpleStack.Orm that adds SysWeaver-style parameters, connection retry, automatic schema handling, object blobs, column attributes and in-memory table caches. |
-| [SysWeaver.DbSimpleStack.MySql](SysWeaver.DbSimpleStack.MySql/README.md) | MySQL / MariaDB back-end for the SysWeaver database layer, including character set/collation control, table partition folders, and automatic creation and evolution of tables. |
+| [SysWeaver.Db](Db/SysWeaver.Db/) | The relational database layer: row types described by attributes, typed queries and raw SQL with parameters, sessions and transactions, and tables that are created and adopted on start (missing columns and indices are added). |
+| [SysWeaver.Db.MySql](Db/SysWeaver.Db.MySql/), [.PostgreSql](Db/SysWeaver.Db.PostgreSql/), [.MsSql](Db/SysWeaver.Db.MsSql/), [.Sqlite](Db/SysWeaver.Db.Sqlite/) | The database providers of SysWeaver.Db (MySQL and MariaDB, PostgreSQL, SQL Server, SQLite). |
+| [SysWeaver.Db.TableData](Db/SysWeaver.Db.TableData/) | Serves database tables as SysWeaver.TableData pages: paging, sorting, filtering and search run in the database. |
+| [SysWeaver.Db.Generators](Db/SysWeaver.Db.Generators/) | A compile-time analyzer that checks the database attributes of row types (SWDB warnings). |
 | [SysWeaver.FileDatabase](SysWeaver.FileDatabase/README.md) | Indexes files and their meta data into a database table and keeps it in sync with the file system. |
 
 ### Web platform
@@ -546,7 +548,7 @@ flowchart LR
 
 ## Platform and build notes
 
-- **Target framework:** all projects target .NET 11 (`net11.0`, `net11.0-windows` for the Windows-only browser hosts), built with the C# `runtime-async` feature (`<Features>runtime-async=on</Features>`) so async methods use the .NET 11 runtime async; the vendored libraries in `_external` keep their own targets.
+- **Target framework:** all projects target .NET 11 (`net11.0`, `net11.0-windows` for the Windows-only browser hosts), built with the C# `runtime-async` feature (`<Features>runtime-async=on</Features>`) so async methods use the .NET 11 runtime async.
 - **Runtime:** applications run on Windows and Linux. OS-specific behaviour (platform tools, service hosting, native media libraries) lives in separate assemblies resolved at runtime; deploy the ones for your target.
 - **Build:** many projects pre-compress or optimise their embedded web assets with pre-built Windows tools from `_tools` and use Windows shell commands in their build steps, so the repository builds as-is on Windows.
 - **Windows-only components:** the WebView2 browser, the CEF runtime packages as configured (the Playwright browser is the cross-platform alternative), certificate binding for the HttpListener server, and the Windows service host.
@@ -566,7 +568,6 @@ Every folder has a README describing its content and its sub folders; follow the
 | [`Communication/`](Communication/README.md) | E-mail sender, e-mail reader and text message provider projects |
 | [`Platform/`](Platform/README.md) | OS-specific platform tools and service host factories (Windows, Linux) |
 | [`Internet/`](Internet/README.md) | Web browser implementations of the browser service (CEF, WebView2, Playwright) |
-| [`_external/`](_external/README.md) | Vendored third-party libraries |
 | [`_tools/`](_tools/README.md) | Pre-built tools used by the build, published from SysWeaver.Tools |
 | [`_docs/`](_docs/README.md) | Additional documents |
 
@@ -586,7 +587,7 @@ Files in the repository root:
 
 | File | Content |
 |---|---|
-| `SysWeaver.slnx` | Solution file with every framework project (and the used parts of `_external`) |
+| `SysWeaver.slnx` | Solution file with every framework project |
 | `Directory.Build.props` | Build settings applied to every project (currently: excludes `GemBox.Spreadsheet.dll` from ReadyToRun compilation, which crashes crossgen2 in the .NET 11 SDK) |
 | `Build_All.bat` | Publishes, to a local folder, every root project folder that has a `Properties/PublishProfiles/FolderProfile.pubxml`; nothing is deployed (no project of this repository has such a profile today, so it publishes nothing) |
 | `Clean_All.bat` | Deletes build output (`bin`, `obj`, generated web/data folders) using `_tools/VsClean` |

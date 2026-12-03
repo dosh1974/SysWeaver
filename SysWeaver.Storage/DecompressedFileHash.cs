@@ -41,7 +41,7 @@ namespace SysWeaver
                     var s = FileExt.ReadText(fn, Encoding.ASCII);
                     if (s.Length == 26)
                     {
-                        ci.LastAccessTimeUtc = DateTime.UtcNow;
+                        PathExt.TouchAccess(ci);
                         return s;
                     }
                 }
@@ -105,7 +105,7 @@ namespace SysWeaver
                     var s = await FileExt.ReadTextAsync(fn, Encoding.ASCII).ConfigureAwait(false);
                     if (s.Length == 26)
                     {
-                        ci.LastAccessTimeUtc = DateTime.UtcNow;
+                        PathExt.TouchAccess(ci);
                         return s;
                     }
                 }

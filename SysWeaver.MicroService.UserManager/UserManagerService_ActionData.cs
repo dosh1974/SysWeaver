@@ -110,7 +110,8 @@ namespace SysWeaver.MicroService
             var meta = await c.FirstOrDefaultAsync<DbUserManagerMeta>(x => x.Name == ActionFormatMeta).ConfigureAwait(false);
             if (String.Equals(meta?.Value, ActionFormat, StringComparison.Ordinal))
                 return;
-            await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+            //  MIGRATION: isolation: was BeginTransactionAsync() = REPEATABLE READ (server default), DbTxMode.Snapshot keeps REPEATABLE READ
+            await using var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
             //  Deleted rows (long, was int): only logged
             var n = await c.DeleteAsync(db.Table<DbAction>(), x => x.AllRows()).ConfigureAwait(false);
             if (meta == null)

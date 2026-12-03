@@ -207,12 +207,12 @@ namespace SysWeaver.MicroService
     /// <summary>
     /// A possible intruder (backdoor, trojan etc): an external address with a long established connection that isn't allowed (shown in the problems)
     /// </summary>
-    public sealed class IntruderAlertException : Exception
+    public sealed class IntruderAlertException : MarkdownReportException
     {
         /// <summary>
         /// Create the alert
         /// </summary>
-        /// <param name="message">What was found</param>
+        /// <param name="message">What was found (markdown, the first line a plain summary)</param>
         public IntruderAlertException(String message) : base(message)
         {
         }

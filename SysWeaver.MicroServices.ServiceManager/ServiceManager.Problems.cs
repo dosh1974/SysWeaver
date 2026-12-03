@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 using System.Threading.Tasks;
 using SysWeaver.Data;
 using SysWeaver.Net;
@@ -39,9 +40,9 @@ namespace SysWeaver.MicroService
             public DateTime LastTime;
 
             /// <summary>
-            /// The last exception (message and call stack)
+            /// The last exception (message and call stack), or the last report (ex: an intruder alert), as markdown on the problems page
             /// </summary>
-            [TableDataText(64)]
+            [TableDataMd(64)]
             public String LastException;
 
             /// <summary>
@@ -53,7 +54,8 @@ namespace SysWeaver.MicroService
                 "{2}", "{3}", "{4}", "{5}", "{6}", "{7}", "",
                 "{8}", "{9}", "{10}", "{11}", "{12}", "{13}", "",
                 "{14}", "{15}", "{16}", "{17}", "{18}", "{19}", "",
-                "{20}", "{21}", "{22}", "{23}", "{24}", "{25}", "")]
+                "{20}", "{21}", "{22}", "{23}", "{24}", "{25}", "",
+                "{26}", "{27}", "{28}", "{29}", "{30}", "{31}", "")]
             public String Actions;
         }
 
@@ -62,7 +64,14 @@ namespace SysWeaver.MicroService
         /// Not every failure is logged one by one (to avoid flooding the log, ex: a denial of service attempt, see LogNewProblems: rate limited warnings per part), but every tracked failure is counted here.
         /// </summary>
         /// <returns>One row per exception tracker with at least one failure</returns>
-        public List<ProblemRow> GetProblems()
+        public List<ProblemRow> GetProblems() => CollectProblems(null);
+
+        /// <summary>
+        /// Get the problems (see <see cref="GetProblems"/>)
+        /// </summary>
+        /// <param name="markdownRows">If not null, the rows whose <see cref="ProblemRow.LastException"/> is markdown (a <see cref="MarkdownReportException"/>) are added</param>
+        /// <returns>One row per exception tracker with at least one failure</returns>
+        List<ProblemRow> CollectProblems(HashSet<ProblemRow> markdownRows)
         {
             Dictionary<String, ProblemRow> rows = new(StringComparer.Ordinal);
             List<ProblemRow> list = new();
@@ -95,11 +104,104 @@ namespace SysWeaver.MicroService
                         Get(s, "Time").LastTime = s.Value is DateTime t ? t : default;
                         break;
                     case ExceptionTracker.StatsExceptionDesc:
-                        Get(s, "Exception").LastException = s.Value as String;
+                        var row = Get(s, "Exception");
+                        row.LastException = s.Value as String;
+                        if (ExceptionTracker.IsMarkdown(s))
+                            markdownRows?.Add(row);
                         break;
                 }
             }
             return list;
+        }
+
+        /// <summary>
+        /// Get the problems with <see cref="ProblemRow.LastException"/> as markdown (for the problems page): a report is already markdown,
+        /// the text of an exception becomes its message (bold), its type and its call stack (a code block)
+        /// </summary>
+        /// <returns>One row per exception tracker with at least one failure</returns>
+        List<ProblemRow> GetProblemsAsMarkdown()
+        {
+            var md = new HashSet<ProblemRow>();
+            var rows = CollectProblems(md);
+            foreach (var r in rows)
+                if (!md.Contains(r))
+                    r.LastException = ExceptionToMarkdown(r.LastException);
+            return rows;
+        }
+
+        /// <summary>
+        /// Convert the text of an exception (Exception.ToString: "Type: Message", inner exceptions and the call stack) to markdown
+        /// </summary>
+        /// <param name="text">The text</param>
+        /// <returns>Markdown: the message in bold, the type as code and the rest in a code block</returns>
+        static String ExceptionToMarkdown(String text)
+        {
+            if (String.IsNullOrWhiteSpace(text))
+                return text;
+            var nl = text.IndexOfAny(LineBreaks);
+            var first = (nl < 0 ? text : text.Substring(0, nl)).Trim();
+            var rest = nl < 0 ? "" : text.Substring(nl).Trim('\r', '\n');
+            String type = null;
+            var msg = first;
+            var c = first.IndexOf(": ", StringComparison.Ordinal);
+            if (c > 0)
+            {
+                var t = first.Substring(0, c);
+                if ((t.IndexOf(' ') < 0) && (t.IndexOf('.') > 0))
+                {
+                    type = t;
+                    msg = first.Substring(c + 2).Trim();
+                }
+            }
+            else if ((first.IndexOf(' ') < 0) && (first.IndexOf('.') > 0))
+            {
+                //  An exception without a message ("System.Exception")
+                type = first;
+                msg = "";
+            }
+            var sb = new StringBuilder();
+            if (msg.Length > 0)
+                sb.Append("**").Append(MarkdownReportException.Escape(msg)).Append("**");
+            if (type != null)
+            {
+                if (sb.Length > 0)
+                    sb.Append("\n\n");
+                sb.Append(MarkdownReportException.Code(type));
+            }
+            if (rest.Length > 0)
+                sb.Append("\n\n~~~text\n").Append(rest.Replace("~~~", "~ ~ ~")).Append("\n~~~");
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// The first line of a markdown report as plain text (for the log): without the escapes, the bold markers and the code span ticks
+        /// </summary>
+        /// <param name="markdown">The markdown</param>
+        /// <returns>The first line as text</returns>
+        static String MarkdownFirstLineToText(String markdown)
+        {
+            if (String.IsNullOrEmpty(markdown))
+                return "";
+            var nl = markdown.IndexOfAny(LineBreaks);
+            var s = nl < 0 ? markdown : markdown.Substring(0, nl);
+            var sb = new StringBuilder(s.Length);
+            for (int i = 0; i < s.Length; ++i)
+            {
+                var ch = s[i];
+                if ((ch == '\\') && (i + 1 < s.Length) && (s[i + 1] > ' ') && (s[i + 1] < 128) && !Char.IsAsciiLetterOrDigit(s[i + 1]))
+                {
+                    sb.Append(s[++i]);
+                    continue;
+                }
+                if ((ch == '`') || ((ch == '*') && (i + 1 < s.Length) && (s[i + 1] == '*')))
+                {
+                    if (ch == '*')
+                        ++i;
+                    continue;
+                }
+                sb.Append(ch);
+            }
+            return sb.ToString().Trim();
         }
 
         /// <summary>
@@ -114,7 +216,7 @@ namespace SysWeaver.MicroService
         [WebApiClientCache(1)]
         [WebApiRequestCache(1, WebApiCaches.Globally)]
         [WebMenuTable(null, "Monitoring/{0}", "Problems", "How often each part of the system failed, when and why (not every failure is logged)", "IconTableStats", 3)]
-        public Task<TableData> ProblemsTable(TableDataRequest r, HttpServerRequest context) => TableDataTools.Get(context, r, 1000, WithProblemActions(GetProblems()), "Problems");
+        public Task<TableData> ProblemsTable(TableDataRequest r, HttpServerRequest context) => TableDataTools.Get(context, r, 1000, WithProblemActions(GetProblemsAsMarkdown()), "Problems");
 
 
         #region Problem log
@@ -158,7 +260,8 @@ namespace SysWeaver.MicroService
                 var log = ProblemLog;
                 lock (log)
                 {
-                    foreach (var p in GetProblems())
+                    var md = new HashSet<ProblemRow>();
+                    foreach (var p in CollectProblems(md))
                     {
                         var key = String.Concat(p.System, "\n", p.Source);
                         if (!log.TryGetValue(key, out var st))
@@ -174,7 +277,8 @@ namespace SysWeaver.MicroService
                             continue;
                         var ex = p.LastException ?? "";
                         var nl = ex.IndexOfAny(LineBreaks);
-                        var msg = (nl < 0 ? ex : ex.Substring(0, nl)).Trim();
+                        var isMd = md.Contains(p);
+                        var msg = isMd ? MarkdownFirstLineToText(ex) : (nl < 0 ? ex : ex.Substring(0, nl)).Trim();
                         if (msg.Length > ProblemLogMaxMessage)
                             msg = msg.Substring(0, ProblemLogMaxMessage - 1) + "…";
                         var first = st.LastLogTicks == 0;
@@ -193,7 +297,7 @@ namespace SysWeaver.MicroService
                             text = $"{Tag} Problem in \"{p.System}\" {p.Source}, {n} {(n == 1 ? "failure" : "failures")} in the last {minutes} {(minutes == 1 ? "minute" : "minutes")} ({p.Count} in total), the latest: {msg}";
                         }
                         //  The full exception (call stack) once per message, repeats only name it
-                        if (newMessage && (nl >= 0))
+                        if (newMessage && (nl >= 0) && !isMd)
                             text = String.Concat(text, "\n", ex);
                         AddMessage(text, MessageLevels.Warning);
                         st.LoggedCount = p.Count;

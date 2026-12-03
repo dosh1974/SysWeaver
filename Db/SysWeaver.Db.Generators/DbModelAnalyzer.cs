@@ -173,10 +173,26 @@ namespace SysWeaver.Db.Generators
             static bool IsOpaque(Member m)
             {
                 var at = m.Attrs;
+                // [DbProtect]: encrypted, equal values only comparable with Find = true (deterministic)
+                if (at["DbProtect"] is { } prot)
+                {
+                    foreach (var n in prot.NamedArguments)
+                        if (n.Key == "Find" && n.Value.Value is bool f && f)
+                            return false;
+                    return true;
+                }
                 if (at.Has("DbConverter") || at.Has("DbJson"))
                     return false;
                 if (at.Has("DbBlob") && !IsBinary(m.Type))
                     return true;
+                if (at.Has("DbBinary") && m.Type.SpecialType == SpecialType.System_String)
+                {
+                    // uncompressed (Compressor = null): equal texts are equal bytes, == / IN / an index work
+                    foreach (var n in at["DbBinary"].NamedArguments)
+                        if (n.Key == "Compressor")
+                            return !String.IsNullOrEmpty(n.Value.Value as String);
+                    return true;
+                }
                 if (!IsBinary(m.Type))
                     return false;
                 var a = at["DbBinary"] ?? at["DbBlob"];
@@ -287,6 +303,9 @@ namespace SysWeaver.Db.Generators
                     return Kind.Blob;
                 if (at.Has("DbJson"))
                     return Kind.Json;
+                // a String with [DbBinary] / [DbProtect]: its UTF-8 bytes in a binary column
+                if ((at.Has("DbBinary") || at.Has("DbProtect")) && t.SpecialType == SpecialType.System_String)
+                    return at.Has("DbLength") && IntArg(at["DbLength"], 0) != int.MaxValue ? Kind.Binary : Kind.Blob;
                 if (t.TypeKind == TypeKind.Enum)
                     switch (EnumArg(at["DbEnum"], 0))
                     {
@@ -580,8 +599,8 @@ namespace SysWeaver.Db.Generators
                     Report(WrongType, at["DbVersion"], String.Concat("[DbVersion] on ", Of(m), ": a version can't be NULL (NULL + 1 is NULL), use ", m.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)));
                 if (at.Has("DbJson") && m.Type.SpecialType != SpecialType.System_String && Named(at["DbJson"], "Raw") is bool raw && raw)
                     Report(WrongType, at["DbJson"], String.Concat("[DbJson(Raw = true)] on ", Of(m), ": only a String can hold a raw document, not ", TypeName(m)));
-                if (at.Has("DbBinary") && !IsBinary(m.Type) && ClrKind(m.Type) != Kind.Unknown)
-                    Wrong("DbBinary", "byte[], Memory<byte> and ReadOnlyMemory<byte> members (objects have [DbBlob] and [DbJson])");
+                if (at.Has("DbBinary") && !IsBinary(m.Type) && m.Type.SpecialType != SpecialType.System_String && ClrKind(m.Type) != Kind.Unknown)
+                    Wrong("DbBinary", "byte[], Memory<byte>, ReadOnlyMemory<byte> and String members (objects have [DbBlob] and [DbJson])");
 
                 // values
                 CheckLength(m, at["DbLength"], Report);

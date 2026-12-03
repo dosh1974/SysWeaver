@@ -801,8 +801,8 @@ namespace SysWeaver.Net
 
         /// <summary>
         /// Answer with a decoy file (see <see cref="ProbeDecoy"/>): like a normal static file (a short delay, the usual headers, no strange content),
-        /// with the identity of the client address. Every served decoy is logged (identity, AWS key id, client address, url) so that a use of the
-        /// values can be traced back.
+        /// with the identity of the client address. The first decoy served to an address is logged (identity, AWS key id, client address, url) so that a use of the
+        /// values can be traced back, every decoy is counted on the problem of the address (the problems page has the identity too).
         /// </summary>
         async Task DecoyRespond(HttpServerRequest data, ProbeTrapState t, ProbeDecoy decoy, ProbePayloadTypes type, BanEntry ban)
         {
@@ -834,7 +834,9 @@ namespace SysWeaver.Net
                 ban.DecoyAwsKey = awsKey;
                 ban.LastAnswer = String.Concat("Decoy (", type.ToString(), ")");
             }
-            Msg?.AddMessage(String.Concat(Prefix, "Probe decoy: identity ", identity.ToString(System.Globalization.CultureInfo.InvariantCulture), " (AWS key ", awsKey, ") served to ", ip, " for \"", url, "\""), MessageLevels.Info);
+            //  Only the first decoy of an address is logged (a probe asks for many urls), the rest are counted on the problem of the address
+            if (CountProbeDecoy(data, ip, url, identity, awsKey))
+                Msg?.AddMessage(String.Concat(Prefix, "Probe decoy: identity ", identity.ToString(System.Globalization.CultureInfo.InvariantCulture), " (AWS key ", awsKey, ") served to ", ip, " for \"", url, "\" (more decoys to this address are counted in the problems)"), MessageLevels.Info);
             if (!data.IsHead)
                 data.SetResBody(payload.Span);
         }
@@ -857,6 +859,7 @@ namespace SysWeaver.Net
                 return false;
             }
             ProbeRequests.OnRequest(url, ip);
+            CountProbeProblem(data, ip, url, true);
             if (t.Ban(data, ip, data.Session, url, out var until, out var ban))
                 Msg?.AddMessage(String.Concat(Prefix, "Probe trap: banned ", ip, " until ", until.ToString("u"), ", it asked for \"", url, "\""), MessageLevels.Warning);
             await ProbeTrapRespond(data, ban).ConfigureAwait(false);
@@ -872,6 +875,7 @@ namespace SysWeaver.Net
             var url = data.LocalUrl;
             var ip = data.GetIpAddress();
             BannedRequests.OnRequest(url, ip);
+            CountProbeProblem(data, ip, url, false);
             var ban = ProbeTrap?.Find(HttpIpRateLimiters.GetKey(ip));
             ban?.OnRequest(ip, url);
             return ProbeTrapRespond(data, ban);
@@ -890,10 +894,18 @@ namespace SysWeaver.Net
                 yield return e;
             var t = ProbeTrap;
             if (t != null)
-                yield return new Stats(sys, "Banned.Addresses", t.BannedAddresses, "The number of client addresses that are banned by the probe trap right now");
+            {
+                //  (zero counts are left out, so the values that matter stand out)
+                var banned = t.BannedAddresses;
+                if (banned > 0)
+                    yield return new Stats(sys, "Banned.Addresses", banned, "The number of client addresses that are banned by the probe trap right now");
+            }
             foreach (var e in NotFoundRequests.GetStats(sys, "NotFound.", "requests that hit no end point (404)"))
                 yield return e;
             foreach (var e in CrossSiteRequests.GetStats(sys, "CrossSite.", "refused cross site requests of signed in sessions (CSRF protection)"))
+                yield return e;
+            //  The problems: one per address caught by the probe trap or reported by the intrusion detection
+            foreach (var e in GetAddressProblemStats(sys))
                 yield return e;
         }
     }

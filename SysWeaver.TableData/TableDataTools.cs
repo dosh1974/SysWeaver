@@ -620,6 +620,80 @@ namespace SysWeaver.Data
         }
 
         /// <summary>
+        /// Mask the values of some String columns with <see cref="StringTools.Protect(String)"/>, in every row (in place).
+        /// Only the values are changed: the rows were already sorted, filtered and searched on the original values, use a <see cref="TableDataProtectAttribute"/>
+        /// on the row type when users may not sort, filter or search on them.
+        /// </summary>
+        /// <typeparam name="T">The table type.</typeparam>
+        /// <param name="data">The table data to manipulate</param>
+        /// <param name="columns">The names of the columns to protect (unknown names are ignored)</param>
+        /// <returns>The source table data</returns>
+        /// <exception cref="ArgumentException">A column isn't a String column.</exception>
+        /// <exception cref="InvalidOperationException">A value in a protected column isn't a String.</exception>
+        public static T Protect<T>(this T data, params String[] columns) where T : BaseTableData
+        {
+            var c = data.Cols;
+            if ((c == null) || (columns == null) || (columns.Length == 0))
+                return data;
+            var indices = new List<int>(columns.Length);
+            for (int i = 0; i < c.Length; ++i)
+                if (Array.IndexOf(columns, c[i].Name) >= 0)
+                    indices.Add(i);
+            return Protect(data, indices.ToArray());
+        }
+
+        /// <summary>
+        /// Mask the values of some String columns with <see cref="StringTools.Protect(String)"/>, in every row (in place).
+        /// Only the values are changed: the rows were already sorted, filtered and searched on the original values, use a <see cref="TableDataProtectAttribute"/>
+        /// on the row type when users may not sort, filter or search on them.
+        /// </summary>
+        /// <typeparam name="T">The table type.</typeparam>
+        /// <param name="data">The table data to manipulate</param>
+        /// <param name="columnIndices">The indices of the columns to protect (in the row values), indices outside of the rows are ignored</param>
+        /// <returns>The source table data</returns>
+        /// <exception cref="ArgumentException">A column isn't a String column.</exception>
+        /// <exception cref="InvalidOperationException">A value in a protected column isn't a String.</exception>
+        public static T Protect<T>(this T data, params int[] columnIndices) where T : BaseTableData
+        {
+            if ((columnIndices == null) || (columnIndices.Length == 0))
+                return data;
+            var c = data.Cols;
+            if (c != null)
+            {
+                var st = typeof(String).FullName;
+                foreach (var i in columnIndices)
+                {
+                    if ((i < 0) || (i >= c.Length))
+                        continue;
+                    var t = c[i].Type;
+                    if ((t != null) && !String.Equals(t, st, StringComparison.Ordinal))
+                        throw new ArgumentException(String.Concat("The column \"", c[i].Name, "\" is a ", t, ", only String columns can be protected"), nameof(columnIndices));
+                }
+            }
+            var rows = data.Rows;
+            if (rows == null)
+                return data;
+            foreach (var r in rows)
+            {
+                var v = r?.Values;
+                if (v == null)
+                    continue;
+                foreach (var i in columnIndices)
+                {
+                    if ((i < 0) || (i >= v.Length))
+                        continue;
+                    var o = v[i];
+                    if (o == null)
+                        continue;
+                    if (o is not String s)
+                        throw new InvalidOperationException(String.Concat("The value in column ", i.ToString(), " is a ", o.GetType().FullName, ", only String values can be protected"));
+                    v[i] = StringTools.Protect(s);
+                }
+            }
+            return data;
+        }
+
+        /// <summary>
         /// Hide a column in some table data (sets <see cref="TableDataColumnProps.Hide"/>).
         /// The column objects are modified in place, use <see cref="ModifyColumns{T}(T, out TableDataColumn[], int)"/> first if they are shared.
         /// </summary>

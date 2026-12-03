@@ -137,6 +137,17 @@ namespace SysWeaver.MicroService
             s.SetAuth(auth);
             await context.Server.RunOnLogin(s, context).ConfigureAwait(false);
             s.InvalidateCache();
+            await RaiseOnLogin(context).ConfigureAwait(false);
+            return Am.GetUser(context);
+        }
+
+        /// <summary>
+        /// Raise <see cref="OnLogin"/> and <see cref="OnLoginAsync"/> for a user that signed in some other way (ex: with a passkey), call after the session is signed in.
+        /// Exceptions thrown by the handlers are ignored.
+        /// </summary>
+        /// <param name="context">The request that signed in the user</param>
+        public async Task RaiseOnLogin(HttpServerRequest context)
+        {
             try
             {
                 OnLogin?.Invoke(context);
@@ -145,7 +156,6 @@ namespace SysWeaver.MicroService
             catch
             {
             }
-            return Am.GetUser(context);
         }
         
         Object AuditInputFilter_Login(long id, HttpServerRequest request, Object obj)
@@ -159,12 +169,12 @@ namespace SysWeaver.MicroService
         }
 
         /// <summary>
-        /// Called whenever a login is executed (synchronous handlers)
+        /// Called whenever a login is executed (synchronous handlers), also for passkey sign ins
         /// </summary>
         public event Action<HttpServerRequest> OnLogin;
 
         /// <summary>
-        /// Called whenever a login is executed (asynchronous handlers)
+        /// Called whenever a login is executed (asynchronous handlers), also for passkey sign ins
         /// </summary>
         public event Func<HttpServerRequest, Task> OnLoginAsync;
 

@@ -15,7 +15,7 @@ namespace SysWeaver.Db
     public sealed partial class Database
     {
         /// <summary>
-        /// The implicit adoption of a table that is not auto created (catalog read only, never a change)
+        /// The implicit adoption of a table that is not auto created (never a schema change; only the binary header conversion of existing values)
         /// </summary>
         static readonly DbSchemaPolicy AdoptOnly = new DbSchemaPolicy { CreateSchema = false, CreateTables = false };
 
@@ -23,6 +23,16 @@ namespace SysWeaver.Db
         /// The implicit adoption when the db policy has ThrowOnError off (everything is reported, nothing throws)
         /// </summary>
         static readonly DbSchemaPolicy AdoptOnlyNoThrow = new DbSchemaPolicy { CreateSchema = false, CreateTables = false, ThrowOnError = false };
+
+        /// <summary>
+        /// AdoptOnly / AdoptOnlyNoThrow when the db policy has ConvertBinaryHeaders off
+        /// </summary>
+        static readonly DbSchemaPolicy AdoptOnlyNoConvert = new DbSchemaPolicy { CreateSchema = false, CreateTables = false, ConvertBinaryHeaders = false };
+        static readonly DbSchemaPolicy AdoptOnlyNoThrowNoConvert = new DbSchemaPolicy { CreateSchema = false, CreateTables = false, ThrowOnError = false, ConvertBinaryHeaders = false };
+
+        static DbSchemaPolicy AdoptPolicy(DbSchemaPolicy db) => db.ThrowOnError
+            ? (db.ConvertBinaryHeaders ? AdoptOnly : AdoptOnlyNoConvert)
+            : (db.ConvertBinaryHeaders ? AdoptOnlyNoThrow : AdoptOnlyNoThrowNoConvert);
 
         bool IsDefaultTable(DbTable t) => Defaults.TryGetValue(t.RowType, out var d) && ReferenceEquals(d, t);
 
@@ -76,7 +86,7 @@ namespace SysWeaver.Db
                 var auto = TheParams.AutoEnsure && !TheParams.ReadOnly && physical.Role == DbTableRole.Table && IsDefaultTable(physical) && HasTableAttribute(physical);
                 try
                 {
-                    await EnsureTablesAsync([physical], auto ? null : PolicyOf(physical, null).ThrowOnError ? AdoptOnly : AdoptOnlyNoThrow, auto ? EnsureMode.Ensure : EnsureMode.Implicit, ct);
+                    await EnsureTablesAsync([physical], auto ? null : AdoptPolicy(PolicyOf(physical, null)), auto ? EnsureMode.Ensure : EnsureMode.Implicit, ct);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -661,6 +671,10 @@ namespace SysWeaver.Db
                                 w.ActualRef = null;
                         }
                 }
+                // the binary header conversion of existing values (after the schema fixes: added columns are recorded too)
+                foreach (var w in works)
+                    if (!w.Cached && w.Info != null && !(w.Throws && w.HasErrors))
+                        await BinaryHeadersAsync(s, w, mode, ct);
             }
             // adopt
             var report = new List<DbSchemaIssue>();

@@ -384,7 +384,7 @@
                     Icon: deviceIcon(s.UserAgent),
                     Text: Sw.Cells.UserAgentText(s.UserAgent),
                     Badges: badges,
-                    Sub: [document.createTextNode(s.Address || ""), dot(), document.createTextNode(_TF("active", "Before the time of the last request of a session, on the profile page, ex: active 5 minutes ago") + " "), liveAgo(s.LastActivity)],
+                    Sub: [Sw.Cells.IpLink(s.Address), dot(), document.createTextNode(_TF("active", "Before the time of the last request of a session, on the profile page, ex: active 5 minutes ago") + " "), liveAgo(s.LastActivity)],
                     Actions: [end],
                 });
             }));
@@ -458,7 +458,7 @@
                     : _T("{0} sign ins", Sw.Format.Number(d.SignIns || 0), "Number of sign ins on a device, on the profile page.{0} is the number");
                 const sub = [document.createTextNode(_TF("last", "Before the time of the last sign in on a device, on the profile page, ex: last 2 days ago") + " "), liveAgo(d.LastSeen), dot(), document.createTextNode(count)];
                 if (d.Address)
-                    sub.push(dot(), document.createTextNode(d.Address));
+                    sub.push(dot(), Sw.Cells.IpLink(d.Address));
                 return row({
                     Icon: deviceIcon(d.UserAgent),
                     Text: Sw.Cells.UserAgentText(d.UserAgent),

@@ -10,7 +10,7 @@ namespace SysWeaver.MicroService
         /// <summary>
         /// The maximum number of action buttons on a row of the problems table (see <see cref="IHaveProblemActions"/>)
         /// </summary>
-        public const int MaxProblemActions = 4;
+        public const int MaxProblemActions = 5;
 
         /// <summary>
         /// The number of value parts per action in <see cref="ProblemRow.Actions"/>: text, title, url, icon, confirm and visible
@@ -46,6 +46,8 @@ namespace SysWeaver.MicroService
         {
             StringBuilder sb = null;
             int n = 0;
+            //  (several http servers share the system name: the same action is added once)
+            HashSet<String> urls = null;
             foreach (var h in handlers)
             {
                 IEnumerable<ProblemAction> actions;
@@ -65,6 +67,9 @@ namespace SysWeaver.MicroService
                         continue;
                     if (n >= MaxProblemActions)
                         break;
+                    urls ??= new HashSet<String>(StringComparer.Ordinal);
+                    if (!urls.Add(a.Url))
+                        continue;
                     sb ??= new StringBuilder("-");
                     sb
                         .Append(',').Append(ProblemActionPart(a.Text))

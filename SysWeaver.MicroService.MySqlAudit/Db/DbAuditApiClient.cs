@@ -94,6 +94,7 @@ namespace SysWeaver.MicroService.Db
         /// </summary>
         [DbIndex]
         [DbMerge(DbMergeOp.Max, IgnoreDefault = false)]
+        [DbPrecision(0)]   // MIGRATION: the legacy column type of the old DbSimpleStack (no DDL needed on existing tables, new tables get the same type)
         public DateTime Last { get; set; }
 
 
@@ -119,6 +120,7 @@ namespace SysWeaver.MicroService.Db
         /// </summary>
         [DbIndex]
         [DbMerge(DbMergeOp.Min, IgnoreDefault = false)]
+        [DbPrecision(0)]   // MIGRATION: the legacy column type of the old DbSimpleStack (no DDL needed on existing tables, new tables get the same type)
         public DateTime First { get; set; }
 
 

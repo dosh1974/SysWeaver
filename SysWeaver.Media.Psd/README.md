@@ -19,7 +19,9 @@ Access layered Photoshop documents, e.g. to extract layers, text or the composit
 - Codecs for raw, PackBits RLE, ZIP and ZIP with prediction image data
 - Decoding of the composite image or a single layer to `ImageData32` (RGBA, 8 bits per channel)
 - Extraction of visible text layers (`PsdTextLayer`: name, text, rect, baseline) and `key=value` named layers as properties
-- Per-layer callbacks and listing of named visible layers
+- Layer image data is skipped when loading unless `LoadContext.LoadLayerImageData` is set (the composite image and the layer records, such as names, rects and text, are always loaded); a file loaded without it can't decode its layers or be saved
+- Optional pooled composite image data (`LoadContext.PoolCompositeImageData`): one buffer rented from `ArrayPool` for all composite channels, read without copies through `Channel.ImageDataRawMemory` and returned by `PsdFile.Dispose`
+- Per-layer callbacks (`OnPsdLayers`, `GetImageAndProcessPsdLayers`, with an option to load the layer image data) and listing of named visible layers
 - Defensive parsing: corrupt or truncated files throw exceptions instead of allocating huge buffers or overflowing the stack
 
 ## Key components

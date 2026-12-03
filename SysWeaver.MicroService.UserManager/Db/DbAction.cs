@@ -33,13 +33,15 @@ namespace SysWeaver.MicroService.Db
         /// </summary>
         // MIGRATION: default(DateTime) is rejected on write now (old: stored 0001-01-01); set by every AddAction caller
         [DbIndex]
+        [DbPrecision(0)]   // MIGRATION: the legacy column type of the old DbSimpleStack (no DDL needed on existing tables, new tables get the same type)
         public DateTime Expiration { get; set; }
 
         /// <summary>
         /// The data of the action (depends on <see cref="Type"/>), encrypted and bound to <see cref="Token"/> and <see cref="Type"/> (see UserManagerService.ProtectActionData)
         /// </summary>
         [DbNotNull]
-        [DbBinary(Compressor = null)]
+        [DbBinary]   // stored with a DbBinaryHeader (zstd when smaller); values without one (other code) get it on the first ensure
+        [DbLength(16777215)]   // MIGRATION: the legacy column type of the old DbSimpleStack (no DDL needed on existing tables, new tables get the same type)
         public byte[] Data { get; set; }
 
 

@@ -325,7 +325,8 @@ namespace SysWeaver.Db
         public DbTextAttribute(DbTextOptions options) => Options = options;
         public readonly DbTextOptions Options;
         /// <summary>
-        /// Explicit collation name (provider specific), overrides the options.
+        /// Explicit collation name (provider specific), overrides the options. An existing column with exactly this collation is adopted
+        /// without a report, also when its character set isn't full Unicode (legacy latin1 / utf8mb3 tables: the declaration states it).
         /// </summary>
         public String Collation { get; set; }
     }
@@ -351,13 +352,17 @@ namespace SysWeaver.Db
     /// <summary>
     /// How a BINARY member (<c>Byte[]</c>, <c>Memory&lt;Byte&gt;</c>, <c>ReadOnlyMemory&lt;Byte&gt;</c>) is stored: compressed with <see cref="Compressor"/>.
     /// Optional: a binary member without the attribute is stored with the defaults ("zstd", <see cref="SysWeaver.Compression.CompEncoderLevels.Balanced"/>).
+    /// On a <c>String</c> member: its UTF-8 bytes are stored the same way in a binary column (always opaque, also with Compressor = null).
     /// The compression is a property of the DATA and declared with it: there is no per database setting (programs that share a type declaration read
     /// each other's data, _docs/11_Types.md).
     /// </summary>
     /// <remarks>
-    /// A compressed column is opaque to the server: it can't be compared, ordered, indexed or be part of a key (a <see cref="DbDefinitionException"/> /
-    /// <see cref="DbTranslationException"/>, never a wrong result). Hashes, tokens and other binary keys: <c>[DbBinary(Compressor = null)]</c>.
-    /// [DbLength(n)] limits the STORED (compressed) bytes. An empty value is stored as zero bytes.
+    /// With a compressor the stored bytes start with a one byte <see cref="DbBinaryHeader"/> (0 empty, 1 uncompressed, 2 deflate, 3 br, 4 zstd,
+    /// 5 gzip): reads decode by the header whatever the declared compressor is, and a value that doesn't get smaller is stored uncompressed.
+    /// A compressed column is opaque to the server: it can't be compared, ordered, indexed, filtered, searched or be part of a key (a
+    /// <see cref="DbDefinitionException"/> / <see cref="DbTranslationException"/>, never a wrong result; IS NULL works). Hashes, tokens and other
+    /// binary keys: <c>[DbBinary(Compressor = null)]</c>: never compressed (header 1 + the bytes): ==, IN, order, index and key work (a String: == / != / IN).
+    /// [DbLength(n)] limits the STORED bytes (header included); a fixed length (DbLength(n, true)) is the value: the column holds n + 1.
     /// </remarks>
     [AttributeUsage(DbAttr.Member, AllowMultiple = false, Inherited = true)]
     public class DbBinaryAttribute : Attribute
@@ -373,8 +378,9 @@ namespace SysWeaver.Db
         public const SysWeaver.Compression.CompEncoderLevels DefaultLevel = SysWeaver.Compression.CompEncoderLevels.Balanced;
 
         /// <summary>
-        /// The compression method: the name of CompManager.GetFromHttp ("zstd", "br", "gzip", "deflate"), else of CompManager.GetFromExt.
-        /// Null or empty = uncompressed. An unknown name is a <see cref="DbDefinitionException"/> when the table is bound.
+        /// The compression method of new values: "zstd", "br", "gzip" or "deflate" (the ones with a <see cref="DbBinaryHeader"/> id). Null or
+        /// empty = never compressed (the Uncompressed header + the bytes: comparable). Another name is a <see cref="DbDefinitionException"/>
+        /// when the table is bound.
         /// </summary>
         public String Compressor { get; set; } = DefaultCompressor;
 
@@ -382,6 +388,13 @@ namespace SysWeaver.Db
         /// The compression effort
         /// </summary>
         public SysWeaver.Compression.CompEncoderLevels Level { get; set; } = DefaultLevel;
+
+        /// <summary>
+        /// The format of values in an existing column that have no <see cref="DbBinaryHeader"/> (a column written by other code): null = the
+        /// plain bytes (they get the Uncompressed header), else the compressor they were compressed with ("br", "zstd", "gzip", "deflate": they
+        /// get that header). Used once per column by the header conversion of ensure (_docs/11_Types.md, "Existing binary columns").
+        /// </summary>
+        public String HeaderlessCompressor { get; set; }
     }
 
     /// <summary>
@@ -867,4 +880,70 @@ namespace SysWeaver.Db
         public DbRenamedFromAttribute(String oldName) => OldName = oldName;
         public readonly String OldName;
     }
+
+    #region TableData (served pages)
+
+    /// <summary>
+    /// DbTableData: users may sort on this member even when no index leads with its column (the sort then reads and sorts every row that
+    /// passes the filters). On the class (or struct): every member. Without it only columns that lead an index (or follow equality filtered
+    /// index columns) can be sorted. A property of the row TYPE, not of a request: put it only on types whose tables stay small, or on
+    /// members users always combine with a selective indexed filter (the plan check, DbTableDataOptions.MaxEstimatedRows, still applies).
+    /// Dynamic tables (no row type) are always seek only.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Field | AttributeTargets.Property | AttributeTargets.Class | AttributeTargets.Struct, AllowMultiple = false, Inherited = true)]
+    public sealed class DbAllowSortAttribute : Attribute
+    {
+    }
+
+    /// <summary>
+    /// DbTableData: users may filter this member with every operation of its type (Contains, EndsWith, NotEqual ..) and a text search
+    /// matches anywhere in it, even when no index can be used (the request then reads every row). On the class (or struct): every member.
+    /// Without it a member only accepts the filters that seek (Equals, AnyOf, ranges, StartsWith on a column that leads an index). A property
+    /// of the row TYPE, not of a request: put it only on types whose tables stay small, or on members users always combine with a selective
+    /// indexed filter (the plan check, DbTableDataOptions.MaxEstimatedRows, still applies). Dynamic tables (no row type) are always seek only.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Field | AttributeTargets.Property | AttributeTargets.Class | AttributeTargets.Struct, AllowMultiple = false, Inherited = true)]
+    public sealed class DbAllowFilterAttribute : Attribute
+    {
+    }
+
+    #endregion
+
+    #region Protection
+
+    /// <summary>
+    /// The value is stored ENCRYPTED with the data protection secret of the computer (<see cref="SysWeaver.Security.DataProtection"/>, the one the
+    /// UserManager uses: <see cref="SysWeaver.Security.DataProtection.GetConfigured"/>, AppInfoParams.DataProtectionSecret / DataProtectionSecretFile
+    /// select a shared secret), AES-256-GCM with a key derived from the secret, <see cref="Kind"/> and the table (the default table name of the
+    /// type). A leaked database (or backup) doesn't reveal the values without the secret of the machine.
+    /// On <c>String</c> (its UTF-8 bytes), <c>byte[]</c>, <c>Memory&lt;byte&gt;</c>, <c>ReadOnlyMemory&lt;byte&gt;</c> and [DbBlob] members: the
+    /// value is first stored as usual (compressed with a <see cref="DbBinaryHeader"/>, [DbBinary] / [DbBlob] decide how), then encrypted, in a
+    /// binary column. Reads decrypt. The column is opaque: no order, range, LIKE, search or TableData filter; IS NULL works. Typed table pages
+    /// show the decrypted value (debugging), unless <see cref="Hidden"/>.
+    /// With <see cref="Find"/> equal values are encrypted to equal bytes, so == / != / Contains (IN) find rows (ex: a user by e-mail address).
+    /// IMPORTANT: if the secret is lost the values can't be read (see DataProtection). Set <see cref="DbProtection.Protection"/> to use another one.
+    /// </summary>
+    [AttributeUsage(DbAttr.Member, AllowMultiple = false, Inherited = true)]
+    public sealed class DbProtectAttribute : Attribute
+    {
+        /// <summary>
+        /// Equal values are stored as equal bytes (deterministic encryption, a synthetic IV): exact == / != / Contains (IN) lookups work and the
+        /// column can have an index or be unique. It reveals which rows have equal values (as a lookup hash does), nothing else. Default false
+        /// (a random nonce per value: equal values look different).
+        /// </summary>
+        public bool Find { get; set; }
+
+        /// <summary>
+        /// The kind of value, part of the key (ex: "email"): equal values of different kinds encrypt differently. Default: the member name.
+        /// Changing it makes the stored values unreadable.
+        /// </summary>
+        public String Kind { get; set; }
+
+        /// <summary>
+        /// Never served by table pages (DbTableData treats it like [DbSensitive]). Default false: typed table pages show the decrypted value.
+        /// </summary>
+        public bool Hidden { get; set; }
+    }
+
+    #endregion
 }

@@ -18,11 +18,12 @@
     <ProjectReference Include="..\..\SysWeaver.TableData\SysWeaver.TableData.csproj" />
   </ItemGroup>
 
-  <Target Name="EmbedLocal" BeforeTargets="BeforeBuild">
+  <Target Name="EmbedLocal" BeforeTargets="BeforeBuild" DependsOnTargets="EmbedLocalInputs" Inputs="$(EmbedLocalInputsFile)" Outputs="$(EmbedLocalStamp)">
     <Exec Command="..\..\_tools\compress\Compress.exe -Methods br .\srcWeb\fakeText\* .\web\fakeText" />
     <ItemGroup>
       <EmbeddedResource Include="web\**\*.br" Visible="false" />
     </ItemGroup>
+    <Touch Files="$(EmbedLocalStamp)" AlwaysCreate="true" />
   </Target>
 
 </Project>

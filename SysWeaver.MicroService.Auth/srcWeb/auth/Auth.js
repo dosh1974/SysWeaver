@@ -1052,6 +1052,9 @@
         //  A real navigation (no history entry), not replaceState + reload: with replaceState the sign in page lives on for a moment
         //  under the site root's url, so its relative urls resolve against the wrong folder (behind a reverse proxy sub path
         //  "../icon.svg" became the proxy's own /ReverseProxyFiles/icon.svg: a 503)
+        //  The sign in leaves by itself: the work that still runs (the button that signed in) doesn't ask "Leave site?"
+        if (Sw.Page && typeof Sw.Page.LeaveByCode === "function")
+            Sw.Page.LeaveByCode();
         location.replace(start);
     }
 

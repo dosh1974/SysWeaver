@@ -1007,6 +1007,24 @@
             <exception cref="T:System.ArgumentNullException">The image is null</exception>
             <exception cref="T:System.ArgumentException">The image is empty or not a supported link</exception>
         </member>
+        <member name="M:SysWeaver.AI.AiImageTools.GetPromptText(SysWeaver.AI.TextToImagePrompt)">
+            <summary>
+            The prompt text of an image prompt for models without negative prompts (the things to avoid appended, see <see cref="M:SysWeaver.AI.AiImageTools.CombinePrompt(System.String,System.String)"/>)
+            </summary>
+            <param name="prompt">The prompt</param>
+            <returns>The text</returns>
+            <exception cref="T:System.ArgumentException">No prompt text</exception>
+        </member>
+        <member name="M:SysWeaver.AI.AiImageTools.ToGeneratedPng(System.ReadOnlyMemory{System.Byte},System.String,System.String,SysWeaver.AI.TextToImagePrompt)">
+            <summary>
+            A generated png image as a file: the generation info (model and size) and the prompt in the png, named after the model (<see cref="M:SysWeaver.AI.AiImageTools.GetImageName(System.String,System.String)"/>)
+            </summary>
+            <param name="png">The png data</param>
+            <param name="model">The model</param>
+            <param name="info">The size info, ex: "1024x1024 transparent"</param>
+            <param name="prompt">The prompt</param>
+            <returns>The file</returns>
+        </member>
         <member name="M:SysWeaver.AI.AiImageTools.CombinePrompt(System.String,System.String)">
             <summary>
             Combine a prompt and a negative prompt, for models that doesn't support negative prompts
@@ -1023,9 +1041,14 @@
             <param name="ext">The extension (including the '.')</param>
             <returns>A file name</returns>
         </member>
+        <member name="F:SysWeaver.AI.AiImageTools.MaxWebImageBytes">
+            <summary>
+            The largest image <see cref="M:SysWeaver.AI.AiImageTools.LoadImage(System.String,SysWeaver.Net.HttpServerRequest)"/> reads from the internet (50 MB)
+            </summary>
+        </member>
         <member name="M:SysWeaver.AI.AiImageTools.LoadImage(System.String,SysWeaver.Net.HttpServerRequest)">
             <summary>
-            Load an image from an url
+            Load an image from an url (an http(s) url is read with <see cref="P:SysWeaver.WebTools.PublicHttpClient"/>: public internet addresses only)
             </summary>
             <param name="s">The url to the image, can be:
             - A data uri, "data:image/png;base64,xxxxx".
@@ -1852,6 +1875,13 @@
         <member name="M:SysWeaver.AI.AiServiceBase.SendMessageAs(System.String,SysWeaver.Net.HttpServerRequest,SysWeaver.Chat.ChatMessageBody,System.String,System.String,System.String)">
             <inheritdoc />
         </member>
+        <member name="M:SysWeaver.AI.AiServiceBase.ReplaceSandbox(System.String)">
+            <summary>
+            Remove the "sandbox:" prefix (and the slashes after it) of the links a model writes (called with the whole text on every streaming update)
+            </summary>
+            <param name="s">The text</param>
+            <returns>The text without the prefixes, the same instance when it has none (no allocation)</returns>
+        </member>
         <member name="M:SysWeaver.AI.AiServiceBase.AddCommand(System.String,System.Func{System.String,SysWeaver.AI.IAiChatSession,SysWeaver.Net.HttpServerRequest,System.Threading.Tasks.Task{SysWeaver.Chat.ChatMessage}},System.String,System.String,System.String[])">
             <summary>
             Add a command (ex: "/help") that is available in all chats of this service
@@ -2500,185 +2530,6 @@
             The number of days ellapsed
             </summary>
         </member>
-        <member name="T:SysWeaver.AI.AiToolFunction">
-            <summary>
-            An API agnostic function definition, as described to the AI model.
-            </summary>
-        </member>
-        <member name="M:SysWeaver.AI.AiToolFunction.ToString">
-            <inheritdoc />
-        </member>
-        <member name="M:SysWeaver.AI.AiToolFunction.#ctor(System.String,System.String,System.BinaryData,System.Nullable{System.Boolean})">
-            <summary>
-            Create a function definition
-            </summary>
-            <param name="functionName">The name of the function</param>
-            <param name="functionDescription">The description of the function</param>
-            <param name="functionParameters">The JSON schema of the parameters, or null if none</param>
-            <param name="functionSchemaIsStrict">If the schema should be strictly followed, null for the API default</param>
-        </member>
-        <member name="F:SysWeaver.AI.AiToolFunction.FunctionName">
-            <summary>
-            The name of the function
-            </summary>
-        </member>
-        <member name="F:SysWeaver.AI.AiToolFunction.FunctionDescription">
-            <summary>
-            The description of the function (as sent to the AI model)
-            </summary>
-        </member>
-        <member name="F:SysWeaver.AI.AiToolFunction.FunctionParameters">
-            <summary>
-            The JSON schema of the function parameters (an object), or null if the function takes no parameters
-            </summary>
-        </member>
-        <member name="F:SysWeaver.AI.AiToolFunction.FunctionSchemaIsStrict">
-            <summary>
-            If the JSON schema should be strictly followed, null for the API default
-            </summary>
-        </member>
-        <member name="M:SysWeaver.AI.AiToolFunction.GetApiTool``1(System.Func{SysWeaver.AI.AiToolFunction,``0})">
-            <summary>
-            Get (or create and cache) an API specific representation of this function.
-            </summary>
-            <typeparam name="T">The API specific type</typeparam>
-            <param name="create">Function used to create the API specific representation</param>
-            <returns>The API specific representation</returns>
-        </member>
-        <member name="T:SysWeaver.AI.AiTool">
-            <summary>
-            A tool (function) that an AI model can call, backed by an API end point
-            </summary>
-        </member>
-        <member name="M:SysWeaver.AI.AiTool.ToString">
-            <inheritdoc />
-        </member>
-        <member name="F:SysWeaver.AI.AiTool.Tool">
-            <summary>
-            The API agnostic function definition sent to the AI model
-            </summary>
-        </member>
-        <member name="F:SysWeaver.AI.AiTool.Name">
-            <summary>
-            The name of the tool
-            </summary>
-        </member>
-        <member name="F:SysWeaver.AI.AiTool.Desc">
-            <summary>
-            The description of the tool
-            </summary>
-        </member>
-        <member name="F:SysWeaver.AI.AiTool.Arg">
-            <summary>
-            The type of the argument, or null if the tool has no argument
-            </summary>
-        </member>
-        <member name="F:SysWeaver.AI.AiTool.ArgName">
-            <summary>
-            The name of the argument
-            </summary>
-        </member>
-        <member name="F:SysWeaver.AI.AiTool.ArgDesc">
-            <summary>
-            The description of the argument
-            </summary>
-        </member>
-        <member name="F:SysWeaver.AI.AiTool.Ret">
-            <summary>
-            The type of the return value, or null if none
-            </summary>
-        </member>
-        <member name="F:SysWeaver.AI.AiTool.RetDesc">
-            <summary>
-            The description of the return value
-            </summary>
-        </member>
-        <member name="F:SysWeaver.AI.AiTool.Auth">
-            <summary>
-            The auth required to use the tool
-            </summary>
-        </member>
-        <member name="F:SysWeaver.AI.AiTool.Icon">
-            <summary>
-            The icon of the tool
-            </summary>
-        </member>
-        <member name="F:SysWeaver.AI.AiTool.Api">
-            <summary>
-            The url of the REST API of the tool
-            </summary>
-        </member>
-        <member name="M:SysWeaver.AI.AiTool.Create(System.String,SysWeaver.Net.IApiHttpServerEndPoint,SysWeaver.AI.AiToolFunction,System.Boolean)">
-            <summary>
-            Create a tool
-            </summary>
-            <param name="name">The name of the tool</param>
-            <param name="endPoint">The end point the tool calls</param>
-            <param name="tool">The function definition</param>
-            <param name="exposeApi">If true, the REST API url is exposed</param>
-            <returns>The tool</returns>
-        </member>
-        <member name="M:SysWeaver.AI.AiTool.IsTool(System.Reflection.MethodInfo)">
-            <summary>
-            Check if a method should be used as a tool (have an AiToolAttribute or an OpenAiUseAttribute)
-            </summary>
-            <param name="method">The method</param>
-            <returns>True if the method is a tool</returns>
-        </member>
-        <member name="M:SysWeaver.AI.AiTool.GetToolMethods(System.Type)">
-            <summary>
-            Get all tool methods (have an AiToolAttribute or an OpenAiUseAttribute) of a type, including private methods declared in base types
-            </summary>
-            <param name="type">The type</param>
-            <returns>The tool methods</returns>
-        </member>
-        <member name="M:SysWeaver.AI.AiTool.GetToolName(System.Reflection.MethodInfo)">
-            <summary>
-            Get the name of a tool (as seen by the AI), uses the AiToolPrefixAttribute and the AiToolNameAttribute
-            </summary>
-            <param name="method">The method</param>
-            <returns>The name of the tool</returns>
-        </member>
-        <member name="M:SysWeaver.AI.AiTool.FromEndPoint(System.String,SysWeaver.Net.IApiHttpServerEndPoint,System.Boolean)">
-            <summary>
-            Create a tool from an end point, the function description and parameter schema is created from the end point (and the XML documentation)
-            </summary>
-            <param name="fn">The name of the tool</param>
-            <param name="a">The end point</param>
-            <param name="exposeApi">If true, the REST API url is added to the description</param>
-            <returns>A tool</returns>
-        </member>
-        <member name="M:SysWeaver.AI.AiTool.FromMethod(System.Object,System.Reflection.MethodInfo,System.String,SysWeaver.PerfMonitor,System.String,System.String,System.String,System.String)">
-            <summary>
-            Create a tool from a method
-            </summary>
-            <param name="instance">Object instance (null for static methods)</param>
-            <param name="method">The method</param>
-            <param name="fn">Optional function name, default is computed using GetToolName</param>
-            <param name="perfMonitor">An optional performance monitor</param>
-            <param name="defaultAuth">The default auth to use if there is no WebApiAuthAttribute on the method</param>
-            <param name="defaultCachedCompression">The default compression when there is no WebApiCompressionAttribute on the method</param>
-            <param name="defaultCompression">The default compression for uncached cached methods when there is no WebApiCompressionAttribute on the method</param>
-            <param name="locationPrefix">The location prefix</param>
-            <returns>A tool</returns>
-        </member>
-        <member name="M:SysWeaver.AI.AiTool.CreateExternal(SysWeaver.AI.AiToolFunction)">
-            <summary>
-            Create a tool that is defined (and executed) by a caller, used to describe the tool to the model only (it can't be invoked)
-            </summary>
-            <param name="tool">The function definition</param>
-            <returns>A tool</returns>
-        </member>
-        <member name="F:SysWeaver.AI.AiTool.Invoke">
-            <summary>
-            Invoke the tool, the first argument is the function arguments as supplied by the AI (a json object with a single property)
-            </summary>
-        </member>
-        <member name="F:SysWeaver.AI.AiTool.AsCommand">
-            <summary>
-            The tool as a chat command (runs the tool with the supplied json argument)
-            </summary>
-        </member>
         <member name="T:SysWeaver.AI.AiToolContext">
             <summary>
             The context of a tool call in a chat session (properties of the session, links and files attached to the response message)
@@ -2779,6 +2630,19 @@
             <param name="filename">The file name</param>
             <returns>The url</returns>
         </member>
+        <member name="T:SysWeaver.AI.AiToolExt">
+            <summary>
+            AI chat extensions of <see cref="T:SysWeaver.AI.AiTool"/>
+            </summary>
+        </member>
+        <member name="M:SysWeaver.AI.AiToolExt.get_AsCommand(SysWeaver.AI.AiTool)">
+            <inheritdoc cref="P:SysWeaver.AI.AiToolExt.&lt;G&gt;$AA026FCA10DD73F191F4BA12DB38440F.AsCommand"/>
+        </member>
+        <member name="P:SysWeaver.AI.AiToolExt.&lt;G&gt;$AA026FCA10DD73F191F4BA12DB38440F.AsCommand">
+            <summary>
+            The tool as a chat command (runs the tool with the supplied json argument), null if the tool is external (can't be invoked)
+            </summary>
+        </member>
         <member name="T:SysWeaver.AI.AiTools">
             <summary>
             Helper functions for AI tools and messages
@@ -2829,11 +2693,11 @@
         </member>
         <member name="M:SysWeaver.AI.AiTools.BeautifyJson(System.String,System.String)">
             <summary>
-            Format JSON with indentation
+            Format JSON with indentation, see <see cref="T:SysWeaver.JsonPretty"/>.
             </summary>
-            <param name="json">The JSON text</param>
-            <param name="indent">The indent (prefix) for the result, also returned if the JSON is null or empty</param>
-            <returns>The formatted JSON</returns>
+            <param name="json">The JSON text (the arguments from a model may be invalid)</param>
+            <param name="indent">The indent (prefix) for all lines of the result except the first, also returned if the JSON is null or empty</param>
+            <returns>The formatted JSON, text that isn't JSON is only indented</returns>
         </member>
         <member name="M:SysWeaver.AI.AiTools.MinimizePrompt(System.String)">
             <summary>
@@ -3454,104 +3318,6 @@
             The source image (required).
             Either the image data (if <see cref="F:SysWeaver.MemoryFile.Mime"/> is null, it's detected from the data),
             or a link (<see cref="F:SysWeaver.MemoryFile.Data"/> is null) where <see cref="F:SysWeaver.MemoryFile.Name"/> is an "http://", "https://" or "data:" url.
-            </summary>
-        </member>
-        <member name="T:SysWeaver.AI.JsonSchema">
-            <summary>
-            Builds JSON schemas (as <see cref="T:SysWeaver.AI.JsonSchemaParam"/>) from .NET types, used to describe tool parameters to AI models
-            </summary>
-        </member>
-        <member name="M:SysWeaver.AI.JsonSchema.Get(System.Type,System.Boolean,System.String,System.Boolean)">
-            <summary>
-            Get the (cached) schema of a type
-            </summary>
-            <param name="type">The type</param>
-            <param name="isOutput">True if the schema describes a return value, false for an argument</param>
-            <param name="description">Optional description of the value</param>
-            <param name="isOptional">If true, the description is prefixed with "[Optional]"</param>
-            <returns>The schema</returns>
-        </member>
-        <member name="M:SysWeaver.AI.JsonSchema.GetString(System.Type,System.Boolean,System.String)">
-            <summary>
-            Get the (cached) schema of a type as indented JSON
-            </summary>
-            <param name="type">The type</param>
-            <param name="isOutput">True if the schema describes a return value, false for an argument</param>
-            <param name="description">Optional description of the value</param>
-            <returns>The JSON schema, or "null" if the type has no schema</returns>
-        </member>
-        <member name="M:SysWeaver.AI.JsonSchema.ToString(SysWeaver.AI.JsonSchemaParam,System.Boolean)">
-            <summary>
-            Serialize a schema to JSON
-            </summary>
-            <param name="p">The schema</param>
-            <param name="verbose">True to use the verbose serializer options</param>
-            <returns>The JSON, or "null" if the schema is null</returns>
-        </member>
-        <member name="M:SysWeaver.AI.JsonSchema.TryGetPrim(System.Type,System.String@)">
-            <summary>
-            Try to get the JSON schema type name of a primitive type
-            </summary>
-            <param name="type">The type</param>
-            <param name="typeName">The schema type name (ex: "string", "integer"), if found</param>
-            <returns>True if the type is a primitive type</returns>
-        </member>
-        <member name="T:SysWeaver.AI.JsonSchemaCache">
-            <summary>
-            A cache of tool parameter schemas
-            </summary>
-        </member>
-        <member name="M:SysWeaver.AI.JsonSchemaCache.GetBinaryDataParam(System.Type,System.String,System.Boolean,System.String)">
-            <summary>
-            Get the (cached) schema of a tool parameter, as an object schema with a single (required) property
-            </summary>
-            <param name="type">The type of the parameter</param>
-            <param name="paramName">The name of the property holding the parameter</param>
-            <param name="isOutput">True if the schema describes a return value, false for an argument</param>
-            <param name="description">Optional description of the parameter</param>
-            <returns>The JSON schema, or null if the type has no schema</returns>
-        </member>
-        <member name="T:SysWeaver.AI.JsonSchemaParam">
-            <summary>
-            A JSON schema node (a subset of JSON schema, as used for AI tool parameters)
-            </summary>
-        </member>
-        <member name="M:SysWeaver.AI.JsonSchemaParam.ToString">
-            <inheritdoc />
-        </member>
-        <member name="F:SysWeaver.AI.JsonSchemaParam.Type">
-            <summary>
-            The JSON schema type (ex: "string", "integer", "number", "boolean", "array", "object")
-            </summary>
-        </member>
-        <member name="F:SysWeaver.AI.JsonSchemaParam.Format">
-            <summary>
-            Optional format of the value (ex: "date-time")
-            </summary>
-        </member>
-        <member name="F:SysWeaver.AI.JsonSchemaParam.Properties">
-            <summary>
-            The properties of an object, by name
-            </summary>
-        </member>
-        <member name="F:SysWeaver.AI.JsonSchemaParam.Description">
-            <summary>
-            Description of the value
-            </summary>
-        </member>
-        <member name="F:SysWeaver.AI.JsonSchemaParam.Enum">
-            <summary>
-            The allowed values (for enums)
-            </summary>
-        </member>
-        <member name="F:SysWeaver.AI.JsonSchemaParam.Required">
-            <summary>
-            The names of the required properties of an object
-            </summary>
-        </member>
-        <member name="F:SysWeaver.AI.JsonSchemaParam.Items">
-            <summary>
-            The schema of the items of an array
             </summary>
         </member>
         <member name="T:SysWeaver.AI.KeyValueStorageAiMemory">

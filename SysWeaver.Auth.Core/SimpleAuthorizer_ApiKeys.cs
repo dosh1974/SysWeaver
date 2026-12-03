@@ -1,6 +1,7 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using SysWeaver.Data;
 using SysWeaver.MicroService;
 using SysWeaver.Security;
 
@@ -8,9 +9,9 @@ namespace SysWeaver.Auth
 {
     /// <summary>
     /// API keys: stored encrypted in <see cref="KeyValueStore.AllApp"/> (see <see cref="DataProtection"/>, the secret is stored outside of the key list).
-    /// Every key has its own tokens (at least one, each "service" or "service_&lt;scope&gt;", see <see cref="NormalizeApiKeyTokens"/>)
+    /// Every key has its own tokens (at least one, each "service", "service_&lt;scope&gt;" or "*", see <see cref="NormalizeApiKeyTokens"/>)
     /// and an optional list of allowed client addresses / networks.
-    /// An API key only gets access to what requires one of its tokens (<see cref="Authorization.IsApiKey"/>).
+    /// An API key only gets access to what requires one of its tokens (<see cref="Authorization.IsApiKey"/>), the "*" token gives access to what any logged in user may use.
     /// </summary>
     public sealed partial class SimpleAuthorizer
     {
@@ -19,6 +20,12 @@ namespace SysWeaver.Auth
         /// (random and encryptedKey are base64, tokens is a comma separated list, addresses is an optional comma separated list of addresses / networks)
         /// </summary>
         const String ApiKeyStoreKey = "SimpleAuthorizer.ApiKeys";
+
+        /// <summary>
+        /// The key value store key of when and by whom the API keys were created, one line per key: "name:creation" (see <see cref="CreationInfo.Format"/>).
+        /// Kept apart from <see cref="ApiKeyStoreKey"/>, whose last part (the addresses) may contain ':', so the key lines stay readable by older versions.
+        /// </summary>
+        const String ApiKeyCreationStoreKey = "SimpleAuthorizer.ApiKeys.Created";
 
         /// <summary>
         /// The kind of protected value (see <see cref="DataProtection"/>)
@@ -62,6 +69,10 @@ namespace SysWeaver.Auth
             public String Key;
             public String Tokens;
             public String Addresses;
+            /// <summary>
+            /// When and by whom the key was created, null for keys created before it was recorded
+            /// </summary>
+            public CreationInfo Creation;
         }
 
         /// <summary>
@@ -79,6 +90,8 @@ namespace SysWeaver.Auth
                 d[nameof(AppInfo)] = aa;
                 d[nameof(ApiKeysSupported)] = aa;
                 d[nameof(GetApiKeys)] = aa;
+                d[nameof(GetApiKey)] = aa;
+                d[nameof(ApiKeysTable)] = aa;
                 d[nameof(AddApiKey)] = aa;
                 d[nameof(RemoveApiKey)] = aa;
                 d[nameof(RemoveApiKeyRow)] = aa;
@@ -122,7 +135,8 @@ namespace SysWeaver.Auth
         }
 
         /// <summary>
-        /// True if a (lower case) token is a valid API key token: "service" or "service_" followed by letters, digits, '_', '-' or '.'
+        /// True if a (lower case) token is a valid API key token: "service", "service_" followed by letters, digits, '_', '-' or '.',
+        /// or "*" (<see cref="Authorization.AnyUserToken"/>: the key may also use what any logged in user may use)
         /// </summary>
         /// <param name="token">The lower case token</param>
         /// <returns>True if valid</returns>
@@ -130,6 +144,8 @@ namespace SysWeaver.Auth
         {
             if (String.IsNullOrEmpty(token) || (token.Length > MaxApiKeyTokenLength))
                 return false;
+            if (token == Authorization.AnyUserToken)
+                return true;
             if (!token.StartsWith(ApiKeyToken, StringComparison.Ordinal))
                 return false;
             var l = token.Length;
@@ -152,16 +168,16 @@ namespace SysWeaver.Auth
         /// </summary>
         /// <param name="tokens">The tokens, ex: "Service, service_translate"</param>
         /// <returns>The normalized list, ex: "service,service_translate"</returns>
-        /// <exception cref="ArgumentException">No token, or a token that isn't "service" or "service_&lt;scope&gt;" (scope: letters, digits, '_', '-', '.')</exception>
+        /// <exception cref="ArgumentException">No token, or a token that isn't "service", "service_&lt;scope&gt;" or "*" (scope: letters, digits, '_', '-', '.')</exception>
         public static String NormalizeApiKeyTokens(String tokens)
         {
             var t = (tokens ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .Select(x => x.FastToLower()).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
             if (t.Length == 0)
-                throw new ArgumentException("An API key must have at least one token (\"" + ApiKeyToken + "\" or \"" + ApiKeyToken + "_<scope>\")", nameof(tokens));
+                throw new ArgumentException("An API key must have at least one token (\"" + ApiKeyToken + "\", \"" + ApiKeyToken + "_<scope>\" or \"" + Authorization.AnyUserToken + "\")", nameof(tokens));
             foreach (var x in t)
                 if (!IsApiKeyToken(x))
-                    throw new ArgumentException("Invalid API key token " + x.ToQuoted() + ", only \"" + ApiKeyToken + "\" or \"" + ApiKeyToken + "_<scope>\" (letters, digits, '_', '-' and '.') is allowed, at most " + MaxApiKeyTokenLength + " chars", nameof(tokens));
+                    throw new ArgumentException("Invalid API key token " + x.ToQuoted() + ", only \"" + ApiKeyToken + "\", \"" + ApiKeyToken + "_<scope>\" (letters, digits, '_', '-' and '.') or \"" + Authorization.AnyUserToken + "\" (any logged in user) is allowed, at most " + MaxApiKeyTokenLength + " chars", nameof(tokens));
             return String.Join(',', t);
         }
 
@@ -177,6 +193,20 @@ namespace SysWeaver.Auth
             var lines = KeyValueStore.AllApp.TryGet<String[]>(ApiKeyStoreKey);
             if (lines == null)
                 return r;
+            var created = new Dictionary<String, CreationInfo>(StringComparer.Ordinal);
+            var cl = KeyValueStore.AllApp.TryGet<String[]>(ApiKeyCreationStoreKey);
+            if (cl != null)
+            {
+                foreach (var l in cl)
+                {
+                    var i = l.IndexOf(':');
+                    if (i <= 0)
+                        continue;
+                    var c = CreationInfo.TryParse(l.Substring(i + 1));
+                    if (c != null)
+                        created[l.Substring(0, i)] = c;
+                }
+            }
             foreach (var l in lines)
             {
                 var p = l.Split(':', 5);
@@ -200,6 +230,7 @@ namespace SysWeaver.Auth
                     Key = key,
                     Tokens = tokens,
                     Addresses = p.Length > 4 ? NullIfEmpty(p[4]) : null,
+                    Creation = created.TryGetValue(p[0], out var ci) ? ci : null,
                 });
             }
             return r;
@@ -215,15 +246,23 @@ namespace SysWeaver.Auth
         {
             var dp = DataProtection.Default;
             var lines = new List<String>();
+            var created = new List<String>();
             foreach (var k in keys)
             {
                 var rnd = DataProtection.NewRandom();
                 lines.Add(String.Join(':', k.Name, Convert.ToBase64String(rnd), Convert.ToBase64String(dp.Encrypt(ApiKeyKind, rnd, k.Key)), k.Tokens, k.Addresses ?? ""));
+                var c = k.Creation?.Format();
+                if (!String.IsNullOrEmpty(c))
+                    created.Add(String.Concat(k.Name, ":", c));
             }
             if (lines.Count == 0)
                 KeyValueStore.AllApp.Delete(ApiKeyStoreKey);
             else
                 KeyValueStore.AllApp.Set(ApiKeyStoreKey, lines.ToArray());
+            if (created.Count == 0)
+                KeyValueStore.AllApp.Delete(ApiKeyCreationStoreKey);
+            else
+                KeyValueStore.AllApp.Set(ApiKeyCreationStoreKey, created.ToArray());
         }
 
         /// <summary>
@@ -274,10 +313,19 @@ namespace SysWeaver.Auth
             return String.IsNullOrEmpty(n) ? "an unknown caller" : n.ToQuoted();
         }
 
+        /// <summary>
+        /// " from &lt;address&gt;" with the client address of a web api caller for log lines, "" when unknown.
+        /// </summary>
+        static String CallerIpText(IAuthorizedRequest context)
+        {
+            var ip = context?.CallerIp;
+            return String.IsNullOrEmpty(ip) ? "" : " from " + ip;
+        }
+
         #region API
 
         /// <summary>
-        /// Get app information (for the API key management page).
+        /// Get app information (for the API key pages: Accounts and API keys).
         /// Requires <see cref="SimpleAuthorizerParams.ApiKeyManagementAuth"/> (disabled if API keys are disabled).
         /// </summary>
         /// <returns>[EnvInfo.AppName, EnvInfo.AppDisplayName]</returns>
@@ -316,7 +364,184 @@ namespace SysWeaver.Auth
                     Key = String.Join(':', x.Name, x.Key),
                     Tokens = x.Tokens,
                     Addresses = x.Addresses ?? "",
+                    Created = x.Creation?.Time,
+                    CreatedBy = x.Creation?.By,
+                    CreatedByIp = x.Creation?.ByIp,
                 }).ToArray();
+        }
+
+        /// <summary>
+        /// Get one API key (decrypted, in clear text), for the copy, show and download actions of the API keys table (<see cref="ApiKeysTable"/>, which never has the keys).
+        /// Requires <see cref="SimpleAuthorizerParams.ApiKeyManagementAuth"/> (disabled if API keys are disabled).
+        /// </summary>
+        /// <param name="keyName">The name of the key</param>
+        /// <returns>The key as "name:key" (the credentials, as used for basic auth)</returns>
+        /// <exception cref="SysWeaver.Net.HttpResponseException">410: there is no API key with that name (it may be removed)</exception>
+        [WebApi(ApiKeyPath)]
+        [WebApiAuth(ManagementAuthDisabled)]
+        [WebApiAudit(ApiKeyAuditGroup)]
+        [WebApiAuditFilterReturn(nameof(AuditOutputFilter_AddApiKey))]
+        public String GetApiKey(String keyName)
+        {
+            var name = keyName?.Trim() ?? "";
+            ApiKeyRecord k;
+            lock (ApiKeyLock)
+                k = ReadApiKeyRecords().FirstOrDefault(x => x.Name.FastEquals(name));
+            if (k == null)
+                throw SysWeaver.Net.HttpResponseException.Gone("The API key " + name.ToQuoted() + " doesn't exist (it may be removed), refresh the list");
+            return String.Join(':', k.Name, k.Key);
+        }
+
+        /// <summary>
+        /// A row of the API keys table (never the key itself: the actions get it with <see cref="GetApiKey"/>)
+        /// </summary>
+        [TableDataCard("+apikey@auth/cards")]
+        [TableDataPrimaryKey(nameof(Name))]
+        sealed class ApiKeyRow
+        {
+            /// <summary>
+            /// Icon for the key
+            /// </summary>
+            [TableDataUserIcon]
+            public readonly String Icon;
+
+            /// <summary>
+            /// The name of the key (the user name), typically the name of the service that uses it
+            /// </summary>
+            public readonly String Name;
+
+            /// <summary>
+            /// The tokens of the key: it only reaches what requires one of them
+            /// </summary>
+            [TableDataTags]
+            public readonly String Auth;
+
+            /// <summary>
+            /// The client addresses / networks the key may be used from, empty = any address
+            /// </summary>
+            public readonly String Addresses;
+
+            /// <summary>
+            /// When the key was created, empty for keys created before it was recorded
+            /// </summary>
+            public readonly DateTime? Created;
+
+            /// <summary>
+            /// The name of the user that created the key
+            /// </summary>
+            public readonly String CreatedBy;
+
+            /// <summary>
+            /// The client address of the user that created the key
+            /// </summary>
+            [TableDataIp]
+            public readonly String CreatedByIp;
+
+            /// <summary>
+            /// The number of sessions that are signed in with the key right now
+            /// </summary>
+            public readonly int Sessions;
+
+            /// <summary>
+            /// Actions on the key
+            /// </summary>
+            //  The value is "rowToken,name,tokens,addresses" ({0}, {2}, {3} and {4}; the name, the tokens and the addresses are escaped, see EscapeActionPart).
+            //  Copy (the key, its basic authentication value, its authorization header), Show and the tokens and addresses dialogs are client actions of the pages (auth/KeyMan.html and auth/UserMan.html, they get the key with GetApiKey);
+            //  the row token of Remove can't be guessed (an HMAC with a per process key), so a plain link or GET request can't remove a key.
+            [TableDataActionsFull(new[] { TableDataActionFlags.None, TableDataActionFlags.None, TableDataActionFlags.None, TableDataActionFlags.None, TableDataActionFlags.None, TableDataActionFlags.None, TableDataActionFlags.Final },
+                "Copy key",
+                "Copy the key (\"name:key\") to the clipboard",
+                "!simpleAuthKeyCopy:{2}",
+                "../icons/copy.svg",
+                "-",
+                "",
+                "The key of {2} was copied",
+
+                "Copy basic authentication value",
+                "Copy the value of a basic authorization header made from the key to the clipboard: \"Basic [Base64(name:key)]\"",
+                "!simpleAuthKeyCopyBasic:{2}",
+                "../icons/copy.svg",
+                "-",
+                "",
+                "The basic authentication value of {2} was copied",
+
+                "Copy authorization header",
+                "Copy the http authorization header with the key to the clipboard: \"Authorization: Basic [Base64(name:key)]\"",
+                "!simpleAuthKeyCopyHeader:{2}",
+                "../icons/copy.svg",
+                "-",
+                "",
+                "The authorization header of {2} was copied",
+
+                "Show key",
+                "Show the key, and download a credentials file",
+                "!simpleAuthKeyShow:{2}",
+                "../icons/eye.svg",
+                "-",
+                "",
+                "",
+
+                "Change tokens",
+                "Change the tokens of the key (what it may reach), sessions signed in with it are signed out",
+                "!simpleAuthKeyTokens:{2}:{3}",
+                "../icons/lock.svg",
+                "-",
+                "",
+                "",
+
+                "Allowed addresses",
+                "Change the client addresses the key may be used from",
+                "!simpleAuthKeyAddresses:{2}:{4}",
+                "../icons/network.svg",
+                "-",
+                "",
+                "",
+
+                "Remove",
+                "Remove the key: services and scripts that use it stop working at once",
+                "../Api/simpleAuth/RemoveApiKeyRow?\"{0}\"",
+                "../icons/trash.svg",
+                "Remove the key {2}?\nServices and scripts that use it stop working at once, and a removed key can't be restored.",
+                "",
+                "{2} was removed")]
+            [TableDataOrder(100)]
+            public readonly String Actions;
+
+            public ApiKeyRow(ApiKeyRecord k, UserEntry e)
+            {
+                Icon = e?.Auth.Guid.ToHex();
+                Name = k.Name;
+                Auth = k.Tokens;
+                Addresses = k.Addresses ?? "";
+                Created = k.Creation?.Time;
+                CreatedBy = k.Creation?.By;
+                CreatedByIp = k.Creation?.ByIp;
+                Sessions = e == null ? 0 : e.Auth.SessionCount + (e.BasicAuth?.SessionCount ?? 0);
+                Actions = String.Join(',', ApiKeyRowToken(k.Name), EscapeActionPart(k.Name), EscapeActionPart(k.Tokens), EscapeActionPart(k.Addresses ?? ""));
+            }
+        }
+
+        /// <summary>
+        /// The API keys (never the keys themselves), shown on the API keys page (auth/KeyMan.html).
+        /// Requires <see cref="SimpleAuthorizerParams.ApiKeyManagementAuth"/> (disabled if API keys are disabled).
+        /// </summary>
+        /// <param name="r">Parameters</param>
+        /// <returns>The keys</returns>
+        /// <remarks>Not cached: the sessions change all the time.</remarks>
+        [WebApi(ApiKeyPath)]
+        [WebApiAuth(ManagementAuthDisabled)]
+        [WebApiCompression("br:Best, deflate:Best, gzip:Best")]
+        public TableData ApiKeysTable(TableDataRequest r)
+        {
+            List<ApiKeyRecord> keys;
+            lock (ApiKeyLock)
+                keys = ReadApiKeyRecords();
+            var auths = Auths;
+            return TableDataTools.Get(r, 5000, keys.Select(k =>
+            {
+                auths.TryGetValue(k.Name.Trim().FastToLower(), out var e);
+                return new ApiKeyRow(k, (e != null) && (e.Source == UserSources.ApiKey) ? e : null);
+            }));
         }
 
         static Object AuditOutputFilter_AddApiKey(long id, Object obj)
@@ -336,7 +561,7 @@ namespace SysWeaver.Auth
         /// Requires <see cref="SimpleAuthorizerParams.ApiKeyManagementAuth"/> (disabled if API keys are disabled).
         /// </summary>
         /// <param name="request">The name of the new key (used as user name, please use only letters, digits, '_' and '-') and its tokens
-        /// (comma separated, each "service" or "service_&lt;scope&gt;", empty or null for <see cref="SimpleAuthorizerParams.ApiKeyAuth"/>)</param>
+        /// (comma separated, each "service", "service_&lt;scope&gt;" or "*", empty or null for <see cref="SimpleAuthorizerParams.ApiKeyAuth"/>)</param>
         /// <param name="context">The caller (handled internally by the web api), named in the log line, may be null</param>
         /// <returns>The new key as "name:key"</returns>
         /// <exception cref="ArgumentNullException">The request is null.</exception>
@@ -365,10 +590,11 @@ namespace SysWeaver.Auth
                     Name = name,
                     Key = key,
                     Tokens = tokens,
+                    Creation = CreationInfo.Now(context),
                 });
                 WriteApiKeyRecords(r);
                 //  Always logged (the WebApiAudit entry, with the user, is only stored when an audit service is running), never the key itself
-                Msg?.AddMessage(MessageLevels.Info, $"{LogPrefix}API key {name.ToQuoted()} with the tokens {tokens.ToQuoted()} was created by {CallerName(context)}");
+                Msg?.AddMessage(MessageLevels.Info, $"{LogPrefix}API key {name.ToQuoted()} with the tokens {tokens.ToQuoted()} was created by {CallerName(context)}{CallerIpText(context)}");
                 UpdateUsers();
                 return String.Join(':', name, key);
             }
@@ -466,7 +692,7 @@ namespace SysWeaver.Auth
         /// Change the tokens of an API key (sessions signed in with the key are asked to sign out).
         /// Requires <see cref="SimpleAuthorizerParams.ApiKeyManagementAuth"/> (disabled if API keys are disabled).
         /// </summary>
-        /// <param name="request">The key name and the tokens (comma separated, at least one, each "service" or "service_&lt;scope&gt;")</param>
+        /// <param name="request">The key name and the tokens (comma separated, at least one, each "service", "service_&lt;scope&gt;" or "*")</param>
         /// <param name="context">The caller (handled internally by the web api), named in the log line, may be null</param>
         /// <returns>True when changed</returns>
         /// <exception cref="ArgumentException">The tokens are invalid</exception>
@@ -512,7 +738,7 @@ namespace SysWeaver.Auth
         public String Key { get; set; }
 
         /// <summary>
-        /// The tokens of the key (comma separated, each "service" or "service_&lt;scope&gt;")
+        /// The tokens of the key (comma separated, each "service", "service_&lt;scope&gt;" or "*")
         /// </summary>
         public String Tokens { get; set; }
 
@@ -520,6 +746,21 @@ namespace SysWeaver.Auth
         /// The allowed client addresses / networks (comma separated), empty = any address
         /// </summary>
         public String Addresses { get; set; }
+
+        /// <summary>
+        /// When the key was created (UTC), null for keys created before it was recorded
+        /// </summary>
+        public DateTime? Created { get; set; }
+
+        /// <summary>
+        /// The name of the user that created the key, null if unknown
+        /// </summary>
+        public String CreatedBy { get; set; }
+
+        /// <summary>
+        /// The client address of the user that created the key, null if unknown
+        /// </summary>
+        public String CreatedByIp { get; set; }
     }
 
     /// <summary>
@@ -533,7 +774,7 @@ namespace SysWeaver.Auth
         public String Name { get; set; }
 
         /// <summary>
-        /// The tokens (comma separated, each "service" or "service_&lt;scope&gt;"), empty or null for <see cref="SimpleAuthorizerParams.ApiKeyAuth"/>
+        /// The tokens (comma separated, each "service", "service_&lt;scope&gt;" or "*"), empty or null for <see cref="SimpleAuthorizerParams.ApiKeyAuth"/>
         /// </summary>
         public String Tokens { get; set; }
     }
@@ -565,7 +806,7 @@ namespace SysWeaver.Auth
         public String Name { get; set; }
 
         /// <summary>
-        /// The tokens (comma separated, at least one, each "service" or "service_&lt;scope&gt;")
+        /// The tokens (comma separated, at least one, each "service", "service_&lt;scope&gt;" or "*")
         /// </summary>
         public String Tokens { get; set; }
     }

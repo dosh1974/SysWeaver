@@ -12,7 +12,7 @@ namespace SysWeaver.Media
     /// A font (TrueType / OpenType) used to convert text to svg paths (see <see cref="SvgPath.GetSvgTextPaths(string, SvgFont, double, int)"/>).
     /// Some free fonts are embedded (the static properties), other fonts are loaded from files and cached.
     /// </summary>
-    public sealed class SvgFont
+    public sealed partial class SvgFont
     {
 
         static SvgFont FromResource(String name)

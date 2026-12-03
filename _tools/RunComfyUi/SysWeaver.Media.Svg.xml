@@ -1730,6 +1730,114 @@
             The file name of the font (the font name for embedded fonts, ex: "MontserratBlack", or "&lt;Stream&gt;")
             </summary>
         </member>
+        <member name="M:SysWeaver.Media.SvgFont.GetAscent(System.Double)">
+            <summary>
+            The distance from the top of the line to the baseline (ascent) for a font size
+            </summary>
+            <param name="size">The font size (em size in output units)</param>
+            <returns>The ascent in output units</returns>
+        </member>
+        <member name="M:SysWeaver.Media.SvgFont.GetLineHeight(System.Double)">
+            <summary>
+            The line height (ascent + descent) for a font size
+            </summary>
+            <param name="size">The font size (em size in output units)</param>
+            <returns>The line height in output units</returns>
+        </member>
+        <member name="M:SysWeaver.Media.SvgFont.HasGlyph(System.Char)">
+            <summary>
+            Check if the font has a glyph for a character
+            </summary>
+            <param name="c">The character</param>
+            <returns>True if the font has a glyph for the character</returns>
+        </member>
+        <member name="M:SysWeaver.Media.SvgFont.TryGetGlyph(SysWeaver.Media.SvgFontGlyph@,System.Char,System.Double,System.Double,System.Double,System.Int32)">
+            <summary>
+            Get the outline and metrics of a glyph
+            </summary>
+            <param name="glyph">The glyph, null if the font doesn't have a glyph for the character</param>
+            <param name="c">The character</param>
+            <param name="size">The font size (em size in output units)</param>
+            <param name="x">The x position of the pen (the origin of the glyph)</param>
+            <param name="y">The y position of the baseline</param>
+            <param name="maxDecimals">The maximum number of decimals in the path coordinates</param>
+            <returns>True if the font has a glyph for the character</returns>
+        </member>
+        <member name="F:SysWeaver.Media.SvgFont.PathBuilder">
+            <summary>
+            Reused (per thread) to build glyph paths
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Media.SvgFont.DecimalFormats">
+            <summary>
+            Number format strings with up to N decimals ("0", "0.#", "0.##" ...)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Media.SvgFont.GetKerning(System.Collections.Generic.IEnumerable{System.Char},System.Double)">
+            <summary>
+            Get the kerning (pair adjustments of the OpenType "kern" feature) between the characters of a set.
+            The adjustment is added to the advance of the first character when it's followed by the second character.
+            </summary>
+            <param name="chars">The characters to get kerning pairs for</param>
+            <param name="size">The font size (em size in output units)</param>
+            <returns>The non zero adjustments keyed by (first, second) character</returns>
+        </member>
+        <member name="T:SysWeaver.Media.SvgFont.KernPair">
+            <summary>
+            A pair adjustment of the "kern" feature (glyph indices, advance adjustment of the first glyph in em units)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Media.SvgFont.KernPair.#ctor(System.UInt16,System.UInt16,System.Double)">
+            <summary>
+            A pair adjustment of the "kern" feature (glyph indices, advance adjustment of the first glyph in em units)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Media.SvgFont.GetKernPairs">
+            <summary>
+            The pair adjustments of all "kern" features, in feature and map order (built on first use)
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Media.SvgFontGlyph">
+            <summary>
+            The outline and metrics of a glyph, see <see cref="M:SysWeaver.Media.SvgFont.TryGetGlyph(SysWeaver.Media.SvgFontGlyph@,System.Char,System.Double,System.Double,System.Double,System.Int32)"/>.
+            All values are in output units (the em size passed to <see cref="M:SysWeaver.Media.SvgFont.TryGetGlyph(SysWeaver.Media.SvgFontGlyph@,System.Char,System.Double,System.Double,System.Double,System.Int32)"/>), y grows downwards.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Media.SvgFontGlyph.Char">
+            <summary>
+            The character
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Media.SvgFontGlyph.Path">
+            <summary>
+            The svg path data of the outline (absolute coordinates, the pen position on the baseline is at the requested origin), null if the glyph has no outline (ex: a space)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Media.SvgFontGlyph.Advance">
+            <summary>
+            The horizontal advance (the distance to the pen position of the next glyph, without kerning)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Media.SvgFontGlyph.MinX">
+            <summary>
+            The bounds of the outline (including curve control points, so it may be slightly larger than the drawn shape), all zero if there is no outline
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Media.SvgFontGlyph.MinY">
+            <summary>
+            The bounds of the outline (including curve control points, so it may be slightly larger than the drawn shape), all zero if there is no outline
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Media.SvgFontGlyph.MaxX">
+            <summary>
+            The bounds of the outline (including curve control points, so it may be slightly larger than the drawn shape), all zero if there is no outline
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Media.SvgFontGlyph.MaxY">
+            <summary>
+            The bounds of the outline (including curve control points, so it may be slightly larger than the drawn shape), all zero if there is no outline
+            </summary>
+        </member>
         <member name="T:SysWeaver.Media.SvgGradStop">
             <summary>
             A gradient stop

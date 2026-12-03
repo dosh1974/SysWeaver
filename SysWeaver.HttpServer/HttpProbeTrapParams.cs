@@ -95,7 +95,7 @@ namespace SysWeaver.Net
         /// Real AWS canary keys ("AKIA...:secret access key"), used instead of the generated (inert) AWS keys of the decoys, round robin over the identities.
         /// Create an IAM user without any permissions (no policies, or an explicit deny all), create access keys for it and list them here: every use of a key
         /// shows up in CloudTrail (an AccessDenied with the address and user agent of the thief), alert on it (ex: an EventBridge rule).
-        /// The probe trap log ("Probe decoy ... AWS key ...") tells what client got the key and when. Canary services (ex: canarytokens.org AWS keys) work too.
+        /// The probe trap log ("Probe decoy ... AWS key ...", the first decoy of an address) and the problem of the address ("Probe trap" followed by the address) tell what client got the key and when. Canary services (ex: canarytokens.org AWS keys) work too.
         /// </summary>
         public String[] CanaryAwsKeys;
 

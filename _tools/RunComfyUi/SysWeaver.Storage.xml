@@ -73,6 +73,307 @@
             <returns>The compressed data, the caller must dispose it.</returns>
             <exception cref="T:System.IO.FileNotFoundException"><paramref name="file"/> doesn't exist.</exception>
         </member>
+        <member name="T:SysWeaver.Security.DataProtection">
+            <summary>
+            Protects stored personal / secret values (e-mail addresses, phone numbers, user names, API keys ...) using a random program secret
+            that is stored outside of the data. A leaked database (or data file) doesn't reveal the values without the secret, which needs access to the machine.
+            Secrets are always random (generated on first use), never chosen by a user:
+            <list type="bullet">
+            <item><see cref="P:SysWeaver.Security.DataProtection.Default"/>: the secret of the application on this computer (for data that only this application uses, ex: API keys).</item>
+            <item><see cref="M:SysWeaver.Security.DataProtection.GetConfigured(System.Boolean,SysWeaver.IMessageHost)"/>: the named secret selected by <see cref="F:SysWeaver.AppInfoParams.DataProtectionSecret"/> or <see cref="F:SysWeaver.AppInfoParams.DataProtectionSecretFile"/>,
+            shared by the applications on this computer that use the same name, else <see cref="P:SysWeaver.Security.DataProtection.Default"/> (for data that can be shared, ex: a user database).</item>
+            </list>
+            The secrets are stored sealed (see <see cref="T:SysWeaver.SealedValue"/>) in administrator only key value stores (<see cref="P:SysWeaver.Security.DataProtection.AppSecretStore"/>, <see cref="P:SysWeaver.Security.DataProtection.SharedSecretStore"/>):
+            other local users can't read, replace or delete them, and only an elevated process (administrator, SYSTEM or root) can use them.
+            A secret found in the all users store of the application (<see cref="F:SysWeaver.KeyValueStore.AllApp"/>) or the shared all users store (<see cref="F:SysWeaver.KeyValueStore.AllShared"/>)
+            is moved to the administrator only store the first time it's read.
+            </summary>
+            <remarks>
+            For every protected value:
+            <list type="bullet">
+            <item>A lookup hash (<see cref="M:SysWeaver.Security.DataProtection.Lookup(System.String,System.String)"/>): HMAC-SHA256(secret, kind + "\0" + normalized value), indexable, used to find a row from a value (ex: e-mail => user id).</item>
+            <item>A per row random value (<see cref="M:SysWeaver.Security.DataProtection.NewRandom"/>), replaced on every change.</item>
+            <item>The encrypted value (<see cref="M:SysWeaver.Security.DataProtection.Encrypt(System.String,System.ReadOnlySpan{System.Byte},System.String)"/>): AES-256-GCM with the key HMAC-SHA256(secret, "enc\0" + kind + "\0" + random) and a random nonce,
+            stored as nonce (12 bytes) + cipher text + tag (16 bytes). Used to get the value back (ex: the e-mail address of a user).</item>
+            </list>
+            IMPORTANT: if the secret is lost (ex: the key value store folder is deleted, or the data is moved to another computer) the protected values can't be read or found.
+            Applications (or computers) that share the same data must use the same secret (see <see cref="M:SysWeaver.Security.DataProtection.GetConfigured(System.Boolean,SysWeaver.IMessageHost)"/>).
+            Thread safe.
+            </remarks>
+        </member>
+        <member name="F:SysWeaver.Security.DataProtection.SecretKey">
+            <summary>
+            The key value store key of the default secret
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Security.DataProtection.SecretSize">
+            <summary>
+            The size of the secret in bytes
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Security.DataProtection.LookupSize">
+            <summary>
+            The size of a lookup hash in bytes
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Security.DataProtection.RandomSize">
+            <summary>
+            The size of the per row random value in bytes
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Security.DataProtection.Overhead">
+            <summary>
+            The extra bytes of an encrypted value (nonce + tag)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Security.DataProtection.#ctor(System.ReadOnlySpan{System.Byte})">
+            <summary>
+            Create using a secret
+            </summary>
+            <param name="secret">The secret (at least 16 bytes)</param>
+            <exception cref="T:System.ArgumentException">The secret is too short</exception>
+        </member>
+        <member name="M:SysWeaver.Security.DataProtection.FromBase64(System.String)">
+            <summary>
+            Create using a base64 encoded secret (ex: to restore an exported secret), can be sealed (see <see cref="T:SysWeaver.SealedValue"/>).
+            </summary>
+            <param name="secret">The base64 encoded secret (at least 16 bytes)</param>
+            <returns>The instance</returns>
+        </member>
+        <member name="M:SysWeaver.Security.DataProtection.ToBase64">
+            <summary>
+            Get the secret as base64 (the inverse of <see cref="M:SysWeaver.Security.DataProtection.FromBase64(System.String)"/>), ex: to configure another application or computer that must share the data.
+            IMPORTANT: anyone with the secret can read the protected values of a copy of the data.
+            </summary>
+            <returns>The base64 encoded secret</returns>
+        </member>
+        <member name="P:SysWeaver.Security.DataProtection.Default">
+            <summary>
+            The default instance, the secret is stored (sealed, see <see cref="T:SysWeaver.SealedValue"/>) in <see cref="P:SysWeaver.Security.DataProtection.AppSecretStore"/> (created on first use).
+            </summary>
+            <exception cref="T:System.UnauthorizedAccessException">Not an elevated process</exception>
+        </member>
+        <member name="P:SysWeaver.Security.DataProtection.AppSecretStore">
+            <summary>
+            The administrator only store of the secrets of this application (see <see cref="M:SysWeaver.KeyValueStore.CreateApplicationAdminStorage(System.String)"/>).
+            </summary>
+            <exception cref="T:System.UnauthorizedAccessException">Not an elevated process</exception>
+        </member>
+        <member name="P:SysWeaver.Security.DataProtection.SharedSecretStore">
+            <summary>
+            The administrator only store of the named (shared) secrets of this computer (see <see cref="M:SysWeaver.KeyValueStore.CreateSharedAdminStorage"/>).
+            </summary>
+            <exception cref="T:System.UnauthorizedAccessException">Not an elevated process</exception>
+        </member>
+        <member name="M:SysWeaver.Security.DataProtection.GetSecretStore(System.String)">
+            <summary>
+            Get the administrator only secret store of an application, or the shared one.
+            </summary>
+            <param name="applicationKey">The application key (see <see cref="M:SysWeaver.KeyValueStore.GetApplicationDataAll"/>), null for the shared store</param>
+            <returns>The store</returns>
+            <exception cref="T:System.UnauthorizedAccessException">Not an elevated process</exception>
+        </member>
+        <member name="M:SysWeaver.Security.DataProtection.GetAllUsersStore(System.String)">
+            <summary>
+            Get the all users store where a secret of an application (or a shared one) may still be (it's moved to <see cref="M:SysWeaver.Security.DataProtection.GetSecretStore(System.String)"/> when read).
+            </summary>
+            <param name="applicationKey">The application key, null for the shared store</param>
+            <returns>The store</returns>
+        </member>
+        <member name="M:SysWeaver.Security.DataProtection.MoveToSecretStore(SysWeaver.KeyValueStore,System.String,SysWeaver.KeyValueStore,SysWeaver.IMessageHost,System.String)">
+            <summary>
+            Move a secret from an all users store to the administrator only store (if it's only in the all users store).
+            Must be called with the machine wide lock of the key in the administrator only store.
+            </summary>
+        </member>
+        <member name="E:SysWeaver.Security.DataProtection.OnSealMessage">
+            <summary>
+            Called when a secret couldn't be sealed (it's stored unsealed), or when an unsealed secret was sealed (upgraded), for logging when no message host is available
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Security.DataProtection.GetStoredSecret(SysWeaver.KeyValueStore,System.String,System.Boolean,SysWeaver.IMessageHost,System.String,SysWeaver.KeyValueStore)">
+            <summary>
+            Read a secret from a key value store, unseal it (an unsealed secret is sealed and written back, an automatic upgrade).
+            If the secret doesn't exist a new random one is created and stored (sealed).
+            Must be called with a machine wide lock.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Security.DataProtection.StoreSealed(SysWeaver.KeyValueStore,System.String,System.ReadOnlySpan{System.Byte},SysWeaver.IMessageHost,System.String)">
+            <summary>
+            Store a secret sealed, verified by reading it back.
+            </summary>
+            <returns>True if stored (sealed), false if it couldn't be sealed (the store isn't changed)</returns>
+            <exception cref="T:System.Exception">The sealed secret couldn't be stored</exception>
+        </member>
+        <member name="F:SysWeaver.Security.DataProtection.SharedSecretKeyPrefix">
+            <summary>
+            The prefix of the <see cref="P:SysWeaver.Security.DataProtection.SharedSecretStore"/> key of a named secret, followed by the name (see <see cref="F:SysWeaver.AppInfoParams.DataProtectionSecret"/>).
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Security.DataProtection.GetConfigured(System.Boolean,SysWeaver.IMessageHost)">
+            <summary>
+            Get the configured data protection (see <see cref="F:SysWeaver.AppInfoParams.DataProtectionSecretFile"/> and <see cref="F:SysWeaver.AppInfoParams.DataProtectionSecret"/>):
+            a named secret in <see cref="P:SysWeaver.Security.DataProtection.SharedSecretStore"/> (the name from the file, or the name), else <see cref="P:SysWeaver.Security.DataProtection.Default"/>.
+            A random secret is created (and stored) if none exists and <paramref name="allowCreate"/> is true.
+            </summary>
+            <param name="allowCreate">If false, a missing secret is an error (ex: for read only access to shared data)</param>
+            <param name="msg">Optional message host, a warning is logged when a new secret is created</param>
+            <returns>The data protection (cached)</returns>
+            <exception cref="T:System.Exception">The secret doesn't exist and <paramref name="allowCreate"/> is false, or is invalid, or can't be stored</exception>
+        </member>
+        <member name="P:SysWeaver.Security.DataProtection.ConfiguredSource">
+            <summary>
+            A description of where the configured secret is (see <see cref="M:SysWeaver.Security.DataProtection.GetConfigured(System.Boolean,SysWeaver.IMessageHost)"/>), not secret.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Security.DataProtection.WithMachineLock``1(System.String,System.Func{``0})">
+            <summary>
+            Run an action with a machine wide lock (so that only one application creates a shared secret)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Security.DataProtection.IsValidSecretName(System.String)">
+            <summary>
+            Check if a name can be used as the name of a shared secret (see <see cref="F:SysWeaver.AppInfoParams.DataProtectionSecret"/>): 1-100 letters, digits, '.', '_' and '-'.
+            </summary>
+            <param name="name">The name</param>
+            <returns>True if valid</returns>
+        </member>
+        <member name="M:SysWeaver.Security.DataProtection.GetNamed(System.String,System.Boolean,SysWeaver.IMessageHost)">
+            <summary>
+            Get the data protection of a named (shared) secret, stored (sealed) in <see cref="P:SysWeaver.Security.DataProtection.SharedSecretStore"/> as "SysWeaver.DataProtection.Secret.[name]" (not cached).
+            An unsealed secret is sealed.
+            </summary>
+            <param name="name">The name (see <see cref="M:SysWeaver.Security.DataProtection.IsValidSecretName(System.String)"/>)</param>
+            <param name="allowCreate">If true, a new random secret is created if it doesn't exist</param>
+            <param name="msg">Optional message host</param>
+            <returns>The data protection</returns>
+            <exception cref="T:System.Exception">Invalid name, the secret doesn't exist (and <paramref name="allowCreate"/> is false) or can't be read / stored</exception>
+            <exception cref="T:System.UnauthorizedAccessException">Not an elevated process</exception>
+        </member>
+        <member name="F:SysWeaver.Security.DataProtection.SecretKeyPattern">
+            <summary>
+            The pattern that matches the keys of all data protection secrets in a store (see <see cref="M:SysWeaver.KeyValueStore.FindKeys(System.String)"/>): <see cref="F:SysWeaver.Security.DataProtection.SecretKey"/> (the secret of an application) and the named secrets.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Security.DataProtection.IsSecretKey(System.String)">
+            <summary>
+            Check if a key value store key is the key of a data protection secret (<see cref="F:SysWeaver.Security.DataProtection.SecretKey"/> or a named secret)
+            </summary>
+            <param name="key">The key</param>
+            <returns>True if it's the key of a secret</returns>
+        </member>
+        <member name="M:SysWeaver.Security.DataProtection.TryReadStoredSecret(SysWeaver.KeyValueStore,System.String,System.Byte[]@,System.Boolean@)">
+            <summary>
+            Read a data protection secret from any key value store (unsealed, not upgraded), ex: for backups.
+            </summary>
+            <param name="store">The store</param>
+            <param name="key">The key of the secret (see <see cref="M:SysWeaver.Security.DataProtection.IsSecretKey(System.String)"/>)</param>
+            <param name="secret">The secret, null if not found or on error</param>
+            <param name="isSealed">True if the secret is stored sealed</param>
+            <returns>null if read (or not found, then <paramref name="secret"/> is null), else the exception (ex: it's sealed using another machine key)</returns>
+        </member>
+        <member name="M:SysWeaver.Security.DataProtection.WriteStoredSecret(SysWeaver.KeyValueStore,System.String,System.ReadOnlySpan{System.Byte})">
+            <summary>
+            Write a data protection secret to any key value store (sealed and verified, with the same machine wide lock as the applications use), ex: to restore a backup.
+            Replaces any existing secret.
+            </summary>
+            <param name="store">The store</param>
+            <param name="key">The key of the secret (see <see cref="M:SysWeaver.Security.DataProtection.IsSecretKey(System.String)"/>)</param>
+            <param name="secret">The secret (at least 16 bytes)</param>
+            <exception cref="T:System.Exception">Invalid key or secret, or the secret couldn't be sealed / stored / verified</exception>
+        </member>
+        <member name="M:SysWeaver.Security.DataProtection.ImportNamed(System.String,System.ReadOnlySpan{System.Byte},SysWeaver.IMessageHost)">
+            <summary>
+            Store a secret as a named (shared) secret (sealed), ex: to migrate a secret, or to use the secret of another computer (exported from it).
+            </summary>
+            <param name="name">The name (see <see cref="M:SysWeaver.Security.DataProtection.IsValidSecretName(System.String)"/>)</param>
+            <param name="secret">The secret</param>
+            <param name="msg">Optional message host</param>
+            <returns>True if the secret was stored, false if the same secret was already stored (an unsealed one is sealed)</returns>
+            <exception cref="T:System.Exception">Invalid name or secret, another secret is already stored with this name (never replaced), or the secret can't be stored (sealed)</exception>
+        </member>
+        <member name="M:SysWeaver.Security.DataProtection.GetNameFromFile(System.String,System.Boolean,SysWeaver.IMessageHost)">
+            <summary>
+            Read the name of the shared secret from a file (the first non comment line), if the file doesn't exist it's created with a new random name.
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Security.DataProtection.Fingerprint">
+            <summary>
+            A short, non secret fingerprint of the secret (to detect that data was protected with another secret), 8 hex chars
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Security.DataProtection.NewRandom">
+            <summary>
+            Create a new random value (one per row, replace it on every change)
+            </summary>
+            <returns>16 random bytes</returns>
+        </member>
+        <member name="M:SysWeaver.Security.DataProtection.Lookup(System.String,System.String)">
+            <summary>
+            Compute the lookup hash of a value, the value must be normalized by the caller (ex: lower case e-mail).
+            </summary>
+            <param name="kind">The kind of value (ex: "email"), so that equal values of different kinds have different hashes</param>
+            <param name="normalizedValue">The normalized value</param>
+            <returns>The lookup hash (32 bytes)</returns>
+        </member>
+        <member name="M:SysWeaver.Security.DataProtection.Encrypt(System.String,System.ReadOnlySpan{System.Byte},System.String)">
+            <summary>
+            Encrypt a value
+            </summary>
+            <param name="kind">The kind of value (ex: "email")</param>
+            <param name="random">The random value of the row (see <see cref="M:SysWeaver.Security.DataProtection.NewRandom"/>)</param>
+            <param name="value">The value, null returns null</param>
+            <returns>The encrypted value (nonce + cipher text + tag), null if the value is null</returns>
+        </member>
+        <member name="M:SysWeaver.Security.DataProtection.Decrypt(System.String,System.ReadOnlySpan{System.Byte},System.Byte[])">
+            <summary>
+            Decrypt a value
+            </summary>
+            <param name="kind">The kind of value (ex: "email"), must be the same as when it was encrypted</param>
+            <param name="random">The random value of the row, must be the same as when it was encrypted</param>
+            <param name="data">The encrypted value, null returns null</param>
+            <returns>The value, null if the data is null</returns>
+            <exception cref="T:System.Security.Cryptography.CryptographicException">The data was changed, or encrypted with another secret, kind or random value</exception>
+        </member>
+        <member name="M:SysWeaver.Security.DataProtection.EncryptBytes(System.String,System.ReadOnlySpan{System.Byte},System.ReadOnlySpan{System.Byte})">
+            <summary>
+            Encrypt binary data (same scheme as <see cref="M:SysWeaver.Security.DataProtection.Encrypt(System.String,System.ReadOnlySpan{System.Byte},System.String)"/>)
+            </summary>
+            <param name="kind">The kind of value</param>
+            <param name="random">The random value of the row</param>
+            <param name="plain">The data</param>
+            <returns>The encrypted data (nonce + cipher text + tag)</returns>
+        </member>
+        <member name="M:SysWeaver.Security.DataProtection.EncryptBytesDeterministic(System.String,System.ReadOnlySpan{System.Byte},System.ReadOnlySpan{System.Byte})">
+            <summary>
+            Encrypt binary data DETERMINISTICALLY: the nonce is HMAC-SHA256(key, plain) (a synthetic IV), so equal data gives equal bytes (a
+            database can find a row by its encrypted value, exactly like a lookup hash: it reveals which rows have equal values, nothing else).
+            Decrypted by <see cref="M:SysWeaver.Security.DataProtection.DecryptBytes(System.String,System.ReadOnlySpan{System.Byte},System.ReadOnlySpan{System.Byte})"/>. Use the random nonce form (<see cref="M:SysWeaver.Security.DataProtection.EncryptBytes(System.String,System.ReadOnlySpan{System.Byte},System.ReadOnlySpan{System.Byte})"/>) unless equality lookups are needed.
+            </summary>
+            <param name="kind">The kind of value</param>
+            <param name="random">The random value of the row (or a constant, ex: the table name, for a findable column)</param>
+            <param name="plain">The data</param>
+            <returns>The encrypted data (nonce + cipher text + tag)</returns>
+        </member>
+        <member name="M:SysWeaver.Security.DataProtection.DecryptBytes(System.String,System.ReadOnlySpan{System.Byte},System.ReadOnlySpan{System.Byte})">
+            <summary>
+            Decrypt binary data
+            </summary>
+            <param name="kind">The kind of value, must be the same as when it was encrypted</param>
+            <param name="random">The random value of the row, must be the same as when it was encrypted</param>
+            <param name="data">The encrypted data</param>
+            <returns>The data</returns>
+            <exception cref="T:System.Security.Cryptography.CryptographicException">The data was changed, or encrypted with another secret, kind or random value</exception>
+        </member>
+        <member name="M:SysWeaver.Security.DataProtection.TryDecrypt(System.String,System.ReadOnlySpan{System.Byte},System.Byte[])">
+            <summary>
+            Try to decrypt a value
+            </summary>
+            <param name="kind">The kind of value</param>
+            <param name="random">The random value of the row</param>
+            <param name="data">The encrypted value</param>
+            <returns>The value, or null if the data is null or can't be decrypted</returns>
+        </member>
         <member name="T:SysWeaver.DecompressedFileHash">
             <summary>
             Computes and caches hashes of the decompressed content of compressed files (automatic pruning).
@@ -105,7 +406,7 @@
             <remarks>
             Meta data is keyed by the content hash of the file (see <see cref="T:SysWeaver.FileHash"/>), so identical files share meta data and any change invalidates it.
             The meta data is stored as gzip compressed json in a folder per key type (configurable using "FileMetaDataFolders" and "FileMetaData[KeyType]Folders" in the config),
-            and is pruned at process exit when it hasn't been used for the configured number of days.
+            and is pruned at process exit when it hasn't been used for the configured number of days (each folder at most once per hour, see <see cref="T:SysWeaver.PruneThrottle"/>).
             Processing of a given content hash is serialized across processes using a <see cref="T:SysWeaver.SystemLock"/> keyed by the key type, the key suffix and the content hash,
             so a process callback may process the same content using another key type or key suffix (ex: using <see cref="T:SysWeaver.CompressedFile"/> on the same file),
             but processing the same content with the same key type and key suffix from inside a callback dead locks (the lock isn't re-entrant).
@@ -195,7 +496,7 @@
         </member>
         <member name="M:SysWeaver.FileMetaData.Touch(System.IO.FileInfo)">
             <summary>
-            Update the last access time of a meta data file (used to decide when to prune it), at most once per hour to avoid excessive file system writes
+            Update the last access time of a meta data file (used to decide when to prune it), at most every 4 hours to avoid excessive file system writes (see <see cref="M:SysWeaver.PathExt.TouchAccess(System.IO.FileSystemInfo)"/>)
             </summary>
             <param name="fi">The meta data file</param>
         </member>
@@ -208,6 +509,23 @@
             <summary>
             Find the base name that owns a data file, the longest base name that the file name starts with
             (base names of different key suffixes can be prefixes of each other, ex: "hash" and "hash_x").
+            </summary>
+        </member>
+        <member name="M:SysWeaver.FileMetaData.GroupByHash(System.Collections.Generic.IEnumerable{System.String})">
+            <summary>
+            Group base names by their content hash (the first <see cref="F:SysWeaver.FileMetaData.HashLength"/> chars, case insensitive), every base name starts with a hash
+            so a file can only be owned by a base name with the same hash as the start of the file name.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.FileMetaData.GetOwner(System.String,System.Collections.Generic.Dictionary{System.String,System.Collections.Generic.List{System.String}})">
+            <summary>
+            Same as <see cref="M:SysWeaver.FileMetaData.GetOwner(System.String,System.Collections.Generic.IEnumerable{System.String})"/> using base names grouped by <see cref="M:SysWeaver.FileMetaData.GroupByHash(System.Collections.Generic.IEnumerable{System.String})"/>,
+            only compares the base names with the same hash (instead of all base names in the folder).
+            </summary>
+        </member>
+        <member name="M:SysWeaver.FileMetaData.IsOld(System.IO.FileInfo,System.DateTime)">
+            <summary>
+            Check if a file from an enumeration hasn't been used since a time, the times are read again if the enumeration says it's old (it may have been used since)
             </summary>
         </member>
         <member name="M:SysWeaver.FileMetaData.CleanFolder(System.String,System.DateTime)">
@@ -292,6 +610,12 @@
             In-memory cache of deserialized meta data, key is the full meta data file name, value is the last write time of the file and the data.
             </summary>
         </member>
+        <member name="F:SysWeaver.FileMetaDataDbAsync`1.MaxCached">
+            <summary>
+            The most entries of <see cref="F:SysWeaver.FileMetaDataDbAsync`1.Cache"/> (one per processed file content, kept for the life of the process before): when full it's cleared,
+            the meta data is then read from the disc again
+            </summary>
+        </member>
         <member name="M:SysWeaver.FileMetaDataDbAsync`1.ProcessAsync(System.String)">
             <summary>
             Process a single file and return it's meta data.
@@ -325,7 +649,102 @@
             (ex: using <see cref="M:SysWeaver.PathExt.SafeFilename(System.String)"/>).
             Values are written with the configured serializer, so the same type should be used when reading.
             Not intended for large values or high write rates, every operation touches all copies.
+            Enumerating a store (<see cref="T:System.Collections.Generic.IEnumerable`1"/>) returns all keys that have at least one copy (in any of the folders of the store), see <see cref="M:SysWeaver.KeyValueStore.FindKeys(System.String)"/>.
+            The default stores of other applications can be enumerated and opened using <see cref="M:SysWeaver.KeyValueStore.GetApplicationDataAll"/> / <see cref="M:SysWeaver.KeyValueStore.CreateApplicationStorageAll(System.String)"/>.
             </remarks>
+        </member>
+        <member name="F:SysWeaver.KeyValueStore.KeyComparer">
+            <summary>
+            Key comparison, keys are file names (case insensitive on Windows).
+            </summary>
+        </member>
+        <member name="M:SysWeaver.KeyValueStore.GetKeys">
+            <summary>
+            Get all keys of this store (a snapshot, sorted using <see cref="F:SysWeaver.KeyValueStore.KeyComparer"/>): every key that has at least one copy in any of the folders of the store.
+            Keys are not validated (a key with only invalid copies is still returned, reading it returns the default value).
+            Only keys of this store are returned (not keys that are only readable from <see cref="F:SysWeaver.KeyValueStore.AllApp"/> through the fallback of the other default stores).
+            </summary>
+            <returns>The keys</returns>
+        </member>
+        <member name="M:SysWeaver.KeyValueStore.GetEnumerator">
+            <inheritdoc/>
+        </member>
+        <member name="M:SysWeaver.KeyValueStore.FindKeys(System.String)">
+            <summary>
+            Find the keys that matches a wildcard pattern (see <see cref="M:SysWeaver.Wildcard.Match(System.String,System.String,System.Boolean)"/>, * and ?, case insensitive Windows style rules on Windows, else Unix style rules).
+            </summary>
+            <param name="pattern">The pattern, ex: "SysWeaver.DataProtection.Secret*"</param>
+            <returns>The matching keys (sorted)</returns>
+        </member>
+        <member name="F:SysWeaver.KeyValueStore.StoreFolderName">
+            <summary>
+            The name of the key value store folder in an application (or shared) data folder
+            </summary>
+        </member>
+        <member name="F:SysWeaver.KeyValueStore.DefaultId">
+            <summary>
+            The id of the default stores
+            </summary>
+        </member>
+        <member name="P:SysWeaver.KeyValueStore.CurrentApplicationKey">
+            <summary>
+            The application key of the running application (the name of it's data folder, "[AppAssemblyName]_[AppGuid]"), see <see cref="M:SysWeaver.KeyValueStore.GetApplicationDataAll"/>.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.KeyValueStore.GetApplicationDataAll">
+            <summary>
+            Get the application keys of all applications (on this computer) that have a default store for all users (see <see cref="F:SysWeaver.KeyValueStore.AllApp"/>, the folder names in <see cref="F:SysWeaver.Folders.AllRootFolders"/>, "[AppAssemblyName]_[AppGuid]").
+            Applications that are configured to use other folders (the "AllAppFolders" config key) are not found.
+            </summary>
+            <returns>The application keys (sorted), use <see cref="M:SysWeaver.KeyValueStore.CreateApplicationStorageAll(System.String)"/> to open the store of an application</returns>
+        </member>
+        <member name="M:SysWeaver.KeyValueStore.GetApplicationDataUser">
+            <summary>
+            Get the application keys of all applications that have a default store for the running user (see <see cref="F:SysWeaver.KeyValueStore.UserApp"/>, the folder names in <see cref="F:SysWeaver.Folders.UserRootFolders"/>, "[AppAssemblyName]_[AppGuid]").
+            Applications that are configured to use other folders (the "UserAppFolders" config key) are not found.
+            </summary>
+            <returns>The application keys (sorted), use <see cref="M:SysWeaver.KeyValueStore.CreateApplicationStorageUser(System.String)"/> to open the store of an application</returns>
+        </member>
+        <member name="M:SysWeaver.KeyValueStore.CreateApplicationStorageAll(System.String)">
+            <summary>
+            Open the default store for all users of an application (the same data as the <see cref="F:SysWeaver.KeyValueStore.AllApp"/> store of that application).
+            The store isn't cached, and the folders are created if they don't exist.
+            </summary>
+            <param name="applicationKey">The application key (see <see cref="M:SysWeaver.KeyValueStore.GetApplicationDataAll"/>)</param>
+            <returns>The store</returns>
+            <exception cref="T:System.ArgumentException">Invalid application key</exception>
+        </member>
+        <member name="M:SysWeaver.KeyValueStore.CreateApplicationStorageUser(System.String)">
+            <summary>
+            Open the default store for the running user of an application (the same data as the <see cref="F:SysWeaver.KeyValueStore.UserApp"/> store of that application, without the fallback to <see cref="F:SysWeaver.KeyValueStore.AllApp"/>).
+            The store isn't cached, and the folders are created if they don't exist.
+            </summary>
+            <param name="applicationKey">The application key (see <see cref="M:SysWeaver.KeyValueStore.GetApplicationDataUser"/>)</param>
+            <returns>The store</returns>
+            <exception cref="T:System.ArgumentException">Invalid application key</exception>
+        </member>
+        <member name="F:SysWeaver.KeyValueStore.SecureFolderName">
+            <summary>
+            The name of the folder (in <see cref="F:SysWeaver.Folders.AllRootFolders"/>) with the administrator only stores (see <see cref="M:SysWeaver.KeyValueStore.CreateApplicationAdminStorage(System.String)"/>)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.KeyValueStore.CreateApplicationAdminStorage(System.String)">
+            <summary>
+            Open the administrator only store of an application ("[root]/SecureStore/[application key]", see <see cref="F:SysWeaver.KeyValueStoreParams.AdminOnly"/>), ex: for secrets.
+            The folder is directly in the root folder (that other users can't rename or delete things in), and only SYSTEM / Administrators (root) can access it.
+            The store isn't cached, and the folders are created (and secured) if needed.
+            </summary>
+            <param name="applicationKey">The application key (see <see cref="M:SysWeaver.KeyValueStore.GetApplicationDataAll"/>, <see cref="P:SysWeaver.KeyValueStore.CurrentApplicationKey"/>)</param>
+            <returns>The store</returns>
+            <exception cref="T:System.ArgumentException">Invalid application key</exception>
+            <exception cref="T:System.UnauthorizedAccessException">Not an elevated process</exception>
+        </member>
+        <member name="M:SysWeaver.KeyValueStore.CreateSharedAdminStorage">
+            <summary>
+            Open the administrator only store that is shared by all applications on this computer ("[root]/SecureStore/Shared", see <see cref="M:SysWeaver.KeyValueStore.CreateApplicationAdminStorage(System.String)"/>).
+            </summary>
+            <returns>The store</returns>
+            <exception cref="T:System.UnauthorizedAccessException">Not an elevated process</exception>
         </member>
         <member name="F:SysWeaver.KeyValueStore.AllApp">
             <summary>
@@ -522,6 +941,11 @@
             <param name="validate"></param>
             <returns></returns>
         </member>
+        <member name="F:SysWeaver.KeyValueStore.LockPrefix">
+            <summary>
+            The prefix of the system wide lock names of this store (unique per set of folders), also used by DataProtection for it's machine wide locks
+            </summary>
+        </member>
         <member name="T:SysWeaver.KeyValueStoreParams">
             <summary>
             Parameters for creating a custom <see cref="T:SysWeaver.KeyValueStore"/> using <see cref="M:SysWeaver.KeyValueStore.Get(SysWeaver.KeyValueStoreParams)"/>.
@@ -575,6 +999,13 @@
         <member name="F:SysWeaver.KeyValueStoreParams.PerApp">
             <summary>
             If <see cref="F:SysWeaver.KeyValueStoreParams.Folders"/> isn't used, indicate if this store should be per app or not.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.KeyValueStoreParams.AdminOnly">
+            <summary>
+            If true, the folders of the store are only accessible to administrators (SYSTEM and Administrators on Windows, root on Unix, see <see cref="M:SysWeaver.SecureFile.EnsureAdministratorDirectory(System.String)"/>),
+            else stores that aren't per user are accessible to all local users.
+            Only an elevated process can open such a store. Use folders whose parent other users can't rename or delete (ex: not inside a folder that everyone can write to).
             </summary>
         </member>
         <member name="T:SysWeaver.StorageTypeExt">
@@ -663,7 +1094,8 @@
             <remarks>
             The lock file name is an MD5 hash of the key, stored in the "SystemLock" <see cref="T:SysWeaver.TempFolder"/>.
             Locks are NOT re-entrant, taking the same lock twice from the same thread / async flow will dead lock.
-            Waiting is done by polling every 10 ms (no fairness).
+            Within a process only one thread / async flow per key tries to take the lock file, the others wait on an in-process semaphore (woken on release, no file system access),
+            waiting for a lock held by another process is done by polling every 10 ms (no fairness).
             A lock object that isn't disposed is released by its finalizer.
             On Unix the exclusivity relies on advisory file locking, so all participants must use this class.
             On Unix a lock file is only considered taken if the opened file is still the one linked at the path (a waiter may open the old file just before
@@ -677,6 +1109,32 @@
             <param name="key">The key to lock on (MD5 checksum of the string is what's actually being used to allow for any text here)</param>
             <returns>A lock object, dispose to unlock</returns>
             <exception cref="T:System.Exception">Opening the lock file failed with a non IO exception (ex: access denied) more than 10 times.</exception>
+        </member>
+        <member name="T:SysWeaver.SystemLock.Gate">
+            <summary>
+            The in-process part of a lock: only one thread / async flow per process tries to take the lock file of a key,
+            the others wait here (woken when the lock is released, without touching the file system).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.SystemLock.Gate.Users">
+            <summary>
+            The number of users (holders and waiters), locked on <see cref="F:SysWeaver.SystemLock.Gates"/>
+            </summary>
+        </member>
+        <member name="F:SysWeaver.SystemLock.Gates">
+            <summary>
+            The gates in use, by lock file name
+            </summary>
+        </member>
+        <member name="M:SysWeaver.SystemLock.ReleaseGate(SysWeaver.SystemLock.Gate,System.String)">
+            <summary>
+            Release a taken gate and stop using it
+            </summary>
+        </member>
+        <member name="M:SysWeaver.SystemLock.RemoveGateUser(SysWeaver.SystemLock.Gate,System.String)">
+            <summary>
+            Stop using a gate (without releasing it, it wasn't taken)
+            </summary>
         </member>
         <member name="M:SysWeaver.SystemLock.IsLocked(System.String)">
             <summary>
@@ -726,6 +1184,11 @@
         <member name="F:SysWeaver.SystemLock.Lock.UnlinkName">
             <summary>
             Unix only: the path to unlink before closing the file (null on Windows where delete on close is used)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.SystemLock.Lock.G">
+            <summary>
+            The in-process gate held by this lock (released after the file), null if none
             </summary>
         </member>
         <member name="T:SysWeaver.TempFolder">

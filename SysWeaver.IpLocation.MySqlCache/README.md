@@ -40,10 +40,10 @@ Registered before `IpLocationService` in the manifest, it replaces the service's
 
 ## Limitations and considerations
 
-- Requires a MySQL database ([SysWeaver.DbSimpleStack.MySql](../SysWeaver.DbSimpleStack.MySql/README.md)); the cached data ages like any geolocation data.
+- Requires a MySQL database ([SysWeaver.Db](../Db/SysWeaver.Db/), [SysWeaver.Db.MySql](../Db/SysWeaver.Db.MySql/)); the cached data ages like any geolocation data.
 
 ## Relationships
 
 - **Project:** [`SysWeaver.IpLocation.MySqlCache.csproj`](SysWeaver.IpLocation.MySqlCache.csproj)
-- **Builds on:** [SysWeaver.DbSimpleStack.MySql](../SysWeaver.DbSimpleStack.MySql/README.md), [SysWeaver.IpLocation](../SysWeaver.IpLocation/README.md)
+- **Builds on:** [SysWeaver.Db](../Db/SysWeaver.Db/), [SysWeaver.Db.MySql](../Db/SysWeaver.Db.MySql/), [SysWeaver.Db.TableData](../Db/SysWeaver.Db.TableData/), [SysWeaver.IpLocation](../SysWeaver.IpLocation/README.md)
 - **Used by:** [IpLocationService](https://github.com/dosh1974/SysWeaver.Services/blob/main/IpLocationService/README.md) (SysWeaver.Services)

@@ -4,6 +4,9 @@
  * `<body onload="homeMain()">`. Home.html is a server template (application name and description, session nick name, start time,
  * version) and holds the page header: the user image (an upload target when the custom user image service exists), the application name as
  * the title and the greeting + description as the subtitle (decision 43 / 9.3). home.js adds:
+ *  - the passkey card on top ("Sign in easier and more secure", accent colored; homePassKey): when the passkey service runs, the browser can use
+ *    passkeys and the user has none on this device (Api/auth/passkey/SuggestPassKey); "Add passkey" adds one from the card, "Not now" hides it
+ *    for 30 days (localStorage "SysWeaver.Home.PassKeyLater"; "SysWeaver.Home.PassKey" draws it from the first paint when the last visit showed it),
  *  - the overall status badge in the header (connected / not connected, the server time; problems when known),
  *  - the KPI tiles (uptime, version, managed services and problems when the user may see them),
  *  - the server facts strip on a server with the server manager, for every user who may call its APIs (Sw.Access.CanCall) (CPUs, memory, processes, drives; each opens its page),
@@ -959,6 +962,175 @@ function homePlaceCards(grid, cards) {
     grid.hidden = !grid.children.length;
 }
 
+/** localStorage: "1" when the last visit showed the passkey card (it is drawn from the first paint, LAY-1), "0" when it didn't. */
+const homePassKeyShownKey = "SysWeaver.Home.PassKey";
+
+/** localStorage: when the user chose "Not now" on the passkey card (ms since 1970); the card stays away for homePassKeyLaterDays. */
+const homePassKeyLaterKey = "SysWeaver.Home.PassKeyLater";
+
+/** The number of days "Not now" hides the passkey card. */
+const homePassKeyLaterDays = 30;
+
+/**
+ * Load the passkey client (auth/Auth.js, auth/Passkey.js and its css) when the passkey service runs and the browser can use passkeys.
+ * @returns {Promise<object|null>} Sw.PassKey, or null.
+ */
+async function homeLoadPassKey() {
+    if (!window.PublicKeyCredential)
+        return null;
+    let have = false;
+    try {
+        have = await Sw.Net.Send(Sw.Url.Root + "Api/HaveService", "SysWeaver.MicroService.PassKeyService", { NoNavigate: true });
+    }
+    catch {
+        //  (no answer: no passkey card)
+    }
+    if (!have)
+        return null;
+    const base = Sw.Url.Root + "auth/";
+    const auth = await Sw.Net.IncludeJs(null, base + "Auth.js", true);
+    if (!auth || !auth.loaded)
+        return null;
+    const [, js] = await Promise.all([
+        Sw.Net.IncludeCss(null, base + "Passkey.css", true),
+        Sw.Net.IncludeJs(null, base + "Passkey.js", true),
+    ]);
+    const P = js && js.loaded ? Sw.PassKey : null;
+    if (!P || (P.IsSupported && !P.IsSupported()) || (P.IsAvailable && !(await P.IsAvailable())))
+        return null;
+    return P;
+}
+
+/**
+ * The passkey card at the top of the home page ("Sign in easier and more secure", in the accent color): shown when the passkey service runs,
+ * the browser can use passkeys, the user may have passkeys and has none on this device (Api/auth/passkey/SuggestPassKey; the browser's own
+ * note of a passkey it holds for the user counts too), and the user didn't choose "Not now" in the last 30 days. "Add passkey" runs the
+ * browser prompt from the card (the challenge is fetched before the click, as Safari requires); "Not now" hides it.
+ * The card is drawn from the first paint when the last visit showed it (LAY-1), and removed when it no longer applies.
+ * @param {HTMLElement} main The page.
+ * @returns {Promise<void>}
+ */
+async function homePassKey(main) {
+    const later = +(Sw.Storage.Local.Get(homePassKeyLaterKey) || 0);
+    if (later && (Date.now() - later) < homePassKeyLaterDays * 86400000)
+        return;
+    const remember = shown => {
+        try {
+            Sw.Storage.Local.Set(homePassKeyShownKey, shown ? "1" : "0");
+        }
+        catch {
+            //  (no storage: the card appears when the check is done)
+        }
+    };
+    const status = Sw.el("p.HomePassKeyStatus", { attrs: { role: "status", "aria-live": "polite" } });
+    status.hidden = true;
+    /** @type {object} The prefetched challenge (set when the check is done). */
+    let challenge = null;
+    let P = null;
+    const add = new Sw.Button({
+        Text: _TF("Add passkey", "Text of the button of the passkey card on the home page that adds a passkey on this device"),
+        Title: _TF("Add a passkey on this device: sign in with your fingerprint, face or device PIN", "Tool tip of the button of the passkey card on the home page"),
+        Icon: "IconAddPasskey", Kind: "primary",
+        Disabled: _TF("Checking if passkeys can be used..", "Reason of the disabled button of the passkey card on the home page while it is checked"),
+        OnClick: async () => {
+            status.hidden = true;
+            let r;
+            try {
+                r = await challenge.Run();
+            }
+            catch (e) {
+                r = { Error: P.Errors.VerificationFailed, Message: Sw.ErrorMessage(e) };
+            }
+            if (r && r.Error == 0) {
+                remember(false);
+                card.SetTools([]);
+                card.SetBody(Sw.el("p.HomePassKeyText", { text: _TF("Your passkey was added: next time sign in with it, no password needed.", "Text of the passkey card on the home page after a passkey was added") }));
+                setTimeout(() => card.E.remove(), 6000);
+                return;
+            }
+            //  a challenge is used once
+            challenge = P.Attach();
+            /* SwWeb:allow ux-fbk-5 (a best effort pre-fetch: the click fetches again and shows its failure) */
+            challenge.Fetch().catch(() => { });
+            if (r && (r.Error == P.Errors.AlreadyOnDevice || r.Error == P.Errors.AlreadyRegistered)) {
+                //  the browser already holds a passkey of the user
+                remember(false);
+                card.E.remove();
+                Sw.Info(P.ErrorText(r));
+                return;
+            }
+            if (r && r.Error == P.Errors.Cancelled)
+                return;
+            status.textContent = P.ErrorText(r) || _TF("Failed to add the passkey.", "Error message shown when a passkey couldn't be added");
+            status.hidden = false;
+        },
+    });
+    const notNow = new Sw.Button({
+        Text: _TF("Not now", "Text of the button of the passkey card on the home page that hides it for a while"),
+        Title: _T("Hide this for {0} days", homePassKeyLaterDays, "Tool tip of the Not now button of the passkey card on the home page, {0} is a number of days"),
+        Kind: "ghost",
+        OnClick: () => {
+            try {
+                Sw.Storage.Local.Set(homePassKeyLaterKey, String(Date.now()));
+            }
+            catch {
+                //  (no storage: it is hidden on this visit only)
+            }
+            remember(false);
+            card.E.remove();
+        },
+    });
+    const card = Sw.Card({
+        Title: _TF("Sign in easier and more secure", "Title of the card on the home page that suggests adding a passkey"),
+        Class: "HomePassKey", Span: 12, Tools: [notNow, add],
+        Body: [
+            Sw.el("p.HomePassKeyText.sw-selectable", {
+                text: _TF("Add a passkey on this device and sign in with your fingerprint, face or device PIN: no password to type or remember, and it can't be phished.", "Text of the card on the home page that suggests adding a passkey"),
+            }),
+            status,
+        ],
+    });
+    //  Drawn at once when the last visit showed it, else when the check says so
+    const head = main.querySelector(".HomeHead");
+    const place = () => {
+        if (!card.E.isConnected)
+            head ? head.after(card.E) : main.prepend(card.E);
+    };
+    if (Sw.Storage.Local.Get(homePassKeyShownKey) === "1")
+        place();
+    P = await homeLoadPassKey();
+    let suggest = false;
+    if (P) {
+        try {
+            suggest = await Sw.Net.Send(Sw.Url.Root + "Api/auth/passkey/SuggestPassKey", null, { NoNavigate: true });
+            if (suggest) {
+                //  The browser's own note: it holds a passkey of the user, or made / used one of the user's passkeys here
+                const user = await P.GetLoggedInUser();
+                if (user && P.IsUserOnDevice(user.Guid))
+                    suggest = false;
+                else if (((await P.GetPassKeys()) || []).some(k => P.IsOnDevice(k.Id)))
+                    suggest = false;
+            }
+        }
+        catch {
+            suggest = false;
+        }
+    }
+    if (suggest) {
+        challenge = P.Attach();
+        const first = await challenge.Fetch().catch(() => null);
+        if (!first || first.error)
+            suggest = false;
+    }
+    remember(suggest);
+    if (!suggest) {
+        card.E.remove();
+        return;
+    }
+    place();
+    add.SetDisabled(false);
+}
+
 /**
  * Page entry point (body onload): shows the loader, titles the user image, sets the greeting, adds the status badge, the KPI tiles (uptime,
  * version; managed services, server facts and problems in the background when the user may see them), the quick links and the getting
@@ -976,6 +1148,8 @@ async function homeMain() {
     const main = document.querySelector("main.Home");
     if (main) {
         homeGreeting(main);
+        //  (the passkey card loads in the background, its place is kept from the last visit)
+        homePassKey(main).catch(e => console.warn("Passkey card: " + Sw.ErrorMessage(e)));
         const status = homeStatus(main);
         const kpis = main.querySelector(".HomeKpis");
         kpis.setAttribute("aria-label", _TF("Server status", "Accessible name of the row of server status values (uptime, cpus, memory ...) on the home page"));

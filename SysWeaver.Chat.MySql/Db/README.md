@@ -11,7 +11,7 @@
 
 ## Purpose
 
-Internal classes mapped to MySQL tables through SimpleStack.Orm attributes (via [SysWeaver.DbSimpleStack.MySql](../../SysWeaver.DbSimpleStack.MySql/README.md)). [`MySqlChat`](../MySqlChat.cs) initialises the `Rooms` table when the service starts, and creates one message table per room on demand, named `Room_<room name>`, all using the `DbChatMessage` layout.
+Internal classes mapped to MySQL tables through [SysWeaver.Db](../../Db/SysWeaver.Db/) attributes. [`MySqlChat`](../MySqlChat.cs) initialises the `Rooms` table when the service starts, and creates one message table per room on demand, named `Room_<room name>`, all using the `DbChatMessage` layout.
 
 ## Contents
 
@@ -24,4 +24,4 @@ Internal classes mapped to MySQL tables through SimpleStack.Orm attributes (via 
 
 - **Part of:** [SysWeaver.Chat.MySql](../README.md)
 - **Used by:** [`MySqlChat.cs`](../MySqlChat.cs)
-- **Uses:** [SysWeaver.DbSimpleStack.MySql](../../SysWeaver.DbSimpleStack.MySql/README.md)
+- **Uses:** [SysWeaver.Db](../../Db/SysWeaver.Db/), [SysWeaver.Db.MySql](../../Db/SysWeaver.Db.MySql/)

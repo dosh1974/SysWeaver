@@ -125,7 +125,7 @@ namespace SysWeaver.MicroService
         {
             await PathExt.EnsureCanWriteFileAsync(dest).ConfigureAwait(false);
             bool tooLarge = false;
-            using (var ds = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None))
+            using (var ds = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16, FileOptions.Asynchronous))
             {
                 var ls = new MaxLengthWriteStream(ds, maxLength);
                 try
@@ -154,7 +154,7 @@ namespace SysWeaver.MicroService
             var ls = new MaxLengthWriteStream(Stream.Null, maxLength);
             try
             {
-                using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
+                using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.Asynchronous);
                 await decoder.DecompressAsync(fs, ls).ConfigureAwait(false);
                 return !ls.Exceeded;
             }

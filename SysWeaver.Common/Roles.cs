@@ -43,6 +43,17 @@ namespace SysWeaver
         public const String ServiceSync = "Service_Sync," + Dev;
 
         /// <summary>
+        /// Any logged in user: an ordinary user, or an API key that has the "*" token.
+        /// Same as "" alone, but can be combined with other tokens, ex: <see cref="ServiceOrAnyUser"/>.
+        /// </summary>
+        public const String AnyUser = "*";
+
+        /// <summary>
+        /// API's that any logged in user and any service (an API key with a "service" token) may use
+        /// </summary>
+        public const String ServiceOrAnyUser = Service + "," + AnyUser;
+
+        /// <summary>
         /// Combined Admin and Ops
         /// </summary>
         public const String AdminOps = Admin + ",Ops";

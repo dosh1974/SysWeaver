@@ -71,7 +71,7 @@ using var s = await CompressedFile.OpenAsync(path, CompManager.GetFromHttp("br")
 - `UserApp`, `AllShared` and `UserShared` have their own locations and read (and copy) a key they don't have from `AllApp`.
 - **Security**: stores that aren't per user (`AllApp`, `AllShared`, custom stores with `PerUser = false`) use folders that grant all local users read and write access. Keep secrets in administrator only stores (`KeyValueStoreParams.AdminOnly`, `CreateApplicationAdminStorage` / `CreateSharedAdminStorage` in `[data root]/SecureStore`, as `DataProtection` does), or store data encrypted with such a secret (ex: the API keys that `SimpleAuthorizer` keeps in `AllApp`).
 - Locks are not re-entrant (taking the same lock twice from one flow dead locks), rely on cooperative use of a shared lock folder and wait by polling (10 ms, no fairness). `FileMetaData` processing holds a lock per key type, key suffix and content hash, so processing the same key type and suffix from inside its own callback dead locks.
-- Cleanup of caches and temp folders only happens at process exit.
+- Cleanup of caches and temp folders only happens at process exit. The file hash and file meta data caches prune each folder at most once per hour, shared by all processes (a `.last_prune` marker file in the folder, see `PruneThrottle` in SysWeaver.Common).
 
 ## Relationships
 

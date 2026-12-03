@@ -62,7 +62,7 @@ namespace SysWeaver.Net
     /// <para>
     /// Real tripwires: create AWS IAM users without any permissions, create access keys for them, and list them in <see cref="HttpProbeTrapParams.CanaryAwsKeys"/>.
     /// They replace the generated AWS keys (round robin over the identities): every use of a key then shows up in CloudTrail (AccessDenied, with the
-    /// address and user agent of the thief), use the log of the probe trap ("Probe decoy ... served") to find what probe got it and when.
+    /// address and user agent of the thief), use the log of the probe trap ("Probe decoy ... served", the first decoy of an address) or the problems ("Probe trap" followed by the address) to find what probe got it and when.
     /// </para>
     /// <para>No marker of any kind is put in the files: the uniqueness is in the values, the mapping stays on the server.</para>
     /// Thread safe, payloads are built on first use and cached.
@@ -520,7 +520,7 @@ namespace SysWeaver.Net
 
         /// <summary>
         /// Find the identities that contain a value (an access key id, a secret, a password or token seen in an alert or a leak),
-        /// so that the probe trap log tells what client got it and when ("Probe decoy ... identity N ... served to ...").
+        /// so that the probe trap log ("Probe decoy ... identity N ... served to ...", the first decoy of an address) and the problem of the address tell what client got it and when.
         /// </summary>
         /// <param name="value">The value (or a part of it, at least 8 chars)</param>
         /// <returns>The identities (several for a real AWS canary key, that is shared round robin)</returns>

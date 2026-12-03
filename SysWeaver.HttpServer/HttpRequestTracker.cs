@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using SysWeaver.Data;
 
 namespace SysWeaver.Net
 {
@@ -55,6 +56,11 @@ namespace SysWeaver.Net
         /// </summary>
         public String LastIp => InternalIp;
 
+        /// <summary>
+        /// The format of the client address statistics (a link to information about the address)
+        /// </summary>
+        static readonly TableDataIpAttribute IpFormat = new();
+
         volatile String InternalUrl;
         volatile String InternalIp;
         long InternalCount;
@@ -75,7 +81,7 @@ namespace SysWeaver.Net
             yield return new Stats(system, prefix + "Count", c, "Total number of " + what);
             yield return new Stats(system, prefix + "Time", new DateTime(LastTime, DateTimeKind.Utc), "The time of the last of the " + what);
             yield return new Stats(system, prefix + "Url", LastUrl ?? "", "The url of the last of the " + what);
-            yield return new Stats(system, prefix + "Ip", LastIp ?? "", "The client address of the last of the " + what);
+            yield return new Stats(system, prefix + "Ip", LastIp ?? "", "The client address of the last of the " + what, IpFormat);
         }
     }
 }

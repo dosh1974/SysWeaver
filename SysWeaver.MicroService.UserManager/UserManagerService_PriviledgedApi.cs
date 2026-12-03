@@ -208,8 +208,8 @@ namespace SysWeaver.MicroService
             DbUser user;
             await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
-                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Snapshot keeps REPEATABLE READ): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
                 if (userId <= 0)
                     userId = String.IsNullOrEmpty(userIdentifier) ? 0 : await FindUser(c, userIdentifier).ConfigureAwait(false);
                 user = userId <= 0 ? null : await GetDbUser(c, userId).ConfigureAwait(false);

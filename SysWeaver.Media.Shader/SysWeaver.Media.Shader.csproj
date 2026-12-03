@@ -27,12 +27,13 @@
     -OptimizeShaders False: the snippets are stored as they are (no stripping or minification; they are inserted into effects as source code).
     -IncludeDocs: the README.md is data here (SnippetLibrary serves it as the library docs), Compress skips README.md files by default.
   -->
-  <Target Name="EmbedLocal" BeforeTargets="BeforeBuild">
+  <Target Name="EmbedLocal" BeforeTargets="BeforeBuild" DependsOnTargets="EmbedLocalInputs" Inputs="$(EmbedLocalInputsFile)" Outputs="$(EmbedLocalStamp)">
     <Exec Command="..\_tools\compress\Compress.exe -Methods br -OptimizeShaders False -IncludeDocs .\srcData\*+ .\data" />
     <ItemGroup>
       <EwSnippetData Include="data\**\*.glsl.br;data\**\*.md.br" />
       <EmbeddedResource Include="@(EwSnippetData)" LogicalName="snippets/%(EwSnippetData.RecursiveDir)%(EwSnippetData.Filename)%(EwSnippetData.Extension)" Visible="false" />
     </ItemGroup>
+    <Touch Files="$(EmbedLocalStamp)" AlwaysCreate="true" />
   </Target>
 
 </Project>

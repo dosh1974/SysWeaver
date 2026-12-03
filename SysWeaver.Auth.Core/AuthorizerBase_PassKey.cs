@@ -330,6 +330,15 @@ namespace SysWeaver.Auth
         /// <returns>The result, with the new user (not signed in) on success</returns>
         public virtual Task<PassKeyTokenResult> CreateUserWithPassKey(String token, PassKeyData credential, IAuthorizedRequest context) => PassKeyTokenExpired;
 
+        /// <summary>
+        /// The signed in user just proved itself again with one of its own passkeys (the passkey service's verify ceremony, ex: before it changes or
+        /// removes its password): create a short lived, single use proof that the authorizer's own APIs accept in place of the current password.
+        /// </summary>
+        /// <param name="user">The signed in user (an authorization from this authorizer, the passkey is one of its own)</param>
+        /// <param name="credentialId">The passkey that was used</param>
+        /// <returns>The proof, null if not supported (the default)</returns>
+        public virtual Task<String> GetPassKeyProof(Authorization user, String credentialId) => TaskExt.NullStringTask;
+
         #endregion//Passkeys
 
     }

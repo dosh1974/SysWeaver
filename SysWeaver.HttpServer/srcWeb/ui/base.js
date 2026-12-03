@@ -1357,12 +1357,12 @@
             "Sw.IconClass": { Size: "number|string", Color: S, Title: S, Class: S },
             "Sw.Keys.Add": { Title: S, InInputs: B, Global: B, Replace: B, Scope: A },
             "Sw.MenuButton": { Menu: "object", NoClick: B, AtPointer: B },
-            "Sw.OnClick": { Name: S, Leave: B, NoKey: B, Done: "boolean|string" },
+            "Sw.OnClick": { Name: S, Leave: "boolean|string", NoKey: B, Done: "boolean|string" },
             "Sw.SetImageSource": { Fallback: S, FlushCache: B, OnLoaded: F, ReloadOn: S },
             "Sw.Focus.Keep": { From: A },
             "Sw.Work.Error": { Name: S, Button: A, Said: B, Done: A },
             "Sw.Work.Report": { Name: S, Said: B, Done: "boolean|string", Spun: B, Button: A },
-            "Sw.Work.Busy": { Name: S, Leave: B, Kind: S, Work: S, Done: A, Modals: A, SetSpin: F, SetTitle: F, Announce: A },
+            "Sw.Work.Busy": { Name: S, Leave: "boolean|string", Kind: S, Work: S, Done: A, Modals: A, SetSpin: F, SetTitle: F, Announce: A },
             "Sw.Work.Current": { Then: B },
             "Sw.Disabled.Set": { Reason: S, Native: B },
             "Sw.Reserve.Line": { Lines: N },
@@ -1698,7 +1698,9 @@
      *  - Work.Busy(el, promise, o): the busy state of any element: aria-busy, cursor progress, repeats absorbed by the caller, the width
      *    kept, a spinner after 250 ms in place of its icon (or over its label), "Working…" announced, after 2 s the elapsed time in its
      *    tool tip; while a dialog opened by the click waits for the user it is not busy (no spinner, no announcement). A busy state of
-     *    more than 2 s marks the page: leaving it asks "Leave this page? <name> may not finish." (option Leave: false opts out).
+     *    more than 2 s marks the page only when its work is lost with the page: Leave: true ("<name> may not finish."), or a kind
+ *    (Leave: "upload" / "export" / "download" / "save" / "local", or Kind): leaving then asks "Leave this page?". Without it (a server
+ *    request, which finishes anyway; a sign in; waiting for the person) leaving never asks.
      *    Returns a promise that settles with { Failed, Error, Spun } (never rejects).
      */
     /**
@@ -2216,12 +2218,14 @@
                             o.SetTitle(t);
                         else
                             e.title = t;
-                        if (!leaveKey && o.Leave !== false && Sw.Page && Sw.Page.SetDirty) {
+                        //  Only work that is lost with the page asks (Leave: true, or a kind that stops with it: upload, export,
+                        //  download, save, local); a server request (it finishes anyway), a sign in, waiting for the person: never
+                        const kind = typeof o.Leave === "string" ? o.Leave : o.Kind;
+                        if (!leaveKey && (o.Leave === true || leaveKinds.test(kind || "")) && Sw.Page && Sw.Page.SetDirty) {
                             leaveKey = "sw-work:" + (++workN);
-                            //  The true consequence by the kind of work (Kind "server": the server still does it, leaving only
-                            //  loses the result; core/page.js WorkText), else "<name> may not finish."
-                            if (o.Kind && Sw.Page.WorkText)
-                                Sw.Page.SetDirty(leaveKey, true, { Work: true, Name: o.Work || name, Kind: o.Kind });
+                            //  The true consequence by the kind of work (core/page.js WorkText), else "<name> may not finish."
+                            if (kind && Sw.Page.WorkText)
+                                Sw.Page.SetDirty(leaveKey, true, { Work: true, Name: o.Work || name, Kind: kind });
                             else
                                 Sw.Page.SetDirty(leaveKey, name
                                 ? _T("{0} may not finish.", name, "Text of the question 'Leave this page?' while a button's action still runs. {0} is the button's name, ex: 'Save'")
@@ -2279,6 +2283,8 @@
         },
     };
     let workN = 0;
+    /** @type {RegExp} The kinds of work that are lost when the page is left: Work.Busy asks before leaving only for these (or Leave: true). */
+    const leaveKinds = /^(upload|export|download|save|local)$/i;
 
     /**
      * Make any element clickable the right way (UX guide INP-1, INP-2, FBK-2): Enter / Space click it (Sw.KeyClick, a Tab stop), a pure

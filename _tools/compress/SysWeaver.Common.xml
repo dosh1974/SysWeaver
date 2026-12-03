@@ -1690,7 +1690,8 @@
             <typeparam name="T">The type of the objects (keys) to lock on</typeparam>
             <remarks>
             The lock is not re-entrant, locking the same key again while holding it will wait forever.
-            Waiters are not queued, they poll for the lock (spinning shortly and then checking every millisecond or so), so the lock is not fair and is intended for low contention scenarios.
+            A waiter spins shortly and then waits to be woken when the lock of the key is released (all waiters of the key are woken and try to take it),
+            so the lock is not fair and is intended for low contention scenarios. Taking a free lock doesn't allocate.
             </remarks>
         </member>
         <member name="F:SysWeaver.AsyncObjectLock`1.Counter">
@@ -1704,9 +1705,34 @@
             </summary>
             <param name="comparer">The comparer to use for the objects (keys), null to use the default equality comparer</param>
         </member>
+        <member name="F:SysWeaver.AsyncObjectLock`1.Waiters">
+            <summary>
+            The waiters per key (locked on itself), woken when the lock of the key is released
+            </summary>
+        </member>
+        <member name="F:SysWeaver.AsyncObjectLock`1.WaiterCount">
+            <summary>
+            The number of waiters (of all keys), so that a release doesn't have to take the waiter lock when no one is waiting
+            </summary>
+        </member>
         <member name="M:SysWeaver.AsyncObjectLock`1.Free(`0,System.Int64)">
             <summary>
-            Release a lock (only if it's still owned by the handle)
+            Release a lock (only if it's still owned by the handle), and wake anyone waiting for it
+            </summary>
+        </member>
+        <member name="M:SysWeaver.AsyncObjectLock`1.WakeWaiters(`0)">
+            <summary>
+            Wake all waiters of a key (they try to take the lock, the ones that fail wait again)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.AsyncObjectLock`1.AddWaiter(`0)">
+            <summary>
+            Register a waiter for a key
+            </summary>
+        </member>
+        <member name="M:SysWeaver.AsyncObjectLock`1.RemoveWaiter(`0,System.Threading.Tasks.TaskCompletionSource)">
+            <summary>
+            Remove a waiter that got the lock without being woken (if it's still registered)
             </summary>
         </member>
         <member name="M:SysWeaver.AsyncObjectLock`1.LockAsync(`0)">
@@ -6065,6 +6091,16 @@
             Set using <see cref="T:SysWeaver.Data.TableDataNoTitleAttribute"/>.
             </summary>
         </member>
+        <member name="F:SysWeaver.Data.TableDataColumnProps.SeekFiltersOnly">
+            <summary>
+            A restriction of the filter flags (a server that can only accept the filters that seek an index, ex: SysWeaver.Db DbTableData on a
+            big table): of the operations <see cref="F:SysWeaver.Data.TableDataColumnProps.Filter"/>, <see cref="F:SysWeaver.Data.TableDataColumnProps.TextFilter"/> and <see cref="F:SysWeaver.Data.TableDataColumnProps.OrderFilter"/> allow, only Equals,
+            AnyOf, StartsWith, LessThan, LessEqual, GreaterThan, GreaterEqual, InRange and OutsideRange are accepted (never NotEqual, NoneOf,
+            Contains or EndsWith), and Invert only on the order operations (LessThan .. GreaterEqual, InRange, OutsideRange: their inverse is
+            still a range). Without the flag (the default, in memory TableData) every operation of the filter flags is accepted, inverted or not.
+            Clients that don't know the flag offer more than the server accepts (the server refuses those requests), as before the flag.
+            </summary>
+        </member>
         <member name="F:SysWeaver.Data.TableDataColumnProps.AnyFilters">
             <summary>
             Mask of all filter flags
@@ -10282,6 +10318,13 @@
             <param name="prefix">A prefix for the statistics names (null is treated as empty)</param>
             <returns>The statistics</returns>
         </member>
+        <member name="M:SysWeaver.ExceptionTracker.IsMarkdown(SysWeaver.Stats)">
+            <summary>
+            True if a statistics value is the "Exception" of an exception tracker whose text is markdown (the last exception is a <see cref="T:SysWeaver.MarkdownReportException"/>)
+            </summary>
+            <param name="s">The statistics value</param>
+            <returns>True if the text is markdown</returns>
+        </member>
         <member name="F:SysWeaver.ExceptionTracker.StatsCountDesc">
             <summary>
             The description of the "Count" statistics returned by <see cref="M:SysWeaver.ExceptionTracker.GetStats(System.String,System.String)"/> (used to find the statistics of exception trackers, ex: a problems table)
@@ -10296,6 +10339,45 @@
             <summary>
             The description of the "Exception" statistics returned by <see cref="M:SysWeaver.ExceptionTracker.GetStats(System.String,System.String)"/>
             </summary>
+        </member>
+        <member name="T:SysWeaver.MarkdownReportException">
+            <summary>
+            A report that is tracked as a problem (with an <see cref="T:SysWeaver.ExceptionTracker"/>) but isn't a failure of the code, ex: an intruder alert.
+            The message is markdown: the first line is a short summary (used in the log, keep it readable as plain text), the rest the details.
+            It has no call stack, <see cref="M:SysWeaver.MarkdownReportException.ToString"/> is the message (no type name).
+            </summary>
+            <remarks>Never thrown. Override <see cref="P:System.Exception.Message"/> for a text that changes (ex: counts), one instance can then be reported many times.</remarks>
+        </member>
+        <member name="M:SysWeaver.MarkdownReportException.#ctor(System.String)">
+            <summary>
+            Create a report
+            </summary>
+            <param name="markdown">The message (markdown, the first line a plain summary)</param>
+        </member>
+        <member name="M:SysWeaver.MarkdownReportException.#ctor">
+            <summary>
+            Create a report whose <see cref="P:System.Exception.Message"/> is overridden
+            </summary>
+        </member>
+        <member name="M:SysWeaver.MarkdownReportException.ToString">
+            <summary>
+            The message (markdown)
+            </summary>
+            <returns>The message</returns>
+        </member>
+        <member name="M:SysWeaver.MarkdownReportException.Escape(System.String)">
+            <summary>
+            Escape the markdown characters of a text (ex: an url or a user agent in a report)
+            </summary>
+            <param name="text">The text, null is treated as empty</param>
+            <returns>The text with every markdown character escaped (line breaks become spaces)</returns>
+        </member>
+        <member name="M:SysWeaver.MarkdownReportException.Code(System.String)">
+            <summary>
+            A markdown code span of a text (ex: an url), the text is shown as is
+            </summary>
+            <param name="text">The text, null is treated as empty</param>
+            <returns>The code span</returns>
         </member>
         <member name="T:SysWeaver.ExecutableKinds">
             <summary>
@@ -11521,10 +11603,10 @@
             <param name="filename">Name of the file to read</param>
             <param name="retryCount">The max number of attempts (at least one attempt is always made)</param>
             <param name="delayInMs">Number of milli seconds to wait between any retries (on error)</param>
-            <param name="delayInMsNoExisting">Number of milli seconds to wait between any retries (when the file doesn't exist)</param>
+            <param name="delayInMsNoExisting">Number of milli seconds to wait between any retries when the file doesn't exist, negative (default) to not retry a missing file (return at once)</param>
             <returns>The content of the file, empty if the file couldn't be read (never throws).
             Note that an empty file also returns empty</returns>
-            <remarks>A missing file is also retried, so with the defaults a missing file takes approximately 10 short delays before returning</remarks>
+            <remarks>By default a missing file returns at once, pass a non-negative <paramref name="delayInMsNoExisting"/> to wait for it (ex: a file that is replaced by delete and rename)</remarks>
         </member>
         <member name="M:SysWeaver.FileExt.TryReadMemoryAsync(System.String,System.Int32,System.Int32,System.Int32)">
             <summary>
@@ -11534,10 +11616,10 @@
             <param name="filename">Name of the file to read</param>
             <param name="retryCount">The max number of attempts (at least one attempt is always made)</param>
             <param name="delayInMs">Number of milli seconds to wait between any retries (on error)</param>
-            <param name="delayInMsNoExisting">Number of milli seconds to wait between any retries (when the file doesn't exist)</param>
+            <param name="delayInMsNoExisting">Number of milli seconds to wait between any retries when the file doesn't exist, negative (default) to not retry a missing file (return at once)</param>
             <returns>The content of the file, empty if the file couldn't be read (never throws).
             Note that an empty file also returns empty</returns>
-            <remarks>A missing file is also retried, so with the defaults a missing file takes approximately 10 short delays before returning</remarks>
+            <remarks>By default a missing file returns at once, pass a non-negative <paramref name="delayInMsNoExisting"/> to wait for it (ex: a file that is replaced by delete and rename)</remarks>
         </member>
         <member name="T:SysWeaver.FileHash">
             <summary>
@@ -11711,7 +11793,7 @@
         </member>
         <member name="T:SysWeaver.FileHash.CleanUp">
             <summary>
-            Holds the cache folders and deletes cache files that haven't been accessed for 30 days when the process exits
+            Holds the cache folders and deletes cache files that haven't been accessed for 30 days when the process exits (each folder at most once per hour, see <see cref="T:SysWeaver.PruneThrottle"/>)
             </summary>
         </member>
         <member name="F:SysWeaver.FileHash.CleanUp.P">
@@ -11725,7 +11807,9 @@
             When the file grows above the max size, the oldest lines are removed so that the file is about 75% of the max size.
             </summary>
             <remarks>
-            The file is opened, appended and closed for every message (no handle is kept open), so other processes may read the log while it's written.
+            The file is opened, appended and closed for every message (no handle is kept open), so other processes may read the log while it's written,
+            and if the file is deleted (or moved) by someone else, the next message creates a new file.
+            The size is tracked in memory (the file is only checked when the estimate exceeds the max, on the first write and every 256 writes).
             Write failures are not thrown, they are recorded and exposed through <see cref="M:SysWeaver.FileLogMessageHandler.GetStats"/>.
             Since file I/O is async, prefer <see cref="F:SysWeaver.MessageHandler.Modes.Async"/> or <see cref="F:SysWeaver.MessageHandler.Modes.ForceSync"/>
             (<see cref="F:SysWeaver.MessageHandler.Modes.NativeSync"/> requires the write to complete synchronously).
@@ -11762,6 +11846,16 @@
             </summary>
             <param name="text">The formatted message text.</param>
             <returns>A task that completes when the text is written.</returns>
+        </member>
+        <member name="F:SysWeaver.FileLogMessageHandler.EstimatedSize">
+            <summary>
+            The estimated size of the log file in bytes, starts above any max so that the first write reads the real size
+            </summary>
+        </member>
+        <member name="F:SysWeaver.FileLogMessageHandler.WritesSinceCheck">
+            <summary>
+            Writes since the size was read from the file (only the low 8 bits are used)
+            </summary>
         </member>
         <member name="P:SysWeaver.FileLogMessageHandler.PerfMon">
             <summary>
@@ -14936,7 +15030,7 @@
             Any Dispose calls to objects not in the cache will call the disposer functions directly.
             Calling Dispose more than once does nothing.
             </summary>
-            <remarks>If a disposer function is supplied, this method may sleep a few milliseconds to make sure that objects returned concurrently are disposed too</remarks>
+            <remarks>If a disposer function is supplied and objects are in use, this method may sleep a few milliseconds to make sure that objects returned concurrently are disposed too</remarks>
         </member>
         <member name="F:SysWeaver.LimitedObjectPool`1.MaxCached">
             <summary>
@@ -19932,9 +20026,75 @@
             <param name="ex">Set to the exception on error</param>
             <returns>The folder</returns>
         </member>
+        <member name="F:SysWeaver.PathExt.BlockingAttributes">
+            <summary>
+            The Windows attributes that make a file system call fail with "access denied" (<see cref="T:System.UnauthorizedAccessException"/>):
+            <see cref="F:System.IO.FileAttributes.ReadOnly"/> blocks deleting and overwriting a file (and deleting a folder),
+            <see cref="F:System.IO.FileAttributes.Hidden"/> and <see cref="F:System.IO.FileAttributes.System"/> block overwriting a file (<see cref="F:System.IO.FileMode.Create"/>, <see cref="M:System.IO.File.Copy(System.String,System.String,System.Boolean)"/>).
+            </summary>
+        </member>
+        <member name="M:SysWeaver.PathExt.ClearBlockingAttributes(System.IO.FileSystemInfo)">
+            <summary>
+            Remove the attributes that block deleting or overwriting a file or folder on Windows: <see cref="F:System.IO.FileAttributes.ReadOnly"/>, <see cref="F:System.IO.FileAttributes.Hidden"/> and <see cref="F:System.IO.FileAttributes.System"/>.
+            Does nothing on other platforms (there the file permissions decide, and writing the attributes may change the mode bits).
+            </summary>
+            <param name="info">The file or folder (it's refreshed)</param>
+            <returns>True if any attribute was removed</returns>
+            <exception cref="T:System.UnauthorizedAccessException">If the attributes can't be changed</exception>
+            <exception cref="T:System.IO.IOException">If the attributes can't be changed</exception>
+        </member>
+        <member name="M:SysWeaver.PathExt.ClearBlockingFileAttributes(System.String)">
+            <summary>
+            Remove the attributes that block deleting or overwriting a file on Windows (<see cref="F:System.IO.FileAttributes.ReadOnly"/>, <see cref="F:System.IO.FileAttributes.Hidden"/> and <see cref="F:System.IO.FileAttributes.System"/>), if the file exists.
+            Does nothing on other platforms.
+            </summary>
+            <param name="filename">The file</param>
+            <returns>True if any attribute was removed</returns>
+            <exception cref="T:System.UnauthorizedAccessException">If the attributes can't be changed</exception>
+            <exception cref="T:System.IO.IOException">If the attributes can't be changed</exception>
+        </member>
+        <member name="M:SysWeaver.PathExt.ClearBlockingFolderAttributes(System.String)">
+            <summary>
+            Remove the attributes that block deleting a folder and its content on Windows (<see cref="F:System.IO.FileAttributes.ReadOnly"/>, <see cref="F:System.IO.FileAttributes.Hidden"/> and <see cref="F:System.IO.FileAttributes.System"/>),
+            from the folder and all files and sub folders in it (hidden and system entries included).
+            Links (reparse points, ex: a junction) are cleared but not followed, so nothing outside the folder is changed (<see cref="M:System.IO.Directory.Delete(System.String,System.Boolean)"/> removes a link, not its target).
+            Does nothing on other platforms.
+            </summary>
+            <param name="directory">The folder</param>
+            <returns>True if any attribute was removed</returns>
+            <remarks>Entries that can't be changed are skipped (the delete reports them).</remarks>
+        </member>
+        <member name="M:SysWeaver.PathExt.InternalDeleteFile(System.String)">
+            <summary>
+            Delete a file if it exists, a read only file is deleted too (on Windows the attribute is removed if the delete is denied)
+            </summary>
+            <param name="filename">The file to delete</param>
+        </member>
+        <member name="M:SysWeaver.PathExt.InternalDeleteDirectory(System.String,System.Boolean)">
+            <summary>
+            Delete a directory if it exists, read only content is deleted too (on Windows the attribute is removed if the delete is denied)
+            </summary>
+            <param name="directory">The directory to delete</param>
+            <param name="onlyEmpty">Only delete the directory if it's empty</param>
+            <returns>Null if the directory doesn't exists, a <see cref="T:SysWeaver.DirectoryNotEmptyException"/> if <paramref name="onlyEmpty"/> is true and the directory isn't empty</returns>
+        </member>
+        <member name="M:SysWeaver.PathExt.CopyOverwrite(System.String,System.String)">
+            <summary>
+            Copy a file, overwriting the destination, also if it's read only, hidden or system (on Windows those attributes are removed from the destination first)
+            </summary>
+            <param name="source">The file to copy</param>
+            <param name="dest">The file to overwrite or create</param>
+        </member>
+        <member name="M:SysWeaver.PathExt.PrepareOverwrite(System.IO.FileInfo)">
+            <summary>
+            Make an existing file overwritable: on Windows the read only, hidden and system attributes are removed (see <see cref="M:SysWeaver.PathExt.ClearBlockingAttributes(System.IO.FileSystemInfo)"/>),
+            on other platforms a read only file is made writable.
+            </summary>
+            <param name="file">The file that is about to be overwritten (may not exist)</param>
+        </member>
         <member name="M:SysWeaver.PathExt.TryDeleteFile(System.String,System.Int32,System.Int32)">
             <summary>
-            Delete a file if it exists.
+            Delete a file if it exists, a read only file is deleted too (on Windows the attribute is removed).
             If it fails, it's retried (up to retryCount attempts in total).
             On Windows a file that is open without <see cref="F:System.IO.FileShare.Delete"/> can't be deleted, on Linux an open file can always be deleted (unlinked, open handles stay valid).
             </summary>
@@ -19946,7 +20106,7 @@
         </member>
         <member name="M:SysWeaver.PathExt.TryDeleteFileAsync(System.String,System.Int32,System.Int32)">
             <summary>
-            Delete a file if it exists.
+            Delete a file if it exists, a read only file is deleted too (on Windows the attribute is removed).
             If it fails, it's retried (up to retryCount attempts in total).
             On Windows a file that is open without <see cref="F:System.IO.FileShare.Delete"/> can't be deleted, on Linux an open file can always be deleted (unlinked, open handles stay valid).
             </summary>
@@ -19955,6 +20115,18 @@
             <param name="delayInMs">Number of milli seconds to wait between any retries</param>
             <remarks>This method never throws, any exception is returned instead.</remarks>
             <returns>Null if the file doesn't exist anymore, else the exception</returns>
+        </member>
+        <member name="M:SysWeaver.PathExt.SetFileTimes(System.IO.FileInfo,System.DateTime,System.DateTime,System.DateTime)">
+            <summary>
+            Set the creation, last write and last access times of a file.
+            On Windows the file is opened once for all three (setting them one by one opens the file three times),
+            if it can't be opened for writing (ex: read only, or opened by someone else without write sharing) the times are set one by one.
+            On other platforms the times are set one by one (the creation time first: on Linux it can't be set, .NET sets the last write time instead).
+            </summary>
+            <param name="file">The file</param>
+            <param name="creationTimeUtc">The creation time (UTC)</param>
+            <param name="lastWriteTimeUtc">The last write time (UTC)</param>
+            <param name="lastAccessTimeUtc">The last access time (UTC)</param>
         </member>
         <member name="T:SysWeaver.PathExt.InternalMoveOp">
             <summary>
@@ -20039,7 +20211,7 @@
         </member>
         <member name="M:SysWeaver.PathExt.TryDeleteDirectory(System.String,System.Boolean,System.Int32,System.Int32)">
             <summary>
-            Delete a directory if it exists.
+            Delete a directory if it exists, read only, hidden and system content is deleted too (on Windows those attributes are removed if the delete is denied).
             If it fails, it's retried (up to retryCount attempts in total).
             </summary>
             <param name="directory">The directory to delete</param>
@@ -20051,7 +20223,7 @@
         </member>
         <member name="M:SysWeaver.PathExt.TryDeleteDirectoryAsync(System.String,System.Boolean,System.Int32,System.Int32)">
             <summary>
-            Delete a directory if it exists.
+            Delete a directory if it exists, read only, hidden and system content is deleted too (on Windows those attributes are removed if the delete is denied).
             If it fails, it's retried (up to retryCount attempts in total).
             </summary>
             <param name="directory">The directory to delete</param>
@@ -20104,6 +20276,40 @@
             </summary>
             <param name="dir">The directory</param>
             <returns>True if the directory have any files or sub directories</returns>
+        </member>
+        <member name="F:SysWeaver.PathExt.TouchInterval">
+            <summary>
+            The minimum time between updates of the last access time by <see cref="M:SysWeaver.PathExt.TouchAccess(System.IO.FileSystemInfo)"/>: 4 hours.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.PathExt.TouchAccess(System.IO.FileSystemInfo)">
+            <summary>
+            Mark a file (or folder) as used now, for pruning by last access time: sets the last access time to now unless it's already less than <see cref="F:SysWeaver.PathExt.TouchInterval"/> old.
+            Setting the time is a file system write (an open and a metadata update), so a file that is used often is only updated every few hours,
+            the pruning periods (days) are much longer. Failures are ignored.
+            </summary>
+            <param name="fi">The file or folder, the current last access time is read from it (it's refreshed by the file system on first use if needed)</param>
+            <returns>True if the time was set</returns>
+        </member>
+        <member name="M:SysWeaver.PathExt.IsUnusedSince(System.IO.FileInfo,System.DateTime)">
+            <summary>
+            Check if a file hasn't been accessed since a time, for pruning files found by an enumeration (DirectoryInfo.GetFiles / EnumerateFiles):
+            the time from the enumeration is used, and if the file looks unused the time is read again (the file may have been used since the enumeration).
+            So only the files to delete cost a file system call.
+            </summary>
+            <param name="fi">A file from an enumeration (or any file info, refreshed if needed)</param>
+            <param name="utc">The time (UTC)</param>
+            <returns>True if the file exists and the last access time is before <paramref name="utc"/></returns>
+        </member>
+        <member name="M:SysWeaver.PathExt.IsUnchangedSince(System.IO.FileInfo,System.DateTime)">
+            <summary>
+            Check if a file hasn't been written since a time, for pruning files found by an enumeration (DirectoryInfo.GetFiles / EnumerateFiles):
+            the time from the enumeration is used, and if the file looks unchanged the time is read again (the file may have been written since the enumeration).
+            So only the files to delete cost a file system call.
+            </summary>
+            <param name="fi">A file from an enumeration (or any file info, refreshed if needed)</param>
+            <param name="utc">The time (UTC)</param>
+            <returns>True if the file exists and the last write time is before <paramref name="utc"/></returns>
         </member>
         <member name="M:SysWeaver.PathExt.TryCombineRelative(System.String@,System.String,System.String)">
             <summary>
@@ -20235,8 +20441,19 @@
             If the folder exist and <paramref name="forceSetup"/> is false nothing will be done.
             </summary>
             <param name="path">The folder to setup</param>
-            <param name="forceSetup">If true the enabling of all access and disabling indexing will be enforced, if false it will only be applied if the folder was created (failures to set up the folder are ignored)</param>
+            <param name="forceSetup">If true and the folder exists, the folder itself is checked and set up if needed (see <see cref="M:SysWeaver.PathExt.EnsureAllAccess(System.String)"/>, cheap),
+            if false nothing is done to an existing folder. A created folder is always set up (failures to set up the folder are ignored)</param>
             <returns>The full path, or null if the folder couldn't be created (never throws)</returns>
+        </member>
+        <member name="M:SysWeaver.PathExt.EnsureAllAccess(System.String)">
+            <summary>
+            Make an existing folder accessible to everyone if it isn't already, checking only the folder itself.
+            On Windows this is <see cref="M:SysWeaver.PathExt.AllowAllAccess(System.String)"/> (it only reads the rules of the folder, and only writes them if the rule is missing).
+            On other platforms the mode bits of the folder are checked, and only if they don't give everyone full access is <see cref="M:SysWeaver.PathExt.AllowAllAccess(System.String)"/> used
+            (on Linux that processes all of the content, which is slow for large folders).
+            </summary>
+            <param name="folder">The folder</param>
+            <returns>True if successful (or if the folder doesn't exist), false on error (never throws)</returns>
         </member>
         <member name="M:SysWeaver.PathExt.SetupDataFolder(System.String)">
             <summary>
@@ -21272,6 +21489,35 @@
             If no prefixes are given the function always returns String.Empty, if one is given that prefix is always returned.
             When several prefixes match, the longest one is returned</returns>
         </member>
+        <member name="T:SysWeaver.PruneThrottle">
+            <summary>
+            Limits how often a cache folder is pruned, shared by all processes using a marker file in the folder (the last write time of the marker is the last prune).
+            </summary>
+            <remarks>
+            Pruning a large cache folder means enumerating every file in it, many short lived processes (ex: build tools) using the same cache
+            would otherwise spend most of their time pruning the same folder at exit.
+            The claim isn't atomic: processes racing for an expired marker may all prune, that is harmless (deletes of already deleted files are ignored).
+            </remarks>
+        </member>
+        <member name="F:SysWeaver.PruneThrottle.MarkerName">
+            <summary>
+            The name of the marker file, starts with a dot so that it never looks like a cache entry (hash names and meta data names).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.PruneThrottle.DefaultInterval">
+            <summary>
+            The default minimum time between prunes of a folder.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.PruneThrottle.TryClaim(System.String,System.Nullable{System.TimeSpan})">
+            <summary>
+            Claim the right to prune a folder, returns false if the folder was pruned (by any process) less than <paramref name="minInterval"/> ago.
+            A successful claim marks the folder as pruned now.
+            </summary>
+            <param name="folder">The folder to prune</param>
+            <param name="minInterval">The minimum time between prunes, defaults to <see cref="F:SysWeaver.PruneThrottle.DefaultInterval"/></param>
+            <returns>True if the caller should prune the folder now</returns>
+        </member>
         <member name="T:SysWeaver.PushMessage">
             <summary>
             A message that the server pushes to connected clients (browser sessions), ex: "reload", "server.shutdown" or "user.logout".
@@ -22024,70 +22270,83 @@
             Typically used for file system operations that can fail temporarily (files locked by another process, anti virus scanners etc).
             </summary>
             <remarks>
-            Any exception triggers a retry (there is no filtering), when all attempts have failed the last exception is re-thrown.
+            By default any exception triggers a retry, pass a shouldRetry filter to only retry some exceptions (others are thrown at once, ex: <see cref="F:SysWeaver.Retry.UnlessNotFound"/>).
+            When all attempts have failed the last exception is re-thrown.
             </remarks>
         </member>
-        <member name="M:SysWeaver.Retry.Op(System.Action,System.Int32,System.Int32)">
+        <member name="F:SysWeaver.Retry.UnlessNotFound">
+            <summary>
+            A retry filter that doesn't retry when a file or folder doesn't exist (<see cref="T:System.IO.FileNotFoundException"/> and <see cref="T:System.IO.DirectoryNotFoundException"/>, waiting won't make it appear),
+            all other exceptions are retried.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Retry.Op(System.Action,System.Int32,System.Int32,System.Func{System.Exception,System.Boolean})">
             <summary>
             Retry an operation
             </summary>
             <param name="op">The operation to perform</param>
             <param name="retryCount">The maximum number of attempts in total (not the number of retries), values less than two means a single attempt</param>
             <param name="delayInMs">Number of milli seconds to wait between attempts</param>
+            <param name="shouldRetry">Decides if an exception is retried (else it's thrown at once), null to retry all exceptions</param>
             <exception cref="T:System.Exception">The exception thrown by the last attempt</exception>
             <remarks>Blocks the calling thread between attempts (<see cref="M:System.Threading.Thread.Sleep(System.Int32)"/>)</remarks>
         </member>
-        <member name="M:SysWeaver.Retry.Op``1(System.Func{``0},System.Int32,System.Int32)">
+        <member name="M:SysWeaver.Retry.Op``1(System.Func{``0},System.Int32,System.Int32,System.Func{System.Exception,System.Boolean})">
             <summary>
             Retry an operation
             </summary>
             <param name="op">The operation to perform</param>
             <param name="retryCount">The maximum number of attempts in total (not the number of retries), values less than two means a single attempt</param>
             <param name="delayInMs">Number of milli seconds to wait between attempts</param>
+            <param name="shouldRetry">Decides if an exception is retried (else it's thrown at once), null to retry all exceptions</param>
             <typeparam name="R">The result type</typeparam>
             <returns>The result of the first successful attempt</returns>
             <exception cref="T:System.Exception">The exception thrown by the last attempt</exception>
             <remarks>Blocks the calling thread between attempts (<see cref="M:System.Threading.Thread.Sleep(System.Int32)"/>)</remarks>
         </member>
-        <member name="M:SysWeaver.Retry.OpAsync(System.Func{System.Threading.Tasks.Task},System.Int32,System.Int32)">
+        <member name="M:SysWeaver.Retry.OpAsync(System.Func{System.Threading.Tasks.Task},System.Int32,System.Int32,System.Func{System.Exception,System.Boolean})">
             <summary>
             Retry an operation
             </summary>
             <param name="op">The operation to perform</param>
             <param name="retryCount">The maximum number of attempts in total (not the number of retries), values less than two means a single attempt</param>
             <param name="delayInMs">Number of milli seconds to wait between attempts</param>
+            <param name="shouldRetry">Decides if an exception is retried (else it's thrown at once), null to retry all exceptions</param>
             <returns>A task that completes when an attempt succeeded, it faults with the exception of the last attempt if all attempts failed</returns>
         </member>
-        <member name="M:SysWeaver.Retry.OpAsync``1(System.Func{System.Threading.Tasks.Task{``0}},System.Int32,System.Int32)">
+        <member name="M:SysWeaver.Retry.OpAsync``1(System.Func{System.Threading.Tasks.Task{``0}},System.Int32,System.Int32,System.Func{System.Exception,System.Boolean})">
             <summary>
             Retry an operation
             </summary>
             <param name="op">The operation to perform</param>
             <param name="retryCount">The maximum number of attempts in total (not the number of retries), values less than two means a single attempt</param>
             <param name="delayInMs">Number of milli seconds to wait between attempts</param>
+            <param name="shouldRetry">Decides if an exception is retried (else it's thrown at once), null to retry all exceptions</param>
             <typeparam name="R">The result type</typeparam>
             <returns>The result of the first successful attempt, the task faults with the exception of the last attempt if all attempts failed</returns>
         </member>
-        <member name="M:SysWeaver.Retry.OpAsync(System.Func{System.Threading.Tasks.ValueTask},System.Int32,System.Int32)">
+        <member name="M:SysWeaver.Retry.OpAsync(System.Func{System.Threading.Tasks.ValueTask},System.Int32,System.Int32,System.Func{System.Exception,System.Boolean})">
             <summary>
             Retry an operation
             </summary>
             <param name="op">The operation to perform</param>
             <param name="retryCount">The maximum number of attempts in total (not the number of retries), values less than two means a single attempt</param>
             <param name="delayInMs">Number of milli seconds to wait between attempts</param>
+            <param name="shouldRetry">Decides if an exception is retried (else it's thrown at once), null to retry all exceptions</param>
             <returns>A value task that completes when an attempt succeeded, it faults with the exception of the last attempt if all attempts failed</returns>
             <remarks>
             If the first attempt returns a successfully completed value task it's returned as is (no allocation).
             If the first attempt throws synchronously and it's the last attempt, the exception is thrown synchronously (instead of returning a faulted value task).
             </remarks>
         </member>
-        <member name="M:SysWeaver.Retry.OpAsync``1(System.Func{System.Threading.Tasks.ValueTask{``0}},System.Int32,System.Int32)">
+        <member name="M:SysWeaver.Retry.OpAsync``1(System.Func{System.Threading.Tasks.ValueTask{``0}},System.Int32,System.Int32,System.Func{System.Exception,System.Boolean})">
             <summary>
             Retry an operation
             </summary>
             <param name="op">The operation to perform</param>
             <param name="retryCount">The maximum number of attempts in total (not the number of retries), values less than two means a single attempt</param>
             <param name="delayInMs">Number of milli seconds to wait between attempts</param>
+            <param name="shouldRetry">Decides if an exception is retried (else it's thrown at once), null to retry all exceptions</param>
             <typeparam name="R">The result type</typeparam>
             <returns>The result of the first successful attempt, the value task faults with the exception of the last attempt if all attempts failed</returns>
             <remarks>
@@ -22095,23 +22354,25 @@
             If the first attempt throws synchronously and it's the last attempt, the exception is thrown synchronously (instead of returning a faulted value task).
             </remarks>
         </member>
-        <member name="M:SysWeaver.Retry.OpAsync(System.Action,System.Int32,System.Int32)">
+        <member name="M:SysWeaver.Retry.OpAsync(System.Action,System.Int32,System.Int32,System.Func{System.Exception,System.Boolean})">
             <summary>
             Retry an operation
             </summary>
             <param name="op">The operation to perform</param>
             <param name="retryCount">The maximum number of attempts in total (not the number of retries), values less than two means a single attempt</param>
             <param name="delayInMs">Number of milli seconds to wait between attempts</param>
+            <param name="shouldRetry">Decides if an exception is retried (else it's thrown at once), null to retry all exceptions</param>
             <returns>A task that completes when an attempt succeeded, it faults with the exception of the last attempt if all attempts failed</returns>
             <remarks>The operation is synchronous, but the delay between attempts is async (no thread is blocked while waiting)</remarks>
         </member>
-        <member name="M:SysWeaver.Retry.OpAsync``1(System.Func{``0},System.Int32,System.Int32)">
+        <member name="M:SysWeaver.Retry.OpAsync``1(System.Func{``0},System.Int32,System.Int32,System.Func{System.Exception,System.Boolean})">
             <summary>
             Retry an operation
             </summary>
             <param name="op">The operation to perform</param>
             <param name="retryCount">The maximum number of attempts in total (not the number of retries), values less than two means a single attempt</param>
             <param name="delayInMs">Number of milli seconds to wait between attempts</param>
+            <param name="shouldRetry">Decides if an exception is retried (else it's thrown at once), null to retry all exceptions</param>
             <typeparam name="R">The result type</typeparam>
             <returns>The result of the first successful attempt, the task faults with the exception of the last attempt if all attempts failed</returns>
             <remarks>The operation is synchronous, but the delay between attempts is async (no thread is blocked while waiting)</remarks>
@@ -22152,6 +22413,17 @@
             <summary>
             API's that folder synchronization clients (ex: SwSyncTool, FolderSyncer) use to push and pull folders.
             A scoped service token ("service_sync"), so an API key with only this token can sync folders but not call other service API's.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Roles.AnyUser">
+            <summary>
+            Any logged in user: an ordinary user, or an API key that has the "*" token.
+            Same as "" alone, but can be combined with other tokens, ex: <see cref="F:SysWeaver.Roles.ServiceOrAnyUser"/>.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Roles.ServiceOrAnyUser">
+            <summary>
+            API's that any logged in user and any service (an API key with a "service" token) may use
             </summary>
         </member>
         <member name="F:SysWeaver.Roles.AdminOps">
@@ -24442,7 +24714,8 @@
             <param name="name">The name of the statistics</param>
             <param name="value">The value (may be null)</param>
             <param name="desc">A description of the statistics</param>
-            <param name="format">The raw "TypeName|Format" string, null to use the clean type name of the value (String if the value is null)</param>
+            <param name="format">The raw "TypeName|Format" string, null to use the clean type name of the value (String if the value is null).
+            A bare format (ex: a <see cref="T:SysWeaver.Data.TableDataFormat"/> value, "Url;{0};{2};...") is not valid here: pass the attribute instead (ex: <see cref="F:SysWeaver.Data.TableDataUrlAttribute.Default"/>), that overload adds the type name</param>
         </member>
         <member name="F:SysWeaver.Stats.System">
             <summary>

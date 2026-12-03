@@ -43,7 +43,7 @@ flowchart LR
 - [`SvgPath`](SvgPath.cs) — path parsing, geometry and transforms
 - [`SvgScene`](SvgScene.cs) — builds a styled SVG document from shapes and text
 - [`SvgCanvas`](SvgCanvas.cs) — XDocument based SVG editing
-- [`SvgFont`](SvgFont.cs) — embedded and file based fonts for text to path conversion
+- [`SvgFont`](SvgFont.cs) — embedded and file based fonts for text to path conversion; per glyph outlines, advances, vertical metrics and OpenType ("kern" feature) kerning pairs in [SvgFont.Glyphs.cs](SvgFont.Glyphs.cs) (`TryGetGlyph`, `GetKerning`, `GetAscent`, `GetLineHeight`)
 - [`BrandFonts`](BrandFonts.cs) — the embedded brand fonts (`Saira`, `BarlowMedium`, `BarlowRegular`)
 - [`SvgSceneBrandExt`](SvgSceneBrandExt.cs), [`MarkDesign`](MarkDesign.cs), [`BrandPalette`](BrandPalette.cs), [`BrandText`](BrandText.cs) — the generated brand icons, logos and banners
 - [`SvgBitmapRenderer`](SvgBitmapRenderer.cs) — SVG to PNG/JPEG via Skia
@@ -59,7 +59,7 @@ Byte[] png = SvgBitmapRenderer.CreatePng(svgText, 256, 256);
 
 ## Limitations and considerations
 
-- Glyph-based text has no kerning or line breaking
+- Glyph-based text (`SvgScene`, `SvgCanvas`) has no kerning or line breaking; the kerning pairs are available from `SvgFont.GetKerning` (GPOS pair adjustments only, the legacy "kern" table is not read)
 - Bounds include curve control points (not tight bounds)
 - `SvgCanvas.Image(url)` reads local files, don't pass untrusted urls
 - `SvgFont.AddFontPath` and the font cache are global (static) state

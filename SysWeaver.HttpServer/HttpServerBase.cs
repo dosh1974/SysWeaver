@@ -380,9 +380,9 @@ namespace SysWeaver.Net
         public readonly IntrusionDetection Intrusions;
 
         /// <summary>
-        /// Intrusion attempts (shown as problems: count, last time, last report)
+        /// The number of intrusion reports
         /// </summary>
-        readonly ExceptionTracker IntrusionReports = new ExceptionTracker();
+        long IntrusionReportCount;
 
         /// <summary>
         /// Called when an intrusion attempt is detected (after it was audited, logged and counted as a problem)
@@ -394,11 +394,23 @@ namespace SysWeaver.Net
         /// </summary>
         static readonly HttpApiAudit IntrusionAudit = new HttpApiAudit("intrusion", "intrusion");
 
+        /// <summary>
+        /// An intrusion attempt: counted on the problem of the address (one problem per address, with actions), audited, and logged the first time
+        /// for the address (a long scan is reported every window, the later reports are counted in the problems, not logged)
+        /// </summary>
         void OnIntrusionDetected(IntrusionInfo info, HttpServerRequest request)
         {
-            var text = info.ToString();
-            IntrusionReports.OnException(new IntrusionDetectedException(text));
-            Msg?.AddMessage(text, MessageLevels.Warning);
+            Interlocked.Increment(ref IntrusionReportCount);
+            bool first = true;
+            try
+            {
+                first = ReportIntrusionProblem(info, request);
+            }
+            catch
+            {
+            }
+            if (first)
+                Msg?.AddMessage(String.Concat(info.ToString(), " (later reports of this address are counted in the problems)"), MessageLevels.Warning);
             var audit = Audit;
             if (audit != null)
             {
@@ -1673,7 +1685,7 @@ namespace SysWeaver.Net
             data.SetResStatusCode(404);
             await IntrusionError(data, 404).ConfigureAwait(false);
             if (!data.IsHead)
-                data.SetResText(await Get404Text(data.Language).ConfigureAwait(false));
+                await Set404Body(data).ConfigureAwait(false);
         }
 
         async Task Set429(HttpServerRequest data)
@@ -4268,12 +4280,18 @@ namespace SysWeaver.Net
                 yield return e;
             foreach (var e in LogoutErrors.GetStats(sys, "OnLogout."))
                 yield return e;
-            foreach (var e in IntrusionReports.GetStats(sys, "Intrusion."))
+            foreach (var e in GetIntrusionStats(sys))
                 yield return e;
             foreach (var e in GetProbeTrapStats(sys))
                 yield return e;
-            yield return new Stats(sys, "ScriptPolicy.Reports", Interlocked.Read(ref ScriptPolicyReports), "Number of script policy violation reports sent by browsers (csp-report)");
-            yield return new Stats(sys, "ScriptPolicy.EntryPoints", Interlocked.Read(ref ScriptPolicyEntryPoints), "Number of script policy reports about the page entry points (body onload, the older form of data-sw-main, run by sw/core.js without inline script), not logged");
+            var spReports = Interlocked.Read(ref ScriptPolicyReports);
+            if (spReports > 0)
+                yield return new Stats(sys, "ScriptPolicy.Reports", spReports, "Number of script policy violation reports sent by browsers (csp-report)");
+            var spEntryPoints = Interlocked.Read(ref ScriptPolicyEntryPoints);
+            if (spEntryPoints > 0)
+                yield return new Stats(sys, "ScriptPolicy.EntryPoints", spEntryPoints, "Number of script policy reports about the page entry points (body onload, the older form of data-sw-main, run by sw/core.js without inline script), not logged");
+            foreach (var e in NotFoundPageErrors.GetStats(sys, "NotFoundPage."))
+                yield return e;
             foreach (var e in TransformExceptions.GetStats(sys, "Transform."))
                 yield return e;
             foreach (var e in RequestStats.GetStats(sys, "", "Requests per second", "Input bytes per request", "Bytes per second"))
@@ -4289,7 +4307,7 @@ namespace SysWeaver.Net
             yield return new Stats(sys, "Session.Authenticated", Interlocked.Read(ref SessionUserCount), "Number of active sessions that have a user logged in");
             yield return new Stats(sys, "Session.Users", Interlocked.Read(ref UserCount), "Number of unique active users ");
             yield return new Stats(sys, "ClientGone", Interlocked.Read(ref ClientGoneCount), ClientGoneDesc);
-            yield return new Stats(sys, "ExternalRootUri", ExternalRootUri, "The site root, used when creating absolute links that are not initiated by a request, for emails etc");
+            yield return new Stats(sys, "ExternalRootUri", ExternalRootUri, "The site root, used when creating absolute links that are not initiated by a request, for emails etc", TableDataUrlAttribute.Default);
         }
 
         /// <summary>

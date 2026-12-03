@@ -650,7 +650,10 @@ namespace SysWeaver.Db.MySql
                     throw new DbUsageException(String.Concat("The MariaDb provider connected to ", info.ToText(), " on ", ServerText, ": use DbParams.Provider = \"MySql\" for MySQL servers"), DbUsageRule.UnknownProvider);
                 // the probed flavor decides the forms (a MariaDB before 10.5 has no InsertReturning, CreateDialect would take it for MySql)
                 dialect = new MySqlDialect(caps, m, ForMariaDb || flavor == DbServerFlavor.MariaDb);
-                if (flavor == DbServerFlavor.MariaDb ? version < new Version(10, 6) : version < new Version(8, 0))
+                // Read only access (DbParams.ReadOnly, or a start that never changes the schema: no AutoEnsure and a policy that creates / alters
+                // nothing, as a legacy read only config) only selects, and plain selects work on older servers: the warning is for writers
+                var readsOnly = p.ReadOnly || (!p.AutoEnsure && p.SchemaPolicy != null && !p.SchemaPolicy.CreateTables && !p.SchemaPolicy.AltersExisting);
+                if (!readsOnly && (flavor == DbServerFlavor.MariaDb ? version < new Version(10, 6) : version < new Version(8, 0)))
                     msg?.AddMessage(String.Concat("[", Name, "] ", info.ToText(), " is older than the supported versions (MySql 8.0+, MariaDB 10.6+): some statements may fail"), MessageLevels.Warning);
                 if (!ForMariaDb && flavor == DbServerFlavor.MariaDb)
                     msg?.AddMessage(String.Concat("[MySql] ", info.ToText(), " is a MariaDB server: the MariaDB forms are used, DbParams.Provider = \"MariaDb\" names it explicitly"), MessageLevels.Info);

@@ -77,6 +77,11 @@ namespace SysWeaver.MicroService
         /// </summary>
         public AuthInfo User { get; set; }
 
+        /// <summary>
+        /// The proof of a verify ceremony (auth/passkey/Verify): short lived and single use, the user's authorizer accepts it in place of the current password
+        /// </summary>
+        public String Proof { get; set; }
+
         internal static readonly PassKeyResult Ok = new PassKeyResult();
 
         internal static PassKeyResult Fail(PassKeyErrors error, String message = null) => new PassKeyResult

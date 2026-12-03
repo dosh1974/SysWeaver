@@ -8,8 +8,10 @@ using SysWeaver.Security;
 namespace SysWeaver.Auth
 {
     /// <summary>
-    /// Stored users: users added at run time (web API / the "Built-in users" page, or an invitation), stored encrypted in <see cref="KeyValueStore.AllApp"/> like the API keys.
+    /// Stored users: users added at run time (web API / the "Accounts" page, or an invitation), stored encrypted in <see cref="KeyValueStore.AllApp"/> like the API keys.
     /// A stored user has a SCRAM verifier ("$s1$...", made by the "Generate password hash" page or the "hash" verb of the service host) and tokens.
+    /// A user that accepted an invitation with a passkey has no password (an empty verifier): it signs in with its passkeys, and can add a password on
+    /// auth/MyPassword.html (<see cref="SetOwnPassword"/>). The passkeys of a removed user are removed with it.
     /// Managed by users with the <see cref="Roles.Admin"/> tokens ("admin" or "debug"). A caller may only give the tokens it has itself, and may only change
     /// or remove a user whose tokens it all has (no role escalation, see <see cref="AuthTools.TokensNotHeld(Authorization, IEnumerable{string})"/>; "debug" has every token).
     /// The users of the configuration and the user file can't be changed here, and a stored user can't replace them.
@@ -18,7 +20,8 @@ namespace SysWeaver.Auth
     {
         /// <summary>
         /// The key value store key of the stored users, one line per user: "name:random:encryptedVerifier:tokens:created:domain" (random and encryptedVerifier are base64,
-        /// created is the UTC ticks when the user was added, the domain is last so it may contain ':'; older lines end after the tokens)
+        /// created is when and by whom the user was added (<see cref="CreationInfo.Format"/>: the UTC ticks, then optionally "|createdBy|createdByIp|acceptedIp"),
+        /// the domain is last so it may contain ':'; older lines end after the tokens). An empty verifier is a user without a password.
         /// </summary>
         const String StoredUsersStoreKey = "SimpleAuthorizer.Users";
 
@@ -44,13 +47,11 @@ namespace SysWeaver.Auth
             public String Tokens;
             public String Domain;
             /// <summary>
-            /// When the user was added (UTC), null for users stored before it was recorded
+            /// When and by whom the user was added, null for users stored before it was recorded
             /// </summary>
-            public DateTime? Created;
+            public CreationInfo Creation;
         }
 
-        Task<bool> CanManageUsers(Authorization auth, WebMenuItem item)
-            => (auth != null) && Params.AllowStoredUsers && auth.IsValid(UserManagementAuth) ? TaskExt.TrueTask : TaskExt.FalseTask;
 
         /// <summary>
         /// Validate and normalize the tokens of a stored user: comma separated, white spaces trimmed, lower cased, duplicates removed, sorted (may be empty).
@@ -108,7 +109,8 @@ namespace SysWeaver.Auth
                 try
                 {
                     verifier = dp.Decrypt(StoredUserKind, Convert.FromBase64String(p[1]), Convert.FromBase64String(p[2]));
-                    if (ScramVerifier.TryParse(verifier) == null)
+                    //  (empty: no password, the user signs in with passkeys)
+                    if ((verifier.Length > 0) && (ScramVerifier.TryParse(verifier) == null))
                         throw new Exception("The stored password verifier is invalid");
                     tokens = NormalizeUserTokens(p[3]);
                 }
@@ -117,15 +119,15 @@ namespace SysWeaver.Auth
                     Msg?.AddMessage(LogPrefix + "Failed to read the stored user " + p[0].ToQuoted() + " (the data protection secret may have changed), the user is ignored", ex, MessageLevels.Error);
                     continue;
                 }
+                var creation = p.Length > 4 ? CreationInfo.TryParse(p[4]) : null;
                 r.Add(new StoredUserRecord
                 {
                     Name = p[0],
                     Verifier = verifier,
                     Tokens = tokens,
-                    Created = (p.Length > 4) && long.TryParse(p[4], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var ct) && (ct > 0) && (ct <= DateTime.MaxValue.Ticks)
-                        ? new DateTime(ct, DateTimeKind.Utc) : null,
-                    //  (a 5 part line "..:tokens:domain" of a development build had the domain where the time is now)
-                    Domain = p.Length > 5 ? p[5] : ((p.Length == 5) && !long.TryParse(p[4], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out _) ? p[4] : ""),
+                    Creation = creation,
+                    //  (a 5 part line "..:tokens:domain" of a development build had the domain where the creation is now)
+                    Domain = p.Length > 5 ? p[5] : ((p.Length == 5) && (creation == null) ? p[4] : ""),
                 });
             }
             return r;
@@ -142,7 +144,7 @@ namespace SysWeaver.Auth
             {
                 var rnd = DataProtection.NewRandom();
                 lines.Add(String.Join(':', u.Name, Convert.ToBase64String(rnd), Convert.ToBase64String(dp.Encrypt(StoredUserKind, rnd, u.Verifier)), u.Tokens ?? "",
-                    u.Created.HasValue ? u.Created.Value.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture) : "", u.Domain ?? ""));
+                    u.Creation?.Format() ?? "", u.Domain ?? ""));
             }
             if (lines.Count == 0)
                 KeyValueStore.AllApp.Delete(StoredUsersStoreKey);
@@ -208,6 +210,11 @@ namespace SysWeaver.Auth
                     Tokens = x.Tokens,
                     Domain = x.Domain ?? "",
                     CanChange = NotHeld(context, x.Tokens).Length == 0,
+                    Created = x.Creation?.Time,
+                    CreatedBy = x.Creation?.By,
+                    CreatedByIp = x.Creation?.ByIp,
+                    AcceptedIp = x.Creation?.AcceptedIp,
+                    HasPassword = !String.IsNullOrEmpty(x.Verifier),
                 }).ToArray();
         }
 
@@ -243,7 +250,7 @@ namespace SysWeaver.Auth
             {
                 var r = ReadStoredUserRecords();
                 RefuseExistingUser(r, name, "Can't add the user " + name.ToQuoted());
-                AddStoredUserLocked(r, name, v.ToString(), tokens, domain, "by " + CallerName(context));
+                AddStoredUserLocked(r, name, v.ToString(), tokens, domain, CreationInfo.Now(context), "by " + CallerName(context) + CallerIpText(context));
                 return true;
             }
         }
@@ -269,8 +276,10 @@ namespace SysWeaver.Auth
                 if (i < 0)
                     throw SysWeaver.Net.HttpResponseException.Gone("Can't remove the user " + name.ToQuoted() + ": it isn't a stored user (it may already be removed), refresh the list");
                 RefuseNotHeld(NotHeld(context, r[i].Tokens), "Can't remove the user " + name.ToQuoted());
+                var removed = r[i].Name;
                 r.RemoveAt(i);
                 WriteStoredUserRecords(r);
+                RemovePassKeysOf(removed);
                 Msg?.AddMessage(MessageLevels.Info, $"{LogPrefix}The user {name.ToQuoted()} was removed by {CallerName(context)}");
                 UpdateUsers();
                 return true;
@@ -374,7 +383,14 @@ namespace SysWeaver.Auth
         /// Add a stored user, write the users and apply them.
         /// Must be called with <see cref="ApiKeyLock"/> held, after <see cref="RefuseExistingUser"/>.
         /// </summary>
-        void AddStoredUserLocked(List<StoredUserRecord> stored, String name, String verifier, String tokens, String domain, String how)
+        /// <param name="stored">The stored users (the new one is added)</param>
+        /// <param name="name">The user name</param>
+        /// <param name="verifier">The password verifier</param>
+        /// <param name="tokens">The normalized tokens</param>
+        /// <param name="domain">The domain</param>
+        /// <param name="creation">When, by whom and from where the user was added</param>
+        /// <param name="how">How the user was added, for the log line (ex: "by \"admin\" from 10.0.0.5")</param>
+        void AddStoredUserLocked(List<StoredUserRecord> stored, String name, String verifier, String tokens, String domain, CreationInfo creation, String how)
         {
             stored.Add(new StoredUserRecord
             {
@@ -382,7 +398,7 @@ namespace SysWeaver.Auth
                 Verifier = verifier,
                 Tokens = tokens,
                 Domain = domain,
-                Created = DateTime.UtcNow,
+                Creation = creation,
             });
             WriteStoredUserRecords(stored);
             Msg?.AddMessage(MessageLevels.Info, $"{LogPrefix}The user {name.ToQuoted()} with the tokens {tokens.ToQuoted()}{(String.IsNullOrEmpty(domain) ? "" : " and the domain " + domain.ToQuoted())} was added {how}");
@@ -414,6 +430,31 @@ namespace SysWeaver.Auth
         /// True if the caller may change or remove the user (false: the user has a token the caller doesn't have)
         /// </summary>
         public bool CanChange { get; set; }
+
+        /// <summary>
+        /// When the user was added (UTC), null for users added before it was recorded
+        /// </summary>
+        public DateTime? Created { get; set; }
+
+        /// <summary>
+        /// The name of the user that added the user (or created the invitation it was added with), null if unknown
+        /// </summary>
+        public String CreatedBy { get; set; }
+
+        /// <summary>
+        /// The client address of the user that added the user (or created the invitation it was added with), null if unknown
+        /// </summary>
+        public String CreatedByIp { get; set; }
+
+        /// <summary>
+        /// The client address the invitation was accepted from, null if the user wasn't invited (or unknown)
+        /// </summary>
+        public String AcceptedIp { get; set; }
+
+        /// <summary>
+        /// True if the user has a password (false: it signs in with passkeys only)
+        /// </summary>
+        public bool HasPassword { get; set; }
     }
 
     /// <summary>

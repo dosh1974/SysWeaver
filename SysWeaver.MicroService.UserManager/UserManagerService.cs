@@ -923,8 +923,8 @@ namespace SysWeaver.MicroService
             if (id == 0)
                 throw new TokenExpiredException();
             await using var c = await DbGetAsync().ConfigureAwait(false);
-            //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
-            await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+            //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Snapshot keeps REPEATABLE READ): this transaction reads, then writes based on what it read
+            await using var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
             var authData = await GetDbUser(c, id).ConfigureAwait(false);
             if (authData == null)
                 throw new UserNoLongerExistException(id);
@@ -1137,8 +1137,8 @@ namespace SysWeaver.MicroService
             Authorization auth;
             await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
-                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Snapshot keeps REPEATABLE READ): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
                 if (email != null)
                 {
                     var f = await FindDbEmail(c, email).ConfigureAwait(false);
@@ -1247,8 +1247,8 @@ namespace SysWeaver.MicroService
             }
             await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
-                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Snapshot keeps REPEATABLE READ): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
 
                 if (email != null)
                 {
@@ -1482,8 +1482,8 @@ namespace SysWeaver.MicroService
             DbUser user;
             await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
-                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Snapshot keeps REPEATABLE READ): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
                 user = await GetDbUser(c, userId).ConfigureAwait(false);
                 if (user == null)
                     return Tuple.Create(false, (String)null, (String)null);
@@ -1519,8 +1519,8 @@ namespace SysWeaver.MicroService
             DbUser user;
             await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
-                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Snapshot keeps REPEATABLE READ): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
                 user = await GetDbUser(c, userId).ConfigureAwait(false);
                 if (user == null)
                     return Tuple.Create(false, (String)null);
@@ -1542,8 +1542,8 @@ namespace SysWeaver.MicroService
             DbUser user;
             await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
-                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Snapshot keeps REPEATABLE READ): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
                 user = await GetDbUser(c, userId).ConfigureAwait(false);
                 if (user == null)
                     return false;
@@ -1574,8 +1574,8 @@ namespace SysWeaver.MicroService
             DbUser user;
             await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
-                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
-                await using var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false);
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Snapshot keeps REPEATABLE READ): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
                 user = await GetDbUser(c, userId).ConfigureAwait(false);
                 if (user == null)
                     return Tuple.Create(false, (String)null);
@@ -2108,8 +2108,8 @@ namespace SysWeaver.MicroService
             }
             var d = Data.ToData(data);
             await using var c = await DbGetAsync().ConfigureAwait(false);
-            //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Default is READ COMMITTED): this transaction reads, then writes based on what it read
-            await using (var tr = await c.BeginAsync(DbTxMode.Default).ConfigureAwait(false))
+            //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Snapshot keeps REPEATABLE READ): this transaction reads, then writes based on what it read
+            await using (var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false))
             {
                 if ((subject != null) && replace)
                     await RevokeActions(c, subject, CauseReplaced, null, type).ConfigureAwait(false);

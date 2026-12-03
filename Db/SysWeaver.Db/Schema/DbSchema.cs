@@ -383,7 +383,7 @@ namespace SysWeaver.Db
         /// is stricter on its own, whatever the policy: nothing is created or changed, and a missing table, a missing column or a Lossy type throws
         /// <see cref="DbSchemaException"/>.
         /// </summary>
-        public static readonly DbSchemaPolicy ReportOnly = new DbSchemaPolicy { CreateSchema = false, CreateTables = false };
+        public static readonly DbSchemaPolicy ReportOnly = new DbSchemaPolicy { CreateSchema = false, CreateTables = false, ConvertBinaryHeaders = false };
 
         /// <summary>
         /// Create missing schemas and tables, add missing columns and indices; never alter, widen or drop anything (the old
@@ -511,6 +511,13 @@ namespace SysWeaver.Db
         /// metadata lock, then retries with back off.
         /// </summary>
         public int DdlTimeoutSeconds { get; init; }
+
+        /// <summary>
+        /// Give the values of existing binary columns that have no <see cref="DbBinaryHeader"/> their header (one UPDATE per table, once per
+        /// column, recorded in the table <c>swdb_binary_headers</c> of the schema). Default true; <see cref="ReportOnly"/>, a dry run and a read
+        /// only database / table only report it (an Error: such values can't be read).
+        /// </summary>
+        public bool ConvertBinaryHeaders { get; init; } = true;
 
         /// <summary>
         /// True if this policy can alter existing tables (logged at startup as a warning, so it's visible when a dev policy reaches production)
@@ -764,6 +771,11 @@ namespace SysWeaver.Db
         /// A code owned routine exists with another definition (or without the marker of EnsureAsync)
         /// </summary>
         RoutineChanged,
+        /// <summary>
+        /// An existing binary column whose values have no <see cref="DbBinaryHeader"/> yet (Info when ensure converted it, Error when it
+        /// couldn't: reads of such values fail or return wrong bytes)
+        /// </summary>
+        BinaryHeaders,
     }
 
     public enum DbIssueSeverity

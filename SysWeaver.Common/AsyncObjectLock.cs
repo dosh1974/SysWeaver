@@ -13,7 +13,8 @@ namespace SysWeaver
     /// <typeparam name="T">The type of the objects (keys) to lock on</typeparam>
     /// <remarks>
     /// The lock is not re-entrant, locking the same key again while holding it will wait forever.
-    /// Waiters are not queued, they poll for the lock (spinning shortly and then checking every millisecond or so), so the lock is not fair and is intended for low contention scenarios.
+    /// A waiter spins shortly and then waits to be woken when the lock of the key is released (all waiters of the key are woken and try to take it),
+    /// so the lock is not fair and is intended for low contention scenarios. Taking a free lock doesn't allocate.
     /// </remarks>
     public sealed class AsyncObjectLock<T>
     {
@@ -31,15 +32,86 @@ namespace SysWeaver
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public AsyncObjectLock(IEqualityComparer<T> comparer = null)
         {
-            Locks = new LowAllocConcurrentDictionary<T, long>(comparer ?? EqualityComparer<T>.Default);
+            comparer = comparer ?? EqualityComparer<T>.Default;
+            Locks = new LowAllocConcurrentDictionary<T, long>(comparer);
+            Waiters = new Dictionary<T, List<TaskCompletionSource>>(comparer);
         }
 
         /// <summary>
-        /// Release a lock (only if it's still owned by the handle)
+        /// The waiters per key (locked on itself), woken when the lock of the key is released
+        /// </summary>
+        readonly Dictionary<T, List<TaskCompletionSource>> Waiters;
+
+        /// <summary>
+        /// The number of waiters (of all keys), so that a release doesn't have to take the waiter lock when no one is waiting
+        /// </summary>
+        int WaiterCount;
+
+        /// <summary>
+        /// Release a lock (only if it's still owned by the handle), and wake anyone waiting for it
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal void Free(T obj, long token)
-            => Locks.Remove(new KeyValuePair<T, long>(obj, token));
+        {
+            if (!Locks.Remove(new KeyValuePair<T, long>(obj, token)))
+                return;
+            //  The removal must be visible before the waiter count is read (a waiter registers before it tries to take the lock)
+            Interlocked.MemoryBarrier();
+            if (Volatile.Read(ref WaiterCount) != 0)
+                WakeWaiters(obj);
+        }
+
+        /// <summary>
+        /// Wake all waiters of a key (they try to take the lock, the ones that fail wait again)
+        /// </summary>
+        void WakeWaiters(T obj)
+        {
+            List<TaskCompletionSource> l;
+            var w = Waiters;
+            lock (w)
+            {
+                if (!w.Remove(obj, out l))
+                    return;
+                Interlocked.Add(ref WaiterCount, -l.Count);
+            }
+            foreach (var x in l)
+                x.TrySetResult();
+        }
+
+        /// <summary>
+        /// Register a waiter for a key
+        /// </summary>
+        TaskCompletionSource AddWaiter(T obj)
+        {
+            var t = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var w = Waiters;
+            lock (w)
+            {
+                if (!w.TryGetValue(obj, out var l))
+                    w.Add(obj, l = new List<TaskCompletionSource>(2));
+                l.Add(t);
+                Interlocked.Increment(ref WaiterCount);
+            }
+            return t;
+        }
+
+        /// <summary>
+        /// Remove a waiter that got the lock without being woken (if it's still registered)
+        /// </summary>
+        void RemoveWaiter(T obj, TaskCompletionSource t)
+        {
+            var w = Waiters;
+            lock (w)
+            {
+                if (!w.TryGetValue(obj, out var l))
+                    return;
+                if (!l.Remove(t))
+                    return;
+                Interlocked.Decrement(ref WaiterCount);
+                if (l.Count == 0)
+                    w.Remove(obj);
+            }
+        }
 
         /// <summary>
         /// Wait for the lock of an object to be taken
@@ -68,9 +140,16 @@ namespace SysWeaver
                 if (l.TryAdd(obj, token))
                     return new AsyncObjectLockHandle<T>(obj, this, token);
             }
+            //  Wait to be woken by a release: register first and then try again, so that a release in between is never missed
             while (true)
             {
-                await Task.Delay(1).ConfigureAwait(false);
+                var t = AddWaiter(obj);
+                if (l.TryAdd(obj, token))
+                {
+                    RemoveWaiter(obj, t);
+                    return new AsyncObjectLockHandle<T>(obj, this, token);
+                }
+                await t.Task.ConfigureAwait(false);
                 if (l.TryAdd(obj, token))
                     return new AsyncObjectLockHandle<T>(obj, this, token);
             }

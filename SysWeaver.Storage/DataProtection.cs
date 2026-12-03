@@ -673,6 +673,37 @@ namespace SysWeaver.Security
         }
 
         /// <summary>
+        /// Encrypt binary data DETERMINISTICALLY: the nonce is HMAC-SHA256(key, plain) (a synthetic IV), so equal data gives equal bytes (a
+        /// database can find a row by its encrypted value, exactly like a lookup hash: it reveals which rows have equal values, nothing else).
+        /// Decrypted by <see cref="DecryptBytes"/>. Use the random nonce form (<see cref="EncryptBytes"/>) unless equality lookups are needed.
+        /// </summary>
+        /// <param name="kind">The kind of value</param>
+        /// <param name="random">The random value of the row (or a constant, ex: the table name, for a findable column)</param>
+        /// <param name="plain">The data</param>
+        /// <returns>The encrypted data (nonce + cipher text + tag)</returns>
+        public Byte[] EncryptBytesDeterministic(String kind, ReadOnlySpan<Byte> random, ReadOnlySpan<Byte> plain)
+        {
+            var key = GetKey(kind, random);
+            //  the nonce key is a key of its own (never the AES key)
+            var nonceKey = GetKey(String.Concat(kind, "\0siv"), random);
+            try
+            {
+                var r = new Byte[NonceSize + plain.Length + TagSize];
+                Span<Byte> mac = stackalloc Byte[HMACSHA256.HashSizeInBytes];
+                HMACSHA256.HashData(nonceKey, plain, mac);
+                mac.Slice(0, NonceSize).CopyTo(r);
+                using var aes = new AesGcm(key, TagSize);
+                aes.Encrypt(r.AsSpan(0, NonceSize), plain, r.AsSpan(NonceSize, plain.Length), r.AsSpan(NonceSize + plain.Length, TagSize));
+                return r;
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(key);
+                CryptographicOperations.ZeroMemory(nonceKey);
+            }
+        }
+
+        /// <summary>
         /// Decrypt binary data
         /// </summary>
         /// <param name="kind">The kind of value, must be the same as when it was encrypted</param>

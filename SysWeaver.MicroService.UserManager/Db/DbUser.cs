@@ -23,6 +23,7 @@ namespace SysWeaver.MicroService.Db
         /// </summary>
         // MIGRATION: default(DateTime) is rejected on write now (old: stored 0001-01-01); set by CreateUser / TryAddUser
         [DbIndex]
+        [DbPrecision(0)]   // MIGRATION: the legacy column type of the old DbSimpleStack (no DDL needed on existing tables, new tables get the same type)
         public DateTime Created { get; set; }
 
 
@@ -67,7 +68,8 @@ namespace SysWeaver.MicroService.Db
         /// </summary>
         [TableDataIgnore]
         [DbNotNull]
-        [DbBinary(Compressor = null)]
+        [DbBinary]   // stored with a DbBinaryHeader (zstd when smaller); values without one (other code) get it on the first ensure
+        [DbLength(16777215)]   // MIGRATION: the legacy column type of the old DbSimpleStack (no DDL needed on existing tables, new tables get the same type)
         public byte[] Rnd { get; set; }
 
         /// <summary>
@@ -85,14 +87,16 @@ namespace SysWeaver.MicroService.Db
         /// </summary>
         [TableDataIgnore]
         [DbNotNull]
-        [DbBinary(Compressor = null)]
+        [DbBinary]   // stored with a DbBinaryHeader (zstd when smaller); values without one (other code) get it on the first ensure
+        [DbLength(16777215)]   // MIGRATION: the legacy column type of the old DbSimpleStack (no DDL needed on existing tables, new tables get the same type)
         public byte[] NameEnc { get; set; }
 
         /// <summary>
         /// The encrypted nick name, null if none
         /// </summary>
         [TableDataIgnore]
-        [DbBinary(Compressor = null)]
+        [DbBinary]   // stored with a DbBinaryHeader (zstd when smaller); values without one (other code) get it on the first ensure
+        [DbLength(16777215)]   // MIGRATION: the legacy column type of the old DbSimpleStack (no DDL needed on existing tables, new tables get the same type)
         public byte[] NickEnc { get; set; }
     }
 

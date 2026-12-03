@@ -207,7 +207,8 @@ const UploadStatus = Object.freeze({
      * @param {string} repo - Name of the repo (must exist on the server).
      * @param {File[]|FileList} files - The files.
      * @param {{ApiBase:string, OnProgress:function({Phase:string, Done:number, Count:number}):void}} [opts] - ApiBase
-     * (default "../upload/"); OnProgress is called with Phase "hash", "check", "upload" and "done".
+     * (default "../upload/"); OnProgress is called with Phase "hash", "check", "upload" and "done". While it runs, leaving the page asks
+     * ("Leave this page? Uploading x stops; the file is not uploaded.", Sw.Page.SetDirty with Kind "upload").
      * @returns {Promise<{Status:number[], Urls:(string|null)[], Redirected:(string|null)}|{Error:Error}>} Results
      * indexed like files, or {Error} on an exception.
      */
@@ -224,6 +225,15 @@ const UploadStatus = Object.freeze({
                 }
             }
         };
+        //  The files are read and sent by this page: leaving it while that runs loses the upload, so leaving asks (SAF-10). Only while the
+        //  bytes are on their way (never while a file picker waits for the person)
+        const P = window.Sw && Sw.Page;
+        const leaveKey = "sw-upload:" + (++uploadN);
+        const leaveName = files.length === 1 && files[0] && files[0].name
+            ? _T("Uploading {0}", files[0].name, "Name of a running upload of one file in the question 'Leave this page?'. {0}: the file name, ex: report.xlsx")
+            : _T("Uploading {0} files", files.length, "Name of a running upload of several files in the question 'Leave this page?'. {0}: the number of files");
+        if (P && typeof P.SetDirty === "function")
+            P.SetDirty(leaveKey, true, { Work: true, Name: leaveName, Kind: "upload" });
         try {
             await ensure();
             const l = files.length;
@@ -270,7 +280,14 @@ const UploadStatus = Object.freeze({
         catch (e) {
             return { Error: e };
         }
+        finally {
+            if (P && typeof P.ClearDirty === "function")
+                P.ClearDirty(leaveKey);
+        }
     }
+
+    /** @type {number} Counter of the leave keys of the running uploads (Sw.Page.SetDirty "sw-upload:<n>"). */
+    let uploadN = 0;
 
     /**
      * Show a file picker (must be called from a user gesture).

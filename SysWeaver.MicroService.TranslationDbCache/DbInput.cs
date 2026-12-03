@@ -49,6 +49,7 @@ namespace SysWeaver.MicroService
         [DbIndex]
         [DbLength(8)]
         [DbText(DbTextOptions.Ascii)]
+        [DbAllowFilter]   // NotEqual / NoneOf on a language (the cache is small; Legacy() has no plan check, so seek only would refuse them)
         [DbNotNull]
         [TableDataIsoLanguage]
         public String From { get; set; }
@@ -61,6 +62,7 @@ namespace SysWeaver.MicroService
         [DbLength(MaxTextLen)]
         [DbNotNull]
         [TableDataText(60)]
+        [DbAllowFilter]   // the translation page searches inside texts (Contains), like the old page
         public String Text { get; set; }
 
         /// <summary>
@@ -69,6 +71,7 @@ namespace SysWeaver.MicroService
         [DbIndex]
         [DbLength(8)]
         [DbText(DbTextOptions.Ascii)]
+        [DbAllowFilter]   // NotEqual / NoneOf on a language (the cache is small; Legacy() has no plan check, so seek only would refuse them)
         [DbNotNull]
         [TableDataIsoLanguage]
         public String To { get; set; }
@@ -81,6 +84,7 @@ namespace SysWeaver.MicroService
         [DbLength(MaxTranslatedLen)]
         [DbNotNull]
         [TableDataText(60)]
+        [DbAllowFilter]   // the translation page searches inside texts (Contains), like the old page
         public String Translated { get; set; }
 
         /// <summary>
@@ -120,6 +124,7 @@ namespace SysWeaver.MicroService
         /// </summary>
         [DbIndex]
         [DbDefaultValue((Byte)0)]
+        [DbType(DbTypeKind.Int8)]   // MIGRATION: the legacy column type of the old DbSimpleStack (no DDL needed on existing tables, new tables get the same type)
         public Byte ContentType { get; set; }
 
         /// <summary>

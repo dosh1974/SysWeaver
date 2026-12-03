@@ -68,14 +68,12 @@ namespace SysWeaver
                         continue;
                     var killOlderThan = DateTime.UtcNow.AddDays(c);
                     var p = folder.P;
-                    foreach (var x in Directory.GetFiles(p, "*.*", SearchOption.TopDirectoryOnly))
+                    //  Use the times from the enumeration (a FileInfo per path is a file system call per file)
+                    foreach (var fi in new DirectoryInfo(p).EnumerateFiles("*.*", SearchOption.TopDirectoryOnly))
                     {
                         try
                         {
-                            var fi = new FileInfo(x);
-                            if (!fi.Exists)
-                                continue;
-                            if (fi.LastAccessTimeUtc < killOlderThan)
+                            if (PathExt.IsUnusedSince(fi, killOlderThan))
                             {
                                 try
                                 {

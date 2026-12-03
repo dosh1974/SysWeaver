@@ -15,7 +15,7 @@ Durable chat history for [SysWeaver.Chat](../SysWeaver.Chat/README.md) that surv
 
 ## How it fits into SysWeaver
 
-`MySqlChat` is an `IChatProvider`, so the chat service picks it up automatically and shows its rooms in the chat UI. Storage uses [SysWeaver.DbSimpleStack.MySql](../SysWeaver.DbSimpleStack.MySql/README.md): a table with the rooms and one message table per room, created on demand.
+`MySqlChat` is an `IChatProvider`, so the chat service picks it up automatically and shows its rooms in the chat UI. Storage uses [SysWeaver.Db](../Db/SysWeaver.Db/) on MySQL ([SysWeaver.Db.MySql](../Db/SysWeaver.Db.MySql/)): a table with the rooms and one message table per room, created on demand.
 
 ## Key features
 
@@ -55,4 +55,4 @@ Durable chat history for [SysWeaver.Chat](../SysWeaver.Chat/README.md) that surv
 ## Relationships
 
 - **Project:** [`SysWeaver.Chat.MySql.csproj`](SysWeaver.Chat.MySql.csproj)
-- **Builds on:** [SysWeaver.Chat](../SysWeaver.Chat/README.md), [SysWeaver.DbSimpleStack.MySql](../SysWeaver.DbSimpleStack.MySql/README.md)
+- **Builds on:** [SysWeaver.Chat](../SysWeaver.Chat/README.md), [SysWeaver.Db](../Db/SysWeaver.Db/), [SysWeaver.Db.MySql](../Db/SysWeaver.Db.MySql/)

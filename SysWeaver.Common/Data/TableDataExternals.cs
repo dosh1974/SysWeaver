@@ -12,6 +12,8 @@ namespace SysWeaver.Data
     [AttributeUsage(AttributeTargets.Field | AttributeTargets.Property)]
     public sealed class TableDataIsoCountryAttribute : TableDataUrlAttribute
     {
+        public static new readonly TableDataRawFormatAttribute Default = new TableDataIsoCountryAttribute();
+
         /// <summary>
         /// Format values (ISO 3166 alpha-2 country codes) as the flag of the country and the code, a link to information about the country.
         /// </summary>
@@ -34,6 +36,8 @@ namespace SysWeaver.Data
     [AttributeUsage(AttributeTargets.Field | AttributeTargets.Property)]
     public sealed class TableDataIsoCurrencyAttribute : TableDataUrlAttribute
     {
+        public static new readonly TableDataRawFormatAttribute Default = new TableDataIsoCurrencyAttribute();
+
         /// <summary>
         /// Format values (ISO 4217 currency codes) as the flag of the (biggest) country using the currency and the code, a link to information about the currency.
         /// </summary>
@@ -56,6 +60,9 @@ namespace SysWeaver.Data
     [AttributeUsage(AttributeTargets.Field | AttributeTargets.Property)]
     public sealed class TableDataIsoLanguageAttribute : TableDataUrlAttribute
     {
+        public static new readonly TableDataRawFormatAttribute Default = new TableDataIsoLanguageAttribute();
+
+
         /// <summary>
         /// Format values (language codes: ISO 639-1, optionally with a region, ex: "sv", "en-US") as a flag for the language and the code, a link to information about the language.
         /// </summary>
@@ -79,6 +86,9 @@ namespace SysWeaver.Data
     [AttributeUsage(AttributeTargets.Field | AttributeTargets.Property)]
     public sealed class TableDataPhoneAttribute : TableDataUrlAttribute
     {
+        public static new readonly TableDataRawFormatAttribute Default = new TableDataPhoneAttribute();
+
+
         /// <summary>
         /// Format values (international phone numbers, ex: "+46 701234567") as the flag of the country of the number and the number, a link to a lookup of the number.
         /// </summary>
@@ -101,6 +111,8 @@ namespace SysWeaver.Data
     [AttributeUsage(AttributeTargets.Field | AttributeTargets.Property)]
     public sealed class TableDataUserAgentAttribute : TableDataRawFormatAttribute
     {
+        public static readonly TableDataRawFormatAttribute Default = new TableDataUserAgentAttribute();
+
         /// <summary>
         /// Format values (user agent strings) as a link to information about the user agent.
         /// </summary>
@@ -124,6 +136,8 @@ namespace SysWeaver.Data
     [AttributeUsage(AttributeTargets.Field | AttributeTargets.Property)]
     public sealed class TableDataWikipediaAttribute : TableDataUrlAttribute
     {
+        public static new readonly TableDataRawFormatAttribute Default = new TableDataWikipediaAttribute();
+
         /// <summary>
         /// Format values as a link to a wikipedia page.
         /// </summary>
@@ -145,6 +159,9 @@ namespace SysWeaver.Data
     [AttributeUsage(AttributeTargets.Field | AttributeTargets.Property)]
     public class TableDataGoogleSearchAttribute : TableDataUrlAttribute
     {
+
+        public static new readonly TableDataRawFormatAttribute Default = new TableDataGoogleSearchAttribute();
+
         /// <summary>
         /// Format values as a link to a google search.
         /// </summary>
@@ -166,6 +183,9 @@ namespace SysWeaver.Data
     [AttributeUsage(AttributeTargets.Field | AttributeTargets.Property)]
     public sealed class TableDataFileExtensionAttribute : TableDataGoogleSearchAttribute
     {
+        public static new readonly TableDataRawFormatAttribute Default = new TableDataFileExtensionAttribute();
+
+
         /// <summary>
         /// Format values (file extensions without the leading dot) as a link to a google search about the file extension.
         /// </summary>
@@ -186,6 +206,8 @@ namespace SysWeaver.Data
     [AttributeUsage(AttributeTargets.Field | AttributeTargets.Property)]
     public sealed class TableDataMimeAttribute : TableDataGoogleSearchAttribute
     {
+        public static new readonly TableDataRawFormatAttribute Default = new TableDataMimeAttribute();
+
         /// <summary>
         /// Format values (mime types) as a link to a google search about the mime type.
         /// </summary>
@@ -206,6 +228,9 @@ namespace SysWeaver.Data
     [AttributeUsage(AttributeTargets.Field | AttributeTargets.Property)]
     public sealed class TableDataEncodingAttribute : TableDataGoogleSearchAttribute
     {
+        public static new readonly TableDataRawFormatAttribute Default = new TableDataEncodingAttribute();
+
+
         /// <summary>
         /// Format values (text encoding names) as a link to a google search about the text encoding.
         /// </summary>
@@ -226,6 +251,9 @@ namespace SysWeaver.Data
     [AttributeUsage(AttributeTargets.Field | AttributeTargets.Property)]
     public sealed class TableDataIpAttribute : TableDataUrlAttribute
     {
+        public static new readonly TableDataRawFormatAttribute Default = new TableDataIpAttribute();
+
+
         /// <summary>
         /// Format values (IP addresses) as a link to information about the IP address.
         /// </summary>
@@ -253,11 +281,13 @@ namespace SysWeaver.Data
         /// <summary>
         /// Format values (ISO 3166 alpha-2 country codes) as a country flag linking to information about the country.
         /// </summary>
-        public TableDataIsoCountryImageAttribute()
+        /// <param name="rounding">The rounding of the image corners in percent [0, 100], see <see cref="TableDataImgAttribute.Rounding"/></param>
+        /// <param name="border">The width of the border around the image in px [0, 8], see <see cref="TableDataImgAttribute.Border"/></param>
+        public TableDataIsoCountryImageAttribute(int rounding = 0, int border = 0)
             : base(
                   "../iso_data/country/{_0}.svg",
                   TableDataConsts.ExternalInfoRoot + "country/{0}",
-                  "Click show information about the country with the ISO 3166 Alpha 2 country code: {0}"
+                  "Click show information about the country with the ISO 3166 Alpha 2 country code: {0}", TableDataConsts.ImgMaxWidth, TableDataConsts.ImgMaxHeight, null, rounding, border
             )
         {
         }
@@ -272,11 +302,13 @@ namespace SysWeaver.Data
         /// <summary>
         /// Format values (ISO language codes) as a language flag.
         /// </summary>
-        public TableDataIsoLanguageImageAttribute()
+        /// <param name="rounding">The rounding of the image corners in percent [0, 100], see <see cref="TableDataImgAttribute.Rounding"/></param>
+        /// <param name="border">The width of the border around the image in px [0, 8], see <see cref="TableDataImgAttribute.Border"/></param>
+        public TableDataIsoLanguageImageAttribute(int rounding = 0, int border = 0)
             : base(
                   "../iso_data/language/{_0}.svg",
                   null,
-                  null
+                  null, TableDataConsts.ImgMaxWidth, TableDataConsts.ImgMaxHeight, null, rounding, border
             )
         {
         }
@@ -294,11 +326,13 @@ namespace SysWeaver.Data
         /// Format values as a wikipedia icon linking to a wikipedia page.
         /// </summary>
         /// <param name="searchFormat">The wikipedia page name format, {0} = This value.</param>
-        public TableDataWikipediaImageAttribute(String searchFormat = "{0}")
+        /// <param name="rounding">The rounding of the image corners in percent [0, 100], see <see cref="TableDataImgAttribute.Rounding"/></param>
+        /// <param name="border">The width of the border around the image in px [0, 8], see <see cref="TableDataImgAttribute.Border"/></param>
+        public TableDataWikipediaImageAttribute(String searchFormat = "{0}", int rounding = 0, int border = 0)
             : base(
                   "../icons/external/Wikipedia.svg",
                   String.Format(TableDataConsts.WikipediaFormat, searchFormat ?? "{0}"),
-                  String.Format(TableDataConsts.WikipediaTitleFormat, searchFormat ?? "{0}")
+                  String.Format(TableDataConsts.WikipediaTitleFormat, searchFormat ?? "{0}"), TableDataConsts.ImgMaxWidth, TableDataConsts.ImgMaxHeight, null, rounding, border
             )
         {
         }
@@ -314,11 +348,13 @@ namespace SysWeaver.Data
         /// Format values as a google search icon linking to a google search.
         /// </summary>
         /// <param name="searchFormat">The search term format, {0} = This value.</param>
-        public TableDataGoogleSearchImageAttribute(String searchFormat = "{0}")
+        /// <param name="rounding">The rounding of the image corners in percent [0, 100], see <see cref="TableDataImgAttribute.Rounding"/></param>
+        /// <param name="border">The width of the border around the image in px [0, 8], see <see cref="TableDataImgAttribute.Border"/></param>
+        public TableDataGoogleSearchImageAttribute(String searchFormat = "{0}", int rounding = 0, int border = 0)
             : base(
                   "../icons/external/GoogleSearch.svg",
                   String.Format(TableDataConsts.GoogleSearchFormat, searchFormat ?? "{0}"),
-                  String.Format(TableDataConsts.GoogleSearchTitleFormat, searchFormat ?? "{0}")
+                  String.Format(TableDataConsts.GoogleSearchTitleFormat, searchFormat ?? "{0}"), TableDataConsts.ImgMaxWidth, TableDataConsts.ImgMaxHeight, null, rounding, border
             )
         {
         }
@@ -334,11 +370,13 @@ namespace SysWeaver.Data
         /// <summary>
         /// Format values (file extensions without the leading dot) as a file type icon linking to a google search about the file extension.
         /// </summary>
-        public TableDataFileExtensionImageAttribute()
+        /// <param name="rounding">The rounding of the image corners in percent [0, 100], see <see cref="TableDataImgAttribute.Rounding"/></param>
+        /// <param name="border">The width of the border around the image in px [0, 8], see <see cref="TableDataImgAttribute.Border"/></param>
+        public TableDataFileExtensionImageAttribute(int rounding = 0, int border = 0)
             : base(
                   "../icons/ext/{_0}.svg",
                   String.Format(TableDataConsts.GoogleSearchFormat, TableDataConsts.FileExtensionSearchFormat),
-                  String.Format(TableDataConsts.GoogleSearchTitleFormat, TableDataConsts.FileExtensionSearchFormat)
+                  String.Format(TableDataConsts.GoogleSearchTitleFormat, TableDataConsts.FileExtensionSearchFormat), TableDataConsts.ImgMaxWidth, TableDataConsts.ImgMaxHeight, null, rounding, border
             )
         {
         }
@@ -355,11 +393,13 @@ namespace SysWeaver.Data
         /// Format values as a google maps icon linking to a google maps place page.
         /// </summary>
         /// <param name="searchFormat">The place format, {0} = This value.</param>
-        public TableDataGoogleMapsPlaceImageAttribute(String searchFormat = "{0}")
+        /// <param name="rounding">The rounding of the image corners in percent [0, 100], see <see cref="TableDataImgAttribute.Rounding"/></param>
+        /// <param name="border">The width of the border around the image in px [0, 8], see <see cref="TableDataImgAttribute.Border"/></param>
+        public TableDataGoogleMapsPlaceImageAttribute(String searchFormat = "{0}", int rounding = 0, int border = 0)
             : base(
                   "../icons/external/GoogleMaps.svg",
                   String.Format(TableDataConsts.GoogleMapsPlaceFormat, searchFormat ?? "{0}"),
-                  String.Format(TableDataConsts.GoogleMapsPlaceTitleFormat, searchFormat ?? "{0}")
+                  String.Format(TableDataConsts.GoogleMapsPlaceTitleFormat, searchFormat ?? "{0}"), TableDataConsts.ImgMaxWidth, TableDataConsts.ImgMaxHeight, null, rounding, border
             )
         {
         }

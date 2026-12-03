@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -12,7 +13,9 @@ namespace SysWeaver
     /// When the file grows above the max size, the oldest lines are removed so that the file is about 75% of the max size.
     /// </summary>
     /// <remarks>
-    /// The file is opened, appended and closed for every message (no handle is kept open), so other processes may read the log while it's written.
+    /// The file is opened, appended and closed for every message (no handle is kept open), so other processes may read the log while it's written,
+    /// and if the file is deleted (or moved) by someone else, the next message creates a new file.
+    /// The size is tracked in memory (the file is only checked when the estimate exceeds the max, on the first write and every 256 writes).
     /// Write failures are not thrown, they are recorded and exposed through <see cref="GetStats"/>.
     /// Since file I/O is async, prefer <see cref="MessageHandler.Modes.Async"/> or <see cref="MessageHandler.Modes.ForceSync"/>
     /// (<see cref="MessageHandler.Modes.NativeSync"/> requires the write to complete synchronously).
@@ -78,7 +81,14 @@ namespace SysWeaver
                     //  Write the file, this can fail in rare cases due to an update being in process
                     await File.AppendAllTextAsync(fn, text).ConfigureAwait(false);
                     Interlocked.Add(ref WrittenChars, text.Length);
-                    if (new FileInfo(fn).Length <= l)
+                    //  The size is tracked in memory, the file is only checked when the estimate exceeds the max, on the first write and every 256 writes
+                    //  (the file may have been deleted, truncated or appended to by someone else)
+                    var est = Interlocked.Add(ref EstimatedSize, Encoding.UTF8.GetByteCount(text));
+                    if ((est <= l) && ((Interlocked.Increment(ref WritesSinceCheck) & 255) != 0))
+                        return;
+                    var size = new FileInfo(fn).Length;
+                    Interlocked.Exchange(ref EstimatedSize, size);
+                    if (size <= l)
                         return;
                     //  We need to truncate, get exclusive
                     lock (Exceptions)
@@ -158,6 +168,7 @@ namespace SysWeaver
                                     }
                                     //  Truncate the file
                                     fs.SetLength(dest);
+                                    Interlocked.Exchange(ref EstimatedSize, dest);
                                 }
                             }
                             catch (Exception ex)
@@ -184,6 +195,16 @@ namespace SysWeaver
 
 
         long WrittenChars;
+
+        /// <summary>
+        /// The estimated size of the log file in bytes, starts above any max so that the first write reads the real size
+        /// </summary>
+        long EstimatedSize = long.MaxValue >> 1;
+
+        /// <summary>
+        /// Writes since the size was read from the file (only the low 8 bits are used)
+        /// </summary>
+        int WritesSinceCheck;
 
         readonly ExceptionTracker Exceptions = new ExceptionTracker();
 

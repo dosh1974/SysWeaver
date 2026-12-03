@@ -179,7 +179,7 @@ namespace SysWeaver.Db
         /// <summary>
         /// Only read some columns, the rest of T keeps default values: x.Columns(y => new { y.Id, y.Name }) or x.Columns(y => y.Id)
         /// The rows are PARTIAL: saving one with UpdateAsync(row) (all columns) would overwrite the unread columns with defaults. In EVERY build
-        /// partial instances are remembered (ConditionalWeakTable, only for Columns(...) reads) and UpdateAsync(row) throws
+        /// partial instances are remembered (ConditionalWeakTable, only for Columns(...) reads, the first 1024 rows of each read) and UpdateAsync(row) throws
         /// <see cref="DbUsageException"/> (<see cref="DbUsageRule.PartialRowUpdate"/>) on them; partial updates of the read columns are fine.
         /// </summary>
         IDbSelect<T> Columns<TCols>(Expression<Func<T, TCols>> columns);

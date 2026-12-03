@@ -33,6 +33,7 @@ namespace SysWeaver.Chat.MySql
         /// </summary>
         [DbIndex]
         [DbDefaultValue("1974-11-18")] // MIGRATION: old [Default("1974-11-18")], check the adopted default (old DATETIME default '1974-11-18 00:00:00')
+        [DbPrecision(0)]   // MIGRATION: the legacy column type of the old DbSimpleStack (no DDL needed on existing tables, new tables get the same type)
         public DateTime Created { get; set; }
 
         /// <summary>
@@ -40,6 +41,7 @@ namespace SysWeaver.Chat.MySql
         /// </summary>
         [DbIndex]
         [DbDefaultValue("1974-11-18")] // MIGRATION: old [Default("1974-11-18")], check the adopted default (old DATETIME default '1974-11-18 00:00:00')
+        [DbPrecision(0)]   // MIGRATION: the legacy column type of the old DbSimpleStack (no DDL needed on existing tables, new tables get the same type)
         public DateTime Used { get; set; }
 
 

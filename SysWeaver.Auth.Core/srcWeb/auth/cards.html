@@ -2,27 +2,39 @@
 <html lang="en" xmlns="http://www.w3.org/1999/xhtml">
 <head>
     <meta charset="utf-8" />
-    <meta name="sw-card-css" content="none" />
     <!-- SwWeb:no-framework (not a page: card templates for Sw.Table, explore/README "Card templates") -->
     <title data-translation_context="Browser tab title of a file that only holds the card templates of the authorization tables, never shown to a user">Authorization cards</title>
 </head>
 <body>
-    <!-- SimpleAuthorizer.UserRow (UsersTable), table by default -->
+    <!-- SimpleAuthorizer.UserRow (UsersTable, the Accounts page), table by default. The kind (Type) has the icon and colour of the Type
+         column (UserRow.TypeLooks); the table puts the row actions menu at the end of the lead (top right). The caller's own account (Me, C#
+         TableDataMarkRow) is marked by the table: an accent outline around its card -->
     <template id="user">
         <article class="sw-card sw-card-rich sw-tone-2">
-            <header class="sw-card-lead">
-                <span class="sw-card-tile sw-card-mono" aria-hidden="true" translate="no">${^Name}</span>
+            <header class="sw-card-lead auth-user-lead">
+                <span class="sw-card-tile sw-card-pic" inert aria-hidden="true">${+Icon}</span>
                 <div class="sw-card-lead-text">
                     <h3>${Name}</h3>
+                    <div class="sw-card-sub">${Addresses}</div>
                     <div class="sw-card-sub">${Domain}</div>
                 </div>
-                <span class="sw-badge">${Type}</span>
+                <div class="auth-user-kind" data-sw-match="${Type}">
+                    <span data-when="Config" class="sw-tag sw-tag-tone" style="--sw-tag-tone: var(--sw-chart-6)" data-translation_context="Kind of an account, on its card and in the Type column of the accounts table: a user of the service configuration"><i data-sw-icon="settings"></i>Configuration</span>
+                    <span data-when="File" class="sw-tag sw-tag-tone" style="--sw-tag-tone: var(--sw-chart-3)" data-translation_context="Kind of an account, on its card and in the Type column of the accounts table: a user of the user file"><i data-sw-icon="fileText"></i>User file</span>
+                    <span data-when="Stored" class="sw-tag sw-tag-tone" style="--sw-tag-tone: var(--sw-chart-2)" data-translation_context="Kind of an account, on its card and in the Type column of the accounts table: a user added on this page or by an invitation"><i data-sw-icon="user"></i>User</span>
+                    <span data-when="ApiKey" class="sw-tag sw-tag-tone" style="--sw-tag-tone: var(--sw-chart-4)" data-translation_context="Kind of an account, on its card and in the Type column of the accounts table: an API key"><i data-sw-icon="key"></i>API key</span>
+                    <span data-when="*" class="sw-tag" translate="no">${Type}</span>
+                </div>
             </header>
             <dl class="sw-facts">
                 <div><dt data-translation_context="Label on the card of a user: the roles of the user">Roles</dt><dd>${+Auth}</dd></div>
                 <div><dt data-translation_context="Label on the card of a user: when the user was created (added, or the configuration / file that defines it was written)">Created</dt><dd>${+Created}</dd></div>
+                <div><dt data-translation_context="Label on the card of a user: the user that added this user (or created the invitation it was added with)">Created by</dt><dd>${CreatedBy}</dd></div>
+                <div><dt data-translation_context="Label on the card of a user: the client address (IP) of the user that added this user (or created the invitation)">Created from</dt><dd>${+CreatedByIp}</dd></div>
+                <div class="auth-user-fact"><dt data-translation_context="Label on the card of a user: the client address (IP) the invitation was accepted from, empty when the user wasn't invited">Accepted from</dt><dd>${+AcceptedIp}</dd></div>
                 <div><dt data-translation_context="Label on the card of a user: the number of signed in sessions of the user">Sessions</dt><dd>${+Sessions}</dd></div>
-                <div><dt data-translation_context="Label on the card of a user: the number of passkeys of the user">Passkeys</dt><dd>${+Passkeys}</dd></div>
+                <div class="auth-user-fact"><dt data-translation_context="Label on the card of a user: the number of passkeys of the user">Passkeys</dt><dd>${+Passkeys}</dd></div>
+                <div class="auth-user-fact" data-sw-optional><dt data-translation_context="Label on the card of a user: if the user can sign in with a password (no: a built-in user that signs in with passkeys only)">Password</dt><dd>${+Password}</dd></div>
             </dl>
             <footer class="sw-card-foot" data-sw-optional>${+Actions}</footer>
         </article>
@@ -41,8 +53,30 @@
             <dl class="sw-facts">
                 <div><dt data-translation_context="Label on the card of an invitation: the roles the new user gets">Roles</dt><dd>${+Auth}</dd></div>
                 <div><dt data-translation_context="Label on the card of an invitation: who created it">Created by</dt><dd>${CreatedBy}</dd></div>
+                <div><dt data-translation_context="Label on the card of an invitation: the client address (IP) of the user that created it">Created from</dt><dd>${+CreatedByIp}</dd></div>
                 <div><dt data-translation_context="Label on the card of an invitation: when it was created">Created</dt><dd>${+Created}</dd></div>
                 <div><dt data-translation_context="Label on the card of an invitation: when it stops working">Expires</dt><dd>${+Expires}</dd></div>
+            </dl>
+            <footer class="sw-card-foot" data-sw-optional>${+Actions}</footer>
+        </article>
+    </template>
+
+    <!-- SimpleAuthorizer.ApiKeyRow (ApiKeysTable, auth/KeyMan.html), table by default; the key itself is never in the row (Copy key / Show key get it) -->
+    <template id="apikey">
+        <article class="sw-card sw-card-rich sw-tone-4">
+            <header class="sw-card-lead">
+                <span class="sw-card-tile" aria-hidden="true"><i data-sw-icon="key"></i></span>
+                <div class="sw-card-lead-text">
+                    <h3>${Name}</h3>
+                    <div class="sw-card-sub" data-v="${Addresses}"><span class="sw-if-empty" data-translation_context="Sub title on the card of an API key when it may be used from any client address">Any address</span>${Addresses}</div>
+                </div>
+            </header>
+            <dl class="sw-facts">
+                <div><dt data-translation_context="Label on the card of an API key: the tokens (what the key may reach)">Tokens</dt><dd>${+Auth}</dd></div>
+                <div><dt data-translation_context="Label on the card of an API key: when it was created">Created</dt><dd>${+Created}</dd></div>
+                <div><dt data-translation_context="Label on the card of an API key: the user that created it">Created by</dt><dd>${CreatedBy}</dd></div>
+                <div><dt data-translation_context="Label on the card of an API key: the client address (IP) of the user that created it">Created from</dt><dd>${+CreatedByIp}</dd></div>
+                <div><dt data-translation_context="Label on the card of an API key: the number of sessions signed in with the key right now">Sessions</dt><dd>${+Sessions}</dd></div>
             </dl>
             <footer class="sw-card-foot" data-sw-optional>${+Actions}</footer>
         </article>

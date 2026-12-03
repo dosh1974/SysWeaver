@@ -656,6 +656,17 @@
             Don't modify the returned array.
             </summary>
         </member>
+        <member name="F:SysWeaver.MicroService.ServiceManager.MessageListenerSnapshot">
+            <summary>
+            The listeners of <see cref="F:SysWeaver.MicroService.ServiceManager.MessageListeners"/> as an array, with the <see cref="F:SysWeaver.MicroService.ServiceManager.MessageListenerVersion"/> it was copied at: a message doesn't
+            copy the keys (Keys takes every lock of the dictionary and returns a new list) unless a listener was added or removed since the last copy
+            </summary>
+        </member>
+        <member name="F:SysWeaver.MicroService.ServiceManager.MessageListenerVersion">
+            <summary>
+            Incremented by every add or remove of a listener, a snapshot of another version is never used
+            </summary>
+        </member>
         <member name="M:SysWeaver.MicroService.ServiceManager.PostMessage(System.String,System.Object)">
             <summary>
             Post a message to all listeners without blocking (messages will be delivered using a new task chain)
@@ -1003,6 +1014,35 @@
             Optional function used to delete files (returns the exception if it failed, null on success)
             </summary>
         </member>
+        <member name="F:SysWeaver.MicroService.ServiceManager.MaxProblemActions">
+            <summary>
+            The maximum number of action buttons on a row of the problems table (see <see cref="T:SysWeaver.MicroService.IHaveProblemActions"/>)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.MicroService.ServiceManager.ProblemActionParts">
+            <summary>
+            The number of value parts per action in <see cref="F:SysWeaver.MicroService.ServiceManager.ProblemRow.Actions"/>: text, title, url, icon, confirm and visible
+            </summary>
+        </member>
+        <member name="M:SysWeaver.MicroService.ServiceManager.ProblemActionPart(System.String)">
+            <summary>
+            Remove the separators of the action format (',' separates the value parts, '|' and ';' the formats)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.MicroService.ServiceManager.WithProblemActions(System.Collections.Generic.List{SysWeaver.MicroService.ServiceManager.ProblemRow})">
+            <summary>
+            Add the actions of the services that implement <see cref="T:SysWeaver.MicroService.IHaveProblemActions"/> to the problems
+            </summary>
+            <param name="rows">The problems</param>
+            <returns>The problems</returns>
+        </member>
+        <member name="M:SysWeaver.MicroService.ServiceManager.GetProblemActions(System.Collections.Generic.List{SysWeaver.MicroService.IHaveProblemActions},System.String,System.String)">
+            <summary>
+            Get the value of the actions column of a problem: "-" followed by <see cref="F:SysWeaver.MicroService.ServiceManager.ProblemActionParts"/> parts per action
+            (the unused actions have empty parts, so they are hidden)
+            </summary>
+            <returns>The value, null if there are no actions</returns>
+        </member>
         <member name="T:SysWeaver.MicroService.ServiceManager.ProblemRow">
             <summary>
             A row in the problems table: the failures of one part of a system, as tracked by an <see cref="T:SysWeaver.ExceptionTracker"/>
@@ -1030,7 +1070,12 @@
         </member>
         <member name="F:SysWeaver.MicroService.ServiceManager.ProblemRow.LastException">
             <summary>
-            The last exception (message and call stack)
+            The last exception (message and call stack), or the last report (ex: an intruder alert), as markdown on the problems page
+            </summary>
+        </member>
+        <member name="F:SysWeaver.MicroService.ServiceManager.ProblemRow.Actions">
+            <summary>
+            Actions for the problem, from the service that reported it (see <see cref="T:SysWeaver.MicroService.IHaveProblemActions"/>), null if there are none
             </summary>
         </member>
         <member name="M:SysWeaver.MicroService.ServiceManager.GetProblems">
@@ -1039,6 +1084,34 @@
             Not every failure is logged one by one (to avoid flooding the log, ex: a denial of service attempt, see LogNewProblems: rate limited warnings per part), but every tracked failure is counted here.
             </summary>
             <returns>One row per exception tracker with at least one failure</returns>
+        </member>
+        <member name="M:SysWeaver.MicroService.ServiceManager.CollectProblems(System.Collections.Generic.HashSet{SysWeaver.MicroService.ServiceManager.ProblemRow})">
+            <summary>
+            Get the problems (see <see cref="M:SysWeaver.MicroService.ServiceManager.GetProblems"/>)
+            </summary>
+            <param name="markdownRows">If not null, the rows whose <see cref="F:SysWeaver.MicroService.ServiceManager.ProblemRow.LastException"/> is markdown (a <see cref="T:SysWeaver.MarkdownReportException"/>) are added</param>
+            <returns>One row per exception tracker with at least one failure</returns>
+        </member>
+        <member name="M:SysWeaver.MicroService.ServiceManager.GetProblemsAsMarkdown">
+            <summary>
+            Get the problems with <see cref="F:SysWeaver.MicroService.ServiceManager.ProblemRow.LastException"/> as markdown (for the problems page): a report is already markdown,
+            the text of an exception becomes its message (bold), its type and its call stack (a code block)
+            </summary>
+            <returns>One row per exception tracker with at least one failure</returns>
+        </member>
+        <member name="M:SysWeaver.MicroService.ServiceManager.ExceptionToMarkdown(System.String)">
+            <summary>
+            Convert the text of an exception (Exception.ToString: "Type: Message", inner exceptions and the call stack) to markdown
+            </summary>
+            <param name="text">The text</param>
+            <returns>Markdown: the message in bold, the type as code and the rest in a code block</returns>
+        </member>
+        <member name="M:SysWeaver.MicroService.ServiceManager.MarkdownFirstLineToText(System.String)">
+            <summary>
+            The first line of a markdown report as plain text (for the log): without the escapes, the bold markers and the code span ticks
+            </summary>
+            <param name="markdown">The markdown</param>
+            <returns>The first line as text</returns>
         </member>
         <member name="M:SysWeaver.MicroService.ServiceManager.ProblemsTable(SysWeaver.Data.TableDataRequest,SysWeaver.Net.HttpServerRequest)">
             <summary>
@@ -1072,6 +1145,15 @@
             A report with a new message includes the full exception.
             All failures are counted in the problems table (<see cref="M:SysWeaver.MicroService.ServiceManager.ProblemsTable(SysWeaver.Data.TableDataRequest,SysWeaver.Net.HttpServerRequest)"/>).
             </summary>
+        </member>
+        <member name="M:SysWeaver.MicroService.ServiceManagerExt.GetWhenReady``1(SysWeaver.MicroService.ServiceManager,System.Action{``0})">
+            <summary>
+            Get a registered instance now or later
+            </summary>
+            <typeparam name="T"></typeparam>
+            <param name="sm"></param>
+            <param name="whenReady">Called either directly (if it's available) or whenever it becomes available</param>
+            <returns>null or an IDisposable, call Dispose on exit</returns>
         </member>
         <member name="T:SysWeaver.MicroService.ServiceManifest">
             <summary>

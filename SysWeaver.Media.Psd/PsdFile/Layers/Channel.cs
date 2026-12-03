@@ -116,7 +116,48 @@ namespace PhotoshopFile
     /// <remarks>
     /// If null, the ImageData will be automatically compressed during save.
     /// </remarks>
-    public byte[] ImageDataRaw { get; set; }
+    public byte[] ImageDataRaw
+    {
+      get
+      {
+        // Pooled data (see LoadContext.PoolCompositeImageData) is copied to an array on first use
+        if ((imageDataRaw == null) && !pooledImageDataRaw.IsEmpty)
+        {
+          imageDataRaw = pooledImageDataRaw.ToArray();
+          pooledImageDataRaw = default;
+        }
+        return imageDataRaw;
+      }
+      set
+      {
+        imageDataRaw = value;
+        pooledImageDataRaw = default;
+      }
+    }
+
+    byte[] imageDataRaw;
+    ReadOnlyMemory<byte> pooledImageDataRaw;
+
+    /// <summary>
+    /// The raw image data (see <see cref="ImageDataRaw"/>) without copying pooled data (see <see cref="LoadContext.PoolCompositeImageData"/>),
+    /// pooled data is only valid until the <see cref="PsdFile"/> is disposed.
+    /// Empty if there is no raw data.
+    /// </summary>
+    public ReadOnlyMemory<byte> ImageDataRawMemory => imageDataRaw ?? pooledImageDataRaw;
+
+    /// <summary>
+    /// Set the raw data to a part of a pooled buffer (owned by the <see cref="PsdFile"/>), or clear it (default).
+    /// </summary>
+    internal void SetPooledImageDataRaw(ReadOnlyMemory<byte> data)
+    {
+      imageDataRaw = null;
+      pooledImageDataRaw = data;
+    }
+
+    /// <summary>
+    /// True if the raw data is a part of a pooled buffer.
+    /// </summary>
+    internal bool HasPooledImageDataRaw => (imageDataRaw == null) && !pooledImageDataRaw.IsEmpty;
 
     /// <summary>
     /// Decompressed image data for this color channel.
@@ -237,6 +278,8 @@ namespace PhotoshopFile
     /// <exception cref="System.IO.InvalidDataException">The ZIP data is corrupt or truncated.</exception>
     public void DecodeImageData()
     {
+      if (ImageDataRaw == null)
+        throw new InvalidOperationException("Channel " + ID + " has no image data" + (Layer.PsdFile.IsDisposed ? ", the file was disposed." : Layer.PsdFile.HasLayerImageData ? "." : ", the file was loaded without the layer image data (LoadContext.LoadLayerImageData)."));
       Util.CheckLayerSize(Rect.Size, Layer.PsdFile);
       if ((ImageCompression == ImageCompression.Raw)
         && (Layer.PsdFile.BitDepth <= 8))

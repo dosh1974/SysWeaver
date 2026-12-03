@@ -20,11 +20,12 @@
     <ProjectReference Include="..\SysWeaver.MicroService.ChartJs\SysWeaver.MicroService.ChartJs.csproj" />
   </ItemGroup>
 
-  <Target Name="EmbedLocal" BeforeTargets="BeforeBuild">
+  <Target Name="EmbedLocal" BeforeTargets="BeforeBuild" DependsOnTargets="EmbedLocalInputs" Inputs="$(EmbedLocalInputsFile)" Outputs="$(EmbedLocalStamp)">
     <Exec Command="..\_tools\compress\Compress.exe -Methods br .\srcWeb\httpbench\* .\web\httpbench" />
     <ItemGroup>
       <EmbeddedResource Include="web\**\*.br" Visible="false" />
     </ItemGroup>
+    <Touch Files="$(EmbedLocalStamp)" AlwaysCreate="true" />
   </Target>
 
   <!-- The embedded web files are built from srcWeb by the EmbedLocal target: without these inputs the Visual Studio fast up to date

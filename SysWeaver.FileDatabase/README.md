@@ -19,7 +19,7 @@ Make large file collections queryable: a service supplies a callback that fills 
 flowchart LR
   Folders["watched folders"] --> FDB["FileDatabase of T"]
   Extract["your meta data callback"] --> FDB
-  FDB --> Db["DbSimpleStack table"]
+  FDB --> Db["SysWeaver.Db table"]
   Query["TableDataRequest: filters, order, paging"] --> FDB
   FDB --> Result["matching rows / TableData"]
 ```
@@ -41,7 +41,7 @@ flowchart LR
 
 ## Limitations and considerations
 
-- Requires a database back-end through [SysWeaver.DbSimpleStack](../SysWeaver.DbSimpleStack/README.md).
+- Requires a database through [SysWeaver.Db](../Db/SysWeaver.Db/) and one of its providers (ex: [SysWeaver.Db.MySql](../Db/SysWeaver.Db.MySql/)).
 - Meta data quality depends entirely on the supplied callback.
 - Paths longer than 768 characters and extensions longer than 16 characters are skipped (counted as length failures).
 - `Init` can only be called once: a second call (also after a failed one) throws an `InvalidOperationException`.
@@ -50,5 +50,5 @@ flowchart LR
 ## Relationships
 
 - **Project:** [`SysWeaver.FileDatabase.csproj`](SysWeaver.FileDatabase.csproj)
-- **Builds on:** [SysWeaver.DbSimpleStack](../SysWeaver.DbSimpleStack/README.md)
+- **Builds on:** [SysWeaver.Db](../Db/SysWeaver.Db/), [SysWeaver.Db.TableData](../Db/SysWeaver.Db.TableData/)
 - **Used by:** no project in SysWeaver, SysWeaver.Services or SysWeaver.Tools references it today

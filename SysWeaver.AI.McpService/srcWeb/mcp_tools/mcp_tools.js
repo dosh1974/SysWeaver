@@ -11,15 +11,16 @@
  *   (key "SysWeaver.McpDebug.Selection") and the summary line says how many tools from how many services are selected.
  * - "Start debug" calls Api/StartDebugMcp with the selection (only the services with something selected): a temporary MCP server is started,
  *   its guid, url and API key are kept in the session storage (key "McpDebug") so a reload of the page keeps showing it.
- * - The connection card shows the full url of the server and the authorization header (redacted: only the last 4 characters of the key
- *   are shown), each with a copy button that copies the real value, "Copy config" (an MCP client configuration with the url and the key)
- *   and the exposed services.
- * - The Connection, Calls and Tools cards are collapsible (Sw.Card Collapsible, remembered). The Calls and Tools tables are in hosts with a
+ * - The connection card shows the full url of the server with a copy button, the API key (redacted: only the last 4 characters are
+ *   shown) with a "..." menu that copies the key, "Bearer <key>", "Basic base64(Bearer:<key>)" or "Authorization: Bearer <key>", and
+ *   "Copy config" (an MCP client configuration with the url and the key).
+ * - The Connection, Calls, Modules and Tools cards are collapsible (Sw.Card Collapsible, remembered). The tables are in hosts with a
  *   fixed height (HostFit) that the bar under them changes (resizer: drag, keyboard, double click resets; remembered). The status line (Api/CheckDebugMcp: calls, errors, last error, time to expiration)
  *   is refreshed every 10 s, when the server is gone (expired or removed elsewhere) the page goes back to the stopped state.
+ *   "+60 min" next to the time to expiration keeps the server for another 60 minutes (Api/ExtendDebugMcp).
  * - "Stop debug" calls Api/RemoveTempServer.
- * - Two live tables: the MCP call log (Api/CallLogTable) and the MCP tools (Api/ToolTable), with Param = the guid of the debug server
- *   while it runs (null = the tables of the main MCP end point).
+ * - Three live tables: the MCP call log (Api/CallLogTable), the modules (services) whose tools are served (Api/ModuleTable) and the MCP
+ *   tools (Api/ToolTable), with Param = the guid of the debug server while it runs (null = the tables of the main MCP end point).
  *
  * Globals defined: `mcpToolsMain`.
  */
@@ -537,40 +538,86 @@
         const redact = s => s ? "•".repeat(12) + s.slice(-4) : "";
 
         /**
-         * A row of the connection card: a label, a value (mono) and a copy button that copies the real value.
+         * A row of the connection card: a label, a value (mono) and a button (copy, or a menu of copy options).
          * @param {string} label The label.
-         * @param {string} what What is copied (the copy button's tool tip and message).
-         * @param {function(): string} get The value to copy.
-         * @param {boolean} secret True if the shown value is redacted (the copy button never shows the value).
+         * @param {HTMLElement} buttonE The button.
+         * @param {boolean} secret True if the shown value is redacted (not selectable, the button copies the real value).
          * @returns {{E: HTMLElement, ValueE: HTMLElement}} The row.
          */
-        function connRow(label, what, get, secret) {
+        function connRow(label, buttonE, secret) {
             const valueE = el(secret ? "code.mcpd-value.mcpd-redacted" : "code.mcpd-value.sw-selectable");
-            const copy = Sw.CopyButton({ Get: get, What: what, Generic: !!secret });
             return {
-                E: el("div.mcpd-row", null, el("span.mcpd-label", { text: label }), valueE, copy.E),
+                E: el("div.mcpd-row", null, el("span.mcpd-label", { text: label }), valueE, buttonE),
                 ValueE: valueE,
             };
         }
 
+        /**
+         * Copy a value derived from the API key (never quoted in the copy message).
+         * @param {function(string): string} fmt Makes the value from the key.
+         * @param {string} what What is copied.
+         * @returns {Promise<void>|undefined}
+         */
+        const copyKey = (fmt, what) => state ? Sw.Clipboard.Copy(fmt(state.ApiKey), { Secret: true, What: what }) : undefined;
+
+        /**
+         * The value of a basic authorization header that some clients need instead of a bearer token: user "Bearer", the key as password.
+         * @param {string} key The API key.
+         * @returns {string} "Basic <base64>".
+         */
+        const basicAuth = key => "Basic " + btoa(String.fromCharCode(...new TextEncoder().encode("Bearer:" + key)));
+
         const urlRow = connRow(
             _TF("MCP url", "Label of the full url of the temporary MCP server"),
-            _TF("MCP url", "What the copy button next to the url of the temporary MCP server copies"),
-            fullUrl, false);
-        const headerRow = connRow(
-            _TF("Header", "Label of the (redacted) http authorization header to use with the temporary MCP server"),
-            _TF("authorization header", "What the copy button next to the authorization header of the temporary MCP server copies"),
-            () => state ? "Authorization: Bearer " + state.ApiKey : "", true);
+            Sw.CopyButton({ Get: fullUrl, What: _TF("MCP url", "What the copy button next to the url of the temporary MCP server copies") }).E,
+            false);
+        const keyMenu = new Sw.Button({
+            Icon: "more",
+            Kind: "ghost",
+            Small: true,
+            Title: _TF("Copy the API key, or a value made from it", "Tool tip of the menu button next to the API key of the temporary MCP server"),
+            Label: _TF("API key copy options", "Accessible name of the menu button next to the API key of the temporary MCP server"),
+            Menu: () => [
+                {
+                    Text: _TF("Copy key", "Menu item that copies the API key of the temporary MCP server"), Icon: "key",
+                    Desc: "{key}",
+                    OnClick: () => copyKey(k => k, _TF("API key", "What the copy key menu item copies")),
+                },
+                {
+                    Text: _TF("Copy bearer value", "Menu item that copies the bearer authorization value (Bearer and the API key)"), Icon: "copy",
+                    Desc: "Bearer {key}",
+                    OnClick: () => copyKey(k => "Bearer " + k, _TF("bearer value", "What the copy bearer value menu item copies")),
+                },
+                {
+                    Text: _TF("Copy basic authentication value", "Menu item that copies a basic authorization value made from the API key"), Icon: "copy",
+                    Desc: "Basic [Base64(\"Bearer:\" + {key})]",
+                    OnClick: () => copyKey(basicAuth, _TF("basic authentication value", "What the copy basic authentication value menu item copies")),
+                },
+                {
+                    Text: _TF("Copy authorization header", "Menu item that copies the http authorization header with the API key"), Icon: "copy",
+                    Desc: "Authorization: Bearer {key}",
+                    OnClick: () => copyKey(k => "Authorization: Bearer " + k, _TF("authorization header", "What the copy authorization header menu item copies")),
+                },
+            ],
+        });
+        const keyRow = connRow(_TF("API key", "Label of the (redacted) API key of the temporary MCP server"), keyMenu.E, true);
         const credHint = el("p.mcpd-hint", { text: _TF("Clients authenticate with the API key, as \"Authorization: Bearer <key>\" (or \"x-api-key: <key>\"). It only gives access to the tools of this server.", "Hint under the credentials of the temporary MCP server") });
 
-        /** Show the url and the (redacted) credentials of the running server. */
+        /** Show the url and the (redacted) API key of the running server. */
         function showConnection() {
             urlRow.ValueE.textContent = fullUrl();
-            headerRow.ValueE.textContent = state ? "Authorization: Bearer " + redact(state.ApiKey) : "";
+            keyRow.ValueE.textContent = state ? redact(state.ApiKey) : "";
         }
 
         const statusE = el("div.mcpd-status", { attrs: { role: "status", "aria-live": "polite" } });
-        const exposedE = el("ul.mcpd-exposed.sw-selectable");
+        const expiresE = el("span");
+        const extend = new Sw.Button({
+            Text: _TF("+60 min", "Button next to the expiration time of the temporary MCP server that keeps it for another 60 minutes"),
+            Title: _TF("Keep the debug server for another 60 minutes", "Tool tip of the button that extends the lifetime of the temporary MCP server"),
+            Icon: "clock",
+            Small: true,
+            OnClick: onExtend,
+        });
         const copyConfig = new Sw.Button({
             Text: _TF("Copy config", "Button that copies an MCP client configuration (url and API key) of the temporary MCP server"),
             Title: _TF("Copy an MCP client configuration with the url and the API key", "Tool tip of the button that copies an MCP client configuration"),
@@ -581,23 +628,29 @@
             Title: _TF("Connection", "Title of the card with the url and API key of the temporary MCP server"),
             Actions: [copyConfig],
             Collapsible: true, StateKey: "connection",
-            Body: el("div.mcpd-conn", null, el("div.mcpd-rows", null, urlRow.E, headerRow.E), credHint, statusE, exposedE),
+            Body: el("div.mcpd-conn", null, el("div.mcpd-rows", null, urlRow.E, keyRow.E), credHint, statusE),
         });
         page.Add(conn);
 
         const callsE = el("div.mcpd-table");
+        const modulesE = el("div.mcpd-table");
         const toolsE = el("div.mcpd-table");
         const callsCard = Sw.Card({
             Title: _TF("Calls", "Title of the card with the latest tool calls of the MCP server"), Flush: true,
             Collapsible: true, StateKey: "calls",
             Body: [callsE, resizer(callsE, "CallsHeight", _TF("Resize the calls", "Accessible name of the bar under the calls table of the MCP debug page that changes its height"))],
         });
+        const modulesCard = Sw.Card({
+            Title: _TF("Modules", "Title of the card with the services (modules) whose API's and AI tools the MCP server serves"), Flush: true,
+            Collapsible: true, StateKey: "modules",
+            Body: [modulesE, resizer(modulesE, "ModulesHeight", _TF("Resize the modules", "Accessible name of the bar under the modules table of the MCP debug page that changes its height"))],
+        });
         const toolsCard = Sw.Card({
             Title: _TF("Tools", "Title of the card with the tools served by the MCP server"), Flush: true,
             Collapsible: true, StateKey: "tools",
             Body: [toolsE, resizer(toolsE, "ToolsHeight", _TF("Resize the tools", "Accessible name of the bar under the tools table of the MCP debug page that changes its height"))],
         });
-        page.Add(callsCard, toolsCard);
+        page.Add(callsCard, modulesCard, toolsCard);
 
         /** @type {Array<object>} The live tables (Sw.Table). */
         let tables = [];
@@ -631,11 +684,14 @@
                 t.Destroy();
             tables = [];
             callsE.replaceChildren();
+            modulesE.replaceChildren();
             toolsE.replaceChildren();
             callsCard.SetSub(p ? _TF("Debug server", "Sub title of a table card when it shows the data of the temporary MCP server") : _TF("Main end point", "Sub title of a table card when it shows the data of the main MCP end point"));
+            modulesCard.SetSub(callsCard.SubE.textContent);
             toolsCard.SetSub(callsCard.SubE.textContent);
             //  (HostFit: the tables stay in their resizable hosts, the rows scroll inside)
             tables.push(await Sw.Table.Create({ Url: "../Api/CallLogTable", Element: callsE, Param: p, HostFit: true, Name: _TF("MCP calls", "Name of the table with the latest MCP tool calls") }));
+            tables.push(await Sw.Table.Create({ Url: "../Api/ModuleTable", Element: modulesE, Param: p, HostFit: true, Name: _TF("MCP modules", "Name of the table with the services (modules) whose tools the MCP server serves") }));
             tables.push(await Sw.Table.Create({ Url: "../Api/ToolTable", Element: toolsE, Param: p, HostFit: true, Name: _TF("MCP tools", "Name of the table with the MCP tools") }));
         }
 
@@ -653,7 +709,6 @@
                 start.SetDisabled(true, _TF("A debug server is already running, stop it first", "Reason of the disabled start button of the MCP debug page"));
             else {
                 statusE.replaceChildren();
-                exposedE.replaceChildren();
                 changed();
             }
             lastCalls = -1;
@@ -690,6 +745,20 @@
             }
             if (!state || (state.Guid !== guid))
                 return;
+            await showStatus(s);
+        }
+
+        const infoE = el("span.mcpd-parts");
+        const extraE = el("span.mcpd-parts");
+        const expiryE = el("span.mcpd-expiry", null, expiresE, extend.E);
+
+        /**
+         * Show the status line of the running server (the +60 min button stays in place, so it keeps the focus across refreshes),
+         * or go back to the stopped state when it's gone.
+         * @param {?object} s The state (McpTempServerStatus).
+         * @returns {Promise<void>}
+         */
+        async function showStatus(s) {
             if (!s || !s.Running) {
                 setState(null);
                 Sw.Toast && Sw.Toast(_TF("The debug server was stopped (it expired or was removed).", "Message on the MCP debug page when the temporary MCP server is gone"));
@@ -697,19 +766,20 @@
                 return;
             }
             const mins = Math.max(0, Math.round((s.SecondsToExpiration || 0) / 60));
-            const parts = [
+            infoE.replaceChildren(
                 Sw.Badge(_TF("Running", "Badge on the MCP debug page while the temporary MCP server runs"), "success"),
                 el("span", { text: count(_TF("{0} tools", "The number of tools of the temporary MCP server, {0} is the number"), s.Tools) }),
                 el("span", { text: count(_TF("{0} calls", "The number of tool calls of the temporary MCP server, {0} is the number"), s.Calls) }),
-                el("span", { text: count(_TF("{0} errors", "The number of failed tool calls of the temporary MCP server, {0} is the number"), s.Errors) }),
-                el("span", { text: count(_TF("Expires in {0} min", "When the temporary MCP server is removed unless it's used, {0} is the number of minutes"), mins) }),
-            ];
+                el("span", { text: count(_TF("{0} errors", "The number of failed tool calls of the temporary MCP server, {0} is the number"), s.Errors) }));
+            expiresE.textContent = count(_TF("Expires in {0} min", "When the temporary MCP server is removed unless it's used, {0} is the number of minutes"), mins);
+            const extra = [];
             if (s.LastError)
-                parts.push(el("span.mcpd-error.sw-selectable", { text: _TF("Last error: {0}", "The last error of the temporary MCP server, {0} is the error").replace("{0}", s.LastError) }));
+                extra.push(el("span.mcpd-error.sw-selectable", { text: _TF("Last error: {0}", "The last error of the temporary MCP server, {0} is the error").replace("{0}", s.LastError) }));
             if (s.Warnings && s.Warnings.length)
-                parts.push(el("span.mcpd-warning.sw-selectable", { text: s.Warnings.join(", ") }));
-            statusE.replaceChildren(...parts);
-            exposedE.replaceChildren(...(s.Services || []).map(x => el("li", { text: x })));
+                extra.push(el("span.mcpd-warning.sw-selectable", { text: s.Warnings.join(", ") }));
+            extraE.replaceChildren(...extra);
+            if (statusE.firstChild !== infoE)
+                statusE.replaceChildren(infoE, expiryE, extraE);
             if (s.Calls !== lastCalls) {
                 if (lastCalls >= 0)
                     for (const t of tables)
@@ -732,6 +802,19 @@
                 console.error(e);
                 Sw.Fail(_TF("Failed to start the debug server.", "Error message when the temporary MCP server could not be started") + "\n" + Sw.ErrorMessage(e));
             }
+        }
+
+        /**
+         * Keep the running server for another 60 minutes (Api/ExtendDebugMcp).
+         * @returns {Promise<void>}
+         */
+        async function onExtend() {
+            if (!state)
+                return;
+            const guid = state.Guid;
+            const s = await Sw.Net.Send(api("ExtendDebugMcp"), guid, post);
+            if (state && (state.Guid === guid))
+                await showStatus(s);
         }
 
         async function onStop() {
