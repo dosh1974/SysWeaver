@@ -266,6 +266,13 @@ namespace SysWeaver.Db
         #endregion//Questions
 
         /// <summary>
+        /// A failed statement ends the transaction: every later statement fails until the rollback, and COMMIT rolls back (PostgreSql:
+        /// SQLSTATE 25P02). The session then refuses the commit (DbErrorKind.TransactionAborted) instead of reporting a commit that didn't
+        /// happen. A savepoint rolled back after the error clears it (only its part ended).
+        /// </summary>
+        public bool ErrorEndsTransaction { get; init; }
+
+        /// <summary>
         /// DDL can be rolled back (PostgreSql yes, MySql / MariaDB no: DDL commits implicitly; the layer runs its own DDL on its own session).
         /// </summary>
         public bool TransactionalDdl { get; init; }

@@ -29,7 +29,7 @@ flowchart LR
 ## Key features
 
 - Classification of file extensions into image, video, audio or none (`MediaFileTypes.GetMediaType`)
-- Media information (size, duration, fps, description) plus an optional icon (thumbnail) file, cached on disc per icon size (`FileMetaDataDbAsync`)
+- Media information (size, duration, fps, description) plus an optional icon (thumbnail) file, cached on disc per icon size (`FileMetaDataDbAsync`); a cached audio icon of another kind than `AudioIconKind` (`IconKind`, ex: "Art" or "Waveform") is made again
 - Pluggable per-extension media info creators (`MediaInfo.AddMediaInfoCreator`) that are tried before the built-in readers
 - ImageMagick helpers: scale to fill (crop) or fit (optionally extend), read images from files, urls and memory, convert and save `ImageData32`
 - Colour space conversions: sRGB, linear RGB, OkLab, OkLch, OkHsv and OkHsl, and CSS colours from OkLch/OkHsv

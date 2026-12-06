@@ -174,7 +174,8 @@ namespace SysWeaver.Db
         /// </summary>
         async ValueTask<DbSchemaReport> EnsureRoutinesAsync(DbSchemaReport tables, DbSchemaPolicy policy, EnsureMode mode, CancellationToken ct)
         {
-            var routines = TheRoutines;
+            // the list is created on first use, seeded from DbParams.Routines: read through the property
+            var routines = TheRoutines ?? (TheParams.Routines.Count > 0 ? RoutinesImpl : null);
             if (routines == null || routines.Count == 0 || TheProvider is DbFakeProvider)
                 return tables;
             var start = Time.GetTimestamp();

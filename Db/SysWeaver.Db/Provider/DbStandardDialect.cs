@@ -407,12 +407,35 @@ namespace SysWeaver.Db
                     w.Append(", ");
                 OrderTerm(ref w, new DbExprArg(k.Order[i].Term), k.Order[i].Descending, ArgWriter);
             }
+            KeepFirstTieBreak(ref w, t, k.Order);
             w.Append(") AS rn FROM ");
             w.Table(t.Ref);
             if (m.Where != null)
             {
                 w.Append(" WHERE ");
                 WritePredicate(ref w, m.Where);
+            }
+        }
+
+        /// <summary>
+        /// KeepFirst: the primary key columns the order doesn't name are appended (ascending), so rows that tie on the order rank the same
+        /// way on every run and every server (the kept rows are deterministic)
+        /// </summary>
+        protected void KeepFirstTieBreak(ref DbSqlWriter w, DbTableDef t, IReadOnlyList<(DbExprNode Term, bool Descending)> order)
+        {
+            foreach (var pk in t.PrimaryKey)
+            {
+                var named = false;
+                foreach (var (term, _) in order)
+                    if (term is DbColumnNode c && c.Column.Name == pk.Name)
+                    {
+                        named = true;
+                        break;
+                    }
+                if (named)
+                    continue;
+                w.Append(", ");
+                QuoteIdentifier(ref w, pk.Name.AsSpan());
             }
         }
 

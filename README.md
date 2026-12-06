@@ -512,7 +512,7 @@ flowchart LR
 | Project | Purpose |
 |---|---|
 | [SysWeaver.Media](SysWeaver.Media/README.md) | Media fundamentals shared by the media-related services: media type classification, media information, image processing helpers built on ImageMagick, and the contracts for screenshot and web-thumbnail services. |
-| [SysWeaver.Media.Audio](SysWeaver.Media.Audio/README.md) | Audio file information (duration, format) and waveform icons using NAudio. |
+| [SysWeaver.Media.Audio](SysWeaver.Media.Audio/README.md) | Audio file information (duration, format) and icons that picture the sound (style and colors from an analysis of its samples) using NAudio. |
 | [SysWeaver.Media.Png](SysWeaver.Media.Png/README.md) | A managed PNG decoder and chunk reader/writer with no native dependencies. |
 | [SysWeaver.Media.Psd](SysWeaver.Media.Psd/README.md) | Reader/writer for Adobe Photoshop (PSD / PSB) files: layers, masks, channels, groups and image resources, plus helpers to decode RGB images and extract text layers. |
 | [SysWeaver.Media.Shader](SysWeaver.Media.Shader/README.md) | GLSL effects in the Effect Weaver format: parsing, the Ew snippet library, the optional vertex stage and the final WebGL program source. One implementation, so an effect loads the same way in every tool. Used by the media player through `MediaService.BuildEffect`. |

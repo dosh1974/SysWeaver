@@ -284,7 +284,8 @@ namespace SysWeaver.Db
         public DbIndexTool Indices => IndicesImpl;
 
         /// <summary>
-        /// Stored routines owned by code, ensured with the tables (see DbRoutine). Add before the first EnsureAsync.
+        /// Stored routines owned by code, ensured with the tables (see DbRoutine). Starts with DbParams.Routines (declare a routine there when an
+        /// extern [DbFunction] mapping calls it: Start then doesn't require it to exist yet). Add before the first EnsureAsync.
         /// </summary>
         public DbRoutineList Routines => RoutinesImpl;
 

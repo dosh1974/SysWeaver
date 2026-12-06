@@ -44,5 +44,11 @@ namespace SysWeaver.MicroService
         /// </summary>
         public bool AllowPrivateUrls;
 
+        /// <summary>
+        /// The kind of icon that audio files get: "Art" (the default) is an image of the sound, its style and colors from an analysis of the sound,
+        /// "Waveform" is the classic waveform. Cached icons of the other kind are made again.
+        /// </summary>
+        public SysWeaver.Media.AudioIcons AudioIcons = SysWeaver.Media.AudioIcons.Art;
+
     }
 }

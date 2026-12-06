@@ -253,6 +253,16 @@ namespace SysWeaver.Db
 
         List<Type> TheFunctionTypes = new();
 
+        /// <summary>
+        /// Stored routines owned by code (see DbRoutine), known from the start: Database.Routines starts with them, and Start's check of
+        /// the extern mappings (FunctionTypes) accepts a mapping of one of them that doesn't exist yet (EnsureAsync creates it). Routines
+        /// added to Database.Routines later are ensured too, but a mapping of them fails Start while they don't exist.
+        /// </summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public List<DbRoutine> Routines => TheRoutines;
+
+        List<DbRoutine> TheRoutines = new();
+
         #endregion//Diagnostics
 
         /// <summary>
@@ -287,6 +297,7 @@ namespace SysWeaver.Db
             c.TheConverters = conv;
             c.TheFunctions = new List<DbFunctionDef>(TheFunctions);
             c.TheFunctionTypes = new List<Type>(TheFunctionTypes);
+            c.TheRoutines = new List<DbRoutine>(TheRoutines);
             c.Frozen = true;
             return c;
         }

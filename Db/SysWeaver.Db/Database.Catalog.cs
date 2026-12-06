@@ -53,7 +53,10 @@ namespace SysWeaver.Db
                 var c = TheRoutines;
                 if (c != null)
                     return c;
-                Interlocked.CompareExchange(ref TheRoutines, new DbRoutineList(), null);
+                var list = new DbRoutineList();
+                if (TheParams?.Routines is { Count: > 0 } declared)
+                    list.AddRange(declared);           // the routines of DbParams.Routines first
+                Interlocked.CompareExchange(ref TheRoutines, list, null);
                 return TheRoutines;
             }
         }

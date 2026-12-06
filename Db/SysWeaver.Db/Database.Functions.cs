@@ -59,6 +59,9 @@ namespace SysWeaver.Db
             {
                 foreach (var (m, a) in list)
                 {
+                    // a routine of DbParams.Routines: EnsureAsync creates (and updates) it, so it may not exist yet
+                    if (a.Schema == null && TheParams.Routines.Exists(r => String.Equals(r.Name, a.Name, StringComparison.OrdinalIgnoreCase)))
+                        continue;
                     var schema = a.Schema ?? TheSchema;
                     var err = await TheProvider.CheckFunctionAsync(s, schema, a.Name, m.GetParameters().Length, a.Requires, ct);
                     if (err != null)

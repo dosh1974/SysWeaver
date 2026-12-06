@@ -640,6 +640,9 @@ namespace SysWeaver.Db.MsSql
 
         #region Errors
 
+        /// <summary> SQL Server: the error number (2627, 1205, ...), not the HRESULT of DbException.ErrorCode </summary>
+        public override String ErrorCode(Exception ex) => ex is SqlException se ? se.Number.ToString(CultureInfo.InvariantCulture) : base.ErrorCode(ex);
+
         /// <summary>
         /// SqlException.Number: 2627 / 2601 DuplicateKey, 1205 Deadlock, 1222 LockTimeout, 3960 / 3961 Serialization, -2 CommandTimeout, 208 /
         /// 2812 / 15151 TableMissing, 207 ColumnMissing, 102 / 156 / 105 / 170 Syntax, 2628 / 8152 / 8115 / 220 / 232 / 8114 / 1946 DataTooLong, 13609 / 1007 / 13608 / 13625 / 13643 InvalidJson, 515

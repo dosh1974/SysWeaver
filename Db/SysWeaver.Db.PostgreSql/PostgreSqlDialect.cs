@@ -1617,7 +1617,11 @@ namespace SysWeaver.Db.PostgreSql
             ColumnDefinition(ref w, column);
         }
 
-        /// <summary> ALTER TABLE ... ALTER COLUMN "c" TYPE ... USING "c"::..., SET/DROP NOT NULL, SET/DROP DEFAULT </summary>
+        /// <summary>
+        /// ALTER TABLE ... ALTER COLUMN "c" TYPE ... [USING "c"::...], SET/DROP NOT NULL (only when it changes), SET/DROP DEFAULT.
+        /// Text to text (varchar(200) to varchar(500) or text) has no USING: the server's own coercion is then seen to be binary compatible
+        /// and the change is a catalog update; a USING "c"::text hides the old length and forces a rewrite of the table and its indexes
+        /// </summary>
         public override void AlterColumn(ref DbSqlWriter w, DbTableDef table, DbColumnDef column, DbColumnInfo actual)
         {
             w.Append("ALTER TABLE ");
@@ -1626,17 +1630,26 @@ namespace SysWeaver.Db.PostgreSql
             QuoteIdentifier(ref w, column.Name.AsSpan());
             w.Append(" TYPE ");
             ColumnType(ref w, column.Type);
-            w.Append(" USING ");
-            QuoteIdentifier(ref w, column.Name.AsSpan());
-            w.Append("::");
             var k = column.Type.Kind;
-            if (k == DbTypeKind.String || k == DbTypeKind.FixedString || k == DbTypeKind.Text)
-                w.Append("text");
-            else
-                ColumnType(ref w, column.Type);
-            w.Append(", ALTER COLUMN ");
-            QuoteIdentifier(ref w, column.Name.AsSpan());
-            w.Append(column.Nullable ? " DROP NOT NULL" : " SET NOT NULL");
+            var text = k == DbTypeKind.String || k == DbTypeKind.FixedString || k == DbTypeKind.Text;
+            var ak = actual?.Type.Kind;
+            var fromText = ak == DbTypeKind.String || ak == DbTypeKind.Text;
+            if (!(text && k != DbTypeKind.FixedString && fromText))
+            {
+                w.Append(" USING ");
+                QuoteIdentifier(ref w, column.Name.AsSpan());
+                w.Append("::");
+                if (text)
+                    w.Append("text");
+                else
+                    ColumnType(ref w, column.Type);
+            }
+            if (actual == null || actual.Nullable != column.Nullable)
+            {
+                w.Append(", ALTER COLUMN ");
+                QuoteIdentifier(ref w, column.Name.AsSpan());
+                w.Append(column.Nullable ? " DROP NOT NULL" : " SET NOT NULL");
+            }
             w.Append(", ALTER COLUMN ");
             QuoteIdentifier(ref w, column.Name.AsSpan());
             if (column.Default != null)

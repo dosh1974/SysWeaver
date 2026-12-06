@@ -33,6 +33,12 @@ namespace SysWeaver.Media
         /// </summary>
         public static volatile int RetryFailedSeconds = 300;
 
+        /// <summary>
+        /// The kind of icon that audio files get, SysWeaver.Media.Audio keeps it in step with its AudioInfo.Icons ("Art" by default, or "Waveform").
+        /// A cached audio icon of another kind (see <see cref="IconKind"/>) is made again.
+        /// </summary>
+        public static volatile String AudioIconKind = "Art";
+
 
 
         static readonly IReadOnlyDictionary<String, String> Keep = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -290,7 +296,7 @@ namespace SysWeaver.Media
                         var f = existing.IconFile;
                         if (String.IsNullOrEmpty(f))
                             return null;
-                        if (File.Exists(f))
+                        if (File.Exists(f) && !IsOtherAudioIcon(filename, existing))
                             return null;
                     }
                     using (mon?.Track(monName))
@@ -299,6 +305,17 @@ namespace SysWeaver.Media
                 dbs[key] = db;
                 return db;
             }
+        }
+
+        /// <summary>
+        /// True if the cached info is an audio icon of another kind than <see cref="AudioIconKind"/> (the setting changed since it was made)
+        /// </summary>
+        static bool IsOtherAudioIcon(String filename, MediaInfo existing)
+        {
+            if (String.Equals(existing.IconKind, AudioIconKind, StringComparison.Ordinal))
+                return false;
+            var ext = Path.GetExtension(filename);
+            return (ext.Length > 1) && (MediaFileTypes.GetMediaType(ext.Substring(1).FastToLower()) == MediaTypes.Audio);
         }
 
 
@@ -360,5 +377,9 @@ namespace SysWeaver.Media
         /// A description (one item per line), null if none
         /// </summary>
         public String Desc;
+        /// <summary>
+        /// The kind of icon, set by creators that can make more than one kind (ex: "Art" or "Waveform" for audio, see <see cref="AudioIconKind"/>), null if not set
+        /// </summary>
+        public String IconKind;
     }
 }

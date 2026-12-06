@@ -470,7 +470,7 @@ namespace SysWeaver.Db
     }
 
     /// <summary>
-    /// Enums are stored as their underlying integer type by default, use this to store them as strings (VARCHAR) or native enum types (MySql ENUM / PostgreSql CREATE TYPE ... AS ENUM).
+    /// Enums are stored as their underlying integer type by default, use this to store them as strings (VARCHAR) or native enum types (MySql / MariaDB ENUM; PostgreSql, SQL Server and SQLite store Native as text).
     /// </summary>
     [AttributeUsage(DbAttr.Member, AllowMultiple = false, Inherited = true)]
     public sealed class DbEnumAttribute : Attribute
@@ -484,6 +484,7 @@ namespace SysWeaver.Db
         Integer,
         String,
         [DbSupport(DbTargets.MsSql, DbSupportLevel.Partial, "no enum type: stored as text")]
+        [DbSupport(DbTargets.PostgreSql, DbSupportLevel.Partial, "stored as text (the provider creates no CREATE TYPE ... AS ENUM)")]
         [DbSupport(DbTargets.Sqlite | DbTargets.Oracle | DbTargets.Db2, DbSupportLevel.Partial, "no enum type: stored as text")]
         Native,
     }

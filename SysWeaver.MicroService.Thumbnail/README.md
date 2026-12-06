@@ -11,7 +11,7 @@
 
 ## Purpose
 
-Galleries and file browsers need previews. This service transforms requests for files served by the file module into thumbnails — images, video frames, audio waveforms and whatever other media info creators are registered — and falls back to file-type icons for everything else.
+Galleries and file browsers need previews. This service transforms requests for files served by the file module into thumbnails — images, video frames, pictures of sounds and whatever other media info creators are registered — and falls back to file-type icons for everything else.
 
 ## How it fits into SysWeaver
 
@@ -23,7 +23,7 @@ flowchart LR
   TS --> Icon["file type icon fallback<br/>IconHttpServerModule"]
 ```
 
-Thumbnails are produced by `MediaInfo` of [SysWeaver.Media](../SysWeaver.Media/README.md): images always, video frames when [SysWeaver.Media.Video](../SysWeaver.Media.Video/README.md) is deployed, audio waveforms when [SysWeaver.Media.Audio](../SysWeaver.Media.Audio/README.md) is deployed, and SVG/GLSL previews when [SysWeaver.MicroService.MediaThumbnail](../SysWeaver.MicroService.MediaThumbnail/README.md) is running.
+Thumbnails are produced by `MediaInfo` of [SysWeaver.Media](../SysWeaver.Media/README.md): images always, video frames when [SysWeaver.Media.Video](../SysWeaver.Media.Video/README.md) is deployed, pictures of sounds by [SysWeaver.Media.Audio](../SysWeaver.Media.Audio/README.md) (referenced, so always deployed), and SVG/GLSL previews when [SysWeaver.MicroService.MediaThumbnail](../SysWeaver.MicroService.MediaThumbnail/README.md) is running.
 
 ## Key features
 
@@ -31,18 +31,19 @@ Thumbnails are produced by `MediaInfo` of [SysWeaver.Media](../SysWeaver.Media/R
 - Thumbnails of web media: `thumbnail/<key>.png?<url>` returns a thumbnail of an `http(s)` URL
 - In-memory caching of media information (`CacheSeconds`) on top of the on-disc `MediaInfo` cache; a failed build (ex: the remote thumbnail service was down) is retried after `RetryFailedSeconds`
 - `Invalidate(filename)` forgets the cached information and thumbnails of a file of every size (ex: after an upload replaced it)
+- Audio icons (`AudioIcons`): `Art`, the default, is an image of the sound (its style and colors from an analysis of the sound), `Waveform` the classic waveform; cached icons of the other kind are made again when it changes
 - Performance monitoring (`PerMon`) and cache statistics
 
 ## Key components
 
 - [`ThumbnailService`](ThumbnailService.cs) — the file transformer and HTTP module
-- [`ThumbnailParams`](ThumbnailParams.cs) — prefix, resolutions, cache duration, failure retry time and performance monitoring
+- [`ThumbnailParams`](ThumbnailParams.cs) — prefix, resolutions, cache duration, failure retry time, the kind of audio icon and performance monitoring
 
 ## Using it
 
 ```json
 { "Type": "SysWeaver.MicroService.ThumbnailService, SysWeaver.MicroService.Thumbnail",
-  "Params": { "Resolutions": [ "32x32", "64x64" ] } }
+  "Params": { "Resolutions": [ "32x32", "64x64" ], "AudioIcons": "Art" } }
 ```
 
 List it after the icon module and a file module.
@@ -58,5 +59,5 @@ List it after the icon module and a file module.
 ## Relationships
 
 - **Project:** [`SysWeaver.MicroService.Thumbnail.csproj`](SysWeaver.MicroService.Thumbnail.csproj)
-- **Builds on:** [SysWeaver.HttpServer.IconModule](../SysWeaver.HttpServer.IconModule/README.md), [SysWeaver.HttpServer](../SysWeaver.HttpServer/README.md), [SysWeaver.Media](../SysWeaver.Media/README.md), [SysWeaver.MicroServices.ServiceManager](../SysWeaver.MicroServices.ServiceManager/README.md)
+- **Builds on:** [SysWeaver.HttpServer.IconModule](../SysWeaver.HttpServer.IconModule/README.md), [SysWeaver.HttpServer](../SysWeaver.HttpServer/README.md), [SysWeaver.Media](../SysWeaver.Media/README.md), [SysWeaver.Media.Audio](../SysWeaver.Media.Audio/README.md), [SysWeaver.MicroServices.ServiceManager](../SysWeaver.MicroServices.ServiceManager/README.md)
 - **Packages:** `FFmpeg.AutoGen.Bindings.DynamicallyLoaded` (no code of this project uses it directly)

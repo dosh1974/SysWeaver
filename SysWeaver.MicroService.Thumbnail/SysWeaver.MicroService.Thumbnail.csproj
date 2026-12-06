@@ -19,6 +19,7 @@
     <ProjectReference Include="..\SysWeaver.HttpServer.IconModule\SysWeaver.HttpServer.IconModule.csproj" />
     <ProjectReference Include="..\SysWeaver.HttpServer\SysWeaver.HttpServer.csproj" />
     <ProjectReference Include="..\SysWeaver.Media\SysWeaver.Media.csproj" />
+    <ProjectReference Include="..\SysWeaver.Media.Audio\SysWeaver.Media.Audio.csproj" />
     <ProjectReference Include="..\SysWeaver.MicroServices.ServiceManager\SysWeaver.MicroServices.ServiceManager.csproj" />
   </ItemGroup>
 

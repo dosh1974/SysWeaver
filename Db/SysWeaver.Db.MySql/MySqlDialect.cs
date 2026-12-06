@@ -49,7 +49,7 @@ namespace SysWeaver.Db.MySql
             Collate = p?.CharSetCollate ?? bin;
             BinCollate = String.Concat(" COLLATE ", bin);
             SnapshotConflicts = MariaDb && (Caps.Deviations & DbDeviations.SnapshotWriteConflictsUndetected) == 0;
-            CollateCI = p?.CharSetCollateCI ?? (MariaDb ? (noUca1400 ? "utf8mb4_unicode_ci" : "utf8mb4_uca1400_as_ci") : no0900 ? "utf8mb4_unicode_ci" : "utf8mb4_0900_as_ci");
+            CollateCI = p?.CharSetCollateCI ?? (MariaDb ? (noUca1400 ? "utf8mb4_unicode_ci" : "utf8mb4_uca1400_nopad_as_ci") : no0900 ? "utf8mb4_unicode_ci" : "utf8mb4_0900_as_ci");
             AsciiCollate = p?.CharSetAsciiCollate ?? "ascii_bin";
             AsciiCollateCI = p?.CharSetAsciiCollateCI ?? "ascii_general_ci";
             Comparer = Caps.CaseInsensitiveTableNames ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
@@ -1623,7 +1623,9 @@ namespace SysWeaver.Db.MySql
                 w.Append(c.Computed);
                 w.Append(c.ComputedStored ? ") STORED" : ") VIRTUAL");
             }
-            w.Append(c.Nullable ? " NULL" : " NOT NULL");
+            // MariaDb has no NULL / NOT NULL on a generated column (a syntax error): its nullability follows the expression
+            if (!(MariaDb && c.Computed != null))
+                w.Append(c.Nullable ? " NULL" : " NOT NULL");
             if (c.Identity)
                 w.Append(" AUTO_INCREMENT");
             if (c.Computed == null)
@@ -1641,9 +1643,12 @@ namespace SysWeaver.Db.MySql
                     switch (c.DefaultKind)
                     {
                         case DbDefaultKind.Now:
-                            w.Append(" DEFAULT CURRENT_TIMESTAMP(");
+                            // UTC_TIMESTAMP: CURRENT_TIMESTAMP follows the time zone of the INSERTING session, and the default is for rows
+                            // written by other means (other clients, scripts) whose sessions are not UTC. MySql before 8.0.13 only allows
+                            // CURRENT_TIMESTAMP (no expression defaults)
+                            w.Append(!MariaDb && Old57 ? " DEFAULT CURRENT_TIMESTAMP(" : " DEFAULT (UTC_TIMESTAMP(");
                             w.Append(c.Type.Precision);
-                            w.Append(')');
+                            w.Append(!MariaDb && Old57 ? ")" : "))");
                             break;
                         case DbDefaultKind.NewGuid:
                             // MariaDB 11.7+: UUID_v4 (random); the 36 character text as the 16 bytes in text order, like UUID_TO_BIN. Older

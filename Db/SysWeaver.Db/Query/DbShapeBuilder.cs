@@ -763,7 +763,8 @@ namespace SysWeaver.Db
                         case DbSqlFunction.Max:
                         case DbSqlFunction.Avg:
                         case DbSqlFunction.AnyValue:
-                            if (f.Template == null)
+                            // a template call (a [DbFunction] body or an extern mapping: Function is left at its default, Count) is no aggregate
+                            if (f.Template == null && f.TemplateText == null)
                                 return 2;
                             break;
                     }

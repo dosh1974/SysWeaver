@@ -1337,9 +1337,7 @@ namespace SysWeaver.Db
             // a load that fails in the middle of its data can leave a broken connection
             if (RawConnection is { State: not System.Data.ConnectionState.Open })
                 NoPool = true;
-            String code = null;
-            if (ex is System.Data.Common.DbException de)
-                code = de.SqlState ?? (de.ErrorCode != 0 ? de.ErrorCode.ToString(System.Globalization.CultureInfo.InvariantCulture) : null);
+            var code = Provider.ErrorCode(ex);
             var caller = DbCallers.Text(file, line);
             var text = String.Concat("The bulk load into ", table.Ref.Quoted, " failed", code == null ? "" : String.Concat(" (", Provider.Name, " ", code, ")"), caller == null ? "" : " at " + caller);
             // the server's message can contain values (PostgreSql DETAIL is redacted by the connector)
@@ -2573,6 +2571,7 @@ namespace SysWeaver.Db
             State = 0;
             Committed = null;
             RolledBack = null;
+            FailedWith = null;
         }
 
         /// <summary>
@@ -2584,6 +2583,12 @@ namespace SysWeaver.Db
         /// 0 = active, 1 = committed / released, 2 = rolled back
         /// </summary>
         internal int State;
+
+        /// <summary>
+        /// The kind of the first statement that failed while this was the innermost transaction / savepoint (null = none): on a server where
+        /// an error ends the transaction, its commit is refused
+        /// </summary>
+        internal DbErrorKind? FailedWith;
 
         internal List<Func<DbSession, ValueTask>> Committed;
         internal List<Action> RolledBack;

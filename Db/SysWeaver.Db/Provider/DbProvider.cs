@@ -210,6 +210,18 @@ namespace SysWeaver.Db
         public abstract DbErrorKind Classify(Exception ex);
 
         /// <summary>
+        /// The server's error code of a provider exception, for messages and DbStatementException.ProviderCode: the documented error number
+        /// (MySql / MariaDB 1062, SQL Server 2627, SQLite the extended result code) or the SQLSTATE (PostgreSql 23505); null if there is none.
+        /// Default: the SQLSTATE, else DbException.ErrorCode.
+        /// </summary>
+        public virtual String ErrorCode(Exception ex)
+        {
+            if (ex is System.Data.Common.DbException de)
+                return de.SqlState ?? (de.ErrorCode != 0 ? de.ErrorCode.ToString(System.Globalization.CultureInfo.InvariantCulture) : null);
+            return null;
+        }
+
+        /// <summary>
         /// The generated id of the last INSERT executed by a command (dialects with <see cref="DbIdentityStrategy.LastInsertId"/>, MySql:
         /// MySqlCommand.LastInsertedId). Called by the core after ExecuteNonQuery of an identity insert / upsert. Default 0 (no such value).
         /// </summary>
@@ -410,6 +422,12 @@ namespace SysWeaver.Db
         /// A [DbVersion] check failed (DbConcurrencyException)
         /// </summary>
         Concurrency,
+        /// <summary>
+        /// An earlier statement failed and the server ended the transaction: later statements fail until the rollback, and the commit is
+        /// refused (it would be a rollback). PostgreSql SQLSTATE 25P02, see DbCapabilities.ErrorEndsTransaction. Not retried: the statement
+        /// that failed first decides (catch it with a savepoint around it, or let it end the transaction).
+        /// </summary>
+        TransactionAborted,
     }
 
     /// <summary>

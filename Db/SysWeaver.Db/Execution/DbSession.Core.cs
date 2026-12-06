@@ -458,6 +458,8 @@ namespace SysWeaver.Db
             if (kind == DbErrorKind.ConnectionLost || kind == DbErrorKind.CommandTimeout)
                 NoPool = true;
             Touched = true;
+            if (Tx != null)
+                Tx.FailedWith ??= kind;
             Unproven(st);
             return TheDb.TheDiagnostics.Failure(ex, kind, st, v, file, line);
         }
@@ -1462,6 +1464,24 @@ namespace SysWeaver.Db
             if (tx.State != 0)
                 throw new DbUsageException("The transaction already ended", DbUsageRule.Disposed, DbCallers.Text(file, line));
             CheckOpen();
+            // a statement failed in it (or in a savepoint still open inside it) on a server where that ends the transaction: the COMMIT would
+            // be a rollback that reports success (PostgreSql answers COMMIT with ROLLBACK, no error). Rolled back here and refused.
+            if (TheDb.Dialect.Caps.ErrorEndsTransaction)
+            {
+                for (var t = Tx; t != null; t = t.Parent)
+                {
+                    if (t.FailedWith is { } failed)
+                    {
+                        await RollbackTxAsync(tx, file, line, ct);
+                        var caller = DbCallers.Text(file, line);
+                        throw new DbStatementException(String.Concat("The ", tx.Parent == null ? "transaction" : "savepoint", " can't be committed: a statement in it failed (",
+                            failed.ToString(), ") and ", Provider.Name, " ended the transaction; it was rolled back. Catch the error in a savepoint (a nested BeginAsync) to go on after it",
+                            caller == null ? "" : " (at " + caller + ")"), null, DbErrorKind.TransactionAborted, "Commit", caller, null, null);
+                    }
+                    if (t == tx)
+                        break;
+                }
+            }
             List<Func<DbSession, ValueTask>> run = null;
             Enter(file, line);
             try

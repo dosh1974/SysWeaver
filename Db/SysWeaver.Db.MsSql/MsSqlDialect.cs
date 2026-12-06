@@ -775,10 +775,19 @@ namespace SysWeaver.Db.MsSql
                 }
                 else if (MsSqlPartitions.TryRange(name, rp.Interval, rp.Step, out var lo, out var hi))
                 {
+                    // the first partition holds everything below the lowest boundary (like MySql's first range), not only its own range:
+                    // its lower bound applies unless its upper bound is the lowest boundary of the function
+                    w.Append('(');
                     QuoteIdentifier(ref w, col.AsSpan());
                     w.Append(" >= ");
                     Literal(ref w, lo);
-                    w.Append(" AND ");
+                    w.Append(" OR ");
+                    Literal(ref w, hi);
+                    w.Append(" <= (SELECT MIN(CAST(v.value AS ");
+                    TypeName(ref w, ColumnOf(def, rp).Type, false);
+                    w.Append(")) FROM sys.partition_range_values v JOIN sys.partition_functions f ON f.function_id = v.function_id WHERE f.name = ");
+                    NString(ref w, MsSqlPartitions.Function(table.Name, rp));
+                    w.Append(")) AND ");
                     QuoteIdentifier(ref w, col.AsSpan());
                     w.Append(" < ");
                     Literal(ref w, hi);
@@ -1246,6 +1255,7 @@ namespace SysWeaver.Db.MsSql
                     w.Append(", ");
                 OrderTerm(ref w, new DbExprArg(k.Order[i].Term), k.Order[i].Descending, ArgWriter);
             }
+            KeepFirstTieBreak(ref w, t, k.Order);
             w.Append(") AS rn FROM ");
             w.Table(t.Ref);
             if (m.Where != null)
@@ -1463,7 +1473,14 @@ namespace SysWeaver.Db.MsSql
                             n = n * 10 + (text[j++] - '0');
                         if (n < values.Length && (j >= text.Length || !(Char.IsLetterOrDigit(text[j]) || text[j] == '_')))
                         {
-                            Literal(ref w, values[n]);
+                            // text values are varchar parameters: an ASCII string as a varchar literal ('x', not N'x'), so the plan compares
+                            // varchar with varchar as the real statement does (an nvarchar literal against a varchar column can plan an
+                            // implicit conversion and a scan). Other strings keep N'' (a varchar literal could lose characters outside UTF-8
+                            // databases)
+                            if (values[n] is String sv && System.Text.Ascii.IsValid(sv))
+                                w.Append(String.Concat("'", sv.Replace("'", "''"), "'"));
+                            else
+                                Literal(ref w, values[n]);
                             i = j - 1;
                             continue;
                         }

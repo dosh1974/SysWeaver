@@ -521,9 +521,7 @@ namespace SysWeaver.Db
         {
             var caller = DbCallers.Text(file, line);
             var snap = DbSnapshots.Create(st, v, Db.LogValues);
-            String code = null;
-            if (inner is System.Data.Common.DbException de)
-                code = de.SqlState ?? (de.ErrorCode != 0 ? de.ErrorCode.ToString(CultureInfo.InvariantCulture) : null);
+            var code = inner == null ? null : Db.Provider.ErrorCode(inner);
             var sb = new StringBuilder(256);
             sb.Append(KindText(kind));
             if (st.Table != null)

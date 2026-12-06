@@ -987,6 +987,13 @@ namespace SysWeaver.Db.MySql
         /// ConnectionLost. The layer's own exceptions keep their Kind; inner exceptions are searched.
         /// </summary>
         public override DbErrorKind Classify(Exception ex)
+            => ClassifyCore(ex);
+
+        /// <summary> MySql / MariaDB: the server error number (1062, 1213, ...) rather than the SQLSTATE (23000 covers many errors) </summary>
+        public override String ErrorCode(Exception ex)
+            => ex is MySqlException m && m.Number != 0 ? m.Number.ToString(CultureInfo.InvariantCulture) : base.ErrorCode(ex);
+
+        DbErrorKind ClassifyCore(Exception ex)
         {
             for (var e = ex; e != null; e = e.InnerException)
             {

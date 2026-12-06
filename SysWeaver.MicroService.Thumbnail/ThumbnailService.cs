@@ -52,6 +52,7 @@ namespace SysWeaver.MicroService
             PngMime = MimeTypeMap.GetMimeType("png");
             SvgMime = MimeTypeMap.GetMimeType("svg");
             MediaInfo.RetryFailedSeconds = Math.Max(p.RetryFailedSeconds, 1);
+            AudioInfo.Icons = p.AudioIcons;
             var cacheDuration = TimeSpan.FromSeconds(Math.Max(p.CacheSeconds, 1));
             CacheDuration = cacheDuration;
             var prefix = p.Prefix ?? "";

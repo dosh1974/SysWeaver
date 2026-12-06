@@ -106,6 +106,7 @@ namespace SysWeaver.Db.PostgreSql
                 AlterColumnNeedsRebuild = true,
                 Deviations = DbDeviations.FullTextLinguistics | DbDeviations.CaseInsensitiveOrder,
                 TransactionalDdl = true,
+                ErrorEndsTransaction = true,
                 InsertReturning = true,
                 UpdateReturning = true,
                 DeleteReturning = true,
@@ -791,7 +792,7 @@ namespace SysWeaver.Db.PostgreSql
         #region Errors
 
         /// <summary>
-        /// PostgresException.SqlState: 25006 ReadOnly, 23514 (no partition for the row) PartitionMissing, 22001 / 22003 / 22021 DataTooLong / out of range / invalid bytes (NUL), 23505 DuplicateKey, 40P01 Deadlock, 55P03 LockTimeout, 40001 Serialization, 42P01 TableMissing,
+        /// PostgresException.SqlState: 25006 ReadOnly, 23514 (no partition for the row) PartitionMissing, 22001 / 22003 / 22021 DataTooLong / out of range / invalid bytes (NUL), 23505 DuplicateKey, 40P01 Deadlock, 55P03 LockTimeout, 40001 Serialization, 25P02 TransactionAborted, 42P01 TableMissing,
         /// 42703 ColumnMissing, 22001 DataTooLong, 23502 NullViolation, 23503 ForeignKey, 42501 Permission, 42601 Syntax, 57014 CommandTimeout (canceled)
         /// </summary>
         /// <remarks>
@@ -858,6 +859,8 @@ namespace SysWeaver.Db.PostgreSql
                     return DbErrorKind.LockTimeout;
                 case PostgresErrorCodes.SerializationFailure:
                     return DbErrorKind.Serialization;
+                case PostgresErrorCodes.InFailedSqlTransaction:
+                    return DbErrorKind.TransactionAborted;
                 case PostgresErrorCodes.QueryCanceled:
                     return DbErrorKind.CommandTimeout;
                 case PostgresErrorCodes.StringDataRightTruncation:

@@ -129,7 +129,7 @@ namespace SysWeaver.Db
     {
         /// <summary>
         /// Order ascending by a member or expression. The first ordering call; use <see cref="ThenBy{TKey}"/> for further keys.
-        /// NULLs sort first ascending (the same on every provider).
+        /// NULLs sort first ascending on MySql, MariaDB, SQL Server and SQLite, last on PostgreSql (07_Portability.md).
         /// </summary>
         IDbSelect<T> OrderBy<TKey>(Expression<Func<T, TKey>> key);
         /// <summary>

@@ -20,7 +20,7 @@ namespace SysWeaver.Db.MySql
         /// Collations for NEW columns. null = resolved at init from the server flavor / version (so one config works on MySql and MariaDB):
         ///   case sensitive:   MySql 8 utf8mb4_0900_bin, MariaDB utf8mb4_nopad_bin  (NO PAD: 'a' and 'a ' are different, as on PostgreSql;
         ///                     utf8mb4_bin is PAD SPACE: 'a' = 'a ', a UNIQUE index rejects 'a ' and an upsert updates the 'a' row)
-        ///   case insensitive: MySql 8 utf8mb4_0900_as_ci, MariaDB 10.10+ utf8mb4_uca1400_as_ci (older MariaDB: CI columns are refused with DbDefinitionException)
+        ///   case insensitive: MySql 8 utf8mb4_0900_as_ci, MariaDB 10.10+ utf8mb4_uca1400_nopad_as_ci (NO PAD; older MariaDB: CI columns are refused with DbDefinitionException)
         ///   ascii:            ascii_bin (PAD SPACE, no NO PAD ascii collation exists: Ascii members are rejected on write when they end with a space:
         ///                     DbValidationException, Rule Charset)
         /// Existing columns keep their collation (adopted); PAD SPACE and accent insensitive collations are reported as Lossy.
@@ -29,7 +29,7 @@ namespace SysWeaver.Db.MySql
 
         /// <summary>
         /// Collation for [DbText(CaseInsensitive)] in NEW tables: case insensitive but accent SENSITIVE, the same semantics as the PostgreSql ICU
-        /// "und-u-ks-level2" collation, so uniqueness / comparisons / upserts agree across providers. MariaDB: utf8mb4_uca1400_as_ci (10.10+).
+        /// "und-u-ks-level2" collation, so uniqueness / comparisons / upserts agree across providers. MariaDB: utf8mb4_uca1400_nopad_as_ci (10.10+, NO PAD like the case sensitive collations).
         /// Existing columns (ex: utf8mb4_unicode_ci, accent insensitive) are adopted as they are, the report notes the different semantics (Lossy).
         /// </summary>
         public String CharSetCollateCI { get; set; }
