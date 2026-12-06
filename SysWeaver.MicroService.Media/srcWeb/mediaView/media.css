@@ -431,6 +431,21 @@ Media-View.MediaChrome,
         background-color: transparent;
     }
 
+    /* A click in the center plays / pauses (only there): the hand says so */
+    Media-View.MediaChrome.MediaOverCenter {
+        cursor: pointer;
+    }
+
+    /* Gestures (swipe left / right, pinch zoom): the media handles the fingers (no page scroll or browser zoom over it), it follows them */
+    Media-View.MediaChrome.MediaGestures {
+        touch-action: none;
+    }
+
+    Media-View.MediaChrome.MediaGestures Media-AspectContainer {
+        transition: transform 0.2s ease, opacity 0.2s ease;
+        transform-origin: 50% 50%;
+    }
+
     /* Playing without activity: no mouse pointer over the media */
     Media-View.MediaChrome:not(.MediaChromeOn):not(.MediaPaused):not(.MediaAudioOnly) {
         cursor: none;
@@ -497,6 +512,11 @@ Media-View.MediaChrome,
 .media-bar-gap {
     flex: 1;
 }
+
+    /* A button that doesn't fit the bar (fitRow in media.js: the least important go first, the ⋮ menu has them all) */
+    .media-bar-row > .media-squeezed {
+        display: none;
+    }
 
 /* Bar buttons: white on the dark gradient, whatever the theme */
 .media-chrome .media-chrome-button {

@@ -42,6 +42,11 @@ namespace SysWeaver.AI
         readonly CachedValue<AiModels> ModelCache = new CachedValue<AiModels>(TimeSpan.FromMinutes(5));
 
         /// <summary>
+        /// Forget the cached models: the next GetLlmModels / GetImageModels fetches them again (ex: a local server loaded or added models)
+        /// </summary>
+        public void RefreshModels() => ModelCache.Clear();
+
+        /// <summary>
         /// Get the large language models (chat / text generation) available from the API (cached, updated at most every 5 minutes)
         /// </summary>
         /// <returns>The available models</returns>

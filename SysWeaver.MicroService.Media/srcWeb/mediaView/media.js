@@ -1913,7 +1913,9 @@
      * did not choose mute, a full page `<Media-NoAudio>` button ("Tap or click once to get audio!") un-mutes and plays on
      * click / Enter / Space (playback does not start before that).
      * @param {object} player - Player returned by CreatePlayer (needs `SetButtonState`).
-     * @param {{Muted: boolean, Loop: boolean}} [o] Instead of the stored preferences (ex: the `muted` / `loop` url options of MediaView.html).
+     * @param {{Muted: boolean, Loop: boolean, Paused: boolean}} [o] Instead of the stored preferences (ex: the `muted` / `loop` url options of
+     * MediaView.html); Paused: apply the preferences but don't start (ex: a page that shows the media it played before, `paused`): the sound
+     * is un-muted at once when the browser allows it, else by the first press or key in the page (the play button is one).
      * @returns {Promise<void>}
      */
     async function PlayWithPopup(player, o) {
@@ -1924,6 +1926,25 @@
             await player.Once();
         player.SetVolume(Prefs.Volume());
         const muted = o.Muted ?? Prefs.Muted();
+        if (o.Paused) {
+            if (player.HaveAudio && !muted) {
+                if (await MediaPlayerTools.CanUnMute())
+                    await player.UnMute();
+                else {
+                    //  The first gesture un-mutes (before the play button's own click handler plays)
+                    const gesture = async () => {
+                        document.removeEventListener("pointerdown", gesture, true);
+                        document.removeEventListener("keydown", gesture, true);
+                        await player.UnMute();
+                        player.SetButtonState();
+                    };
+                    document.addEventListener("pointerdown", gesture, true);
+                    document.addEventListener("keydown", gesture, true);
+                }
+            }
+            player.SetButtonState();
+            return;
+        }
         if (!player.HaveAudio) {
             if (player.CanPlay)
                 await player.Play();
@@ -2416,7 +2437,7 @@
 
     /**
      * Boot function of `MediaView.html`.
-     * URL params: `link`/`d` (required), `type`/`t`, `props` (JSON), `no_stats`, `no_controls`, `muted`, `loop` (start muted / looping instead of the stored preferences), `pos` (seconds to start at), `edit=false` (no "Edit" menu
+     * URL params: `link`/`d` (required), `type`/`t`, `props` (JSON), `no_stats`, `no_controls`, `muted`, `loop` (start muted / looping instead of the stored preferences), `pos` (seconds to start at), `paused` (ready at `pos`, not started), `edit=false` (no "Edit" menu
      * item / E key, which open the media in MediaEdit.html), `ctrl` (InterOp message prefix of a controlling editor). The media fills the `<Media-View>` grid (fill = false, automatic aspect, centered);
      * activating the media (click, Enter, Space) opens `MediaPreview.html?full&back&pos=...` in the same frame.
      * With `ctrl` the props are first requested from the editor and later `<ctrl>*` messages update the player:
@@ -2485,6 +2506,8 @@
                 const pd = await CreatePlayer(mview, type, data, mediaProps, true, before, !stats, false, 0, 0, 0.5, 0.5, !before);
                 if (!pd)
                     throw new Error(_TF("Failed to cache the media", "Error when a media file could not be loaded"));
+                //  The viewer's player, for a same origin page that frames the viewer (ex: its position when that page is left)
+                Sw.MediaView.Current = pd[0];
                 return pd;
             }
 
@@ -2630,6 +2653,23 @@
                     EndHud: U.Has("endhud") && !/^(false|0|no)$/i.test(U.Get("endhud") ?? ""),
                     Transparent: () => !!(mediaProps && mediaProps.Transparent),
                     FullPage: () => showFull(player),
+                    //  ?swipe: swipe left / right asks the page that frames the viewer for the next / previous media ("MediaSwipe")
+                    OnSwipe: U.Has("swipe") && !/^(false|0|no)$/i.test(U.Get("swipe") ?? "") && window.parent !== window
+                        ? step => Sw.Frame.PostParent("MediaSwipe", { Link: U.Get("link") ?? U.Get("d"), Step: step }) : null,
+                    //  ?zoom: pinch zoom (two fingers; Ctrl + wheel, a trackpad pinch)
+                    Zoom: U.Has("zoom") && !/^(false|0|no)$/i.test(U.Get("zoom") ?? ""),
+                    //  ?hostfull: full screen is the framing page's ("MediaFullScreen"); it marks the element it shows with data-sw-full
+                    HostFull: U.Has("hostfull") && !/^(false|0|no)$/i.test(U.Get("hostfull") ?? "") && window.frameElement ? {
+                        Toggle: () => Sw.Frame.PostParent("MediaFullScreen", { Link: U.Get("link") ?? U.Get("d") }),
+                        Is: () => {
+                            try {
+                                return !!window.frameElement.closest("[data-sw-full]");
+                            }
+                            catch {
+                                return false;
+                            }
+                        },
+                    } : null,
                     Info: () => ({
                         Type: type,
                         Link: type === MediaTypes.YouTube ? "https://www.youtube.com/watch?v=" + data
@@ -2724,7 +2764,11 @@
             //  `muted` / `loop` (ex: a background video of a page): instead of the visitor's stored preferences, which they don't change;
             //  `loop=false` (also 0 / no) plays once (ex: a play list that plays the next file at the end)
             const offFlag = k => /^(false|0|no)$/i.test(U.Get(k) ?? "");
-            await PlayWithPopup(player, { Muted: U.Has("muted") ? !offFlag("muted") : undefined, Loop: U.Has("loop") ? !offFlag("loop") : undefined });
+            //  `paused` (ex: the media player page showing the file it played before): ready at `pos`, not started
+            await PlayWithPopup(player, {
+                Muted: U.Has("muted") ? !offFlag("muted") : undefined, Loop: U.Has("loop") ? !offFlag("loop") : undefined,
+                Paused: U.Has("paused") && !offFlag("paused"),
+            });
         }
         catch (e) {
             //  An in-page error state with the reason and "Try again" (was a toast over an empty page)
@@ -3256,8 +3300,8 @@
          * @type {?function():void} Leaves it, null when not used.
          */
         let pseudoFull = null;
-        /** @returns {boolean} True in full screen (the Fullscreen api or pseudoFull). */
-        const isFull = () => Sw.FullScreen.Is() || !!pseudoFull;
+        /** @returns {boolean} True in full screen (the host's (o.HostFull), the Fullscreen api or pseudoFull). */
+        const isFull = () => o.HostFull ? !!o.HostFull.Is() : (Sw.FullScreen.Is() || !!pseudoFull);
         /** @returns {boolean} True when entered, false: a frame of another origin is in the way. */
         const enterPseudoFull = () => {
             const undo = [];
@@ -3288,6 +3332,11 @@
         window.addEventListener("pagehide", () => pseudoFull && pseudoFull());
 
         const toggleFull = async () => {
+            //  The host page shows its own element in full screen (ex: the media library: it stays full screen for the next file)
+            if (o.HostFull) {
+                o.HostFull.Toggle();
+                return;
+            }
             if (pseudoFull) {
                 pseudoFull();
                 return;
@@ -3617,14 +3666,43 @@
         });
         const title = el("span.media-title", { text: o.Title ? o.Title() : document.title });
         const top = el("div.media-top.media-chrome-part", null, title);
-        const bar = el("div.media-bar.media-chrome-part", null,
-            timeS.E,
-            el("div.media-bar-row", null,
-                playB.E, stopB.E, loopB.E,
-                muteB.E, volS.E,
-                timeE,
-                el("span.media-bar-gap"),
-                ctlB.E, statsB ? statsB.E : null, bgB.E, openB.E, fullB.E, moreB.E));
+        const row = el("div.media-bar-row", null,
+            playB.E, stopB.E, loopB.E,
+            muteB.E, volS.E,
+            timeE,
+            el("span.media-bar-gap"),
+            ctlB.E, statsB ? statsB.E : null, bgB.E, openB.E, fullB.E, moreB.E);
+        const bar = el("div.media-bar.media-chrome-part", null, timeS.E, row);
+        //  A narrow player (a phone): the buttons that don't fit go, the least important first (all of them are in the ⋮ menu too); Play,
+        //  Mute, the time, Full screen and the menu stay, then the row is made smaller (down to 60 %)
+        const squeeze = [volS.E, ctlB.E, loopB.E, openB.E, stopB.E, bgB.E, statsB ? statsB.E : null].filter(x => x);
+        let fitting = false;
+        const fitRow = () => {
+            if (fitting)
+                return;
+            fitting = true;
+            try {
+                row.style.zoom = "";
+                squeeze.forEach(x => x.classList.remove("media-squeezed"));
+                const over = () => row.scrollWidth > row.clientWidth + 0.5;
+                if (!row.clientWidth)
+                    return;
+                for (const x of squeeze) {
+                    if (!over())
+                        break;
+                    if (!x.hidden)
+                        x.classList.add("media-squeezed");
+                }
+                if (over())
+                    row.style.zoom = String(Math.max(0.6, Math.floor(row.clientWidth / row.scrollWidth * 100) / 100));
+            }
+            finally {
+                fitting = false;
+            }
+        };
+        new ResizeObserver(fitRow).observe(row);
+        //  (a button shown / hidden for the current player, a longer time text)
+        new MutationObserver(fitRow).observe(row, { subtree: true, attributes: true, attributeFilter: ["hidden"], childList: true, characterData: true });
         //  The sound controls and the speaker of a media without a picture follow the current player (update): a rebuild in the editor
         //  can add a picture (a sound with an effect) or a sound (an effect with a sound texture)
         const art = el("div.media-audio-art", { attrs: { "aria-hidden": "true" } }, Sw.Icon("IconMediaPreviewVolLoud"));
@@ -3644,8 +3722,17 @@
 
         let hideTimer = 0;
         const parts = [top, bar, panel, ctl ? ctl.E : null].filter(x => x);
-        /** @returns {boolean} True when the controls must stay (pointer on them, a focused control, a drag). */
-        const mustStay = () => parts.some(x => x.matches(":hover")) || timeS.Dragging || volS.Dragging || !!chrome.querySelector(":focus-visible")
+        //  The kind of the last pointer: touch keeps :hover on the last tapped element until the next tap elsewhere, so only a mouse
+        //  over the controls keeps them (else a tapped button would keep the bars up for good)
+        //  (tracked once per document, every chrome reads it)
+        if (!document.SwLastPointer) {
+            document.SwLastPointer = "mouse";
+            const track = e => document.SwLastPointer = e.pointerType || "mouse";
+            document.addEventListener("pointerdown", track, { capture: true, passive: true });
+            document.addEventListener("pointermove", track, { capture: true, passive: true });
+        }
+        /** @returns {boolean} True when the controls must stay (mouse on them, a focused control, a drag). */
+        const mustStay = () => (document.SwLastPointer === "mouse" && parts.some(x => x.matches(":hover"))) || timeS.Dragging || volS.Dragging || !!chrome.querySelector(":focus-visible")
             || moreB.E.getAttribute("aria-expanded") === "true" || !!view.querySelector(".sw-menu-host, .sw-popup, .sw-dialog");
         function hide() {
             clearTimeout(hideTimer);
@@ -3731,8 +3818,9 @@
         view.addEventListener("keydown", () => view.classList.remove("MediaPointerOut"));
         view.addEventListener("focusin", () => show());
 
-        //  The media itself: a click plays / pauses (a tap shows / hides the controls); a double click / tap on the left or right third
-        //  jumps 15 s back / forward (more taps in a row jump again), in the middle it toggles full screen
+        //  The media itself: a click in the center plays / pauses (elsewhere it only shows the controls; a tap shows / hides them); a
+        //  double click / tap on the left or right third jumps 15 s back / forward (more taps in a row jump again), in the middle it
+        //  toggles full screen
         const onMedia = ev => !ev.target.closest(".media-chrome-part, .media-stats-panel, .media-bigplay, " + SwOverlays);
         /** @returns {number} -1 = the left third, 1 = the right third, 0 = the middle. */
         const sideOf = ev => {
@@ -3740,13 +3828,203 @@
             const x = (ev.clientX - r.left) / Math.max(1, r.width);
             return x < 1 / 3 ? -1 : x > 2 / 3 ? 1 : 0;
         };
+        /** @returns {boolean} True in the center of the media (the middle third across, the middle half down): a click there plays / pauses. */
+        const inCenter = ev => {
+            const r = view.getBoundingClientRect();
+            const y = (ev.clientY - r.top) / Math.max(1, r.height);
+            return sideOf(ev) === 0 && y >= 0.25 && y <= 0.75;
+        };
+        //  The mouse pointer says where a click plays / pauses
+        view.addEventListener("pointermove", ev => {
+            if (ev.pointerType === "mouse")
+                view.classList.toggle("MediaOverCenter", onMedia(ev) && inCenter(ev));
+        });
+
+        //  Gestures on the media (touch and pen; both optional): swipe left / right (o.OnSwipe: the next / previous media; the media
+        //  follows the finger a little, a mostly sideways move of at least 60 px or a fast flick counts) and pinch zoom (o.Zoom: two
+        //  fingers zoom 1 - 5 x around their middle, one finger moves a zoomed media, back to 1 x it snaps home; Ctrl + wheel, a
+        //  trackpad pinch, zooms with the mouse). The tap that ends a gesture is no tap
+        let swiped = false;
+        if (o.OnSwipe || o.Zoom) {
+            view.classList.add("MediaGestures");
+            const MaxZoom = 5;
+            const media = () => view.querySelector("Media-AspectContainer");
+            /** The zoom (S, the middle moved by X / Y) and the swipe offset (Dx). */
+            const z = { S: 1, X: 0, Y: 0, Dx: 0 };
+            /** @param {boolean} [animate] Move smoothly (snapping back), else follow the fingers. */
+            const apply = animate => {
+                const m = media();
+                if (!m)
+                    return;
+                const plain = z.S === 1 && !z.X && !z.Y && !z.Dx;
+                m.style.transition = animate ? "" : "none";
+                m.style.transform = plain ? "" : "translate(" + (z.X + z.Dx) + "px, " + z.Y + "px) scale(" + z.S + ")";
+                m.style.opacity = z.Dx ? String(Math.max(0.4, 1 - Math.abs(z.Dx) / 600)) : "";
+                view.classList.toggle("MediaZoomed", z.S > 1);
+            };
+            /** Keep a zoomed media over the view (no empty side past its edge). */
+            const clamp = () => {
+                const r = view.getBoundingClientRect();
+                const mx = r.width * (z.S - 1) / 2;
+                const my = r.height * (z.S - 1) / 2;
+                z.X = Math.max(-mx, Math.min(mx, z.X));
+                z.Y = Math.max(-my, Math.min(my, z.Y));
+            };
+            /**
+             * Zoom to a scale around a point (the point stays where it is).
+             * @param {number} s The scale.
+             * @param {number} cx The point (client x).
+             * @param {number} cy The point (client y).
+             */
+            const zoomAt = (s, cx, cy) => {
+                s = Math.max(1, Math.min(MaxZoom, s));
+                const r = view.getBoundingClientRect();
+                const px = cx - (r.left + r.width / 2);
+                const py = cy - (r.top + r.height / 2);
+                z.X = px - (px - z.X) * s / z.S;
+                z.Y = py - (py - z.Y) * s / z.S;
+                z.S = s;
+                if (z.S <= 1.01) {
+                    z.S = 1;
+                    z.X = 0;
+                    z.Y = 0;
+                }
+                clamp();
+            };
+            /** @type {Map<number, {X: number, Y: number}>} The touches on the media. */
+            const pts = new Map();
+            let g = null;
+            const start = () => {
+                const a = [...pts.values()];
+                if (a.length >= 2 && o.Zoom) {
+                    const [p, q] = a;
+                    g = { Kind: "pinch", D: Math.max(1, Math.hypot(q.X - p.X, q.Y - p.Y)), S: z.S, Cx: (p.X + q.X) / 2, Cy: (p.Y + q.Y) / 2 };
+                }
+                else if (a.length === 1)
+                    g = { Kind: z.S > 1 ? "pan" : "swipe", X: a[0].X, Y: a[0].Y, Zx: z.X, Zy: z.Y, T: performance.now(), Moved: false };
+                else
+                    g = null;
+            };
+            view.addEventListener("pointerdown", ev => {
+                swiped = false;
+                if (ev.pointerType === "mouse" || !onMedia(ev) || timeS.Dragging || volS.Dragging)
+                    return;
+                pts.set(ev.pointerId, { X: ev.clientX, Y: ev.clientY });
+                start();
+            });
+            view.addEventListener("pointermove", ev => {
+                const pt = pts.get(ev.pointerId);
+                if (!pt || !g)
+                    return;
+                pt.X = ev.clientX;
+                pt.Y = ev.clientY;
+                if (g.Kind === "pinch") {
+                    const [p, q] = [...pts.values()];
+                    if (!q)
+                        return;
+                    const d = Math.hypot(q.X - p.X, q.Y - p.Y);
+                    const cx = (p.X + q.X) / 2;
+                    const cy = (p.Y + q.Y) / 2;
+                    //  The fingers' middle moves the media too
+                    z.X += cx - g.Cx;
+                    z.Y += cy - g.Cy;
+                    g.Cx = cx;
+                    g.Cy = cy;
+                    zoomAt(g.S * d / g.D, cx, cy);
+                    g.Moved = true;
+                    apply(false);
+                    return;
+                }
+                const dx = ev.clientX - g.X;
+                const dy = ev.clientY - g.Y;
+                if (g.Kind === "pan") {
+                    z.X = g.Zx + dx;
+                    z.Y = g.Zy + dy;
+                    clamp();
+                    g.Moved = g.Moved || Math.hypot(dx, dy) > 8;
+                    apply(false);
+                    return;
+                }
+                if (!o.OnSwipe)
+                    return;
+                //  Mostly down / up: not a swipe
+                if (Math.abs(dy) > 40 && Math.abs(dy) > Math.abs(dx)) {
+                    g = null;
+                    z.Dx = 0;
+                    apply(true);
+                    return;
+                }
+                if (Math.abs(dx) > 10) {
+                    z.Dx = dx * 0.5;
+                    apply(false);
+                }
+            });
+            const end = ev => {
+                if (!pts.has(ev.pointerId))
+                    return;
+                const last = pts.get(ev.pointerId);
+                pts.delete(ev.pointerId);
+                const was = g;
+                if (was && was.Kind === "pinch") {
+                    //  One finger stays: it moves the media on (no swipe after a pinch); the tap that ends it is no tap
+                    swiped = true;
+                    start();
+                    if (g && g.Kind === "swipe")
+                        g = null;
+                    apply(true);
+                    return;
+                }
+                g = null;
+                if (!was)
+                    return;
+                if (was.Kind === "pan") {
+                    swiped = was.Moved;
+                    apply(true);
+                    return;
+                }
+                z.Dx = 0;
+                apply(true);
+                if (ev.type === "pointercancel" || !o.OnSwipe)
+                    return;
+                const dx = last.X - was.X;
+                const dy = last.Y - was.Y;
+                const ms = performance.now() - was.T;
+                const far = Math.abs(dx) >= 60 || (Math.abs(dx) >= 30 && ms < 250);
+                if (!far || Math.abs(dx) < Math.abs(dy) * 1.5 || ms > 1000)
+                    return;
+                swiped = true;
+                //  Left = the next, right = the previous (like turning a page)
+                o.OnSwipe(dx < 0 ? 1 : -1);
+            };
+            view.addEventListener("pointerup", end);
+            view.addEventListener("pointercancel", end);
+            view.addEventListener("pointerleave", ev => {
+                if (ev.pointerType !== "mouse")
+                    end(ev);
+            });
+            //  Ctrl + wheel (a trackpad pinch, or Ctrl + the mouse wheel): zoom around the pointer
+            if (o.Zoom)
+                view.addEventListener("wheel", ev => {
+                    if (!ev.ctrlKey || !onMedia(ev))
+                        return;
+                    ev.preventDefault();
+                    zoomAt(z.S * Math.exp(-ev.deltaY * 0.01), ev.clientX, ev.clientY);
+                    apply(false);
+                }, { passive: false });
+        }
+
         let clickTimer = 0;
         let lastClick = 0;
         let lastSide = 0;
         let skipping = 0;
         view.addEventListener("click", ev => {
+            if (swiped) {
+                swiped = false;
+                return;
+            }
             if (pressedText || !onMedia(ev) || Sw.BadClick(ev) || (o.MediaClicks && !o.MediaClicks()))
                 return;
+            const center = inCenter(ev);
             const now = Date.now();
             const side = sideOf(ev);
             const touch = now - lastTouch < 800;
@@ -3783,7 +4061,8 @@
                         show();
                     return;
                 }
-                togglePlay();
+                if (center)
+                    togglePlay();
                 show();
             }, 300);
         });
@@ -4311,6 +4590,8 @@
         PreviewMain,
         SsHack,
         Ready: playerReady,
+        /** The player of MediaView.html (ViewMain; set when it is created or rebuilt, null before): GetPos(), Paused, Duration. */
+        Current: null,
         //  Shared with the media editor (mediaEdit.js, MediaEdit.html)
         LoadEditor,
         ReadMediaParams,

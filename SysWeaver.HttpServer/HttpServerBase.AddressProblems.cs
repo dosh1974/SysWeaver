@@ -238,7 +238,7 @@ namespace SysWeaver.Net
                     var ip = p.Ip ?? p.Key;
                     var sb = new StringBuilder();
                     //  The first line: a stable summary (it's what the problem log shows)
-                    sb.Append("Probe trap: ").Append(Escape(ip)).Append(" asked for ").Append(Code(FirstUrl)).Append("\n\n");
+                    sb.Append("Probe trap: ").Append(IpLink(ip)).Append(" asked for ").Append(Code(FirstUrl)).Append("\n\n");
                     var t = Server.ProbeTrap;
                     var ban = t?.Find(p.Key);
                     if (ban != null)
@@ -406,13 +406,21 @@ namespace SysWeaver.Net
         }
 
         /// <summary>
+        /// A markdown link from an address to the information about it (owner, location, abuse contact), the page of the "Look up IP" action
+        /// </summary>
+        /// <param name="ip">The address</param>
+        /// <returns>The markdown link</returns>
+        static String IpLink(String ip)
+            => String.Concat("[", MarkdownReportException.Escape(ip), "](", SysWeaver.Data.TableDataConsts.ExternalInfoRoot, "ip/", Uri.EscapeDataString(ip), ")");
+
+        /// <summary>
         /// The text of an intrusion on the problems page (markdown, the first line a summary)
         /// </summary>
         static String IntrusionMarkdown(IntrusionInfo info, String ip)
         {
             var sb = new StringBuilder();
             var errors = String.Equals(info.Kind, "errors", StringComparison.Ordinal);
-            sb.Append("Possible intrusion: ").Append(MarkdownReportException.Escape(ip))
+            sb.Append("Possible intrusion: ").Append(IpLink(ip))
                 .Append(errors ? " got error answers for " : " called tracked API's ")
                 .Append(errors ? info.UrlCount.ToString(CultureInfo.InvariantCulture) : info.Requests.ToString(CultureInfo.InvariantCulture))
                 .Append(errors ? " different urls" : " times")

@@ -436,6 +436,7 @@ flowchart LR
 | [SysWeaver.HttpTransformer.Svg](SysWeaver.HttpTransformer.Svg/README.md) | File transformer for the SysWeaver web server that minifies served SVG files with SysWeaver.Minifier.Svg, caching the results on disc. |
 | [SysWeaver.HttpTransformer.Translate](SysWeaver.HttpTransformer.Translate/README.md) | File transformer for the SysWeaver web server that translates served text files (e.g. HTML, JavaScript) into the session language with SysWeaver.FileTranslation, caching the results on disc. |
 | [SysWeaver.ReverseProxy](SysWeaver.ReverseProxy/README.md) | Expose web services on machines that are not reachable from the internet: a client on the private machine keeps outbound connections to a public SysWeaver server, which forwards incoming requests through them. |
+| [SysWeaver.BrowserRelay](SysWeaver.BrowserRelay/README.md) | Make the server's http requests through a user's browser page: server code (an ordinary `HttpClient`, ex: the AI services) reaches what the user's browser can reach (a local LLM) without exposing it to the internet. |
 | [SysWeaver.HttpBench](SysWeaver.HttpBench/README.md) | The HTTP bench service (`HttpBenchService`): performance tests a SysWeaver web server from a web page; many workers call a selection of public end points for a while, then a report shows the results as SysWeaver tables and charts, from the totals down to single requests. |
 | [SysWeaver.HttpBench.Core](SysWeaver.HttpBench.Core/README.md) | The test engine of the HTTP bench: the catalog of end points, the workers that call them, the metrics, the table rows of a report and the markdown report, with no web server, service manager or web api dependencies. Used by the bench service and the HttpBench console tool. |
 
@@ -513,6 +514,7 @@ flowchart LR
 |---|---|
 | [SysWeaver.Media](SysWeaver.Media/README.md) | Media fundamentals shared by the media-related services: media type classification, media information, image processing helpers built on ImageMagick, and the contracts for screenshot and web-thumbnail services. |
 | [SysWeaver.Media.Audio](SysWeaver.Media.Audio/README.md) | Audio file information (duration, format) and icons that picture the sound (style and colors from an analysis of its samples) using NAudio. |
+| [SysWeaver.Media.Font](SysWeaver.Media.Font/README.md) | Vector fonts without a renderer: TrueType / OpenType / WOFF2 glyph outlines, metrics and kerning (`SvgFont`), and the embedded brand fonts (`BrandFonts`). |
 | [SysWeaver.Media.Png](SysWeaver.Media.Png/README.md) | A managed PNG decoder and chunk reader/writer with no native dependencies. |
 | [SysWeaver.Media.Psd](SysWeaver.Media.Psd/README.md) | Reader/writer for Adobe Photoshop (PSD / PSB) files: layers, masks, channels, groups and image resources, plus helpers to decode RGB images and extract text layers. |
 | [SysWeaver.Media.Shader](SysWeaver.Media.Shader/README.md) | GLSL effects in the Effect Weaver format: parsing, the Ew snippet library, the optional vertex stage and the final WebGL program source. One implementation, so an effect loads the same way in every tool. Used by the media player through `MediaService.BuildEffect`. |

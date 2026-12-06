@@ -62,7 +62,7 @@ Some of the files are served as templates with `${Variable}` substitution (by de
   2. `Sw.Shell.App.Create()` builds header, menu and content, and loads the `User` and `Theme` menus, `auth/GetUser` and the `Default` menu;
   3. the optional `window.AppMain()` from `app/app.js`;
   4. the overlay is removed;
-  5. the initial content opens: the Base64 URL from `location.hash`, or the first main-menu item (Welcome or Home).
+  5. the initial content opens: the Base64 URL from `location.hash`, else the configured start page (`StartPage` / `AnonymousStartPage` of the web server parameters, the meta tags `sysweaver-start-page` / `sysweaver-anonymous-start-page`), else the first main-menu item (Welcome or Home).
 - Pages on the global names load `common/common.js` + `app/application.js` (GENERATED bundles that define the global names on top of Sw).
 - **Sw pages whose code also uses the global names** load the GENERATED bundle `sw/compat.js` after `sw/core.js` + `sw/ui.js` (+ `sw/shell.js`), and link `sw/compat.css` after `sw/ui.css` (+ `sw/shell.css`):
   ```html

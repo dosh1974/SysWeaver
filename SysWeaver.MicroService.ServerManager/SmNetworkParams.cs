@@ -43,7 +43,7 @@ namespace SysWeaver.MicroService
         /// <summary>
         /// An established connection must have been open for at least this many seconds to be flagged as an intruder
         /// </summary>
-        public int IntruderMinSeconds = 30;
+        public int IntruderMinSeconds = 300;
 
         /// <summary>
         /// A flagged address that is still connected is reported again (in the log and the audit log) after this many minutes

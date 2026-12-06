@@ -1,6 +1,7 @@
 using Anthropic;
 using Anthropic.Models.Messages;
 using System;
+using System.Net.Http;
 using System.Threading.Tasks;
 using SysWeaver.Chat;
 using SysWeaver.Data;
@@ -29,12 +30,25 @@ namespace SysWeaver.AI
         /// <param name="p">The parameters</param>
         /// <param name="msg">Optional message host</param>
         public AnthropicAiService(ServiceManager sm = null, AnthropicAiParams p = null, IMessageHost msg = null)
-            : this(sm, p ?? new AnthropicAiParams(), msg, 0)
+            : this(sm, p ?? new AnthropicAiParams(), msg, 0, null)
         {
         }
+
+        /// <summary>
+        /// Create the service with an own http client for its requests (ex: one that sends them through the user's browser,
+        /// SysWeaver.BrowserRelay). Not used by the service manager (manifests): create the service in code. The SDK disposes the client
+        /// with the service.
+        /// </summary>
+        /// <param name="p">The parameters, null to use the defaults</param>
+        /// <param name="httpClient">The http client of the requests (give it an infinite time out: NetworkTimeoutSeconds applies), null for the default</param>
+        public AnthropicAiService(AnthropicAiParams p, HttpClient httpClient)
+            : this(null, p ?? new AnthropicAiParams(), null, 0, httpClient)
+        {
+        }
+
         internal const String ServiceName = "Anthropic";
 
-        AnthropicAiService(ServiceManager sm, AnthropicAiParams p, IMessageHost msg, int _)
+        AnthropicAiService(ServiceManager sm, AnthropicAiParams p, IMessageHost msg, int _, HttpClient httpClient)
             : base(sm, p, msg, ServiceName, "claude-opus-5-5", null)
         {
             DefaultMaxTokens = Math.Max(1, p.DefaultMaxTokens);
@@ -47,9 +61,11 @@ namespace SysWeaver.AI
             //  If no api key is supplied, the client uses the ANTHROPIC_API_KEY environment variable (or other default credentials).
             InternalClient = new Lazy<IAnthropicClient>(IAnthropicClient () =>
             {
-                var c = String.IsNullOrEmpty(apiKey)
+                IAnthropicClient c = String.IsNullOrEmpty(apiKey)
                     ? new AnthropicClient { Timeout = timeout, MaxRetries = retries }
                     : new AnthropicClient { ApiKey = apiKey, Timeout = timeout, MaxRetries = retries };
+                if (httpClient != null)
+                    c = c.WithOptions(o => o with { HttpClient = httpClient });
                 return baseUrl == null ? c : c.WithOptions(o => o with { BaseUrl = baseUrl });
             });
         }

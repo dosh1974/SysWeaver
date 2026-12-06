@@ -25,6 +25,19 @@ namespace SysWeaver.AI
         public override string ToString() => String.Concat("End point: ", EndPoint.ToString().ToQuoted(), ", Workflow folder: ", WorkflowFolder.ToFilename());
 
         /// <summary>
+        /// Create a ComfyUI service with an own http client for its requests (ex: one that sends them through the user's browser,
+        /// SysWeaver.BrowserRelay). Not used by the service manager (manifests): create the service in code.
+        /// </summary>
+        /// <param name="p">The parameters</param>
+        /// <param name="httpClient">The http client of the requests (its time out applies to a workflow run), null for the default</param>
+        public ComfyUiService(ComfyUiParams p, HttpClient httpClient)
+            : this(null, p, null)
+        {
+            if (httpClient != null)
+                Http = httpClient;
+        }
+
+        /// <summary>
         /// Create a ComfyUI service
         /// </summary>
         /// <param name="sm">The service manager</param>

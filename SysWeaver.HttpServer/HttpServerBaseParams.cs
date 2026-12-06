@@ -303,6 +303,21 @@ namespace SysWeaver.Net
         /// </summary>
         public bool OptimizedSend;
 
+        /// <summary>
+        /// The page the application shell (index.html) opens for a signed in user (after signing in, and when the site is opened while signed in),
+        /// a local url relative to the site root, ex: "mediaPlayer/index.html". Null or empty: the first main menu item ("Home").
+        /// A deep link (the "#" of the shell) still wins, and the start page item stays in the menu.
+        /// Published to the shell as the template variable "Client.StartPage" (the meta tag "sysweaver-start-page" of index.html).
+        /// </summary>
+        public String StartPage;
+
+        /// <summary>
+        /// The page the application shell (index.html) opens when nobody is signed in, a local url relative to the site root, ex: "mediaPlayer/index.html"
+        /// (the page must be visible without signing in). Null or empty: the first main menu item ("Welcome").
+        /// Published to the shell as the template variable "Client.AnonymousStartPage" (the meta tag "sysweaver-anonymous-start-page" of index.html).
+        /// </summary>
+        public String AnonymousStartPage;
+
     }
 
 }

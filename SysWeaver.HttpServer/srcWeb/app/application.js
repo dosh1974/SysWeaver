@@ -4794,13 +4794,42 @@ window.Sw.Sources["shell/shell.js"] = "app/application.js";
         }
 
         /**
-         * Open the first main menu item (the start page: Welcome or Home).
+         * Open the start page: the configured one (StartUrl: the server's StartPage / AnonymousStartPage), else the first main menu item
+         * (Welcome or Home, which stays in the menu either way).
          */
         OpenFirst() {
             const t = this;
+            const u = t.StartUrl();
+            if (u) {
+                //  Its menu item when it has one (selected like a click on it), else the page itself
+                const m = t.Menu;
+                const item = m ? m.Entries.find(x => !x.Separator && x.HasAction && !x.Disabled && x.Url === u) : null;
+                if (item)
+                    t.Menu.Activate(item);
+                else
+                    t.Navigate(u);
+                return;
+            }
             const en = t.StartEntry();
             if (en)
                 t.Menu.Activate(en);
+        }
+
+        /**
+         * The configured start page of the shell: the meta tag "sysweaver-start-page" (signed in) or "sysweaver-anonymous-start-page" (nobody
+         * signed in) of index.html, set by the server parameters StartPage / AnonymousStartPage (template variables Client.StartPage /
+         * Client.AnonymousStartPage), checked like any content url (SafeContentUrl). A shell without the user button doesn't ask who is
+         * signed in (HaveUser undefined): the signed in one.
+         * @returns {string|null} The absolute url, or null for none (the first main menu item).
+         */
+        StartUrl() {
+            const t = this;
+            const meta = document.querySelector('meta[name="' + (t.HaveUser === false ? "sysweaver-anonymous-start-page" : "sysweaver-start-page") + '"]');
+            const v = meta ? (meta.getAttribute("content") || "").trim() : "";
+            //  (a page served without the template, ex: a file copy: the variable is still there)
+            if (!v || v.indexOf("${") >= 0)
+                return null;
+            return t.SafeContentUrl(v);
         }
 
         /**

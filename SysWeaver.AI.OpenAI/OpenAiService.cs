@@ -1,6 +1,8 @@
 using OpenAI;
 using System;
 using System.ClientModel;
+using System.ClientModel.Primitives;
+using System.Net.Http;
 using System.Threading.Tasks;
 using SysWeaver.Data;
 using SysWeaver.MicroService;
@@ -29,13 +31,24 @@ namespace SysWeaver.AI
         /// <param name="p">Service parameters, null to use the defaults</param>
         /// <param name="msg">Optional message host</param>
         public OpenAiService(ServiceManager sm = null, OpenAiParams p = null, IMessageHost msg = null)
-            : this(sm, p ?? new OpenAiParams(), msg, 0)
+            : this(sm, p ?? new OpenAiParams(), msg, 0, null)
+        {
+        }
+
+        /// <summary>
+        /// Create the service with an own http client for its requests (ex: one that sends them through the user's browser,
+        /// SysWeaver.BrowserRelay). Not used by the service manager (manifests): create the service in code.
+        /// </summary>
+        /// <param name="p">Service parameters, null to use the defaults</param>
+        /// <param name="httpClient">The http client of the requests (give it an infinite time out: NetworkTimeoutSeconds applies), null for the default</param>
+        public OpenAiService(OpenAiParams p, HttpClient httpClient)
+            : this(null, p ?? new OpenAiParams(), null, 0, httpClient)
         {
         }
 
         internal const String ServiceName = "OpenAI";
 
-        OpenAiService(ServiceManager sm, OpenAiParams p, IMessageHost msg, int _)
+        OpenAiService(ServiceManager sm, OpenAiParams p, IMessageHost msg, int _, HttpClient httpClient)
             : base(sm, p, msg, ServiceName, "gpt-4.1", "dall-e-3", "gpt-image-2")
         {
             msg = Msg;
@@ -52,6 +65,8 @@ namespace SysWeaver.AI
                 UserAgentApplicationId = String.IsNullOrEmpty(p.UserAgentApplicationId) ? null : p.UserAgentApplicationId,
                 NetworkTimeout = TimeSpan.FromSeconds(Math.Max(5, p.NetworkTimeoutSeconds)),
             };
+            if (httpClient != null)
+                Options.Transport = new HttpClientPipelineTransport(httpClient);
             var tokenCache = EnvInfo.MakeAbsoulte(PathTemplate.Resolve(p.TokenCacheFolder ?? @"$(CommonApplicationData)/SysWeaver_Tiktoken/"));
             PathExt.EnsureFolderExist(tokenCache);
             TikToken.PBEFileDirectory = tokenCache;

@@ -174,7 +174,7 @@ namespace SysWeaver.MicroService
         }
 
         /// <summary>
-        /// The first line of a markdown report as plain text (for the log): without the escapes, the bold markers and the code span ticks
+        /// The first line of a markdown report as plain text (for the log): without the escapes, the bold markers, the code span ticks and the link urls (a link is its text)
         /// </summary>
         /// <param name="markdown">The markdown</param>
         /// <returns>The first line as text</returns>
@@ -185,13 +185,32 @@ namespace SysWeaver.MicroService
             var nl = markdown.IndexOfAny(LineBreaks);
             var s = nl < 0 ? markdown : markdown.Substring(0, nl);
             var sb = new StringBuilder(s.Length);
+            //  The "](url)" part of the current link, skipped
+            int linkFrom = -1, linkTo = -1;
             for (int i = 0; i < s.Length; ++i)
             {
                 var ch = s[i];
+                if (i == linkFrom)
+                {
+                    i = linkTo;
+                    linkFrom = -1;
+                    continue;
+                }
                 if ((ch == '\\') && (i + 1 < s.Length) && (s[i + 1] > ' ') && (s[i + 1] < 128) && !Char.IsAsciiLetterOrDigit(s[i + 1]))
                 {
                     sb.Append(s[++i]);
                     continue;
+                }
+                if ((ch == '[') && (linkFrom < 0))
+                {
+                    var close = s.IndexOf("](", i + 1, StringComparison.Ordinal);
+                    var end = close < 0 ? -1 : s.IndexOf(')', close + 2);
+                    if (end > 0)
+                    {
+                        linkFrom = close;
+                        linkTo = end;
+                        continue;
+                    }
                 }
                 if ((ch == '`') || ((ch == '*') && (i + 1 < s.Length) && (s[i + 1] == '*')))
                 {

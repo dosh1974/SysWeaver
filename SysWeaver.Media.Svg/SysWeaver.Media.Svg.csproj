@@ -13,18 +13,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="srcData\Barlow-Medium.ttf">
-      <LogicalName>SvgIconExample.Fonts.%(Filename)%(Extension)</LogicalName>
-    </EmbeddedResource>
-    <EmbeddedResource Include="srcData\Barlow-Regular.ttf">
-      <LogicalName>SvgIconExample.Fonts.%(Filename)%(Extension)</LogicalName>
-    </EmbeddedResource>
-    <EmbeddedResource Include="srcData\SairaSemiCondensed-SemiBold.ttf">
-      <LogicalName>SvgIconExample.Fonts.%(Filename)%(Extension)</LogicalName>
-    </EmbeddedResource>
-  </ItemGroup>
-
-  <ItemGroup>
     <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.156.1" />
     <PackageReference Include="Svg.Skia" Version="5.2.3" />
     <PackageReference Include="WaterTrans.GlyphLoader" Version="1.2.2" />
@@ -33,24 +21,13 @@
   <ItemGroup>
     <ProjectReference Include="..\SysWeaver.Common\SysWeaver.Common.csproj" />
     <ProjectReference Include="..\SysWeaver.Compression\SysWeaver.Compression.csproj" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <Folder Include="data\" />
+    <!-- SvgFont, BrandFonts and the embedded fonts -->
+    <ProjectReference Include="..\SysWeaver.Media.Font\SysWeaver.Media.Font.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <!-- The generated icon example checks the contrast of the internal mark designs -->
     <InternalsVisibleTo Include="SvgIconExample" />
   </ItemGroup>
-
-	<Target Name="EmbedLocal" BeforeTargets="BeforeBuild" DependsOnTargets="EmbedLocalInputs" Inputs="$(EmbedLocalInputsFile)" Outputs="$(EmbedLocalStamp)">
-		<Exec Command="..\_tools\compress\Compress.exe -Methods br .\srcData\*+ .\data" />
-		<ItemGroup>
-			<EmbeddedResource Include="data\**\*.br" Visible="false" />
-			<EmbeddedResource Include="data\**\*.ttf" Visible="false" />
-		</ItemGroup>
-		<Touch Files="$(EmbedLocalStamp)" AlwaysCreate="true" />
-	</Target>
 
 </Project>

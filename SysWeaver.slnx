@@ -68,6 +68,7 @@
   <Project Path="SysWeaver.AI/SysWeaver.AI.csproj" />
   <Project Path="SysWeaver.AspHttpServer/SysWeaver.AspHttpServer.csproj" />
   <Project Path="SysWeaver.Auth.Core/SysWeaver.Auth.Core.csproj" />
+  <Project Path="SysWeaver.BrowserRelay/SysWeaver.BrowserRelay.csproj" />
   <Project Path="SysWeaver.Chat.MySql/SysWeaver.Chat.MySql.csproj" />
   <Project Path="SysWeaver.Chat/SysWeaver.Chat.csproj" />
   <Project Path="SysWeaver.CommandLine/SysWeaver.CommandLine.csproj" />
@@ -101,6 +102,7 @@
   <Project Path="SysWeaver.Map/SysWeaver.Map.csproj" />
   <Project Path="SysWeaver.Math/SysWeaver.Math.csproj" />
   <Project Path="SysWeaver.Media.Audio/SysWeaver.Media.Audio.csproj" />
+  <Project Path="SysWeaver.Media.Font/SysWeaver.Media.Font.csproj" />
   <Project Path="SysWeaver.Media.Png/SysWeaver.Media.Png.csproj" />
   <Project Path="SysWeaver.Media.Psd/SysWeaver.Media.Psd.csproj" />
   <Project Path="SysWeaver.Media.Shader/SysWeaver.Media.Shader.csproj" />

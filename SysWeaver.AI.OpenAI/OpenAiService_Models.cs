@@ -14,7 +14,7 @@ namespace SysWeaver.AI
         static readonly String[] ImageModelPrefixes = ["dall-e", "gpt-image", "chatgpt-image"];
 
         /// <summary>
-        /// Model id prefixes of large language models
+        /// Model id prefixes of large language models (OpenAI's own server; other servers' models are not filtered by name)
         /// </summary>
         static readonly String[] LlmModelPrefixes = ["gpt-", "chatgpt-", "o1", "o3", "o4", "codex-"];
 
@@ -43,6 +43,9 @@ namespace SysWeaver.AI
         protected override async Task<AiModels> FetchModels()
         {
             var r = await new OpenAIClient(ApiKey, Options).GetOpenAIModelClient().GetModelsAsync().ConfigureAwait(false);
+            //  OpenAI's own server: only the known chat model families; other (compatible) servers name their models freely (LM Studio, Ollama: "qwen3-8b", "llama3.2")
+            var ep = Options.Endpoint;
+            var openAi = ep == null || ep.Host.EndsWith("openai.com", StringComparison.OrdinalIgnoreCase);
             List<AiLlmModel> llms = new();
             List<AiImageModel> images = new();
             foreach (var m in r.Value)
@@ -61,7 +64,7 @@ namespace SysWeaver.AI
                     });
                     continue;
                 }
-                if (!StartsWithAny(id, LlmModelPrefixes))
+                if (openAi && !StartsWithAny(id, LlmModelPrefixes))
                     continue;
                 if (ContainsAny(id, NonLlmModelParts))
                     continue;

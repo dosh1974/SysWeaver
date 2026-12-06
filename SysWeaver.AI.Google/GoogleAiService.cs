@@ -2,6 +2,7 @@ using Google.GenAI;
 using Google.GenAI.Types;
 using System;
 using System.Linq;
+using System.Net.Http;
 using System.Text;
 using System.Threading.Tasks;
 using SysWeaver.Chat;
@@ -31,12 +32,24 @@ namespace SysWeaver.AI
         /// <param name="p">The parameters</param>
         /// <param name="msg">Optional message host</param>
         public GoogleAiService(ServiceManager sm = null, GoogleAiParams p = null, IMessageHost msg = null)
-            : this(sm, p ?? new GoogleAiParams(), msg, 0)
+            : this(sm, p ?? new GoogleAiParams(), msg, 0, null)
         {
         }
+
+        /// <summary>
+        /// Create the service with an own http client for its requests (ex: one that sends them through the user's browser,
+        /// SysWeaver.BrowserRelay). Not used by the service manager (manifests): create the service in code.
+        /// </summary>
+        /// <param name="p">The parameters, null to use the defaults</param>
+        /// <param name="httpClient">The http client of the requests (give it an infinite time out: NetworkTimeoutSeconds applies), null for the default</param>
+        public GoogleAiService(GoogleAiParams p, HttpClient httpClient)
+            : this(null, p ?? new GoogleAiParams(), null, 0, httpClient)
+        {
+        }
+
         internal const String ServiceName = "Google";
 
-        GoogleAiService(ServiceManager sm, GoogleAiParams p, IMessageHost msg, int _)
+        GoogleAiService(ServiceManager sm, GoogleAiParams p, IMessageHost msg, int _, HttpClient httpClient)
             : base(sm, p, msg, ServiceName, "gemini-3.8-flash", "gemini-3.1-flash-lite-image", "gemini-3.1-flash-lite-image")
         {
             DefaultTier = p.DefaultTier;
@@ -57,7 +70,8 @@ namespace SysWeaver.AI
                 apiKey: String.IsNullOrEmpty(apiKey) ? null : apiKey,
                 project: project,
                 location: location,
-                httpOptions: httpOptions));
+                httpOptions: httpOptions,
+                clientOptions: httpClient == null ? null : new ClientOptions { HttpClientFactory = () => httpClient }));
         }
 
         readonly Lazy<Client> InternalClient;

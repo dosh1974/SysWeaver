@@ -19,9 +19,32 @@ namespace SysWeaver.Net
 
         /// <summary>
         /// Static template variables: the "Key=Value" pairs from <see cref="HttpServerBaseParams.Variables"/> and the application colors ("Color.Background", "Color.Color", "Color.Acc1", "Color.Acc2")
-        /// and the web client options ("Client.OptimizedSend": "true" / "false", see <see cref="HttpServerBaseParams.OptimizedSend"/>).
+        /// and the web client options ("Client.OptimizedSend": "true" / "false", see <see cref="HttpServerBaseParams.OptimizedSend"/>; "Client.StartPage" and
+        /// "Client.AnonymousStartPage", see <see cref="HttpServerBaseParams.StartPage"/>).
         /// </summary>
         readonly IReadOnlyDictionary<String, String> TempVars;
+
+
+        /// <summary>
+        /// Check a start page of the shell (<see cref="HttpServerBaseParams.StartPage"/>, <see cref="HttpServerBaseParams.AnonymousStartPage"/>):
+        /// a local url relative to the site root (no scheme, no "//", no leading "/" or "\"); anything else is ignored with a warning.
+        /// </summary>
+        /// <param name="msg">Where to warn</param>
+        /// <param name="name">The name of the parameter</param>
+        /// <param name="url">The url</param>
+        /// <returns>The url, or "" for none</returns>
+        static String LocalStartPage(IMessageHost msg, String name, String url)
+        {
+            url = url?.Trim();
+            if (String.IsNullOrEmpty(url))
+                return "";
+            if (url[0] == '/' || url[0] == '\\' || url.IndexOf(':') >= 0 || url.AsSpan().IndexOfAny('<', '>', '"') >= 0)
+            {
+                msg?.AddMessage(MessageLevels.Warning, $"{Prefix}{name} must be a local url relative to the site root (ex: \"mediaPlayer/index.html\"), found \"{url}\", the first main menu item is used!");
+                return "";
+            }
+            return url;
+        }
 
 
         /// <summary>

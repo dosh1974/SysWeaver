@@ -55,7 +55,7 @@ The connections are read every `Network.UpdateSeconds` (default 5) with `NetConn
 
 ### Intruder alerts
 
-Only when an `IIpLocation` service is available (and `Network.IntruderAlerts`, default true). Every `Network.IntruderCheckSeconds` (10) an Internet address is flagged when it has an established connection older than `Network.IntruderMinSeconds` (30) on a port that isn't allowed, and neither the address nor its country is allowed (an unknown country is never allowed).
+Only when an `IIpLocation` service is available (and `Network.IntruderAlerts`, default true). Every `Network.IntruderCheckSeconds` (10) an Internet address is flagged when it has an established connection older than `Network.IntruderMinSeconds` (300, 5 minutes) on a port that isn't allowed, and neither the address nor its country is allowed (an unknown country is never allowed).
 
 - The port of a connection is the local port of an incoming connection and the remote port of an outgoing one, so allowing 443 covers both the web server and browsing.
 - A flagged address is a problem (the *Problems* table of the service manager, source "Intruder alert &lt;ip&gt;"), a warning in the log and an audit entry (group "ServerManager", `ServerManager/IntruderAlert`, a system event without a user). It's reported again after `Network.IntruderRepeatMinutes` (60) while it stays connected.

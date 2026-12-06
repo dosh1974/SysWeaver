@@ -9,7 +9,7 @@ using WaterTrans.GlyphLoader;
 namespace SysWeaver.Media
 {
     /// <summary>
-    /// A font (TrueType / OpenType) used to convert text to svg paths (see <see cref="SvgPath.GetSvgTextPaths(string, SvgFont, double, int)"/>).
+    /// A font (TrueType / OpenType) used to convert text to svg paths (see <c>SvgPath.GetSvgTextPaths</c> in SysWeaver.Media.Svg).
     /// Some free fonts are embedded (the static properties), other fonts are loaded from files and cached.
     /// </summary>
     public sealed partial class SvgFont
@@ -139,7 +139,7 @@ namespace SysWeaver.Media
         /// <param name="weight">The font weight, ex: "bold", may be null</param>
         /// <param name="extraFontFolders">Additional folders to search first (null entries are ignored)</param>
         /// <returns>The best matching font (the file with the highest rank among the files whose name contains a word of <paramref name="family"/>),
-        /// or null if no such font file was found (callers choose their own fallback, ex: <see cref="SvgCanvas.RasterizeText"/> uses <see cref="BrandFonts.BarlowRegular"/>)</returns>
+        /// or null if no such font file was found (callers choose their own fallback, ex: <c>SvgCanvas.RasterizeText</c> in SysWeaver.Media.Svg uses <see cref="BrandFonts.BarlowRegular"/>)</returns>
         public static SvgFont GetOrCreate(String family, String style, String weight, params String[] extraFontFolders)
         {
             var key = String.Join('\n', family, weight, style);

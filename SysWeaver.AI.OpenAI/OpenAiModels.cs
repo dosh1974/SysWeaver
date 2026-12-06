@@ -169,6 +169,7 @@ namespace SysWeaver.AI
 
         /// <summary>
         /// Get the chat completions tool of an API agnostic tool
+        /// (strict null: the SDK leaves it out, unlike the responses tool)
         /// </summary>
         internal static ChatTool GetChatTool(AiTool tool)
             => tool.Tool.GetApiTool(f => ChatTool.CreateFunctionTool(f.FunctionName, f.FunctionDescription, f.FunctionParameters, f.FunctionSchemaIsStrict));
@@ -245,9 +246,10 @@ namespace SysWeaver.AI
 
         /// <summary>
         /// Get the responses tool of an API agnostic tool
+        /// (strict never null: the SDK sends "strict": null, OpenAI takes it as false, compatible servers refuse it: LM Studio "Invalid input, tools.0")
         /// </summary>
         internal static ResponseTool GetResponseTool(AiTool tool)
-            => tool.Tool.GetApiTool<ResponseTool>(f => ResponseTool.CreateFunctionTool(f.FunctionName, f.FunctionParameters, f.FunctionSchemaIsStrict, f.FunctionDescription));
+            => tool.Tool.GetApiTool<ResponseTool>(f => ResponseTool.CreateFunctionTool(f.FunctionName, f.FunctionParameters, f.FunctionSchemaIsStrict ?? false, f.FunctionDescription));
 
         static ResponseImageDetailLevel ToResponseDetail(bool highDetail) => highDetail ? ResponseImageDetailLevel.High : ResponseImageDetailLevel.Auto;
 

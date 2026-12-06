@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>SysWeaver.Media</RootNamespace>
+    <GenerateDocumentationFile>True</GenerateDocumentationFile>
+    <NoWarn>1701;1702;1591</NoWarn>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <Features>runtime-async=on</Features>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="WaterTrans.GlyphLoader" Version="1.2.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SysWeaver.Compression\SysWeaver.Compression.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Folder Include="data\" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- SvgBitmapRenderer uses the embedded Barlow Regular as its fallback typeface -->
+    <InternalsVisibleTo Include="SysWeaver.Media.Svg" />
+  </ItemGroup>
+
+	<Target Name="EmbedLocal" BeforeTargets="BeforeBuild" DependsOnTargets="EmbedLocalInputs" Inputs="$(EmbedLocalInputsFile)" Outputs="$(EmbedLocalStamp)">
+		<Exec Command="..\_tools\compress\Compress.exe -Methods br .\srcData\*+ .\data" />
+		<ItemGroup>
+			<EmbeddedResource Include="data\**\*.br" Visible="false" />
+			<EmbeddedResource Include="data\**\*.ttf" Visible="false" />
+		</ItemGroup>
+		<Touch Files="$(EmbedLocalStamp)" AlwaysCreate="true" />
+	</Target>
+
+</Project>

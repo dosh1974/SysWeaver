@@ -442,7 +442,7 @@ FodyWeavers.xsd
 /SysWeaver.HttpServer/web
 /SysWeaver.LanguageIdentifier.FastText/data
 /SysWeaver.Map/data
-/SysWeaver.Media.Svg/data
+/SysWeaver.Media.Font/data
 /SysWeaver.MicroService.Auth/web
 /SysWeaver.MicroService.Avatar/data
 /SysWeaver.MicroService.ChartJs/web

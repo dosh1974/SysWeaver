@@ -197,6 +197,9 @@ namespace SysWeaver.Net
             vars["Color.Acc2"] = cols.Acc4;
             //  Web client options (published in the templated app/manifest.json), see HttpServerBaseParams.OptimizedSend
             vars["Client.OptimizedSend"] = p.OptimizedSend ? "true" : "false";
+            //  The start pages of the shell (meta tags of index.html), see HttpServerBaseParams.StartPage / AnonymousStartPage
+            vars["Client.StartPage"] = LocalStartPage(msg, nameof(p.StartPage), p.StartPage);
+            vars["Client.AnonymousStartPage"] = LocalStartPage(msg, nameof(p.AnonymousStartPage), p.AnonymousStartPage);
             TempVars = vars.Freeze();
 
             var varGroups = TempVarGroups;
