@@ -100,8 +100,11 @@ namespace SysWeaver.MicroService
             => (m == null) || String.IsNullOrEmpty(m.Body) || String.IsNullOrEmpty(m.Subject);
 
         /// <inheritdoc />
-        public Task Send(UserManagerComOps ops, ManagedLanguageMessages messages, String target, Dictionary<String, String> vars, String system)
+        public async Task<String> Send(UserManagerComOps ops, ManagedLanguageMessages messages, String target, Dictionary<String, String> vars, String system, bool onlyIfCheap = false)
         {
+            //  No cheap e-mail path is known (yet): e-mail is sent by the plain "Email" coms
+            if (onlyIfCheap)
+                return null;
             bool haveLang = messages != null;
             var m = haveLang ? messages.GetMail(ops) : Messages[(int)ops];
             //  Localized message folders without the forced reset template use the reset template
@@ -139,14 +142,17 @@ namespace SysWeaver.MicroService
             vars["[Header]"] = header;
             vars["[Footer]"] = footer;
             m.GetMessage(out var subject, out var body, vars);
-            return Email.SendEmail(new OutgoingEmailMessage { Email = target, Subject = subject, Body = body, IsHtml = m.IsHtml, System = system });
+            await Email.SendEmail(new OutgoingEmailMessage { Email = target, Subject = subject, Body = body, IsHtml = m.IsHtml, System = system }).ConfigureAwait(false);
+            return UserManagerComKinds.Email;
         }
 
 
 
         /// <inheritdoc />
-        public Task Send(String message, ManagedLanguageMessages messages, String target, Dictionary<String, String> vars, String system, params ManagedLanguageMessages[] fallbacks)
+        public async Task<String> Send(String message, ManagedLanguageMessages messages, String target, Dictionary<String, String> vars, String system, bool onlyIfCheap, params ManagedLanguageMessages[] fallbacks)
         {
+            if (onlyIfCheap)
+                return null;
             ManagedMailMessage get(String mm)
             {
                 var m = messages?.GetMail(mm);
@@ -191,7 +197,8 @@ namespace SysWeaver.MicroService
             vars["[Header]"] = header;
             vars["[Footer]"] = footer;
             m.GetMessage(out var subject, out var body, vars);
-            return Email.SendEmail(new OutgoingEmailMessage { Email = target, Subject = subject, Body = body, IsHtml = m.IsHtml, System = system });
+            await Email.SendEmail(new OutgoingEmailMessage { Email = target, Subject = subject, Body = body, IsHtml = m.IsHtml, System = system }).ConfigureAwait(false);
+            return UserManagerComKinds.Email;
         }
 
 

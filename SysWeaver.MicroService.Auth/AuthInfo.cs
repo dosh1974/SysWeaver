@@ -51,6 +51,14 @@ namespace SysWeaver.MicroService
         public String[] Tokens { get; set; }
 
         /// <summary>
+        /// How long ago (seconds) the user signed in to this session, or last confirmed who it is (its password with Api/auth/Confirm, or a passkey);
+        /// -1 if unknown (no user or an API key; header auth signs in on each request, so it is about 0). A page asks for the password or a passkey before an account take over change (add / remove
+        /// a passkey, delete the account) when this is older than it allows; the server refuses such changes after HttpServerBaseParams.ConfirmSeconds (428).
+        /// GetUser is cached for a few seconds: ask with a reload for an exact value, and still handle the 428.
+        /// </summary>
+        public double SessionSeconds { get; set; } = -1;
+
+        /// <summary>
         /// Only set by a failed <see cref="LoginService.Login"/>: the user id and password were correct, but the user must choose a new password
         /// first (ex: an administrator forced a password reset). No user is signed in; the instructions were sent to <see cref="SentTo"/>
         /// (the short code works in this session, see auth/ResetPassword.html).

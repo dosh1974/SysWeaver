@@ -8,7 +8,9 @@
  *    the plain password never leaves the browser.
  *    New passwords are sent as NewHash = Sw.Auth.PasswordHash(newPassword, salt).
  *  - Token arguments: the long token of an e-mail / text message link or the short code stored in the HTTP session.
- *  - "Message senders" post 0 and return the targets (e-mails / phone numbers) a message was sent to, or null.
+ *  - "Message senders" post 0 and return the targets (e-mails / phone numbers) a message was sent to, or null. Each target is prefixed
+ *    with the kind of channel that sent it: "Email:a@b.com", "Text:+46 70 1234567" or "WhatsApp:+46 70 1234567" (Sw.UserManager.SentTo
+ *    splits one).
  *  - Successful sign ins (AddUser, ResetPassword) are remembered in sessionStorage["SysWeaver.User"].
  *
  * Loading: classic `defer` script after ../sw/core.js (or common/common.js) and Auth.js (MicroService.Auth).
@@ -61,6 +63,16 @@
     const UM = Sw.UserManager = {
         UserName: userName,
         /**
+         * Split a target returned by a message sender into the kind of channel and the address.
+         * @param {string} target Ex: "Email:a@b.com", "Text:+46 70 1234567", "WhatsApp:+46 70 1234567".
+         * @returns {{Kind: string, Target: string}} Kind "Email", "Text" or "WhatsApp" ("" for a target without a known prefix, Target is then the whole value).
+         */
+        SentTo(target) {
+            const s = String(target ?? "");
+            const m = /^(Email|Text|WhatsApp):(.*)$/s.exec(s);
+            return m ? { Kind: m[1], Target: m[2] } : { Kind: "", Target: s };
+        },
+        /**
          * Change the password of the signed in user (proof of the current one).
          * @param {string} user User id. @param {string} password Current password. @param {string} newPassword New password.
          * @returns {Promise<boolean>} True if changed.
@@ -69,6 +81,27 @@
             const p = await A.Proof(user, password);
             return await A.Call("SetPassword", { OneTimePad: p.OneTimePad, ClientProof: p.ClientProof, ClientNonce: p.ClientNonce, NewHash: await A.PasswordHash(T(newPassword), p.Salt) });
         },
+        /**
+         * Change the password of the signed in user, confirmed with a passkey (the Proof of Sw.PassKey.Verify, single use, 2 minutes).
+         * @param {string} user User id. @param {string} passKeyProof The passkey proof. @param {string} newPassword New password.
+         * @returns {Promise<boolean>} True if changed.
+         */
+        async SetPasswordWithPassKey(user, passKeyProof, newPassword) {
+            const sp = await A.SaltPad(user);
+            return await A.Call("SetPassword", { PassKeyProof: passKeyProof, NewHash: await A.PasswordHash(T(newPassword), sp[0]) });
+        },
+        /**
+         * Remove the password of the signed in user at once (no message), confirmed with the current password.
+         * @param {string} user User id. @param {string} password Current password.
+         * @returns {Promise<boolean>} True if removed (409: no password).
+         */
+        RemovePassword: (user, password) => withProof("RemovePassword", user, password),
+        /**
+         * Remove the password of the signed in user at once (no message), confirmed with a passkey (the Proof of Sw.PassKey.Verify).
+         * @param {string} passKeyProof The passkey proof.
+         * @returns {Promise<boolean>} True if removed (409: no password).
+         */
+        RemovePasswordWithPassKey: passKeyProof => A.Call("RemovePassword", { PassKeyProof: passKeyProof }),
         /** @returns {Promise<object>} The policy of new passwords (GetCreatePasswordPolicy). */
         CreatePolicy: () => A.CreatePolicy(),
         /**
@@ -151,6 +184,24 @@
         AddPhone: token => A.Call("AddPhone", token),
         /** @param {string} user User. @param {string} password Password. @returns {Promise<string[]>} Restore instruction targets. */
         DeletePhone: (user, password) => withProof("DeletePhone", user, password),
+        /**
+         * The proof calls above confirmed with a passkey instead of the current password (the Proof of Sw.PassKey.Verify: single use,
+         * 2 minutes, this sign in only). Same arguments with the passkey proof in place of user + password.
+         */
+        WithPassKey: {
+            /** @param {string} proof Passkey proof. @param {string} email E-mail. @returns {Promise<string[]>} Targets. */
+            SendAddEmailRequest: (proof, email) => A.Call("SendAddEmailRequest", { PassKeyProof: proof, Email: T(email) }),
+            /** @param {string} proof Passkey proof. @param {string} email E-mail. @returns {Promise<string[]>} Targets. */
+            SendChangeEmailRequest: (proof, email) => A.Call("SendChangeEmailRequest", { PassKeyProof: proof, Email: T(email) }),
+            /** @param {string} proof Passkey proof. @returns {Promise<string[]>} Restore instruction targets. */
+            DeleteEmail: proof => A.Call("DeleteEmail", { PassKeyProof: proof }),
+            /** @param {string} proof Passkey proof. @param {string} phone Phone. @returns {Promise<string[]>} Targets. */
+            SendAddPhoneRequest: (proof, phone) => A.Call("SendAddPhoneRequest", { PassKeyProof: proof, Phone: T(phone) }),
+            /** @param {string} proof Passkey proof. @param {string} phone Phone. @returns {Promise<string[]>} Targets. */
+            SendChangePhoneRequest: (proof, phone) => A.Call("SendChangePhoneRequest", { PassKeyProof: proof, Phone: T(phone) }),
+            /** @param {string} proof Passkey proof. @returns {Promise<string[]>} Restore instruction targets. */
+            DeletePhone: proof => A.Call("DeletePhone", { PassKeyProof: proof }),
+        },
         /** @param {string} name Nick name. @returns {Promise<boolean>} True if changed (pages of the user may refresh). */
         SetNickName: name => A.Call("SetNickName", name),
         /** @param {string} lang ISO 639-1 [-ISO 3166] code. @returns {Promise<boolean>} True if changed. */

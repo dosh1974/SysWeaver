@@ -126,13 +126,17 @@ namespace SysWeaver.MicroService
 
 
         /// <summary>
-        /// The prefered order of communication with a user, comma separated.
+        /// The prefered order of communication with a user, comma separated: the first one that sends the message is used (one that fails or
+        /// can't be used tries the next).
         /// Corresponding coms service must be available and the user must have the corresponding info (email or phone number) for an communication attempt to be made.
         /// If null or empty, the messages are sent to all communication channels.
         /// Valid strings:
         /// - Email
         /// - WhatsApp
         /// - Sms
+        /// A name followed by + (ex: "WhatsApp+") uses that coms only if it is cheap now (onlyIfCheap, ex: a WhatsApp reply inside an open
+        /// customer service window, which is free); the same coms may come again later without + as a paid fallback.
+        /// Ex: "WhatsApp+, Email, WhatsApp, Sms": a free WhatsApp reply, else e-mail, else a WhatsApp (template) message, else SMS.
         /// </summary>
         public String ComsOrder = "Email, WhatsApp, Sms";
 

@@ -468,7 +468,8 @@ namespace SysWeaver.TextMessage
                     if (res.Failure == TextMessageFailures.NotOnChannel)
                         SetNotOnChannel(r, digits);
                     last = res;
-                    if (FallbackOn.Contains(res.Failure))
+                    //  Not cheap (OnlyIfCheap) is never final: another route may send it cheaply
+                    if ((res.Failure == TextMessageFailures.NotCheap) || FallbackOn.Contains(res.Failure))
                         continue;
                     return res;
                 }

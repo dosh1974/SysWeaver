@@ -130,6 +130,7 @@ namespace SysWeaver.MicroService
         /// </summary>
         /// <param name="context">Context, handled internally</param>
         /// <returns>An array of communication targets that instructions was sent to</returns>
+        /// <exception cref="ConfirmRequiredException">428: the user must confirm who it is first (Api/auth/Confirm or a passkey), see HttpServerBaseParams.ConfirmSeconds</exception>
         [WebApi]
         [WebApiAuth]
         public async Task<String[]> SendDeleteUserRequest(HttpServerRequest context)
@@ -137,6 +138,7 @@ namespace SysWeaver.MicroService
             var user = context.Session.Auth.AuthContext as DbUser;
             if (user == null)
                 throw new NoUserLoggedInException();
+            context.Server.ThrowIfNotConfirmed(context.Session);
             var id = user.Id;
             List<String> targets;
             await using (var c = await DbGetAsync().ConfigureAwait(false))
@@ -248,14 +250,20 @@ namespace SysWeaver.MicroService
         /// <param name="request">Parameters</param>
         /// <param name="context">Context, handled internally</param>
         /// <returns>True when the password was changed (never false: failures throw)</returns>
-        /// <exception cref="AuthenticationFailedException">400: the request is not from the signed in user, the one time pad is invalid or has expired, or the current password is wrong</exception>
+        /// <remarks>The current password can be replaced by a passkey proof (<see cref="AutheticatedRequest.PassKeyProof"/>); the new hash is then made with
+        /// the salt of GetUserSalt.</remarks>
+        /// <exception cref="AuthenticationFailedException">400: the request is not from the signed in user, the one time pad (or passkey proof) is invalid or has expired, the current password is wrong, or there is no new password</exception>
+        /// <exception cref="UserDontHavePassword">The user has no password to change (passkey proof)</exception>
+        /// <exception cref="SamePasswordException">409: the new password is the current password</exception>
         [WebApi]
         [WebApiAuth]
         [WebApiAudit(AuditGroup)]
         [WebApiAuditFilterParams(nameof(AuditInputFilter_SetPassword))]
         public async Task<bool> SetPassword(SetPasswordRequest request, HttpServerRequest context)
         {
-            var user = ValidatePasswordRequestData(request, context);
+            if (String.IsNullOrEmpty(request?.NewHash))
+                throw new AuthenticationFailedException();
+            var user = ValidateOwnProof(request, context, out var passKey);
             if (user == null)
                 throw new AuthenticationFailedException();
             await using var c = await DbGetAsync().ConfigureAwait(false);
@@ -263,8 +271,17 @@ namespace SysWeaver.MicroService
             await using var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
             var id = user.Id;
             var authData = await c.FirstOrDefaultAsync<DbAuthPassword>(x => x.UserId == id).ConfigureAwait(false);
-            if (!ValidatePasswordRequestPassword(request, authData))
+            if (passKey)
+            {
+                if (!IsUsablePassword(authData))
+                    throw new UserDontHavePassword();
+            }
+            else if (!ValidatePasswordRequestPassword(request, authData))
                 throw new AuthenticationFailedException();
+            //  The new hash is made with the current salt (both paths), so the current password can be recognized
+            if (IsSamePassword(authData, request.NewHash))
+                throw new SamePasswordException();
+            UseOwnPassKeyProof(request, context, passKey, id);
             SetPasswordHash(authData, request.NewHash);
             authData.MustResetPassword = false;
             await c.UpdateAsync(authData, x => new { x.ScramSalt, x.ScramIterations, x.StoredKey, x.MustResetPassword }).ConfigureAwait(false);
@@ -273,8 +290,85 @@ namespace SysWeaver.MicroService
             await tr.CommitAsync().ConfigureAwait(false);
             //  The other sessions of the user signed in with the old password (or may be an attacker's): signed out, this one stays
             var n = SignOutUser(context, id, "Your password was changed: sign in again", true);
-            Manager.AddMessage(MessageLevels.Info, $"User #{id} changed their password, {n} other session(s) signed out");
+            Manager.AddMessage(MessageLevels.Info, $"User #{id} changed their password{(passKey ? " (confirmed with a passkey)" : "")}, {n} other session(s) signed out");
             return true;
+        }
+
+        /// <summary>
+        /// Remove the password of the signed in user at once (no message round trip), confirmed with the current password or a passkey proof
+        /// (<see cref="AutheticatedRequest.PassKeyProof"/>). The user then signs in with a passkey (or resets the password).
+        /// </summary>
+        /// <param name="request">The proof of the current password, or a passkey proof</param>
+        /// <param name="context">Context, handled internally</param>
+        /// <returns>True when the password was removed (never false: failures throw)</returns>
+        /// <exception cref="AuthenticationFailedException">400: the request is not from the signed in user, the proof is invalid or has expired, or the current password is wrong</exception>
+        /// <exception cref="UserDontHavePassword">The user has no password</exception>
+        [WebApi]
+        [WebApiAuth]
+        [WebApiAudit(AuditGroup)]
+        [WebApiAuditFilterParams(nameof(AuditInputFilter_Authenticated))]
+        public async Task<bool> RemovePassword(AutheticatedRequest request, HttpServerRequest context)
+        {
+            var user = ValidateOwnProof(request, context, out var passKey);
+            if (user == null)
+                throw new AuthenticationFailedException();
+            var id = user.Id;
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
+            {
+                //  MIGRATION: isolation (old BeginTransactionAsync ran at REPEATABLE READ, DbTxMode.Snapshot keeps REPEATABLE READ): this transaction reads, then writes based on what it read
+                await using var tr = await c.BeginAsync(DbTxMode.Snapshot).ConfigureAwait(false);
+                await ThrowIfDisabled(c, id).ConfigureAwait(false);
+                var authData = await c.FirstOrDefaultAsync<DbAuthPassword>(x => x.UserId == id).ConfigureAwait(false);
+                if (!IsUsablePassword(authData))
+                    throw new UserDontHavePassword();
+                if ((!passKey) && !ValidatePasswordRequestPassword(request, authData))
+                    throw new AuthenticationFailedException();
+                UseOwnPassKeyProof(request, context, passKey, id);
+                await c.DeleteAsync<DbAuthPassword>(x => x.UserId == id).ConfigureAwait(false);
+                await RevokeOnEvent(c, id, AccountEvents.PasswordRemoved).ConfigureAwait(false);
+                await tr.CommitAsync().ConfigureAwait(false);
+            }
+            //  The other sessions of the user may have signed in with the removed password (or be an attacker's): signed out, this one stays
+            var n = SignOutUser(context, id, "Your password was removed: sign in again", true);
+            Manager.AddMessage(MessageLevels.Info, $"User #{id} removed their password{(passKey ? " (confirmed with a passkey)" : "")}, {n} other session(s) signed out");
+            context.Session.InvalidateCache();
+            return true;
+        }
+
+        /// <summary>
+        /// Check who a password proof request is from: the proof of the current password (the one time pad is used up here, the password itself
+        /// must be checked with <see cref="ValidatePasswordRequestPassword"/>) or a passkey proof (checked here, NOT used up: the caller must call
+        /// <see cref="UseOwnPassKeyProof"/> once every check that can refuse the request has passed, right before the change).
+        /// </summary>
+        /// <param name="request">The request</param>
+        /// <param name="context">Context</param>
+        /// <param name="passKey">True if a passkey proof was used (and is valid when a user is returned)</param>
+        /// <returns>The signed in user, null when the request isn't from it or the passkey proof is invalid</returns>
+        DbUser ValidateOwnProof(AutheticatedRequest request, HttpServerRequest context, out bool passKey)
+        {
+            passKey = !String.IsNullOrEmpty(request?.PassKeyProof);
+            if (!passKey)
+                return request == null ? null : ValidatePasswordRequestData(request, context);
+            var auth = context?.Session?.Auth;
+            var user = auth?.AuthContext as DbUser;
+            if ((user == null) || (GetOwnUid(auth) != user.Id))
+                return null;
+            return CheckPassKeyProof(request.PassKeyProof, user.Id, auth, false) ? user : null;
+        }
+
+        /// <summary>
+        /// Use up the passkey proof of a request checked with <see cref="ValidateOwnProof"/> (nothing to do for a current password proof).
+        /// Call it after every check that can refuse the request and before the change: a refused request keeps the proof usable.
+        /// </summary>
+        /// <param name="request">The request</param>
+        /// <param name="context">Context</param>
+        /// <param name="passKey">The passKey value of <see cref="ValidateOwnProof"/></param>
+        /// <param name="userId">The id of the user that ValidateOwnProof returned</param>
+        /// <exception cref="AuthenticationFailedException">The proof was used up in the meantime (by another request) or has expired</exception>
+        void UseOwnPassKeyProof(AutheticatedRequest request, HttpServerRequest context, bool passKey, long userId)
+        {
+            if (passKey && !CheckPassKeyProof(request.PassKeyProof, userId, context?.Session?.Auth, true))
+                throw new AuthenticationFailedException();
         }
 
 
@@ -604,6 +698,39 @@ namespace SysWeaver.MicroService
         }
 
         /// <summary>
+        /// Make a link token to choose a password or a passkey for a user, nothing is sent: an add password token when the user has no password, else a
+        /// reset password token. Open "auth/ResetPassword.html?" + the url encoded token (or use it with <see cref="GetNewPasswordData"/> and <see cref="ResetPassword"/>).
+        /// <para>Only one live token per user and kind: a newer one revokes the older (the link in an earlier message stops working).</para>
+        /// <para>For a caller that knows the user owns one of the account's com targets (ex: a text message from the user's phone that gets the link in its reply).</para>
+        /// </summary>
+        /// <param name="userId">The user id</param>
+        /// <param name="lifetime">How long the token works</param>
+        /// <returns>The token</returns>
+        /// <exception cref="UserDoNotExistException">No such user</exception>
+        public async Task<String> CreatePasswordToken(long userId, TimeSpan lifetime)
+        {
+            DbUser user;
+            bool hasPassword;
+            await using (var c = await DbGetAsync().ConfigureAwait(false))
+            {
+                user = await GetDbUser(c, userId).ConfigureAwait(false);
+                if (user == null)
+                    throw new UserDoNotExistException(userId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                //  A disabled account gets no working link
+                await ThrowIfDisabled(c, userId).ConfigureAwait(false);
+                hasPassword = IsUsablePassword(await c.FirstOrDefaultAsync<DbAuthPassword>(x => x.UserId == userId).ConfigureAwait(false));
+            }
+            var tokens = await AddAction(new InternalNewPasswordData
+            {
+                NickName = user.NickName,
+                UserName = user.UserName,
+                UserId = userId,
+                Salt = AuthTools.GetRandomSalt(),
+            }, hasPassword ? DbAction.ResetPassword : DbAction.AddPassword, UserSubject(userId), DateTime.UtcNow + lifetime).ConfigureAwait(false);
+            return tokens.Item1;
+        }
+
+        /// <summary>
         /// Set a new password for a user, using the action token received in an communication
         /// </summary>
         /// <param name="login">Parameters</param>
@@ -790,6 +917,7 @@ namespace SysWeaver.MicroService
         /// </summary>
         /// <param name="context">Context, handled internally</param>
         /// <returns>An array of communication targets that instructions was sent to</returns>
+        /// <exception cref="ConfirmRequiredException">428: the user must confirm who it is first (Api/auth/Confirm or a passkey), see HttpServerBaseParams.ConfirmSeconds</exception>
         [WebApi]
         [WebApiAuth]
         public async Task<String[]> SendDeletePasswordRequest(HttpServerRequest context)
@@ -797,6 +925,7 @@ namespace SysWeaver.MicroService
             var user = context.Session.Auth.AuthContext as DbUser;
             if (user == null)
                 throw new NoUserLoggedInException();
+            context.Server.ThrowIfNotConfirmed(context.Session);
             var id = user.Id;
             List<String> targets;
             await using (var c = await DbGetAsync().ConfigureAwait(false))
@@ -884,6 +1013,8 @@ namespace SysWeaver.MicroService
         /// <returns>An array of communication targets that instructions was sent to</returns>
         [WebApi]
         [WebApiAuth]
+        [WebApiAudit(AuditGroup)]
+        [WebApiAuditFilterParams(nameof(AuditInputFilter_SetEmail))]
         public Task<String[]> SendAddEmailRequest(SetEmailRequest newEmail, HttpServerRequest context)
             => InternalAddChangeEmailRequest(newEmail, false, context);
 
@@ -895,6 +1026,8 @@ namespace SysWeaver.MicroService
         /// <returns>An array of communication targets that instructions was sent to</returns>
         [WebApi]
         [WebApiAuth]
+        [WebApiAudit(AuditGroup)]
+        [WebApiAuditFilterParams(nameof(AuditInputFilter_SetEmail))]
         public Task<String[]> SendChangeEmailRequest(SetEmailRequest newEmail, HttpServerRequest context)
             => InternalAddChangeEmailRequest(newEmail, true, context);
 
@@ -964,18 +1097,19 @@ namespace SysWeaver.MicroService
 
         async Task<String[]> InternalAddChangeEmailRequest(SetEmailRequest request, bool isChanged, HttpServerRequest context)
         {
-            var user = ValidatePasswordRequestData(request, context);
-            if (user == null)
-                throw new AuthenticationFailedException();
+            //  A passkey proof is used up only after every check below has passed (a refused request keeps it usable)
             var newEmail = request.Email?.Trim();
             var am = AuthMan;
             am.ValidateEmailAddress(newEmail);
+            var user = ValidateOwnProof(request, context, out var passKey);
+            if (user == null)
+                throw new AuthenticationFailedException();
             var userId = user.Id;
             List<String> targets;
             await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
                 var authData = await c.FirstOrDefaultAsync<DbAuthPassword>(x => x.UserId == userId).ConfigureAwait(false);
-                if (!ValidatePasswordRequestPassword(request, authData))
+                if ((!passKey) && !ValidatePasswordRequestPassword(request, authData))
                     throw new AuthenticationFailedException();
                 targets = await GetUserComTargets(c, userId).ConfigureAwait(false);
                 var existingEmail = targets.FirstOrDefault(x => am.ValidateEmailAddress(x, false));
@@ -992,6 +1126,7 @@ namespace SysWeaver.MicroService
                 if (await FindDbEmail(c, newEmail).ConfigureAwait(false) != null)
                     throw new EmailInUseException(newEmail);
             }
+            UseOwnPassKeyProof(request, context, passKey, userId);
 
             var now = DateTime.UtcNow;
             var tokens = await AddAction(new InternalNewEmailData
@@ -1025,9 +1160,10 @@ namespace SysWeaver.MicroService
         [WebApi]
         [WebApiAuth]
         [WebApiAudit(AuditGroup)]
+        [WebApiAuditFilterParams(nameof(AuditInputFilter_Authenticated))]
         public async Task<String[]> DeleteEmail(AutheticatedRequest request, HttpServerRequest context)
         {
-            var user = ValidatePasswordRequestData(request, context);
+            var user = ValidateOwnProof(request, context, out var passKey);
             if (user == null)
                 throw new AuthenticationFailedException();
             var userId = user.Id;
@@ -1039,7 +1175,7 @@ namespace SysWeaver.MicroService
             await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
                 var authData = await c.FirstOrDefaultAsync<DbAuthPassword>(x => x.UserId == userId).ConfigureAwait(false);
-                if (!ValidatePasswordRequestPassword(request, authData))
+                if ((!passKey) && !ValidatePasswordRequestPassword(request, authData))
                     throw new AuthenticationFailedException();
                 targets = await GetUserComTargets(c, userId).ConfigureAwait(false);
                 emailTarget = targets.FirstOrDefault(x => am.ValidateEmailAddress(x, false));
@@ -1048,6 +1184,7 @@ namespace SysWeaver.MicroService
 //                if (targets.Count <= 1)
 //                    throw new CantDeleteLastUserCom();
             }
+            UseOwnPassKeyProof(request, context, passKey, userId);
             var now = DateTime.UtcNow;
             var tokens = await AddAction(new InternalNewEmailData
             {
@@ -1221,6 +1358,8 @@ namespace SysWeaver.MicroService
         /// <returns>An array of communication targets that instructions was sent to</returns>
         [WebApi]
         [WebApiAuth]
+        [WebApiAudit(AuditGroup)]
+        [WebApiAuditFilterParams(nameof(AuditInputFilter_SetPhone))]
         public Task<String[]> SendAddPhoneRequest(SetPhoneRequest newPhone, HttpServerRequest context)
             => InternalAddChangePhoneRequest(newPhone, false, context);
 
@@ -1232,24 +1371,27 @@ namespace SysWeaver.MicroService
         /// <returns>An array of communication targets that instructions was sent to</returns>
         [WebApi]
         [WebApiAuth]
+        [WebApiAudit(AuditGroup)]
+        [WebApiAuditFilterParams(nameof(AuditInputFilter_SetPhone))]
         public Task<String[]> SendChangePhoneRequest(SetPhoneRequest newPhone, HttpServerRequest context)
             => InternalAddChangePhoneRequest(newPhone, true, context);
 
 
         async Task<String[]> InternalAddChangePhoneRequest(SetPhoneRequest request, bool isChanged, HttpServerRequest context)
         {
-            var user = ValidatePasswordRequestData(request, context);
-            if (user == null)
-                throw new AuthenticationFailedException();
+            //  A passkey proof is used up only after every check below has passed (a refused request keeps it usable)
             var newPhone = request.Phone?.Trim();
             var am = AuthMan;
             am.ValidatePhoneNumber(ref newPhone);
+            var user = ValidateOwnProof(request, context, out var passKey);
+            if (user == null)
+                throw new AuthenticationFailedException();
             var id = user.Id;
             List<String> targets;
             await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
                 var authData = await c.FirstOrDefaultAsync<DbAuthPassword>(x => x.UserId == id).ConfigureAwait(false);
-                if (!ValidatePasswordRequestPassword(request, authData))
+                if ((!passKey) && !ValidatePasswordRequestPassword(request, authData))
                     throw new AuthenticationFailedException();
                 targets = await GetUserComTargets(c, id).ConfigureAwait(false);
                 var existingPhone = targets.FirstOrDefault(x => am.ValidatePhoneNumber(ref x, false));
@@ -1266,6 +1408,7 @@ namespace SysWeaver.MicroService
                 if (await FindDbPhone(c, newPhone).ConfigureAwait(false) != null)
                     throw new PhoneInUseException(newPhone);
             }
+            UseOwnPassKeyProof(request, context, passKey, id);
 
             var now = DateTime.UtcNow;
             var tokens = await AddAction(new InternalNewPhoneData
@@ -1299,9 +1442,10 @@ namespace SysWeaver.MicroService
         [WebApi]
         [WebApiAuth]
         [WebApiAudit(AuditGroup)]
+        [WebApiAuditFilterParams(nameof(AuditInputFilter_Authenticated))]
         public async Task<String[]> DeletePhone(AutheticatedRequest request, HttpServerRequest context)
         {
-            var user = ValidatePasswordRequestData(request, context);
+            var user = ValidateOwnProof(request, context, out var passKey);
             if (user == null)
                 throw new AuthenticationFailedException();
             var userId = user.Id;
@@ -1313,7 +1457,7 @@ namespace SysWeaver.MicroService
             await using (var c = await DbGetAsync().ConfigureAwait(false))
             {
                 var authData = await c.FirstOrDefaultAsync<DbAuthPassword>(x => x.UserId == userId).ConfigureAwait(false);
-                if (!ValidatePasswordRequestPassword(request, authData))
+                if ((!passKey) && !ValidatePasswordRequestPassword(request, authData))
                     throw new AuthenticationFailedException();
                 targets = await GetUserComTargets(c, userId).ConfigureAwait(false);
                 phoneTarget = targets.FirstOrDefault(x => am.ValidatePhoneNumber(ref x, false));
@@ -1322,6 +1466,7 @@ namespace SysWeaver.MicroService
                 //                if (targets.Count <= 1)
                 //                    throw new CantDeleteLastUserCom();
             }
+            UseOwnPassKeyProof(request, context, passKey, userId);
             var now = DateTime.UtcNow;
             var tokens = await AddAction(new InternalNewPhoneData
             {

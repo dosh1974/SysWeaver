@@ -143,6 +143,15 @@ namespace SysWeaver.Net
         public String[] PassKeyRoles;
 
         /// <summary>
+        /// How long (seconds) after the user signed in, or last confirmed who it is (its password with Api/auth/Confirm, or a passkey with
+        /// Api/auth/passkey/Verify), the session may make the changes that take over an account without asking again: add a passkey (also with a
+        /// QR code), remove a passkey, ask to delete the account or the password. Older sessions get 428 "Confirm it is you" (<see cref="ConfirmRequiredException"/>)
+        /// and the page asks for the password or a passkey first. Someone at an unlocked, signed in device can then not add their own passkey.
+        /// 0 or less never asks (not recommended). The default is 120 (2 minutes).
+        /// </summary>
+        public int ConfirmSeconds = 120;
+
+        /// <summary>
         /// If non-null, the page (relative to the site root) to redirect to when a protected resource is requested without any auth.
         /// {0} is replaced with the url encoded original url (the query string of the redirect is removed if the original resource isn't a ".html" page).
         /// If null, a 401 response is sent instead.

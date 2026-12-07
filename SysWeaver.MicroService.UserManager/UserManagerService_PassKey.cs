@@ -71,6 +71,62 @@ namespace SysWeaver.MicroService
         /// <inheritdoc/>
         public override TimeSpan PassKeyShareTokenLifeTime => SharePasswordTimeout;
 
+        /// <summary>
+        /// How long a passkey proof (<see cref="GetPassKeyProof"/>) can be used
+        /// </summary>
+        static readonly TimeSpan PassKeyProofLifeTime = TimeSpan.FromMinutes(2);
+
+        sealed class PassKeyProofEntry
+        {
+            public long UserId;
+            /// <summary>The sign in (session authorization) that verified the passkey: the proof works in that session only</summary>
+            public Authorization Auth;
+            public DateTime Expires;
+        }
+
+        /// <summary>
+        /// The passkey proofs, keyed by the SHA256 of the proof, kept in memory only
+        /// </summary>
+        readonly FastMemCache<String, PassKeyProofEntry> PassKeyProofs = new FastMemCache<String, PassKeyProofEntry>(x => x.Expires, StringComparer.Ordinal);
+
+        static String PassKeyProofKey(String proof)
+            => Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(proof)));
+
+        /// <inheritdoc/>
+        /// <remarks><see cref="SetPassword"/> and <see cref="RemovePassword"/> accept the proof (<see cref="AutheticatedRequest.PassKeyProof"/>) in place of the
+        /// current password, once, within 2 minutes (PassKey/Verify checked that the passkey belongs to the signed in user).</remarks>
+        public override Task<String> GetPassKeyProof(Authorization user, String credentialId)
+        {
+            var id = GetOwnUid(user);
+            if (id == 0)
+                return TaskExt.NullStringTask;
+            for (; ; )
+            {
+                var proof = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+                if (PassKeyProofs.TryAdd(PassKeyProofKey(proof), new PassKeyProofEntry { UserId = id, Auth = user, Expires = DateTime.UtcNow + PassKeyProofLifeTime }))
+                    return Task.FromResult(proof);
+            }
+        }
+
+        /// <summary>
+        /// Check a passkey proof of a user, and use it up when asked to. A request first checks the proof (consume false), then makes every
+        /// check that can refuse it, and uses the proof up (consume true) only right before the change: a refused request leaves the proof usable.
+        /// </summary>
+        /// <param name="proof">The proof (<see cref="GetPassKeyProof"/>)</param>
+        /// <param name="userId">The user that must own it</param>
+        /// <param name="auth">The authorization of the calling session (the proof is bound to the sign in that verified the passkey)</param>
+        /// <param name="consume">True to use the proof up (only one caller can: the removal is atomic)</param>
+        /// <returns>True if the proof is valid (and, with consume, was used up by this call), false if it is unknown, expired, of another user or of another session</returns>
+        bool CheckPassKeyProof(String proof, long userId, Authorization auth, bool consume)
+        {
+            if (String.IsNullOrEmpty(proof) || (proof.Length > 64) || (userId == 0))
+                return false;
+            var key = PassKeyProofKey(proof);
+            if (!(PassKeyProofs.TryGet(key, out var p) && (p != null) && (p.Expires > DateTime.UtcNow) && (p.UserId == userId) && ReferenceEquals(p.Auth, auth)))
+                return false;
+            return (!consume) || PassKeyProofs.Remove(key);
+        }
+
         PassKeyData ToData(DbAuthPassKey p)
             => p == null ? null : new PassKeyData
             {

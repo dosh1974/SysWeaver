@@ -324,6 +324,9 @@ namespace SysWeaver.TextMessage
                 throw new Exception("No phone number supplied!");
             if (!message.Allows(Channel))
                 return message.Failed(Channel, TextMessageFailures.NotOnChannel, "The message doesn't allow the SMS channel");
+            //  SMS is never cheap
+            if (message.OnlyIfCheap)
+                return message.Failed(Channel, TextMessageFailures.NotCheap, "SMS is not a cheap channel");
             PhonePrefix.GetValidatedPhoneNumber(out var name, out var isoCountry, out var pre, out var num, phone);
             phone = String.Join(' ', pre, num);
             var digits = GetDigits(phone);

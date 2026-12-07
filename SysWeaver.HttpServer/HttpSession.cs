@@ -335,6 +335,7 @@ namespace SysWeaver.Net
                 {
                     Volatile.Write(ref InternalSignInPassKey, null);
                     Interlocked.Exchange(ref InternalSignedIn, 0);
+                    Interlocked.Exchange(ref InternalConfirmed, 0);
                     InternalWithhold = null;
                     InternalWithheld = null;
                 }
@@ -441,6 +442,37 @@ namespace SysWeaver.Net
         }
 
         long InternalSignedIn;
+
+        /// <summary>
+        /// When the current user last proved who it is (UTC ticks): when it signed in (<see cref="SignedInTicks"/>), or later confirmed it with its password
+        /// or a passkey (<see cref="SetConfirmed"/>), 0 if no user signed in interactively. See <see cref="HttpServerBase.IsConfirmed"/>.
+        /// </summary>
+        public long ConfirmedTicks => Math.Max(Interlocked.Read(ref InternalSignedIn), Interlocked.Read(ref InternalConfirmed));
+
+        /// <summary>
+        /// The signed in user just proved who it is again (its password or a passkey, not a sign in): account take over changes are allowed for
+        /// <see cref="HttpServerBaseParams.ConfirmSeconds"/> from now (see <see cref="HttpServerBase.IsConfirmed"/>). Nothing is done without a signed in user.
+        /// The sign in time (<see cref="SignedInTicks"/>, <see cref="HttpServerBaseParams.MaxSignInHours"/>) is not changed.
+        /// </summary>
+        /// <param name="userGuid">The Guid of the user that proved who it is: nothing is done if the session's user is another one now (ex: another tab
+        /// signed in someone else while the proof was checked), or is an API key</param>
+        /// <returns>True if the session's user is now confirmed</returns>
+        public bool SetConfirmed(String userGuid)
+        {
+            lock (AuthLock)
+            {
+                var a = InternalAuth;
+                if ((a == null) || a.IsApiKey || (userGuid == null) || !String.Equals(a.Guid, userGuid, StringComparison.Ordinal))
+                    return false;
+                Interlocked.Exchange(ref InternalConfirmed, DateTime.UtcNow.Ticks);
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// When the current user last confirmed who it is (<see cref="SetConfirmed"/>, UTC ticks), 0 for never; cleared when the user changes
+        /// </summary>
+        long InternalConfirmed;
 
         /// <summary>
         /// When the session was last used (in a request)

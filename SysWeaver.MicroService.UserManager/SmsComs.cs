@@ -58,6 +58,17 @@ namespace SysWeaver.MicroService
 
         readonly ITextMessageSender TextSender;
 
+        /// <summary>
+        /// Send a text and tell how it went: a failed result (not on the channel, not cheap, refused etc) is not sent (null), the channel the
+        /// provider used is the kind (a router may use another channel than this coms is named after)
+        /// </summary>
+        async Task<String> SendText(String target, String body, String system, bool onlyIfCheap)
+        {
+            var res = await TextSender.Send(new OutgoingTextMessage { PhoneNumber = target, Text = body, System = system, OnlyIfCheap = onlyIfCheap }).ConfigureAwait(false);
+            if ((res == null) || (res.Status == TextMessageStatuses.Failed))
+                return null;
+            return UserManagerComKinds.FromChannel(res.Channel, UserManagerComKinds.Text);
+        }
         /// <inheritdoc />
         public bool CleanAndValidate(ref String target)
         {
@@ -74,16 +85,23 @@ namespace SysWeaver.MicroService
         }
 
 
+        /// <summary>
+        /// True if a template is missing: none, or an optional template of a localized folder that has no file (an empty body).
+        /// </summary>
+        static bool IsMissing(ManagedTextMessage m)
+            => (m == null) || String.IsNullOrEmpty(m.Body);
+
         /// <inheritdoc />
-        public Task Send(UserManagerComOps ops, ManagedLanguageMessages messages, String target, Dictionary<String, String> vars, String system)
+        public Task<String> Send(UserManagerComOps ops, ManagedLanguageMessages messages, String target, Dictionary<String, String> vars, String system, bool onlyIfCheap = false)
         {
             bool haveLang = messages != null;
             var m = haveLang ? messages.GetText(ops) : Messages[(int)ops];
             //  Localized message folders without the forced reset template use the reset template
-            if ((m == null) && haveLang && (ops == UserManagerComOps.ForcedResetPassword))
+            if (IsMissing(m) && haveLang && (ops == UserManagerComOps.ForcedResetPassword))
                 m = messages.GetText(UserManagerComOps.ResetPassword);
             //  Localized message folders without the account exists notice use the built in template
-            if ((m == null) && haveLang && (ops == UserManagerComOps.AccountExists))
+            //  (an optional template without a file is in the folder with an empty body)
+            if (IsMissing(m) && haveLang && (ops == UserManagerComOps.AccountExists))
                 m = Messages[(int)ops];
             if (m == null)
                 throw new Exception("Undefined text message " + ops);
@@ -94,11 +112,11 @@ namespace SysWeaver.MicroService
             vars["[Header]"] = header;
             vars["[Footer]"] = footer;
             var body = m.GetMessage(vars);
-            return TextSender.Send(target, body, system);
+            return SendText(target, body, system, onlyIfCheap);
         }
 
         /// <inheritdoc />
-        public Task Send(String message, ManagedLanguageMessages messages, String target, Dictionary<String, String> vars, String system, params ManagedLanguageMessages[] fallbacks)
+        public Task<String> Send(String message, ManagedLanguageMessages messages, String target, Dictionary<String, String> vars, String system, bool onlyIfCheap, params ManagedLanguageMessages[] fallbacks)
         {
             ManagedTextMessage get(String mm)
             {
@@ -123,7 +141,7 @@ namespace SysWeaver.MicroService
             vars["[Header]"] = header;
             vars["[Footer]"] = footer;
             var body = m.GetMessage(vars);
-            return TextSender.Send(target, body, system);
+            return SendText(target, body, system, onlyIfCheap);
         }
 
         readonly UmManagedTextMessage[] Messages = new UmManagedTextMessage[(int)UserManagerComOps.Count];

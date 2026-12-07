@@ -37,6 +37,25 @@
 
     // ------------------------------------------------------------------ helpers
 
+    /**
+     * The HTML of the targets a message was sent to (prefixed by the server with the channel: "Email:", "Text:", "WhatsApp:"),
+     * ex: "<em>+46 70 1234567</em> (WhatsApp)".
+     * @param {string[]} targets The targets of a message sender.
+     * @returns {string} Safe HTML.
+     */
+    function sentToHtml(targets) {
+        const kinds = {
+            Email: _TF("e-mail", "Channel a code was sent with, shown after the address"),
+            Text: _TF("text message", "Channel a code was sent with, shown after the phone number"),
+            WhatsApp: _TF("WhatsApp", "Channel a code was sent with, shown after the phone number"),
+        };
+        return (targets || []).map(t => {
+            const s = UM.SentTo(t);
+            const k = kinds[s.Kind];
+            return U.UserHtml(s.Target) + (k ? " (" + Sw.Format.HtmlSafe(k) + ")" : "");
+        }).join(", ");
+    }
+
     /** The optional passkey plug-in when loaded and supported, else null (shared with AuthUi.js). */
     const passKeys = U.PassKeys;
 
@@ -318,7 +337,8 @@
      * page opens ("Sending instructions .."), then the short code step shows ("Code sent to ..."). Only when sending failed the reason
      * is shown with a "Send the code" button to try again.
      * @param {object} page The AuthPage.
-     * @param {object} o Options: { Busy (text while sending), Failed (text), Send (async, returns the targets), Link }.
+     * @param {object} o Options: { Busy (text while sending), Failed (text), Send (async, returns the targets), Link, Confirm (optional: the request can
+     * take over the account, the user confirms who it is first: the Sw.Auth.ConfirmIdentity options; a cancelled confirmation shows "Send the code") }.
      * @returns {Promise<void>}
      */
     async function requestCode(page, o) {
@@ -333,23 +353,32 @@
             status.Set(o.Busy, "info");
             let targets = null;
             let error = null;
+            let cancelled = false;
             try {
-                targets = await o.Send();
+                if (o.Confirm) {
+                    targets = await Sw.Auth.WithConfirm(o.Send, o.Confirm);
+                    cancelled = targets === undefined;
+                }
+                else
+                    targets = await o.Send();
             }
             catch (e) {
                 error = e;
             }
-            if (targets) {
+            if (targets?.length) {
                 U.ShortCode(page, {
-                    Html: _TH("Code sent to {0}.", U.UserHtml(targets), "Message displayed when a code was sent to one or more email addresses and/or phone numbers.{0} is replaced with a list of email addresses and/or phone numbers"),
+                    Html: _TH("Code sent to {0}.", sentToHtml(targets), "Message displayed when a code was sent to one or more email addresses and/or phone numbers.{0} is replaced with a list of email addresses and/or phone numbers"),
                     Link: o.Link,
                 });
                 return;
             }
             //  A failure is said once, in the status line with the reason (FRM-3: no toast besides it), with a button to try again
-            status.Set(error
-                ? Sw.Net.Message(o.Failed, error)
-                : notAccepted(o.Failed), "error");
+            if (cancelled)
+                status.Set(_TF("Nothing was sent: confirm it is you first. Choose \"Send the code\" to try again.", "Message of an account page when the user cancelled the confirm it is you dialog before a code is sent"), "warning");
+            else
+                status.Set(error
+                    ? Sw.Net.Message(o.Failed, error)
+                    : notAccepted(o.Failed), "error");
             busy = false;
             if (!button)
                 button = U.Button(U.Buttons(page), {
@@ -759,10 +788,10 @@
                 status.Set(_TH("Sending instructions to {0}..", U.UserHtml(value.Get()), "Message displayed when sending instructions using email.{0} is replaced with the email address"), "info", { Html: true });
                 const username = await UM.UserName();
                 const targets = await o.Send(username, cur.Get(), value.Get());
-                if (!targets)
+                if (!targets?.length)
                     return false;
                 U.ShortCode(page, {
-                    Html: _TH("Code sent to {0}.", U.UserHtml(targets), "Message displayed when a code was sent to one or more email addresses and/or phone numbers.{0} is replaced with a list of email addresses and/or phone numbers"),
+                    Html: _TH("Code sent to {0}.", sentToHtml(targets), "Message displayed when a code was sent to one or more email addresses and/or phone numbers.{0} is replaced with a list of email addresses and/or phone numbers"),
                     Link: o.Link,
                 });
                 return true;
@@ -791,9 +820,9 @@
                 status.Set(o.Busy, "info");
                 const username = await UM.UserName();
                 const targets = await o.Delete(username, cur.Get());
-                if (!targets)
+                if (!targets?.length)
                     return false;
-                status.Set(o.Done(U.UserHtml(targets)), "ok", { Html: true });
+                status.Set(o.Done(sentToHtml(targets)), "ok", { Html: true });
                 button.SetDisabled(true, waitReason());
                 return true;
             },
@@ -955,6 +984,10 @@
                     Failed: _TF("Failed to send instuctions on how to delete your password", "Error message displayed when the server failed to send instructions on how to delete a password"),
                     Send: () => UM.SendDeletePasswordRequest(),
                     Link: "DeletePassword.html?",
+                    Confirm: {
+                        Action: _TF("Send the code", "Button of an account page that sends a message with a code (email or text message) when pressed"),
+                        Text: _TF("Without a password you can only sign in with a passkey or a code, so confirm it is you first.", "Text of the confirm it is you dialog before the code that deletes the password is sent"),
+                    },
                 });
             return tokenConfirm(page, token, {
                 Kind: "DeletePassword", Facts: accountFacts,
@@ -985,6 +1018,10 @@
                     Failed: _TF("Failed to send remove account instructions!", "Error message displayed when failing to send instructions on how to delete a user account"),
                     Send: () => UM.SendDeleteUserRequest(),
                     Link: "DeleteAccount.html?",
+                    Confirm: {
+                        Action: _TF("Send the code", "Button of an account page that sends a message with a code (email or text message) when pressed"),
+                        Text: _TF("The code closes your account, so confirm it is you first.", "Text of the confirm it is you dialog before the code that deletes the account is sent"),
+                    },
                 });
             return tokenConfirm(page, token, {
                 Kind: "DeleteAccount", Facts: accountFacts,
