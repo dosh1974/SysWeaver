@@ -147,6 +147,7 @@ namespace SysWeaver.Net
             SessionExtendLifetime = TimeSpan.TicksPerMinute * mx;
             SessionCookieLifetime = TimeSpan.TicksPerMinute * Math.Max(mx * 10 + 30, p.SessionCookieLifetime);
             MaxSignInTicks = p.MaxSignInHours > 0 ? TimeSpan.TicksPerHour * p.MaxSignInHours : 0;
+            ConfirmSeconds = Math.Max(0, p.ConfirmSeconds);
             var pkr = p.PassKeyRoles?.Select(x => x?.Trim().ToLowerInvariant()).Where(x => !String.IsNullOrEmpty(x)).ToHashSet(StringComparer.Ordinal);
             PassKeyRoles = (pkr?.Count ?? 0) > 0 ? pkr.Freeze() : null;
 
@@ -3670,6 +3671,43 @@ namespace SysWeaver.Net
         /// The roles a session only gets after a passkey sign in, null for none (<see cref="HttpServerBaseParams.PassKeyRoles"/>)
         /// </summary>
         readonly IReadOnlySet<String> PassKeyRoles;
+
+        /// <summary>
+        /// How long (seconds) after the user signed in or last confirmed who it is a session may make account take over changes without asking again,
+        /// 0 turns the check off: nothing is ever refused (<see cref="HttpServerBaseParams.ConfirmSeconds"/>)
+        /// </summary>
+        public readonly int ConfirmSeconds;
+
+        /// <summary>
+        /// Did the signed in user of a session sign in, or confirm who it is (<see cref="HttpSession.SetConfirmed"/>), within <see cref="ConfirmSeconds"/>.
+        /// API keys never count as confirmed. Header auth always does: the header carries the credentials, so each request signs in again.
+        /// When the check is off (<see cref="ConfirmSeconds"/> is 0) everything counts as confirmed, as if the check didn't exist.
+        /// </summary>
+        /// <param name="session">The session</param>
+        /// <returns>True if the session may make account take over changes (add / remove a passkey, delete the account) now</returns>
+        public bool IsConfirmed(HttpSession session)
+        {
+            var max = ConfirmSeconds;
+            if (max <= 0)
+                return true;
+            var a = session?.Auth;
+            if ((a == null) || a.IsApiKey)
+                return false;
+            var at = session.ConfirmedTicks;
+            return (at != 0) && ((DateTime.UtcNow.Ticks - at) <= (max * TimeSpan.TicksPerSecond));
+        }
+
+        /// <summary>
+        /// Refuse an account take over change (add / remove a passkey, delete the account) when the session's user didn't sign in or confirm who it is
+        /// within <see cref="ConfirmSeconds"/>, see <see cref="IsConfirmed"/>
+        /// </summary>
+        /// <param name="session">The session</param>
+        /// <exception cref="ConfirmRequiredException">428: the user must confirm who it is first</exception>
+        public void ThrowIfNotConfirmed(HttpSession session)
+        {
+            if (!IsConfirmed(session))
+                throw new ConfirmRequiredException();
+        }
 
         /// <summary>
         /// The reason pushed to a session whose sign in reached <see cref="HttpServerBaseParams.MaxSignInHours"/>

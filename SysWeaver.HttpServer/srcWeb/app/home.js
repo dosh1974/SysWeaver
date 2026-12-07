@@ -1036,11 +1036,17 @@ async function homePassKey(main) {
             status.hidden = true;
             let r;
             try {
-                r = await challenge.Run();
+                //  Adding a passkey can take over the account: the user confirms who it is first (password or passkey) unless it just signed in
+                r = await Sw.Auth.WithConfirm(() => challenge.Run(), {
+                    Action: _TF("Add passkey", "Text of the button of the passkey card on the home page that adds a passkey on this device"),
+                });
             }
             catch (e) {
                 r = { Error: P.Errors.VerificationFailed, Message: Sw.ErrorMessage(e) };
             }
+            //  (cancelled the confirmation: nothing happened)
+            if (r === undefined)
+                return;
             if (r && r.Error == 0) {
                 remember(false);
                 card.SetTools([]);
@@ -1119,7 +1125,8 @@ async function homePassKey(main) {
     if (suggest) {
         challenge = P.Attach();
         const first = await challenge.Fetch().catch(() => null);
-        if (!first || first.error)
+        //  (ConfirmRequired: the sign in is older than a few minutes, the click asks the user to confirm who it is first)
+        if (!first || (first.error && first.error != P.Errors.ConfirmRequired))
             suggest = false;
     }
     remember(suggest);

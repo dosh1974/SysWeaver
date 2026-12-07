@@ -388,6 +388,9 @@ This server supports the following sizes:
             res.Username = auth.Username;
             res.Domain = auth.Domain;
             res.Tokens = auth.Tokens.ToArray();
+            var at = auth.IsApiKey ? 0 : session.ConfirmedTicks;
+            if (at != 0)
+                res.SessionSeconds = Math.Max(0, Math.Round((DateTime.UtcNow.Ticks - at) / (double)TimeSpan.TicksPerSecond, 1));
             return res;
         }
 

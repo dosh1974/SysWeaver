@@ -463,6 +463,256 @@
         return who;
     }
 
+    // ------------------------------------------------------------------ confirm who the user is
+
+    /**
+     * The oldest sign in (or confirmation) in seconds that a page accepts before an account take over change (add / remove a passkey, delete
+     * the account or the password) without asking the user to confirm who it is (ConfirmIdentity). The server has its own, longer limit
+     * (HttpServerBaseParams.ConfirmSeconds, 428 after it).
+     */
+    const ConfirmMaxSeconds = 1;
+
+    /**
+     * The signed in user confirms who it is with its password (Api/auth/Confirm: the sign in proof, the session's sign in is not changed). On success
+     * the server allows the changes that can take over the account for a while (HttpServerBaseParams.ConfirmSeconds).
+     * @param {string} password The password.
+     * @param {string} [user] A user id of the signed in user (default: its user name, from GetUser).
+     * @returns {Promise<boolean>} True if the password is the signed in user's.
+     */
+    async function Confirm(password, user) {
+        user = Trim(user) || (await GetUser())?.Username;
+        if (!user)
+            return false;
+        const sp = await SaltPad(user);
+        if (!sp)
+            throw new Error(_TF("The sign in service isn't available, try again later.", "An error message explaining that the password sign in can't be used right now (the server didn't answer the sign in request)"));
+        await CheckProofKind(sp);
+        const hash = await PasswordHash(Trim(password), sp[0]);
+        return !!(await Sw.Net.Send(api() + "Confirm", IsScram(sp) ? await ScramProof(user, hash, sp) : {
+            OneTimePad: sp[1],
+            Hash: await Sw.Util.Sha256B64(hash + "|" + sp[1]),
+        }, post));
+    }
+
+    /**
+     * Is an error or a result the server's "confirm who you are first" (a 428, or the passkey error ConfirmRequired)?
+     * @param {*} r A thrown error or a passkey result.
+     * @returns {boolean} True when the user must confirm who it is (ConfirmIdentity) and try again.
+     */
+    function IsConfirmRequired(r) {
+        if (!r || typeof r !== "object")
+            return false;
+        if (r.Status === 428)
+            return true;
+        const P = Sw.PassKey;
+        return !!P && !!P.Errors && (P.Errors.ConfirmRequired !== undefined) && (r.Error == P.Errors.ConfirmRequired);
+    }
+
+    /**
+     * Must the user confirm who it is before an account take over change: did it sign in (or confirm) longer ago than maxSeconds (GetUser SessionSeconds)?
+     * @param {number} [maxSeconds] The oldest accepted sign in, in seconds (default ConfirmMaxSeconds).
+     * @returns {Promise<boolean>} True to ask (also when it is unknown).
+     */
+    async function NeedsConfirm(maxSeconds) {
+        const max = (typeof maxSeconds === "number") && (maxSeconds >= 0) ? maxSeconds : ConfirmMaxSeconds;
+        let u = null;
+        try {
+            u = await GetUser();
+        }
+        catch {
+            return true;
+        }
+        const s = u ? +u.SessionSeconds : -1;
+        return !(s >= 0 && s <= max);
+    }
+
+    /**
+     * The passkey client when it can verify the signed in user here (Passkey.js is loaded, or loads now, the browser can use passkeys and the
+     * user has at least one), else null.
+     * @returns {Promise<object|null>} Sw.PassKey or null.
+     */
+    async function confirmPassKeys() {
+        if (!window.PublicKeyCredential)
+            return null;
+        let P = Sw.PassKey;
+        if (!P) {
+            try {
+                const js = await Sw.Net.IncludeJs(null, Sw.Url.Root + "auth/Passkey.js", true);
+                P = js && js.loaded ? Sw.PassKey : null;
+            }
+            catch {
+                P = null;
+            }
+        }
+        if (!P || !P.Verify || (P.IsSupported && !P.IsSupported()))
+            return null;
+        try {
+            if (P.IsAvailable && !(await P.IsAvailable()))
+                return null;
+            const keys = await P.GetPassKeys();
+            return Array.isArray(keys) && keys.length > 0 ? P : null;
+        }
+        catch {
+            return null;
+        }
+    }
+
+    /**
+     * Ask the signed in user to confirm who it is before an account take over change (add / remove a passkey, delete the account or the password):
+     * a dialog with its current password, and "Use a passkey" when it has one here. Nothing is asked when it signed in (or confirmed) at most
+     * o.MaxSeconds ago (NeedsConfirm), unless o.Force. The password box is never filled in by the browser (read only until the user clicks or types).
+     * On success the server allows those changes for a while (HttpServerBaseParams.ConfirmSeconds). Needs the dialogs of sw/core.js.
+     * @param {object} [o] Options: { Action (the text of the confirm button, ex: "Add passkey"), Text (what it is for, the dialog's text), Force (ask even
+     * after a recent sign in, ex: after a 428), MaxSeconds (see NeedsConfirm) }.
+     * @returns {Promise<boolean>} True when confirmed (or not needed), false when the user cancelled.
+     */
+    async function ConfirmIdentity(o) {
+        o = o || {};
+        if (!o.Force && !(await NeedsConfirm(o.MaxSeconds)))
+            return true;
+        if (!Sw.Dialog || !Sw.TextBox || !Sw.el)
+            throw new Error("Sw.Auth.ConfirmIdentity requires the dialogs of sw/core.js (or common/common.js)");
+        const P = await confirmPassKeys();
+        let verify = P ? P.Verify() : null;
+        //  (fetched now, so the browser prompt opens right from the click, as Safari requires)
+        verify?.Fetch().catch(() => { });
+        const action = o.Action || _TF("Confirm", "Text of the button of the confirm it is you dialog when the page gave no text");
+        const cur = new Sw.TextBox({
+            Label: _TF("Current password", "The label of the field of the confirm it is you dialog where the user enters the current password"),
+            Type: "password", AutoComplete: "off",
+        });
+        //  A browser (or password manager) never fills it in: it is read only until the user clicks, taps or types in it
+        const input = cur.Input;
+        if (input) {
+            input.readOnly = true;
+            input.setAttribute("data-sw-fill-lock", "");
+            input.setAttribute("data-lpignore", "true");
+            input.setAttribute("data-1p-ignore", "");
+            input.setAttribute("data-bwignore", "");
+            const unlock = e => {
+                if (e.isTrusted)
+                    input.readOnly = false;
+            };
+            input.addEventListener("pointerdown", unlock);
+            input.addEventListener("keydown", unlock);
+        }
+        const err = Sw.el("p.sw-dialog-error", { attrs: { role: "alert" } });
+        const text = o.Text || _TF("This change can be used to take over your account, so confirm it is you first.", "Text of the confirm it is you dialog when the page gave no text");
+        const content = Sw.el("div", {},
+            Sw.el("p.sw-dialog-text", {
+                text: text + " " + (P
+                    ? _TF("Enter your current password, or use one of your passkeys.", "Text of the confirm it is you dialog when the user has a passkey on this device")
+                    : _TF("Enter your current password.", "Text of the confirm it is you dialog")),
+            }),
+            cur.E, err);
+        let h = null;
+        let running = false;
+        /**
+         * Check the typed password; closes the dialog with true when it is right, else shows why.
+         * @returns {Promise<boolean>} True when confirmed.
+         */
+        const byPassword = async () => {
+            if (running)
+                return false;
+            const pwd = Trim(cur.Get() || "");
+            if (!pwd) {
+                err.textContent = _TF("Enter your current password.", "Reason in the confirm it is you dialog while the current password is empty");
+                cur.Focus();
+                return false;
+            }
+            running = true;
+            err.textContent = "";
+            let ok = false;
+            try {
+                ok = await Confirm(pwd);
+            }
+            catch (e) {
+                err.textContent = Sw.ErrorMessage ? Sw.ErrorMessage(e) : String(e && e.message || e);
+                return false;
+            }
+            finally {
+                running = false;
+            }
+            if (!ok) {
+                err.textContent = _TF("The password is wrong. Check it and try again.", "Error of the confirm it is you dialog when the current password is wrong");
+                cur.Set && cur.Set("");
+                cur.Focus();
+                return false;
+            }
+            h.Close(true);
+            return true;
+        };
+        const buttons = [];
+        if (P)
+            buttons.push({
+                Text: _TF("Use a passkey", "Button of the confirm it is you dialog: confirm with a passkey instead of the password"),
+                Icon: "IconUsePasskey", Kind: "ghost",
+                OnClick: async close => {
+                    err.textContent = "";
+                    let r;
+                    try {
+                        r = await verify.Run();
+                    }
+                    catch (e) {
+                        r = { Error: P.Errors.VerificationFailed, Message: Sw.ErrorMessage ? Sw.ErrorMessage(e) : String(e) };
+                    }
+                    //  a challenge is used once: the next try gets a new one
+                    verify = P.Verify();
+                    verify.Fetch().catch(() => { });
+                    if (r && r.Error == 0) {
+                        close(true);
+                        return true;
+                    }
+                    //  a cancelled browser prompt keeps the dialog as it was, a failure shows its reason
+                    if (!r || r.Error != P.Errors.Cancelled)
+                        err.textContent = (P.ErrorText && P.ErrorText(r)) || _TF("The passkey check failed. Try again.", "Error of the confirm it is you dialog when the passkey check failed");
+                    return false;
+                },
+            });
+        buttons.push({ Text: _TF("Cancel", "The text of a button on a dialog that when pressed will close the dialog without performing the action"), Value: false });
+        buttons.push({ Text: action, Kind: "primary", Icon: "IconLock", Close: false, OnClick: () => byPassword() });
+        //  Enter in the password box checks it (the dialog's own Enter would close it at once)
+        input?.addEventListener("keydown", e => {
+            if (e.key !== "Enter" || e.isComposing)
+                return;
+            e.preventDefault();
+            const p = byPassword();
+            h?.SetBusy && h.SetBusy(p);
+        });
+        h = Sw.Dialog.Open({
+            Title: _TF("Confirm it is you", "Title of the dialog that asks the signed in user for its password (or a passkey) before a change that can take over the account"),
+            Icon: "IconLock", Content: content, Buttons: buttons, Focus: input || undefined, Modal: true,
+        });
+        return (await h.Result) === true;
+    }
+
+    /**
+     * Run an account take over change (add / remove a passkey, delete the account or the password): first ConfirmIdentity (o), then work; when
+     * the server still asks for a confirmation (IsConfirmRequired: a thrown 428 or a passkey result with ConfirmRequired, ex: the sign in time of
+     * GetUser was cached) the user confirms and work runs once more.
+     * @param {function():Promise<*>} work The change.
+     * @param {object} [o] The ConfirmIdentity options.
+     * @returns {Promise<*>} The result of work, or undefined when the user cancelled.
+     */
+    async function WithConfirm(work, o) {
+        if (!(await ConfirmIdentity(o)))
+            return undefined;
+        let r;
+        try {
+            r = await work();
+        }
+        catch (e) {
+            if (!IsConfirmRequired(e))
+                throw e;
+            r = e;
+        }
+        if (!IsConfirmRequired(r))
+            return r;
+        if (!(await ConfirmIdentity(Object.assign({}, o, { Force: true }))))
+            return undefined;
+        return await work();
+    }
+
     /**
      * Clamp the length limits of a policy (defaults 8..64, min >= 1, max >= min, max <= 128).
      * @param {object} [policy] The password policy.
@@ -783,7 +1033,10 @@
                     _TF("It was not found in known data leaks (checked anonymously with the Have I Been Pwned service: only the first 5 characters of a hash of the password are sent). This check does not show how strong the password is.", "Tool tip explaining that the entered password was not found in known password leaks (it says nothing about its strength)"),
                 Kind: "ok",
             };
-        if (r.State === 2)
+        if (r.State === 2) {
+            //  The count with thousands separators of the page's language ("1,505,573")
+            const count = typeof r.Count !== "number" ? r.Count
+                : Sw.Format && Sw.Format.Number ? Sw.Format.Number(r.Count, 0) : r.Count.toLocaleString();
             return r.Count === 1
                 ? {
                     Text: _TF("This password is part of a data leak", "Text explaining that the entered password is part of one data leak"),
@@ -791,10 +1044,11 @@
                     Kind: "error",
                 }
                 : {
-                    Text: _T("This password is part of {0} data leaks", r.Count, "Text explaining that the entered password is part of multiple data leaks.{0} is replaced by the number of leaks"),
-                    Title: _T("Password was checked against {0} that found the password in {1} data leaks.", LeakDb, r.Count, "Tool tip description explaining that the entered password is part of multiple data leaks.{0} is replaced by the url to the site used for password checking.{1} is replaced by the number of leaks"),
+                    Text: _T("This password is part of {0} data leaks", count, "Text explaining that the entered password is part of multiple data leaks.{0} is replaced by the number of leaks"),
+                    Title: _T("Password was checked against {0} that found the password in {1} data leaks.", LeakDb, count, "Tool tip description explaining that the entered password is part of multiple data leaks.{0} is replaced by the url to the site used for password checking.{1} is replaced by the number of leaks"),
                     Kind: "error",
                 };
+        }
         //  The check failed (no internet, the site answered with an error): the old warning
         let title =
             _T("We tried to check the password against {0}, but failed.", LeakDb, "Tool tip description explaining that the entered password couldn't be checked for any leaks.{0} is replaced by the url to the site used for password checking") + "\n" +
@@ -1137,6 +1391,12 @@
         BasicLogin,
         Logout,
         GetUser,
+        ConfirmMaxSeconds,
+        Confirm,
+        IsConfirmRequired,
+        NeedsConfirm,
+        ConfirmIdentity,
+        WithConfirm,
         Limits,
         PolicyText,
         CheckPolicy,

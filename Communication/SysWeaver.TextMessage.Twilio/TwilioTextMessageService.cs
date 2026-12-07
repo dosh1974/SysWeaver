@@ -487,6 +487,15 @@ namespace SysWeaver.TextMessage
                 return knownNotOnChannel
                     ? message.Failed(message.Channels, TextMessageFailures.NotOnChannel, "The number recently failed as not reachable on the allowed channel(s)")
                     : message.Failed(message.Channels, TextMessageFailures.NotOnChannel, "No sender for the allowed channel(s)");
+            //  Only if cheap: a free form WhatsApp message inside an open customer service window (SMS and template messages are paid)
+            if (message.OnlyIfCheap && ((s.Channel != TextMessageChannels.WhatsApp) || (GetTemplate(message, s, digits) != null) || !IsWindowOpen(s, digits)))
+            {
+                var nc = message.Failed(s.Channel, TextMessageFailures.NotCheap, s.Channel == TextMessageChannels.WhatsApp
+                    ? "No open customer service window (only a paid template message could be sent)"
+                    : "Not a cheap channel");
+                nc.From = s.Display;
+                return nc;
+            }
             var rec = new TwilioTextMessage
             {
                 Id = NewId("Out"),
@@ -510,7 +519,7 @@ namespace SysWeaver.TextMessage
                 {
                     res = await Create(CreateOptions(message, s, e164, text, template)).ConfigureAwait(false);
                 }
-                catch (ApiException ex) when ((TwilioErrors.GetFailure(ex.Code) == TextMessageFailures.OutsideWindow) && (template == null) && (s.Channel == TextMessageChannels.WhatsApp) && (WhatsAppTemplate != null))
+                catch (ApiException ex) when ((TwilioErrors.GetFailure(ex.Code) == TextMessageFailures.OutsideWindow) && (template == null) && (s.Channel == TextMessageChannels.WhatsApp) && (WhatsAppTemplate != null) && !message.OnlyIfCheap)
                 {
                     //  The window closed (or we didn't know about it), retry using the template
                     template = new TextMessageTemplate { Name = WhatsAppTemplate.ContentSid };
@@ -520,6 +529,9 @@ namespace SysWeaver.TextMessage
             catch (ApiException ex) when (TwilioErrors.GetFailure(ex.Code) != TextMessageFailures.Other)
             {
                 var failure = TwilioErrors.GetFailure(ex.Code);
+                //  Only if cheap: the window closed in the meantime (only a paid template message could be sent)
+                if (message.OnlyIfCheap && (failure == TextMessageFailures.OutsideWindow))
+                    failure = TextMessageFailures.NotCheap;
                 rec.Status = String.Concat("failed (", ex.Code, ") ", ex.Message);
                 if (failure == TextMessageFailures.NotOnChannel)
                     SetNotOnChannel(s.Channel, digits);

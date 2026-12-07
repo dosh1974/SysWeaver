@@ -66,6 +66,13 @@ namespace SysWeaver.MicroService
         public String Reference;
 
         /// <summary>
+        /// Send the message only if it is cheap (free or nearly so), ex: a free form WhatsApp message inside an open customer service window
+        /// (a reply to a message the user sent within the last 24 hours). A provider that can't send it cheaply returns a failed result with
+        /// <see cref="TextMessageFailures.NotCheap"/> and sends nothing (SMS providers always do). Default false: send as usual.
+        /// </summary>
+        public bool OnlyIfCheap;
+
+        /// <summary>
         /// Create a shallow copy of this message
         /// </summary>
         /// <returns>The copy</returns>

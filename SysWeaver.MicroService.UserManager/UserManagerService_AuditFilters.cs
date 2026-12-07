@@ -41,6 +41,51 @@ namespace SysWeaver.MicroService
                     ClientProof = r.ClientProof == null ? null : Masked,
                     OneTimePad = r.OneTimePad == null ? null : Masked,
                     ClientNonce = r.ClientNonce,
+                    PassKeyProof = r.PassKeyProof == null ? null : Masked,
+                }
+                : obj;
+
+        /// <summary>
+        /// RemovePassword: without the proof of the current password (or the passkey proof)
+        /// </summary>
+        static Object AuditInputFilter_Authenticated(long id, Object obj)
+            => obj is AutheticatedRequest r
+                ? new AutheticatedRequest
+                {
+                    ClientProof = r.ClientProof == null ? null : Masked,
+                    OneTimePad = r.OneTimePad == null ? null : Masked,
+                    ClientNonce = r.ClientNonce,
+                    PassKeyProof = r.PassKeyProof == null ? null : Masked,
+                }
+                : obj;
+
+        /// <summary>
+        /// SendAddEmailRequest / SendChangeEmailRequest: the last characters of the new address (it is a protected value), without the proofs
+        /// </summary>
+        static Object AuditInputFilter_SetEmail(long id, Object obj)
+            => obj is SetEmailRequest r
+                ? new SetEmailRequest
+                {
+                    Email = r.Email.SecureStart(4),
+                    ClientProof = r.ClientProof == null ? null : Masked,
+                    OneTimePad = r.OneTimePad == null ? null : Masked,
+                    ClientNonce = r.ClientNonce,
+                    PassKeyProof = r.PassKeyProof == null ? null : Masked,
+                }
+                : obj;
+
+        /// <summary>
+        /// SendAddPhoneRequest / SendChangePhoneRequest: the last digits of the new number (it is a protected value), without the proofs
+        /// </summary>
+        static Object AuditInputFilter_SetPhone(long id, Object obj)
+            => obj is SetPhoneRequest r
+                ? new SetPhoneRequest
+                {
+                    Phone = r.Phone.SecureStart(4),
+                    ClientProof = r.ClientProof == null ? null : Masked,
+                    OneTimePad = r.OneTimePad == null ? null : Masked,
+                    ClientNonce = r.ClientNonce,
+                    PassKeyProof = r.PassKeyProof == null ? null : Masked,
                 }
                 : obj;
     }

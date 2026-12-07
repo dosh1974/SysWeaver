@@ -255,6 +255,8 @@
                     return _TF("The account already exists.", "Error message shown when trying to create an account that already exists");
                 case e.LastSignInMethod:
                     return _TF("The last way to sign in can't be removed.", "Error message shown when trying to remove the last passkey of a user that have no password");
+                case e.ConfirmRequired:
+                    return _TF("Confirm it is you first: enter your password or use a passkey.", "Error message shown when a passkey can only be added or removed after the user confirmed who it is");
                 case e.Cancelled:
                     return _TF("Cancelled.", "Message shown when the user cancelled a passkey operation");
             }
@@ -640,6 +642,7 @@
         TokenExpired: 9,
         AccountExists: 10,
         LastSignInMethod: 11,
+        ConfirmRequired: 12,
         Cancelled: -1,
         AlreadyOnDevice: -2,
     });

@@ -60,12 +60,19 @@
             stop(page, status, failText(P.ErrorText({ Error: P.Errors.NotSupported }), e));
             return false;
         }
-        if (c.error) {
+        //  (ConfirmRequired: adding a passkey long after the sign in, the button asks the user to confirm who it is first, runCeremony)
+        if (c.error && c.error != P.Errors.ConfirmRequired) {
             stop(page, status, P.ErrorText({ Error: c.error }));
             return false;
         }
         return true;
     }
+
+    /** The ConfirmIdentity options of adding a passkey to the signed in user (Sw.Auth.WithConfirm). */
+    const confirmAdd = () => ({
+        Action: _TF("Add passkey", "Text of a button that when pressed will add a passkey"),
+        Text: _TF("A passkey added to your account can sign in to it, so confirm it is you first.", "Text of the confirm it is you dialog before a passkey is added"),
+    });
 
     /**
      * Run a ceremony behind a waiting dialog that says the prompt of the browser or the device is coming (the system prompt may take
@@ -101,13 +108,21 @@
      * @param {object} o Options: { Busy (text while the user acts), Done (text), Failed (text of an exception), SignedIn(r) (true:
      * the ceremony signed in, go to the start page), Final(r) (optional: true when it ends the page for that error result), Cancelled(r)
      * (optional: called instead of showing a cancelled (or refused) ceremony, ex: a prompt that opened by itself), Wait (the title of
-     * the waiting dialog, waitPrompt, ex: "Adding a passkey") }.
+     * the waiting dialog, waitPrompt, ex: "Adding a passkey"), Confirm (optional: the change can take over the account, the user confirms who it is
+     * first: the Sw.Auth.ConfirmIdentity options), Ready (with Confirm: the status text when the user cancelled the confirmation) }.
      * @returns {Promise<void>}
      */
     async function runCeremony(ceremony, status, button, o) {
         status.Set(o.Busy, "info");
         try {
-            const r = await waitPrompt(o.Wait, ceremony);
+            const r = o.Confirm
+                ? await Sw.Auth.WithConfirm(() => waitPrompt(o.Wait, ceremony), o.Confirm)
+                : await waitPrompt(o.Wait, ceremony);
+            //  (the user cancelled the confirmation: nothing happened)
+            if (r === undefined) {
+                status.Set(o.Ready || "");
+                return;
+            }
             if (r.Error == 0) {
                 status.Set(o.Done, "ok");
                 U.Hide(status, button);
@@ -217,6 +232,9 @@
                 Wait: _TF("Adding a passkey", "Title of the waiting dialog shown while the browser or the operating system opens its passkey prompt to add a passkey"),
                 Done: _TF("Passkey added!", "Message shown when a passkey was added"),
                 Failed: _TF("Failed to add the passkey.", "Error message shown when a passkey couldn't be added"),
+                //  Signed in (no link): a passkey added to the account can take it over, the user confirms who it is first
+                Confirm: token ? null : confirmAdd(),
+                Ready: ready,
                 SignedIn: r => !!(token || r.User),
                 //  A link that died, or a passkey that is there already: the page ends (nothing to retry)
                 Final: r => {
@@ -281,6 +299,30 @@
             await U.Page("IconWarning", async page => {
                 new U.Status(page).Set(_TF("No user is signed in!", "Message shown when no user is signed in while trying to add a passkey") + "\n" + _TF("Please sign in before adding a passkey.", "Message shown when no user is signed in while trying to add a passkey"), "warning");
             });
+            return;
+        }
+        //  The code adds a passkey to the account: the user confirms who it is first (unless it just signed in), else no code is shown
+        let confirmed = false;
+        try {
+            confirmed = await Sw.Auth.ConfirmIdentity({
+                Action: _TF("Show QR code", "Text of the button of the confirm it is you dialog before the QR code that adds a passkey on another device is shown"),
+                Text: _TF("The QR code adds a passkey to your account on another device, so confirm it is you first.", "Text of the confirm it is you dialog before the QR code that adds a passkey on another device is shown"),
+            });
+        }
+        catch (e) {
+            Sw.Fail(Sw.ErrorMessage(e));
+        }
+        if (!confirmed) {
+            await U.Page("IconWarning", async page => {
+                new U.Status(page).Set(_TF("The QR code is only shown after you confirm it is you.", "Message on the add passkey on another device page when the user did not confirm who it is"), "warning");
+                //  (the page starts over: it asks again)
+                const button = U.Button(U.Buttons(page), {
+                    Text: _TF("Show QR code", "Text of the button of the confirm it is you dialog before the QR code that adds a passkey on another device is shown"),
+                    Icon: "IconLock",
+                    OnClick: () => location.reload(),
+                }, page);
+                page.Focus(button.E);
+            }, { Account: true });
             return;
         }
         //  (the lifetime of the code in minutes; 15 when the service doesn't say)
@@ -356,7 +398,13 @@
                     }))
                     return;
                 try {
-                    const r = await P.Remove(key.Id, user.Guid);
+                    //  Removing a passkey can lock the owner out: the user confirms who it is first (unless it just signed in)
+                    const r = await Sw.Auth.WithConfirm(() => P.Remove(key.Id, user.Guid), {
+                        Action: _TF("Remove passkey", "Text of a button on a confirmation dialog that when pressed will remove a passkey"),
+                        Text: _TF("Removing a passkey can lock you out of your account, so confirm it is you first.", "Text of the confirm it is you dialog before a passkey is removed"),
+                    });
+                    if (r === undefined)
+                        return;
                     if (r && r.Error == 0) {
                         await rebuild();
                         return;
@@ -497,7 +545,10 @@
                     Icon: "IconAddPasskey", Kind: anyOnDevice ? "ghost" : "primary",
                     OnClick: async () => {
                         try {
-                            const r = await waitPrompt(_TF("Adding a passkey", "Title of the waiting dialog shown while the browser or the operating system opens its passkey prompt to add a passkey"), add);
+                            //  A passkey added to the account can take it over: the user confirms who it is first (unless it just signed in)
+                            const r = await Sw.Auth.WithConfirm(() => waitPrompt(_TF("Adding a passkey", "Title of the waiting dialog shown while the browser or the operating system opens its passkey prompt to add a passkey"), add), confirmAdd());
+                            if (r === undefined)
+                                return;
                             if (r.Error == 0)
                                 return await rebuild();
                             if (r.Error == P.Errors.AlreadyOnDevice || r.Error == P.Errors.AlreadyRegistered) {

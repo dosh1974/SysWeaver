@@ -115,6 +115,11 @@ namespace SysWeaver.TextMessage
             if (!message.Allows(ch))
                 return Task.FromResult(message.Failed(ch, TextMessageFailures.NotOnChannel, "The message doesn't allow the channel " + ch));
             var digits = GetDigits(phone);
+            //  Only if cheap: as WhatsApp, a reply inside a 24 hour window opened by a (fake) incoming message; SMS is never cheap
+            if (message.OnlyIfCheap && !((ch == TextMessageChannels.WhatsApp) && IsWindowOpen(digits)))
+                return Task.FromResult(message.Failed(ch, TextMessageFailures.NotCheap, ch == TextMessageChannels.WhatsApp
+                    ? "Fake: no open customer service window"
+                    : "Fake: not a cheap channel", "FAKE" + (int)TextMessageFailures.NotCheap));
             var notOnChannel = NotOnChannelPrefixes.Any(x => digits.StartsWith(x, StringComparison.Ordinal));
             var m = new AnyTextMessage(false, phone, text, name, isoCountry, message.System)
             {
@@ -147,6 +152,16 @@ namespace SysWeaver.TextMessage
                 From = m.To,
             });
         }
+
+        /// <summary>
+        /// The time of the last (fake) incoming message per phone number (digits): opens a 24 hour customer service window, as WhatsApp
+        /// </summary>
+        readonly System.Collections.Concurrent.ConcurrentDictionary<String, DateTime> LastIncoming = new(StringComparer.Ordinal);
+
+        static readonly TimeSpan WindowLength = TimeSpan.FromHours(24) - TimeSpan.FromMinutes(5);
+
+        bool IsWindowOpen(String digits)
+            => LastIncoming.TryGetValue(digits, out var t) && ((DateTime.UtcNow - t) < WindowLength);
 
         async Task UpdateLater(AnyTextMessage m, TextMessageStatuses status, TextMessageFailures failure = TextMessageFailures.None)
         {
@@ -210,6 +225,7 @@ namespace SysWeaver.TextMessage
             };
             m.ResponseToken = m.Id;
             Add(m);
+            LastIncoming[GetDigits(phone)] = DateTime.UtcNow;
             var inc = m.Clone();
             Incoming.Add(inc);
             try

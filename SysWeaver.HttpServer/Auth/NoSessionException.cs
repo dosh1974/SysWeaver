@@ -135,4 +135,27 @@ namespace SysWeaver.Net
     }
 
 
+    /// <summary>
+    /// Thrown when the signed in user must confirm who it is (its password or a passkey) before a change that can take over the account
+    /// (add / remove a passkey, delete the account), see <see cref="HttpServerBase.ThrowIfNotConfirmed"/>. 428 (Precondition Required).
+    /// </summary>
+    public sealed class ConfirmRequiredException : Exception, IHttpRefusal
+    {
+        /// <summary>
+        /// The response code (428 Precondition Required), the page asks for the password or a passkey and tries again
+        /// </summary>
+        public const int Code = 428;
+
+        /// <summary>
+        /// Create the exception with a fixed message.
+        /// </summary>
+        public ConfirmRequiredException() : base("Confirm it is you first: enter your password or use a passkey")
+        {
+        }
+
+        /// <inheritdoc/>
+        public int ResponseCode => Code;
+    }
+
+
 }

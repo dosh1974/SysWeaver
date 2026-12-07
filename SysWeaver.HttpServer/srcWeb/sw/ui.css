@@ -1708,6 +1708,22 @@ textarea.sw-input {
     border-color: var(--sw-border);
 }
 
+/* Read only only to keep the browser from filling it in (Sw.Auth.ConfirmIdentity): it unlocks on the first click or key, so it looks editable */
+.sw-input[readonly][data-sw-fill-lock] {
+    background: var(--sw-surface);
+    border-color: var(--sw-border-input);
+}
+
+/* The reason a dialog's action failed (ex: a wrong password in Sw.Auth.ConfirmIdentity), below its fields; takes no room while empty */
+.sw-dialog-error {
+    color: var(--sw-danger);
+    margin: 0.5em 0 0;
+}
+
+.sw-dialog-error:empty {
+    display: none;
+}
+
 .sw-input[aria-invalid="true"], .sw-input.sw-invalid {
     border-color: var(--sw-danger);
 }

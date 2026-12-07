@@ -271,12 +271,18 @@ namespace SysWeaver.MicroService
             }
 
             List<IUserManagerComs> orderedComs = new(allComs.Count);
+            List<ComStep> steps = new(allComs.Count + 2);
             var comsOrder = p.ComsOrder?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             SendAllComs = (comsOrder?.Length ?? 0) <= 0;
-            void addCom(IUserManagerComs com)
+            //  A coms once per kind of step: "WhatsApp+" (only if cheap) and "WhatsApp" are two steps of the same coms
+            void addCom(IUserManagerComs com, bool onlyIfCheap = false)
             {
-                if ((com != null) && !orderedComs.Contains(com))
+                if (com == null)
+                    return;
+                if (!orderedComs.Contains(com))
                     orderedComs.Add(com);
+                if (!steps.Any(x => (x.Com == com) && (x.OnlyIfCheap == onlyIfCheap)))
+                    steps.Add(new ComStep(com, onlyIfCheap));
             }
             if (SendAllComs)
             {
@@ -286,16 +292,22 @@ namespace SysWeaver.MicroService
             }
             else
             {
-                foreach (var x in comsOrder)
+                foreach (var e in comsOrder)
                 {
+                    //  "Name+": that coms only if it is cheap now
+                    var cheap = e.EndsWith('+');
+                    var x = cheap ? e.Substring(0, e.Length - 1).Trim() : e;
                     if (x.FastEquals("Email"))
-                        addCom(find("Email", p.EmailInstance));
-                    if (x.FastEquals("WhatsApp"))
-                        addCom(find("WhatsApp", p.WhatsAppInstance));
-                    if (x.FastEquals("Sms"))
-                        addCom(find("Sms", p.SmsInstance));
+                        addCom(find("Email", p.EmailInstance), cheap);
+                    else if (x.FastEquals("WhatsApp"))
+                        addCom(find("WhatsApp", p.WhatsAppInstance), cheap);
+                    else if (x.FastEquals("Sms"))
+                        addCom(find("Sms", p.SmsInstance), cheap);
+                    else
+                        manager.AddMessage(MessageLevels.Warning, $"Unknown communication method {e.ToQuoted()} in ComsOrder (use Email, WhatsApp or Sms, optionally followed by + for \"only if cheap\")");
                 }
             }
+            ComSteps = steps.ToArray();
             if ((orderedComs.Count == 0) && !p.DisableLogin)
                 manager.AddMessage("The user manager has no way to send messages (no e-mail, WhatsApp or text message service): invitations, sign ups and password resets can't be sent", MessageLevels.Warning);
 
@@ -467,6 +479,16 @@ namespace SysWeaver.MicroService
 
         readonly IUserManagerComs[] Coms;
 
+        /// <summary>
+        /// A step of the coms order (<see cref="UserManagerParams.ComsOrder"/>): a coms, used only if it is cheap now for a "Name+" entry
+        /// </summary>
+        readonly record struct ComStep(IUserManagerComs Com, bool OnlyIfCheap);
+
+        /// <summary>
+        /// The coms order, tried in order until one sends the message
+        /// </summary>
+        readonly ComStep[] ComSteps;
+
         readonly IReadOnlyDictionary<String, IUserManagerComs> ComsMethods;
 
 
@@ -619,28 +641,125 @@ namespace SysWeaver.MicroService
         }
 
 
-        async Task SendOne(List<String> sentTo, UserManagerComOps message, ManagedLanguageMessages lang, String target, IUserManagerComs coms, Dictionary<String, String> vars)
+        /// <summary>
+        /// Send with one step of the coms order. A message the coms didn't send (refused by the provider, not cheap, not on the channel) or a
+        /// failure (logged) counts as not sent, so the caller tries the next step: before this a failed text message counted as sent (the result
+        /// of the provider was never looked at) and an error stopped every other method.
+        /// </summary>
+        /// <param name="step">The step</param>
+        /// <param name="target">The cleaned target</param>
+        /// <param name="send">Sends with the step's onlyIfCheap, returns the kind (<see cref="UserManagerComKinds"/>) or null if not sent</param>
+        /// <returns>The prefixed target (ex: "Email:a@b.com"), null if it wasn't sent</returns>
+        async Task<String> SendStep(ComStep step, String target, Func<bool, Task<String>> send)
         {
-            await coms.Send(message, lang, target, vars, TextSystemString).ConfigureAwait(false);
-            lock (sentTo)
-                sentTo.Add(target);
+            var com = step.Com;
+            try
+            {
+                var kind = await send(step.OnlyIfCheap).ConfigureAwait(false);
+                if (kind != null)
+                    return UserManagerComKinds.Prefix(kind, target);
+                //  (a cheap step that isn't cheap now is the normal case)
+                Manager.AddMessage(step.OnlyIfCheap ? MessageLevels.Debug : MessageLevels.Info,
+                    $"The {com.Name} method{(step.OnlyIfCheap ? " (only if cheap)" : "")} didn't send a message, the next method (if any) is tried");
+            }
+            catch (Exception ex)
+            {
+                Manager.AddMessage($"The {com.Name} method failed to send a message, the next method (if any) is tried", ex, MessageLevels.Warning);
+            }
+            return null;
         }
 
-        async Task SendOne(List<String> sentTo, String message, ManagedLanguageMessages messages, String target, IUserManagerComs coms, Dictionary<String, String> vars, params ManagedLanguageMessages[] fallbacks)
+        /// <summary>
+        /// Send to targets with the coms order (<see cref="ComSteps"/>).
+        /// With an order (<see cref="UserManagerParams.ComsOrder"/>): the steps are tried in order, each with the targets it can use, until one sends it.
+        /// Without one (<see cref="SendAllComs"/>): every target gets it, with the first step that sends to it.
+        /// </summary>
+        /// <param name="targets">The targets (e-mail addresses, phone numbers)</param>
+        /// <param name="prepare">Given a cleaned target and a coms: null to skip that coms for the target, else a function that sends with an onlyIfCheap value
+        /// and returns the kind or null (see <see cref="IUserManagerComs.Send(UserManagerComOps, ManagedLanguageMessages, string, Dictionary{string, string}, string, bool)"/>)</param>
+        /// <returns>The prefixed targets that it was sent to (ex: "Email:a@b.com", "WhatsApp:+46 70 1234567"), empty if none</returns>
+        async Task<String[]> SendWithComs(IReadOnlyList<String> targets, Func<String, IUserManagerComs, ValueTask<Func<bool, Task<String>>>> prepare)
         {
-            await coms.Send(message, messages, target, vars, TextSystemString, fallbacks).ConfigureAwait(false);
-            lock (sentTo)
-                sentTo.Add(target);
+            var steps = ComSteps;
+            var l = targets.Count;
+            async Task<String> sendTarget(String target)
+            {
+                foreach (var step in steps)
+                {
+                    var t = target;
+                    if (!step.Com.CleanAndValidate(ref t))
+                        continue;
+                    var send = await prepare(t, step.Com).ConfigureAwait(false);
+                    if (send == null)
+                        continue;
+                    var r = await SendStep(step, t, send).ConfigureAwait(false);
+                    if (r != null)
+                        return r;
+                }
+                return null;
+            }
+            if (SendAllComs)
+            {
+                var all = await Task.WhenAll(targets.Select(sendTarget)).ConfigureAwait(false);
+                return all.Where(x => x != null).ToArray();
+            }
+            foreach (var step in steps)
+            {
+                for (int i = 0; i < l; ++i)
+                {
+                    var t = targets[i];
+                    if (!step.Com.CleanAndValidate(ref t))
+                        continue;
+                    var send = await prepare(t, step.Com).ConfigureAwait(false);
+                    if (send == null)
+                        continue;
+                    var r = await SendStep(step, t, send).ConfigureAwait(false);
+                    if (r != null)
+                        return [r];
+                }
+            }
+            return [];
         }
+
+        /// <summary>
+        /// Send to one target with the coms order: the steps whose coms can use the target, in order, until one sends it (for a sign up only the
+        /// coms that allow it)
+        /// </summary>
+        /// <param name="target">The target</param>
+        /// <param name="signUp">True for a sign up</param>
+        /// <param name="send">Sends with a coms to the cleaned target with an onlyIfCheap value, returns the kind or null</param>
+        /// <returns>The prefixed target, null if no method sent it</returns>
+        async Task<String> SendToTarget(String target, bool signUp, Func<IUserManagerComs, String, bool, Task<String>> send)
+        {
+            foreach (var step in ComSteps)
+            {
+                var com = step.Com;
+                if (signUp && !com.AllowSignUp)
+                    continue;
+                var t = target;
+                if (!com.CleanAndValidate(ref t))
+                    continue;
+                var r = await SendStep(step, t, cheap => send(com, t, cheap)).ConfigureAwait(false);
+                if (r != null)
+                    return r;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// The error when no method could send a message
+        /// </summary>
+        static HttpResponseException MessageNotSentError()
+            => new HttpResponseException(503, "The message could not be sent: try again in a moment");
 
         /// <summary>
         /// Send a custom message to a user's registered emails and phone numbers
         /// </summary>
         /// <param name="userId">The user id</param>
         /// <param name="message">The message key to send (key into the messages returned by getMessageData)</param>
-        /// <param name="getMessageData">A function that given the communication type (Email, WhatsApp, Sms) and language, returns the localized messages and variables to use</param>
+        /// <param name="getMessageData">A function that given the communication type (Email, WhatsApp, Sms) and language, returns the localized messages and variables to use (NOTE: the target is passed as the first argument, see the code)</param>
         /// <param name="fallBackLanguage">The language to use if the member haven't got a preferred language</param>
-        /// <returns>The email and phone numbers that the message was sent to</returns>
+        /// <returns>The email and phone numbers that the message was sent to, prefixed with the kind (ex: "Email:a@b.com", see <see cref="UserManagerComKinds"/>)</returns>
         /// <exception cref="UserDoNotExistException"></exception>
         /// <exception cref="UserHaveNoComs"></exception>
         public async Task<String[]> SendCustomUserMessage(long userId, String message, Func<String, IUserManagerComs, String, ValueTask<ValueTuple<ManagedLanguageMessages, Dictionary<String, String>>>> getMessageData, String fallBackLanguage = null)
@@ -656,59 +775,16 @@ namespace SysWeaver.MicroService
                 throw new UserHaveNoComs();
             var commonVars = GetMessageParams(null, "[UserName]", userName);
             var lang = user.Language ?? fallBackLanguage ?? "en";
-            var l = targets.Count;
-            var coms = Coms;
-            var cl = coms.Length;
-            if (SendAllComs)
+            return await SendWithComs(targets, async (target, com) =>
             {
-                List<String> sentTo = new List<string>(l);
-                List<Task> tasks = new List<Task>(l);
-                for (int i = 0; i < l; ++i)
-                {
-                    var target = targets[i];
-                    for (int j = 0; j < cl; ++j)
-                    {
-                        var com = coms[j];
-                        if (!com.CleanAndValidate(ref target))
-                            continue;
-                        var data = await getMessageData(target, com, lang).ConfigureAwait(false);
-                        var vars = data.Item2;
-                        if (vars == null)
-                            vars = new Dictionary<string, string>(StringComparer.Ordinal);
-                        foreach (var x in commonVars)
-                            vars.TryAdd(x.Key, x.Value);
-                        tasks.Add(SendOne(sentTo, message, data.Item1, target, com, vars));
-                        break;
-                    }
-                }
-                await Task.WhenAll(tasks).ConfigureAwait(false);
-                return sentTo.ToArray();
-            }
-            else
-            {
-                List<String> sentTo = new List<string>(1);
-                for (int j = 0; j < cl; ++j)
-                {
-                    var com = coms[j];
-                    for (int i = 0; i < l; ++i)
-                    {
-                        var target = targets[i];
-                        if (!com.CleanAndValidate(ref target))
-                            continue;
-
-                        var data = await getMessageData(target, com, lang).ConfigureAwait(false);
-                        var vars = data.Item2;
-                        if (vars == null)
-                            vars = new Dictionary<string, string>(StringComparer.Ordinal);
-                        foreach (var x in commonVars)
-                            vars.TryAdd(x.Key, x.Value);
-                        await SendOne(sentTo, message, data.Item1, target, com, vars).ConfigureAwait(false);
-                        if (sentTo.Count > 0)
-                            return sentTo.ToArray();
-                    }
-                }
-                return Array.Empty<String>();
-            }
+                //  NOTE: the documentation says "the communication type" (the coms name) but the target is passed (as before): Hypnos parses it as
+                //  the type, so this fails for every target. Kept as it is until the owner decides (fixing it starts sending these messages).
+                var data = await getMessageData(target, com, lang).ConfigureAwait(false);
+                var vars = data.Item2 ?? new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var x in commonVars)
+                    vars.TryAdd(x.Key, x.Value);
+                return cheap => com.Send(message, data.Item1, target, vars, TextSystemString, cheap);
+            }).ConfigureAwait(false);
         }
 
 
@@ -740,7 +816,7 @@ namespace SysWeaver.MicroService
         /// <param name="message">The message key to send (key into the messages)</param>
         /// <param name="messages">The localized messages</param>
         /// <param name="getVars">A function that should return any message vars</param>
-        /// <returns>The email and phone numbers that the message was sent to</returns>
+        /// <returns>The email and phone numbers that the message was sent to, prefixed with the kind (ex: "Email:a@b.com", see <see cref="UserManagerComKinds"/>)</returns>
         /// <exception cref="UserDoNotExistException"></exception>
         /// <exception cref="UserHaveNoComs"></exception>
         public async Task<String[]> SendUserMessage(long userId, String message, ManagedLanguageMessages messages, Func<String, IUserManagerComs, Dictionary<String, String>> getVars)
@@ -756,56 +832,13 @@ namespace SysWeaver.MicroService
                 throw new UserHaveNoComs();
             var commonVars = GetMessageParams(null, "[UserName]", userName);
             var lang = await GetLang(messages.Language).ConfigureAwait(false);
-            var l = targets.Count;
-            var coms = Coms;
-            var cl = coms.Length;
-            if (SendAllComs)
+            return await SendWithComs(targets, (target, com) =>
             {
-                List<String> sentTo = new List<string>(l);
-                List<Task> tasks = new List<Task>(l);
-                for (int i = 0; i < l; ++i)
-                {
-                    var target = targets[i];
-                    for (int j = 0; j < cl; ++j)
-                    {
-                        var com = coms[j];
-                        if (!com.CleanAndValidate(ref target))
-                            continue;
-                        var vars = getVars(target, com);
-                        if (vars == null)
-                            vars = new Dictionary<string, string>(StringComparer.Ordinal);
-                        foreach (var x in commonVars)
-                            vars.TryAdd(x.Key, x.Value);
-                        tasks.Add(SendOne(sentTo, message, messages, target, com, vars, lang));
-                        break;
-                    }
-                }
-                await Task.WhenAll(tasks).ConfigureAwait(false);
-                return sentTo.ToArray();
-            }
-            else
-            {
-                List<String> sentTo = new List<string>(1);
-                for (int j = 0; j < cl; ++j)
-                {
-                    var com = coms[j];
-                    for (int i = 0; i < l; ++ i)
-                    {
-                        var target = targets[i];
-                        if (!com.CleanAndValidate(ref target))
-                            continue;
-                        var vars = getVars(target, com);
-                        if (vars == null)
-                            vars = new Dictionary<string, string>(StringComparer.Ordinal);
-                        foreach (var x in commonVars)
-                            vars.TryAdd(x.Key, x.Value);
-                        await SendOne(sentTo, message, messages, target, com, vars, lang).ConfigureAwait(false);
-                        if (sentTo.Count > 0)
-                            return sentTo.ToArray();
-                    }
-                }
-                return Array.Empty<String>();
-            }
+                var vars = getVars(target, com) ?? new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var x in commonVars)
+                    vars.TryAdd(x.Key, x.Value);
+                return ValueTask.FromResult<Func<bool, Task<String>>>(cheap => com.Send(message, messages, target, vars, TextSystemString, cheap, lang));
+            }).ConfigureAwait(false);
         }
 
 
@@ -816,58 +849,14 @@ namespace SysWeaver.MicroService
         /// <param name="message">The message to send</param>
         /// <param name="lang">The message language</param>
         /// <param name="targets">Communication target</param>
-        /// <param name="getVars">A function that get the variables</param>
-        /// <returns>The targets that the message was successfully sent to</returns>
-        async Task<String[]> Send(UserManagerComOps message, ManagedLanguageMessages lang, IReadOnlyList<String> targets, Func<String, IUserManagerComs, Dictionary<String, String>> getVars)
-        {
-            var l = targets.Count;
-            var coms = Coms;
-            var cl = coms.Length;
-            if (SendAllComs)
+        /// <param name="getVars">A function that get the variables (null skips that coms for the target)</param>
+        /// <returns>The targets that the message was successfully sent to, prefixed with the kind (ex: "Email:a@b.com", see <see cref="UserManagerComKinds"/>)</returns>
+        Task<String[]> Send(UserManagerComOps message, ManagedLanguageMessages lang, IReadOnlyList<String> targets, Func<String, IUserManagerComs, Dictionary<String, String>> getVars)
+            => SendWithComs(targets, (target, com) =>
             {
-                List<Task> tasks = new List<Task>(l);
-                List<String> sentTo = new List<string>(l);
-                for (int i = 0; i < l; ++i)
-                {
-                    var target = targets[i];
-                    for (int j = 0; j < cl; ++j)
-                    {
-                        var com = coms[j];
-                        if (!com.CleanAndValidate(ref target))
-                            continue;
-                        var vars = getVars(target, com);
-                        if (vars == null)
-                            continue;
-                        tasks.Add(SendOne(sentTo, message, lang, target, com, vars));
-                        break;
-                    }
-                }
-                await Task.WhenAll(tasks).ConfigureAwait(false);
-                return sentTo.ToArray();
-            }else
-            {
-                List<String> sentTo = new List<string>(1);
-                for (int j = 0; j < cl; ++j)
-                {
-                    var com = coms[j];
-                    for (int i = 0; i < l; ++i)
-                    {
-                        var target = targets[i];
-                        if (!com.CleanAndValidate(ref target))
-                            continue;
-                        var vars = getVars(target, com);
-                        if (vars == null)
-                            continue;
-                        await SendOne(sentTo, message, lang, target, com, vars).ConfigureAwait(false);
-                        if (sentTo.Count > 0)
-                            return sentTo.ToArray();
-                    }
-                }
-                return Array.Empty<String>();
-
-
-            }
-        }
+                var vars = getVars(target, com);
+                return ValueTask.FromResult<Func<bool, Task<String>>>(vars == null ? null : cheap => com.Send(message, lang, target, vars, TextSystemString, cheap));
+            });
 
 
         async Task<List<String>> GetUserComTargets(DbSession c, long userId)
@@ -2273,7 +2262,9 @@ namespace SysWeaver.MicroService
                 );
 
             var lang = await GetLang(context?.Session?.Language).ConfigureAwait(false);
-            await com.Send(UserManagerComOps.SignUp, lang, target, d, TextSystemString).ConfigureAwait(false);
+            //  The coms order (a method that doesn't send it tries the next), only the sign up methods
+            if (await SendToTarget(target, true, (c, t, cheap) => c.Send(UserManagerComOps.SignUp, lang, t, d, TextSystemString, cheap)).ConfigureAwait(false) == null)
+                throw MessageNotSentError();
             return true;
         }
 
@@ -2290,7 +2281,9 @@ namespace SysWeaver.MicroService
                     "[Link]", String.Concat(LinkRoot(context), "auth/ForgotPassword.html")
                 );
             var lang = await GetLang(context?.Session?.Language).ConfigureAwait(false);
-            await com.Send(UserManagerComOps.AccountExists, lang, target, d, TextSystemString).ConfigureAwait(false);
+            //  As a sign up code would be sent (the same methods, the same error when none sends it)
+            if (await SendToTarget(target, true, (c, t, cheap) => c.Send(UserManagerComOps.AccountExists, lang, t, d, TextSystemString, cheap)).ConfigureAwait(false) == null)
+                throw MessageNotSentError();
             Manager.AddMessage("Sign up with the address of an existing account: sent the account exists notice instead of a code", MessageLevels.Debug);
         }
 

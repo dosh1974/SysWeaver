@@ -130,6 +130,12 @@ namespace SysWeaver.MicroService
         /// Any other reason
         /// </summary>
         Other,
+        /// <summary>
+        /// Not sent: the message asked to be sent only if it is cheap (<see cref="OutgoingTextMessage.OnlyIfCheap"/>) and this provider / channel
+        /// can't send it cheaply now (ex: no open WhatsApp customer service window, SMS is never cheap). Another provider might, so routers try the next route.
+        /// (Last, so the values of the others don't change.)
+        /// </summary>
+        NotCheap,
     }
 
     /// <summary>

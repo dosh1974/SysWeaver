@@ -55,6 +55,11 @@ namespace SysWeaver.MicroService
         /// The last sign in method of a user can't be removed
         /// </summary>
         LastSignInMethod,
+        /// <summary>
+        /// The signed in user must confirm who it is first (its password with Api/auth/Confirm, or a passkey with <see cref="PassKeyService.Verify(PassKeyGetResponse, SysWeaver.Net.HttpServerRequest)"/>):
+        /// adding or removing a passkey is only allowed shortly after the user signed in or confirmed (HttpServerBaseParams.ConfirmSeconds)
+        /// </summary>
+        ConfirmRequired,
     }
 
     /// <summary>

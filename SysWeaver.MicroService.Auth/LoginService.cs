@@ -142,6 +142,64 @@ namespace SysWeaver.MicroService
         }
 
         /// <summary>
+        /// The signed in user confirms who it is with its password (the same proof as <see cref="Login"/>: <see cref="GetUserSalt"/> for the signed in
+        /// user's name, then the SCRAM proof or the legacy hash). On success the session may make the changes that can take over the account (add / remove a
+        /// passkey, delete the account) for HttpServerBaseParams.ConfirmSeconds (<see cref="HttpSession.SetConfirmed"/>). The session's sign in is not changed.
+        /// A passkey confirms the same way (Api/auth/passkey/Verify).
+        /// </summary>
+        /// <param name="login">The proof of the signed in user's password</param>
+        /// <param name="context">Context, handled internally</param>
+        /// <returns>True if the password is the signed in user's, false if it is wrong (or the proof is not for the signed in user)</returns>
+        [WebApi]
+        [WebApiAuth]
+        [WebApiAudit(AuthTools.AuditGroup)]
+        [WebApiAuditFilterParams(nameof(AuditInputFilter_Login))]
+        [WebApiServiceRateLimit(100, 1, 200, 5)]
+        [WebApiIpRateLimit(20, 60, 10, 10)]
+        public async Task<bool> Confirm(LoginRequest login, HttpServerRequest context)
+        {
+            var s = context?.Session;
+            var current = s?.Auth;
+            if ((current == null) || current.IsApiKey || (login == null))
+                return false;
+            if (!Manager.TryConsumeOneTimePad(login.OneTimePad, out var username))
+                return false;
+            Authorization auth = null;
+            try
+            {
+                var am = Am.Auth;
+                if (login.ClientProof != null)
+                    auth = await am.ScramAuth(username, login.OneTimePad, login.ClientNonce, login.ClientProof).ConfigureAwait(false);
+                else
+                    auth = await am.UserHash(username, login.Hash ?? "", login.OneTimePad).ConfigureAwait(false);
+            }
+            catch
+            {
+                //  A password that must be changed, a disabled account or a malformed proof: not confirmed (and no other error that tells why)
+                auth = null;
+            }
+            //  Like the sign in, the time doesn't tell why it failed
+            await TaskExt.RandomDelay().ConfigureAwait(false);
+            if (auth == null)
+                return false;
+            try
+            {
+                //  Only the password of the signed in user (the user name may be any of its identifiers: phone number, e-mail address..)
+                if ((auth.Auth != current.Auth) || !String.Equals(auth.Guid, current.Guid, StringComparison.Ordinal))
+                    return false;
+            }
+            finally
+            {
+                auth.Dispose();
+            }
+            //  The session's user may have changed while the proof was checked (ex: another tab signed in someone else)
+            if (!s.SetConfirmed(current.Guid))
+                return false;
+            s.InvalidateCache();
+            return true;
+        }
+
+        /// <summary>
         /// Raise <see cref="OnLogin"/> and <see cref="OnLoginAsync"/> for a user that signed in some other way (ex: with a passkey), call after the session is signed in.
         /// Exceptions thrown by the handlers are ignored.
         /// </summary>

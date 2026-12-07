@@ -315,5 +315,21 @@ namespace SysWeaver.Auth
         public int ResponseCode => 409;
     }
 
+    /// <summary>
+    /// The new password is the current password (409).
+    /// </summary>
+    public sealed class SamePasswordException : Exception, IHttpRefusal
+    {
+        /// <summary>
+        /// Create the exception
+        /// </summary>
+        public SamePasswordException() : base("The new password is the current password: choose another one")
+        {
+        }
+
+        /// <inheritdoc/>
+        public int ResponseCode => 409;
+    }
+
 
 }

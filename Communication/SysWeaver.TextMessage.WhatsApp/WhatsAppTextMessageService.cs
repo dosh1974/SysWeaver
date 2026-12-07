@@ -455,6 +455,13 @@ namespace SysWeaver.TextMessage
             if (IsKnownNotOnWhatsApp(digits))
                 return message.Failed(Channel, TextMessageFailures.NotOnChannel, "The number recently failed as undeliverable", WhatsAppApiException.Undeliverable.ToString());
             var n = SelectNumber(message, digits, isoCountry);
+            //  Only if cheap: a free form message inside an open customer service window (a template message is paid)
+            if (message.OnlyIfCheap && ((message.Template != null) || (Template?.AlwaysUse ?? false) || !IsWindowOpen(n, digits)))
+            {
+                var nc = message.Failed(Channel, TextMessageFailures.NotCheap, "No open customer service window (only a paid template message could be sent)");
+                nc.From = n.Display;
+                return nc;
+            }
             var rec = new WhatsAppTextMessage
             {
                 Id = NewId("Out"),
@@ -479,6 +486,14 @@ namespace SysWeaver.TextMessage
                 try
                 {
                     res = await SendWhatsApp(n, digits, text, template).ConfigureAwait(false);
+                }
+                catch (WhatsAppApiException ex) when ((ex.Code == WhatsAppApiException.ReEngagement) && message.OnlyIfCheap)
+                {
+                    //  The window closed in the meantime: only a paid template message could be sent
+                    rec.Status = "failed: not cheap (the window closed)";
+                    var nc = message.Failed(Channel, TextMessageFailures.NotCheap, "The customer service window closed (only a paid template message could be sent)", ex.Code.ToString());
+                    nc.From = n.Display;
+                    return nc;
                 }
                 catch (WhatsAppApiException ex) when ((ex.Code == WhatsAppApiException.ReEngagement) && (template == null) && (defTemplate != null))
                 {

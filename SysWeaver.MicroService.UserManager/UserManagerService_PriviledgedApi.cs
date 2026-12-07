@@ -112,11 +112,14 @@ namespace SysWeaver.MicroService
                 );
             var user = context.Session.Auth.AuthContext as DbUser;
             var lang = await GetLang(r.Language ?? user?.Language ?? context?.Session?.Language).ConfigureAwait(false);
-            await com.Send(UserManagerComOps.Invite, lang, target, d, TextSystemString).ConfigureAwait(false);
+            //  The coms order (a method that doesn't send it tries the next)
+            var sentTo = await SendToTarget(target, false, (c, t, cheap) => c.Send(UserManagerComOps.Invite, lang, t, d, TextSystemString, cheap)).ConfigureAwait(false);
+            if (sentTo == null)
+                throw MessageNotSentError();
             //  Audit: who invited whom, with which tokens (never the link or the code)
             var by = LogActor(context);
             var tokenText = (authTokens == null) || (authTokens.Length == 0) ? "no tokens" : String.Concat("the tokens ", String.Join(", ", authTokens));
-            Manager.AddMessage(MessageLevels.Info, $"User \"{by}\" invited a new user (by {com.Name}) with {tokenText}, the invitation expires {expires:yyyy-MM-dd HH:mm} UTC");
+            Manager.AddMessage(MessageLevels.Info, $"User \"{by}\" invited a new user (by {sentTo.Substring(0, sentTo.IndexOf(':'))}) with {tokenText}, the invitation expires {expires:yyyy-MM-dd HH:mm} UTC");
             return true;
         }
 

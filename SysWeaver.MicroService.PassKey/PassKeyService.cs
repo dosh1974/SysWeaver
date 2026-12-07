@@ -442,6 +442,7 @@ namespace SysWeaver.MicroService
         /// <param name="context">The request context</param>
         /// <returns>The QR code as svg</returns>
         /// <exception cref="NoUserLoggedInException">If no user is signed in, or the authorizer of the user doesn't support passkey tokens (<see cref="AuthorizerBase.SupportPasskeyTokens"/>)</exception>
+        /// <exception cref="ConfirmRequiredException">428: the user must confirm who it is first (the link adds a passkey to the account)</exception>
         [WebApi("GetQR.svg")]
         [WebApiRaw("svg")]
         [WebApiClientCache(10)]
@@ -452,6 +453,9 @@ namespace SysWeaver.MicroService
             if (qr == null)
                 throw new Exception("QR code generation support isn't added to the service");
             var auth = context.Session.Auth;
+            //  The link adds a passkey to the account: only shortly after the user signed in or confirmed who it is
+            if (auth != null)
+                context.Server.ThrowIfNotConfirmed(context.Session);
             var a = GetAuthorizer(auth);
             var token = (a != null) && a.SupportPasskeyTokens ? await a.GetPassKeyShareToken(auth).ConfigureAwait(false) : null;
             if (token == null)
@@ -659,7 +663,7 @@ namespace SysWeaver.MicroService
             catch (Fido2VerificationException e)
             {
                 M.AddMessage(MessageLevels.Warning, $"Passkey sign in failed: {e.Message}");
-                return PassKeyResult.Fail(PassKeyErrors.VerificationFailed, e.Message);
+                return PassKeyResult.Fail(PassKeyErrors.VerificationFailed);
             }
             var auth = await author.UsePassKey(credId, res.SignCount, res.IsBackedUp).ConfigureAwait(false);
             if (auth == null)
@@ -799,7 +803,7 @@ namespace SysWeaver.MicroService
             catch (Fido2VerificationException e)
             {
                 M.AddMessage(MessageLevels.Warning, $"Passkey verification failed: {e.Message}");
-                return PassKeyResult.Fail(PassKeyErrors.VerificationFailed, e.Message);
+                return PassKeyResult.Fail(PassKeyErrors.VerificationFailed);
             }
             var used = await author.UsePassKey(credId, res.SignCount, res.IsBackedUp).ConfigureAwait(false);
             if ((used == null) || !String.Equals(used.Guid, auth.Guid, StringComparison.Ordinal))
@@ -808,6 +812,10 @@ namespace SysWeaver.MicroService
             var proof = await author.GetPassKeyProof(auth, credId).ConfigureAwait(false);
             if (proof == null)
                 return PassKeyResult.Fail(PassKeyErrors.NotSupported);
+            //  The user proved who it is: account take over changes (add / remove a passkey, delete the account) are allowed for a while
+            //  (only if the session's user didn't change while the passkey was checked)
+            if (session.SetConfirmed(auth.Guid))
+                session.InvalidateCache();
             return new PassKeyResult
             {
                 Proof = proof,
@@ -904,7 +912,9 @@ namespace SysWeaver.MicroService
         };
 
         /// <summary>
-        /// Get a server challenge for adding a passkey to the signed in user
+        /// Get a server challenge for adding a passkey to the signed in user. Only shortly after the user signed in or confirmed who it is
+        /// (HttpServerBaseParams.ConfirmSeconds), else the error is <see cref="PassKeyErrors.ConfirmRequired"/>: the page asks for the password or a
+        /// passkey (Api/auth/Confirm, <see cref="Verify(PassKeyGetResponse, HttpServerRequest)"/>) and asks again. (Checked here, before the browser makes the passkey, not in <see cref="Create"/>.)
         /// </summary>
         /// <returns>The options to pass to navigator.credentials.create</returns>
         [WebApi]
@@ -915,6 +925,8 @@ namespace SysWeaver.MicroService
             var a = GetAuthorizer(auth);
             if (a == null)
                 return PassKeyCreateOptions.Fail(PassKeyErrors.NotSignedIn);
+            if (!context.Server.IsConfirmed(context.Session))
+                return PassKeyCreateOptions.Fail(PassKeyErrors.ConfirmRequired);
             //  null: the authorizer doesn't allow this user to have passkeys (ex: an API key)
             var keys = await a.GetPassKeys(auth).ConfigureAwait(false);
             if (keys == null)
@@ -1101,7 +1113,7 @@ namespace SysWeaver.MicroService
                 if (e.Code == Fido2ErrorCode.NonUniqueCredentialId)
                     return Tuple.Create<PassKeyData, PassKeyResult>(null, PassKeyResult.Fail(PassKeyErrors.AlreadyRegistered));
                 M.AddMessage(MessageLevels.Warning, $"Passkey creation failed: {e.Message}");
-                return Tuple.Create<PassKeyData, PassKeyResult>(null, PassKeyResult.Fail(PassKeyErrors.VerificationFailed, e.Message));
+                return Tuple.Create<PassKeyData, PassKeyResult>(null, PassKeyResult.Fail(PassKeyErrors.VerificationFailed));
             }
             var session = context.Session;
             return Tuple.Create<PassKeyData, PassKeyResult>(new PassKeyData
@@ -1195,7 +1207,8 @@ namespace SysWeaver.MicroService
         /// </summary>
         /// <param name="id">The credential id (from <see cref="PassKeyInfo.Id"/>)</param>
         /// <param name="context"></param>
-        /// <returns>The result, error is <see cref="PassKeyErrors.UnknownCredential"/> if it doesn't exist, <see cref="PassKeyErrors.LastSignInMethod"/> if it's the last way the user can sign in</returns>
+        /// <returns>The result, error is <see cref="PassKeyErrors.UnknownCredential"/> if it doesn't exist, <see cref="PassKeyErrors.LastSignInMethod"/> if it's the last way the user can sign in,
+        /// <see cref="PassKeyErrors.ConfirmRequired"/> if the user must confirm who it is first (see <see cref="GetCreateChallenge"/>)</returns>
         [WebApi]
         [WebApiAuth]
         [WebApiAudit(AuthTools.AuditGroup)]
@@ -1203,6 +1216,8 @@ namespace SysWeaver.MicroService
         {
             var auth = context.Session.Auth;
             var a = GetAuthorizer(auth) ?? throw new NoUserLoggedInException();
+            if (!context.Server.IsConfirmed(context.Session))
+                return PassKeyResult.Fail(PassKeyErrors.ConfirmRequired);
             return (await a.DeletePassKey(auth, id).ConfigureAwait(false)) switch
             {
                 PassKeyDeleteResults.Deleted => PassKeyResult.Ok,
