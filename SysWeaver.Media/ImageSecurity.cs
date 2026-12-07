@@ -93,6 +93,7 @@ namespace SysWeaver.Media
         }
 
         [ModuleInitializer]
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA2255", Justification = "Deliberate: the limits and the policy must apply before any image is read through Magick.NET, also on a code path that doesn't call Init")]
         internal static void ModuleInit() => Init();
 
         static ArgumentException TooLarge(uint w, uint h)

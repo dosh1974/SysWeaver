@@ -188,6 +188,7 @@ namespace SysWeaver.Db
         /// the Database's dialect (the declared default profile before Ready), always from the DECLARED definition (no catalog read).
         /// </summary>
         /// <param name="ifNotExists">Render CREATE ... IF NOT EXISTS (the form ensure uses as a race guard)</param>
+        /// <param name="dialect">The dialect to render with, null = the Database's</param>
         public IReadOnlyList<String> ToCreateStatements(bool ifNotExists = true, DbDialect dialect = null) => DeclaredDef.ToCreateStatements(ifNotExists, dialect ?? Db?.Dialect);
 
         /// <summary>
