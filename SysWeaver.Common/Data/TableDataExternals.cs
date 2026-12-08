@@ -79,9 +79,14 @@ namespace SysWeaver.Data
     }
 
     /// <summary>
-    /// Format values (international phone numbers, ex: "+46 701234567") as the flag of the country of the number and the number, a link to a lookup of the number.
-    /// The flag comes from the IsoDataModule (iso_data/phone_prefix/, the longest matching country code and region prefix), without it only the number is shown.
-    /// Only the digits of the number are used in the icon and the link ({#0}), so spaces, dashes and brackets don't matter.
+    /// Format values (international phone numbers, ex: "+46 701234567") as the flag of the country of the number and the number.
+    /// The flag comes from the IsoDataModule (iso_data/phone_prefix/, the longest matching country code and region prefix, the most populated country
+    /// when several share it), without it only the number is shown. Only the digits of the number are used in the icon and the link ({#0}), so spaces,
+    /// dashes and brackets don't matter.
+    /// The web client (with iso_data/phone_prefixes.js of the IsoDataModule) shows the number grouped ("+46 701 234 567": a space after the country
+    /// code, then groups of at most 3 digits, a last group of 1 digit joins the one before); the flag links to information about the country of the
+    /// number, the number to a lookup of the number (<see cref="TableDataConsts.PhoneLookupFormat"/>: externalInfo/phone/{digits}).
+    /// Other clients (and the web client without the IsoDataModule) show the value as is, the flag and the number one link to the lookup.
     /// </summary>
     [AttributeUsage(AttributeTargets.Field | AttributeTargets.Property)]
     public sealed class TableDataPhoneAttribute : TableDataUrlAttribute
@@ -90,7 +95,7 @@ namespace SysWeaver.Data
 
 
         /// <summary>
-        /// Format values (international phone numbers, ex: "+46 701234567") as the flag of the country of the number and the number, a link to a lookup of the number.
+        /// Format values (international phone numbers, ex: "+46 701234567") as the flag of the country of the number and the number, a link to a lookup of the number (the web client: the flag links to the country).
         /// </summary>
         /// <param name="textFormat">The text to display, {0} = This value.</param>
         public TableDataPhoneAttribute(String textFormat = "{0}")
@@ -98,7 +103,8 @@ namespace SysWeaver.Data
                   textFormat,
                   TableDataConsts.PhoneLookupFormat,
                   "Click to look up the phone number {0}",
-                  "../iso_data/phone_prefix/{#0}.svg"
+                  "../iso_data/phone_prefix/{#0}.svg",
+                  "Phone"
             )
         {
         }

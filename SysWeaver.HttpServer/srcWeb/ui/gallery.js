@@ -761,7 +761,30 @@
         const cols = new Sw.Columns({ MinWidth: 140 });
         for (let i = 1; i <= 5; ++i)
             cols.Add(el("div.g-pager-item", { style: { width: "auto" }, text: "Column " + i }));
-        return section("layout", "Tabs, split, pager, columns", tabs.E, split.E, vsplit.E, row(null, prev, next), pager.E, cols.E);
+        //  A tree (Sw.Tree) and the tree dialog (Sw.Tree.Pick): regions > countries > cities
+        const treeItems = [
+            { Text: "Europe", Icon: "globe", Children: [
+                { Text: "Sweden", Icon: "flag", Children: ["Stockholm", "Gothenburg", "Malmö", "Uppsala"].map((c, i) => ({ Text: c, Value: "SE" + i, Hint: "SE-" + (i + 1), Icon: "home" })) },
+                { Text: "France", Icon: "flag", Children: ["Paris", "Lyon", "Marseille"].map((c, i) => ({ Text: c, Value: "FR" + i, Hint: "FR-" + (i + 1), Icon: "home" })) },
+            ] },
+            { Text: "Africa", Icon: "globe", Children: [
+                { Text: "Rwanda", Icon: "flag", Children: ["Kigali", "Huye", "Musanze", "Rubavu", "Kibungo"].map((c, i) => ({ Text: c, Value: "RW" + i, Hint: "RW-" + (i + 1), Icon: "home" })) },
+            ] },
+            { Text: "Everywhere", Icon: "network", Value: "ALL", Hint: "*" },
+        ];
+        const treeOut = el("span.sw-muted", { text: "Choose a city" });
+        const tree = new Sw.Tree({ Items: treeItems, Value: "SE0", Key: "SwGalleryTree", Label: "Cities", OnSelect: it => { treeOut.textContent = "Chose " + it.Text + " (" + it.Value + ")"; } });
+        tree.E.classList.add("sw-tree-framed");
+        tree.E.style.height = "220px";
+        tree.E.dataset.g = "tree";
+        const pickB = new Sw.Button({
+            Text: "Sw.Tree.Pick…", Icon: "search",
+            OnClick: async () => {
+                const v = await Sw.Tree.Pick({ Title: "Choose a city", Items: treeItems, Value: tree.Get(), Key: "SwGalleryTreePick", Placeholder: "Search cities or codes…" });
+                treeOut.textContent = v == null ? "Closed without a choice" : "Picked " + v;
+            },
+        });
+        return section("layout", "Tabs, split, tree, pager, columns", tabs.E, split.E, vsplit.E, tree.E, row(null, pickB, treeOut), row(null, prev, next), pager.E, cols.E);
     }
 
     /** @returns {HTMLElement} The property editor. */

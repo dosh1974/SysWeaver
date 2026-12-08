@@ -27,7 +27,7 @@ menus with submenus, searchable selections, value cells ...).
 | `base.js` | sw/ui.js | `Sw.el`, icons (`Sw.Icon`, `Sw.Icons`, `Sw.IconClass`), input helpers (`Sw.KeyClick`, `Sw.LongPress`, `Sw.BadClick` ...), `Sw.Focus`, `Sw.Keys`, `Sw.Drag`, `Sw.Clipboard`, `Sw.Color`, smooth image / iframe loading |
 | `controls.js` | sw/ui.js | `Button`, `ButtonRow`, `Group`, `Toggle`, `Slider`, `NumberBox`, `TextBox`, `Select`, `ColorPicker`, `Badge`, `Chip`, `ProgressBar`, `Spinner` |
 | `overlay.js` | sw/ui.js | `Place`, `Track`, `Popup`, `Menu`, `Dialog`, `SearchSelection`, `Toast` / `Fail` / `Info` / `Message`, `Hint`, `Loader`, `ServerBlock`, `FullScreen` |
-| `layout.js` | sw/ui.js | `Tabs`, `Split`, `Pager`, `Columns`, `PageHeader`, `EmptyState` |
+| `layout.js` | sw/ui.js | `Tabs`, `Split`, `Tree` (`Tree.Pick`), `Pager`, `Columns`, `PageHeader`, `EmptyState` |
 | `page.js` | sw/ui.js (last) | the page anatomy: `PageLayout`, `MenuTitle`, `Card`, `Facts`, `Kpi`, `Meter`, `ListCard`, `Grid`, `SectionTitle`, `StateView`, `UploadButton`, `UploadTarget`, `ReportUpload`, `FillTable` (section "Page anatomy"), `SelectList`, `ListDetail` ("List / detail"), `Form` ("Forms"), `Steps` ("Wizards"), `Bleed` ("Edge to edge on phones") |
 | `editors.js` | sw/ui.js | `PropertyEditor` |
 | `cells.js` | sw/ui.js | `Sw.Cells` (value cell renderers for TableData formats), `Sw.Markdown` |
@@ -834,6 +834,17 @@ a resize keeps the whole width on screen. Desktop dialogs have no transitions: p
 keeps the focus in the field. Two open dialogs with the same `Id` give a developer warning. Phone layout: not movable; sheets have a handle (drag up: taller, drag down: a close attempt) and Size in the menu. With a mouse (`pointer: fine`) the desktop dialog is used from 480 px wide (else from 761 px), so a page in the shell's narrower content frame of a desktop window gets a movable dialog, not a sheet (`deskMq` / `sheetMq` in overlay.js, the same queries in overlays.css).
 `NoMove: true` turns it off. The framework dialogs use the ids `sw.confirm`, `sw.prompt`, `sw.alert`, `sw.select`, `sw.working`, `sw.discard` and `sw.search.<Id>` (`Sw.SearchSelection`).
 
+**The content follows the size (UX-POP-7, rule).** A resized, maximized or restored dialog gives its content the new room. Text and forms reflow by themselves; content with its own size or scrolling (an iframe, a list, an editor, a chart) must not have a fixed pixel `height`: give the dialog `Class: "sw-dialog-fill"` (the body is a flex column, its children `flex: 1 1 auto; min-height: 6rem`) and put the initial height in `flex-basis`. Without a set size the dialog wraps the content at the basis; sized, the content grows and shrinks with it, down to its `min-height`. Never set an inline `width` on the dialog box itself (it beats the resized width, so the dialog can't be resized sideways): set another initial width with `Box.style.setProperty("--sw-dlg-init-w", "min(500px, calc(100vw - 32px))")`:
+
+```js
+const frame = Sw.el("iframe", { attrs: { src: url, title: "Sign in" } });
+frame.style.flex = "1 1 min(720px, calc(100dvh - 10rem))";    // the initial height
+frame.style.minHeight = "12rem";                                // the least usable height (the resize stops there)
+Sw.Dialog.Open({ Title: "Sign in", Content: frame, Class: "sw-dialog-fill", Buttons: [{ Text: "Cancel", Value: null }] });
+```
+
+Check every new dialog kind by resizing it both ways and maximizing it.
+
 #### Modal background and layers (UX-POP-1, POP-5)
 While a dialog is open everything else in the document is `inert` (the shell chrome too; a page that frames a dialog page makes its
 own content inert except the frame), one scrim (a confirmation over a dialog moves the dim, none when the shell already dims). Toasts and
@@ -978,9 +989,43 @@ Keyboard: Left / Right / Home / End move and select, Delete closes. Middle click
 
 ### Split
 `new Sw.Split({ A, B, Vertical, Size, Min, Key, Label, OnResize })`: two panes and a bar (drag, double click / double tap resets; keyboard:
-arrows, Shift = bigger steps, Home / End, Enter resets). `SetSize(fraction)`, `Collapse(null | "A" | "B")`. The bar has an invisible
+arrows, Shift = bigger steps, Home / End, Enter resets). `SetSize(fraction)`, `Collapse(null | "A" | "B")`, `SetVertical(bool)` (switch the
+direction, ex: side by side on a desktop and stacked on a phone; the size is kept). The bar has an invisible
 grab area 5 px (12 px on touch screens) wider on each side, across the bar only (along it, it stays inside the bar, so a full width bar
 never makes the page scroll sideways).
+
+### Tree
+`new Sw.Tree({ Items, Value, Key, OneBranch, Counts, CurrentText, Label, MaxMatches, OnSelect(item, tree), OnStatus(status, tree), Class })`:
+an ARIA tree (`div.sw-tree > ul[role=tree] > li[role=treeitem]`) to browse, filter and choose from. Items are
+`{ Text, Value, Icon, Hint, Title, Keywords, Children, Data }`: items with `Children` are branches that fold, the others are leaves that are
+chosen (click, Enter, Space: `OnSelect`). `Icon` is an icon name, class or url; `Hint` is a secondary text at the right end (ex: a code);
+`Title` the tool tip; `Keywords` more text the filter finds.
+
+- Children are drawn when their branch opens, so trees with thousands of leaves stay fast. Branches show how many leaves they hold
+  (`Counts: false` hides it).
+- `Value` is the current leaf: its branches open, it is marked (`aria-selected`) with a "Current" badge (`CurrentText`, false: none) and it
+  is the tab stop.
+- `Key` remembers the open branches and One branch open (local storage `Key + ".Open"`, `Key + ".OneBranch"`).
+- `OneBranch`: opening a branch closes its open siblings, so the tree stays short (not while filtering).
+- `SetFilter(text)`: the items whose text, hint, value or keywords contain every word, with their branches open and the words marked; a
+  matching branch keeps all of its items; at most `MaxMatches` (400) matching leaves are drawn. `SetScope(item | null)` limits the tree to
+  one top level item, `Groups()` lists them with their `Count`.
+- Keys (one tab stop): Up / Down, Home / End, Right (open / first child), Left (close / parent), Enter / Space.
+- Also `SetItems(items, value)`, `Get()`, `CollapseAll()`, `SetOneBranch(bool)`, `Reveal(value)`, `Focus()`,
+  `Status()` -> `{ Total, Shown, Matches, Capped, Filtered, Empty }`. The host gives the tree its height (`.sw-tree` scrolls).
+
+`await Sw.Tree.Pick({ Title, Items, Value, Key, Label, Placeholder, Groups, OneBranch, Counts, CurrentText, MaxMatches, Id, Status })`
+shows a tree in a large dialog and resolves to the value of the chosen leaf (null when closed): a search box that filters as you type (Down
+moves into the tree, Up from the first item back; Enter with one matching leaf chooses it; typing in the tree goes to the search box), chips
+of the top level groups with their counts (`Groups: false` hides them), "One branch open" (default on, remembered with `Key`) and "Collapse
+all", the tree and a status line (`Status(status)` -> text replaces the default "1 234 items" / "12 matches"). A click on a leaf chooses it.
+
+```js
+const v = await Sw.Tree.Pick({
+    Title: "Choose a feed", Key: "MyPage.Feeds", Value: current,
+    Items: [{ Text: "Games", Icon: "dice", Children: games.map(g => ({ Text: g.Name, Value: "Game_" + g.Id, Hint: g.Id })) }],
+});
+```
 
 ### Pager
 `new Sw.Pager({ OnChange(pager), Swipe })`: a strip of equally wide items in `.Content`, moved by whole pages with `Next()` / `Prev()` or
@@ -1209,7 +1254,7 @@ Duration, Json, Text, MD, Uptime, WebColor) picks the renderer, else the C# type
   and its word is no user data (Cancel never asks "Discard changes?"); the Item line is left out when the title shows its values.
 * Json / Text / MD cells show a shortened text; click / Enter opens the full text in a dialog (markdown via `common/marked.js`, loaded on
   demand, raw html restricted to formatting tags, script urls removed).
-* Uptime / empty DateTime cells stay live (one shared timer). Img cells: a picture that fails to load shows the cell value as text (`span.sw-cell-img-text`, ex: "GET", "SE") instead of a broken image; `iso_data/` flags are requested directly (no `Api/HaveService` probe); without the IsoDataService a flag fails to load and the value is shown as text. An Img format's 8th and 9th parts (C# `TableDataImg` `rounding` / `border`, also on every attribute derived from it; `TableDataUserIcon` defaults to 100 / 1) round the corners (`border-radius` rounding × 0.5 %, class `sw-cell-img-round`) and draw a border of that many px (`sw-cell-img-border`, `--sw-cell-img-bw`: an outline in `--sw-border`, 1 px wider in `--sw-border-strong` while its link is hovered), the look of the app's user menu picture; in a card picture tile (`.sw-card-tile.sw-card-pic`) the picture fills the tile and such a picture is the tile's shape. A Url format with a sixth part (C# `TableDataIsoCountry`, `TableDataIsoCurrency`, `TableDataIsoLanguage`, `TableDataPhone`: an icon url template, ex: `../iso_data/country/{_0}.svg`, `../iso_data/phone_prefix/{#0}.svg` where `{#0}` is the digits of the value) shows the icon (`img.sw-cell-icon`, decorative) before the text in the same link; an icon that fails to load is removed, the text keeps its place. Number cells round to the format's decimals ("Number;4": 0.0000); a Number format with a fifth option (C# `TableDataCurrency`: an ISO 4217 code or a template like "{1}" = the next column) is an amount, shown with the currency symbol (and, for negative decimals, its decimals) from `iso_data/currencies.js` (loaded on demand) and the same separators for every currency ("$1 234.50", "1 234.50 kr"), else "1 234.50 XYZ". Most cells have a copy action: a plain click copies the value (`Sw.Clipboard.CopyOnClick`), also Ctrl+C on the focused value and its menu (right click / long press). Disabled cell actions are aria-disabled with the reason as tool tip. Read only Boolean cells show "☑ True" / "☐ False" (null too; False in the second accent); Toggle cells are a check box pill (`button.sw-cell-toggle[role=checkbox]`: a check box and the text, filled with `--sw-accent2` when checked, a light tint of it when not) and an Actions button of the same row with the same request is left out; an empty Tags value shows "🔑". Duration / TimeSpan cells use a one unit text (`Sw.Format.TimeSpan`: "0", "2 672.1 ms", "559.0 seconds", "78 minutes", "66 hours", "11 days"; a number of whole seconds without the decimal: "1 second", "30 seconds", over 1 500 000 000 s "∞", ex: the cache durations of the APIs table, C# `TableDataDuration` on an int), Uptime cells an elapsed text (`Sw.Format.DurationMs`: "41 seconds", "16 minutes"), a "{0} s" Number cell is a plain number ("3 600 s"), sizes use the units KB, MB, GB ("12.3 KB", "5.0 MB", "716.7 GB"), a SysWeaver.MessageLevels value is its number (the level name in the tool tip), and a tiny number rounds to zero ("0.000").
+* Uptime / empty DateTime cells stay live (one shared timer). Img cells: a picture that fails to load shows the cell value as text (`span.sw-cell-img-text`, ex: "GET", "SE") instead of a broken image; `iso_data/` flags are requested directly (no `Api/HaveService` probe); without the IsoDataService a flag fails to load and the value is shown as text. An Img format's 8th and 9th parts (C# `TableDataImg` `rounding` / `border`, also on every attribute derived from it; `TableDataUserIcon` defaults to 100 / 1) round the corners (`border-radius` rounding × 0.5 %, class `sw-cell-img-round`) and draw a border of that many px (`sw-cell-img-border`, `--sw-cell-img-bw`: an outline in `--sw-border`, 1 px wider in `--sw-border-strong` while its link is hovered), the look of the app's user menu picture; in a card picture tile (`.sw-card-tile.sw-card-pic`) the picture fills the tile and such a picture is the tile's shape. A Url format with a sixth part (C# `TableDataIsoCountry`, `TableDataIsoCurrency`, `TableDataIsoLanguage`, `TableDataPhone`: an icon url template, ex: `../iso_data/country/{_0}.svg`, `../iso_data/phone_prefix/{#0}.svg` where `{#0}` is the digits of the value) shows the icon (`img.sw-cell-icon`, decorative) before the text in the same link; an icon that fails to load is removed, the text keeps its place. A phone number (a Url format with the fifth part "Phone", C# `TableDataPhone`) loads `iso_data/phone_prefixes.js` on demand (its `PhonePrefix.GetCountry` / `Format` are the lookups of the C# class): the number is shown grouped ("+46 701 234 567": a space after the country code, groups of at most 3 digits, a last single digit joins the group before) and is two links: the flag (`a.sw-cell-phone-flag`) to information about its country (named in the page language), the number to a lookup of the number (the server url, `externalInfo/phone/{digits}`); without the file it is shown as is, one link to the lookup. Number cells round to the format's decimals ("Number;4": 0.0000); a Number format with a fifth option (C# `TableDataCurrency`: an ISO 4217 code or a template like "{1}" = the next column) is an amount, shown with the currency symbol (and, for negative decimals, its decimals) from `iso_data/currencies.js` (loaded on demand) and the same separators for every currency ("$1 234.50", "1 234.50 kr"), else "1 234.50 XYZ"; a Number format with a seventh option (C# `TableDataRating`: the number of stars) is a rating: that many stars (`span.sw-cell-stars`, icons `starFull` / `starHalf` / `star`, the value rounded to the nearest half star, filled ones in `--sw-cell-star`) before the value. Most cells have a copy action: a plain click copies the value (`Sw.Clipboard.CopyOnClick`), also Ctrl+C on the focused value and its menu (right click / long press). Disabled cell actions are aria-disabled with the reason as tool tip. Read only Boolean cells show "☑ True" / "☐ False" (null too; False in the second accent); Toggle cells are a check box pill (`button.sw-cell-toggle[role=checkbox]`: a check box and the text, filled with `--sw-accent2` when checked, a light tint of it when not) and an Actions button of the same row with the same request is left out; an empty Tags value shows "🔑". Duration / TimeSpan cells use a one unit text (`Sw.Format.TimeSpan`: "0", "2 672.1 ms", "559.0 seconds", "78 minutes", "66 hours", "11 days"; a number of whole seconds without the decimal: "1 second", "30 seconds", over 1 500 000 000 s "∞", ex: the cache durations of the APIs table, C# `TableDataDuration` on an int), Uptime cells an elapsed text (`Sw.Format.DurationMs`: "41 seconds", "16 minutes"), a "{0} s" Number cell is a plain number ("3 600 s"), sizes use the units KB, MB, GB ("12.3 KB", "5.0 MB", "716.7 GB"), a SysWeaver.MessageLevels value is its number (the level name in the tool tip), and a tiny number rounds to zero ("0.000").
 * Renderers: `Sw.Cells.Default`, `Number`, `Url`, `Img`, `Tags` (and `Sw.Cells.AuthTag(auth)`, the tag of an auth requirement; the 7th format part, C# `TableDataTags` `looks` "Key=icon/tone/label,...", gives the tag of a key an `Sw.Icons` icon and a chart colour 1 to 7: `span.sw-tag.sw-tag-tone`, `--sw-tag-tone`, so kinds tell apart at a glance; the optional label is shown instead of the key, translated through `Sw.Cells.TagWords` (label as sent → translated text, set by the page before its table shows: labels are server data; filters and search still match the raw key), `PerRowFormat`, `ByteSize`, `ByteSpeed`, `Toggle`, `Actions`, `TimeSpan`
   (`Duration`), `Json`, `LongText`, `MarkDown`, `DateTimeLive` (`Uptime`), `DateTime`, `Boolean`, `Type`, `WebColor` (positional signature
   `(el, value, formats, nextValue, flash, type, onRefresh)`); maps `TypeFormatters`, `FormatFormatters`; helpers `Reset`, `SetText`,

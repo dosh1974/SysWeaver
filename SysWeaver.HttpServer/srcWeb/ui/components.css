@@ -3,7 +3,7 @@
  *
  * Icons (sw-icon), buttons (sw-button), groups (sw-group: a card with a header row), switches (sw-toggle), segmented controls (sw-seg), sliders
  * (sw-slider), inputs (sw-input, sw-number, sw-text), selects (sw-select, sw-listpicker), color pickers (sw-swatch, sw-cp), badges / chips,
- * progress bars, spinners, tabs (sw-tabs), splits (sw-split), pagers (sw-pager), columns (sw-columns), the property editor (sw-props),
+ * progress bars, spinners, tabs (sw-tabs), splits (sw-split), trees (sw-tree), pagers (sw-pager), columns (sw-columns), the property editor (sw-props),
  * keyboard keys (sw-kbd), the "not allowed" state (sw-denied, core/access.js).
  * Design v2 rules: permanent surfaces are flat (1 px hairlines and tonal steps, no shadows, no gradients); copper marks meaning only
  * (the primary action, the current / selected item); every size comes from the tokens (density: --sw-control-h, --sw-icon ...).
@@ -1992,6 +1992,255 @@ html.SwMobile .sw-number {
 
 .sw-split-dragging iframe, .sw-split-dragging canvas {
     pointer-events: none;
+}
+
+/* ---------- Tree (Sw.Tree, Sw.Tree.Pick) ---------- */
+
+/* The tree scrolls in its own box; the host gives it a height (Tree.Pick: the dialog's free height) */
+.sw-tree {
+    min-height: 0;
+    overflow: auto;
+}
+
+.sw-tree-framed {
+    flex: 1;
+    border: 1px solid var(--sw-border);
+    border-radius: var(--sw-radius-md);
+    background: var(--sw-surface-sunken);
+    padding: var(--sw-space-1);
+}
+
+.sw-tree-list, .sw-tree-group {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.sw-tree-item {
+    outline: none;
+}
+
+.sw-tree-row {
+    display: flex;
+    align-items: center;
+    gap: var(--sw-space-2);
+    min-height: var(--sw-row-h);
+    padding: 0 var(--sw-space-3) 0 calc(var(--sw-space-2) + var(--sw-tree-depth, 0) * 1.35rem);
+    border-radius: var(--sw-radius-sm);
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+@media (hover: hover) {
+    .sw-tree-row:hover {
+        background: var(--sw-hover);
+    }
+}
+
+.sw-tree-item:focus-visible > .sw-tree-row {
+    box-shadow: inset var(--sw-focus-ring);
+}
+
+.sw-tree-current > .sw-tree-row {
+    background: var(--sw-selected);
+}
+
+.sw-tree-caret {
+    flex: none;
+    width: 1rem;
+    height: 1rem;
+    color: var(--sw-text-3);
+    transition: transform var(--sw-dur-1) var(--sw-ease);
+}
+
+.sw-tree-item[aria-expanded="true"] > .sw-tree-row > .sw-tree-caret {
+    transform: rotate(90deg);
+}
+
+.sw-tree-icon {
+    flex: none;
+    width: 1.1rem;
+    height: 1.1rem;
+    color: var(--sw-text-2);
+}
+
+.sw-tree-item:not([aria-expanded]) > .sw-tree-row > .sw-tree-icon {
+    color: var(--sw-text-3);
+}
+
+.sw-tree-text {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sw-tree-item[aria-expanded] > .sw-tree-row > .sw-tree-text {
+    font-weight: var(--sw-weight-medium);
+}
+
+.sw-tree-hint {
+    flex: 0 1 auto;
+    min-width: 0;
+    margin-left: auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--sw-text-3);
+    font-family: var(--sw-mono);
+    font-size: var(--sw-text-xs);
+}
+
+.sw-tree-count {
+    flex: none;
+    margin-left: auto;
+    padding: 0 var(--sw-space-2);
+    border-radius: var(--sw-radius-pill);
+    background: var(--sw-surface);
+    color: var(--sw-text-2);
+    font-size: var(--sw-text-xs);
+    font-variant-numeric: tabular-nums;
+}
+
+.sw-tree-hint + .sw-tree-count {
+    margin-left: 0;
+}
+
+.sw-tree-badge {
+    flex: none;
+    padding: 0 var(--sw-space-2);
+    border-radius: var(--sw-radius-pill);
+    background: var(--sw-accent1-soft);
+    color: var(--sw-text);
+    font-size: var(--sw-text-xs);
+}
+
+.sw-tree-mark {
+    background: var(--sw-warning-soft);
+    color: inherit;
+    border-radius: var(--sw-radius-sm);
+}
+
+.sw-tree-empty {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--sw-space-3);
+    padding: var(--sw-space-3);
+    color: var(--sw-text-2);
+}
+
+.sw-tree-empty[hidden] {
+    display: none;
+}
+
+.sw-tree-empty-icon {
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+}
+
+.sw-tree-empty-title {
+    color: var(--sw-text);
+    font-weight: var(--sw-weight-medium);
+}
+
+.sw-tree-empty-text {
+    font-size: var(--sw-text-sm);
+}
+
+/* Tree.Pick: the search bar, the group chips, the tree and the status fill the dialog */
+.sw-tree-dialog > .sw-dialog-body {
+    display: flex;
+    flex-direction: column;
+}
+
+.sw-tree-pick {
+    flex: 1;
+    min-height: min(32rem, 70vh);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sw-space-3);
+}
+
+.sw-tree-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sw-space-2) var(--sw-space-4);
+}
+
+.sw-tree-search {
+    flex: 1 1 18rem;
+    min-width: 0;
+}
+
+.sw-tree-tools {
+    display: flex;
+    align-items: center;
+    gap: var(--sw-space-3);
+}
+
+.sw-tree-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sw-space-2);
+}
+
+.sw-tree-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sw-space-2);
+    min-height: var(--sw-control-h-sm);
+    padding: 0 var(--sw-space-3);
+    border: 1px solid var(--sw-border);
+    border-radius: var(--sw-radius-pill);
+    background: transparent;
+    color: var(--sw-text-2);
+    font: inherit;
+    font-size: var(--sw-text-sm);
+    cursor: pointer;
+    transition: background var(--sw-dur-1) var(--sw-ease), border-color var(--sw-dur-1) var(--sw-ease), color var(--sw-dur-1) var(--sw-ease);
+}
+
+@media (hover: hover) {
+    .sw-tree-chip:hover {
+        background: var(--sw-hover);
+        color: var(--sw-text);
+    }
+}
+
+.sw-tree-chip[aria-pressed="true"] {
+    background: var(--sw-selected);
+    border-color: var(--sw-selected-strong);
+    color: var(--sw-text);
+}
+
+.sw-tree-chip:focus-visible {
+    outline: none;
+    box-shadow: var(--sw-focus-ring);
+}
+
+.sw-tree-chip-icon {
+    width: 1.1em;
+    height: 1.1em;
+}
+
+.sw-tree-chip-count {
+    color: var(--sw-text-3);
+    font-variant-numeric: tabular-nums;
+}
+
+.sw-tree-status {
+    color: var(--sw-text-2);
+    font-size: var(--sw-text-sm);
+}
+
+@media (max-width: 600px) {
+    .sw-tree-hint {
+        display: none;
+    }
 }
 
 /* ---------- Pager (Sw.Pager): a horizontal strip scrolled by pages, no scroll bar ---------- */

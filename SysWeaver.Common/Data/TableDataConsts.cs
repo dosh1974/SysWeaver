@@ -56,10 +56,10 @@ namespace SysWeaver.Data
         public const String EncodingSearchFormat = "Information about the {0} text encoding format";
 
         /// <summary>
-        /// Phone number lookup, {#0} = the digits of the international number (the web client keeps only the digits, %2B = the leading '+').
-        /// To be replaced by an <see cref="ExternalInfoRoot"/> redirect ("phone/..."), as for countries.
+        /// Phone number lookup, {#0} = the digits of the international number (country code first, without the leading '+': only the digits
+        /// of the value are kept), ex: ".../phone/46701234567". An <see cref="ExternalInfoRoot"/> redirect ("phone/..."), as for countries.
         /// </summary>
-        public const String PhoneLookupFormat = "https://sync.me/search/?number=%2B{#0}";
+        public const String PhoneLookupFormat = ExternalInfoRoot + "phone/{#0}";
 
 
         /// <summary>

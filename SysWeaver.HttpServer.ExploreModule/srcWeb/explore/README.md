@@ -195,6 +195,10 @@ await t.SetRows(polled, true);        // a live update: tinted changes, the orde
 - The state (page size, sort, filters) is stored under `"local:" + Name` (else the page path), as for an api table.
 - **Row cap:** a page never draws more rows than its page size. An api that ignores `MaxRowCount` (answers 10 000 rows for a page of 20) gets its page cut out of the reply (from the asked row when the reply is the whole list) and one console warning ("Sw.Table ...: the api answered 10000 rows for a page of 20 ..."). Fix such an api to honor `Row` / `MaxRowCount`, or give the rows as local data.
 
+### Search as you type (`LiveSearch`)
+
+The search box filters the rows while typing: the text is applied 300 ms after the last key stroke (Enter, leaving the field and Clear apply it at once). A typed space or other change that leaves the same words loads nothing. The option `LiveSearch: false` (`table.html?q=...&livesearch=0`, or `livesearch=false`) applies it on Enter / leaving the field / Clear only, as before (one request per search). There is no switch for the viewer.
+
 ### Infinite scrolling (`Scroll`)
 
 `table.html?q=...&scroll` (not `scroll=0` or `scroll=false`), or the option `Scroll: true`, shows one long list instead of pages:

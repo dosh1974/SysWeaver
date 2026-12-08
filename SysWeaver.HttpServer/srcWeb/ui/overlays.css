@@ -274,13 +274,15 @@ iframe.sw-frame-modal {
 /* ---------- Dialogs (Sw.Dialog): raised surface, elevation 2, scrim; phones: a bottom sheet ---------- */
 
 /* Centered by inset + auto margins (no transform: fixed descendants such as the toasts that move into an open dialog stay relative to
-   the viewport); a moved / resized dialog sets --sw-dlg-l / -t / -w / -h (overlay.js geometry, desktop layout only) */
+   the viewport); a moved / resized dialog sets --sw-dlg-l / -t / -w / -h (overlay.js geometry, desktop layout only).
+   A dialog that needs another initial width sets --sw-dlg-init-w on the box, never an inline width: an inline width beats the
+   resized width (.sw-sized) and the dialog can't be resized sideways (UX-POP-7) */
 .sw-dialog {
     position: fixed;
     z-index: 1001;
     inset: 0;
     margin: auto;
-    width: min(32rem, calc(100vw - 32px));
+    width: var(--sw-dlg-init-w, min(32rem, calc(100vw - 32px)));
     height: fit-content;
     max-height: calc(100vh - 32px);
     max-height: calc(100dvh - 32px);
@@ -479,6 +481,21 @@ iframe.sw-frame-modal {
 .sw-text-dialog .sw-dialog-body {
     padding: var(--sw-space-3) var(--sw-space-4);
 }
+
+/* Content that fills the dialog (UX-POP-7: a resized dialog's content follows the size): Class "sw-dialog-fill" makes the body a column whose
+   children share its height (an iframe, a list, an editor, a chart ...). Give a child its natural / initial height as flex-basis
+   (ex: style.flex = "1 1 40rem"), not as height: without a set size the dialog wraps the content at that height, sized (resized, maximized,
+   remembered) the content grows and shrinks with it. min-height keeps a usable least size (the resize stops there: never two way scrolling). */
+.sw-dialog-fill > .sw-dialog-body {
+    display: flex;
+    flex-direction: column;
+}
+
+    .sw-dialog-fill > .sw-dialog-body > * {
+        flex: 1 1 auto;
+        min-height: 6rem;
+        min-width: 0;
+    }
 
 /* Selection dialogs (Sw.Dialog.Select, Sw.SearchSelection) */
 .sw-select-dialog {

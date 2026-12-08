@@ -2,8 +2,9 @@
  * @file ui/layout.js - SysWeaver UI library (Sw), part 4 of 7: layout components.
  *
  * Tabs (tab strip + bodies), Split (two resizable panes), Pager (a strip of items moved by pages / swipes), PageHeader (title,
- * description, status, actions; Design v2 page anatomy), EmptyState (empty / error state of a region) and
- * Columns (responsive columns that wrap to fewer columns on narrow screens).
+ * description, status, actions; Design v2 page anatomy), EmptyState (empty / error state of a region),
+ * Columns (responsive columns that wrap to fewer columns on narrow screens) and Tree (an ARIA tree to browse, filter and choose from; Tree.Pick:
+ * the tree in a dialog with search and group chips).
  * Needs ui/base.js and ui/controls.js. Documentation: ui/README.md.
  */
 
@@ -34,6 +35,15 @@
             MenuTitle: "boolean|string", Overflow: "boolean",
         },
         EmptyState: { Icon: "any", Title: Str, Text: Str, Actions: "any", Error: "boolean", Class: Str },
+        Tree: {
+            Items: "array", Value: "any", Key: Str, OneBranch: "boolean", Counts: "boolean", CurrentText: "string|boolean", Label: Str,
+            MaxMatches: "number", OnSelect: "function", OnStatus: "function", Class: Str,
+        },
+        "Tree item": { Text: Str, Value: "any", Icon: "any", Hint: Str, Title: Str, Keywords: Str, Children: "array", Data: "any" },
+        "Tree.Pick": {
+            Title: Str, Items: "array", Value: "any", Key: Str, Label: Str, Placeholder: Str, Groups: "boolean", OneBranch: "boolean",
+            Counts: "boolean", CurrentText: "string|boolean", MaxMatches: "number", Id: Str,
+        },
     };
     /** Check the options of a layout part (DevMode; nothing in production): checkOpts("Tabs", o). */
     const checkOpts = Sw.Work.OptionSet(LayoutSchema);
@@ -301,7 +311,8 @@
      * Two panes with a draggable bar between them.
      * Options: A, B (elements), Vertical (true: A above B, else A left of B), Size (fraction of A, default 0.5), Min (px, default 80),
      *          Key (local storage key to remember the size), Label (aria label of the bar), OnResize(fraction).
-     * Methods: SetSize(fraction), Collapse(null | "A" | "B") (hide a pane, the other one takes all the space).
+     * Methods: SetSize(fraction), Collapse(null | "A" | "B") (hide a pane, the other one takes all the space), SetVertical(bool) (switch
+     * the direction, ex: side by side on a desktop, stacked on a phone; the size is kept).
      * Double click (or double tap) on the bar resets the size. Keyboard on the bar: arrows move it (Shift = bigger steps), Home / End = minimum / maximum,
      * Enter resets. The panes are flex columns, give their child flex: 1.
      */
@@ -425,6 +436,23 @@
             this.Collapsed = pane === "A" || pane === "B" ? pane : null;
             this.Apply();
             this.O.OnResize && this.O.OnResize(this.Size);
+        }
+
+        /**
+         * Switch the direction of the split (the size fraction is kept; dragging and the arrow keys follow the new direction).
+         * @param {boolean} vertical True: A above B, false: A left of B.
+         */
+        SetVertical(vertical) {
+            const t = this;
+            vertical = !!vertical;
+            if (!!t.O.Vertical === vertical)
+                return;
+            //  (O is read by the drag and key handlers, so they follow)
+            t.O.Vertical = vertical;
+            t.E.classList.toggle("sw-split-v", vertical);
+            t.E.classList.toggle("sw-split-h", !vertical);
+            t.Bar.setAttribute("aria-orientation", vertical ? "horizontal" : "vertical");
+            t.O.OnResize && t.O.OnResize(t.Size);
         }
     }
 
@@ -1034,8 +1062,630 @@
         }
     }
 
+    // ------------------------------------------------------------------ tree
+
+    /**
+     * The model of the items of a tree (recursive): nodes { It (the item), Text, Value, Icon, Hint, Title, P (parent), D (depth), Kids (null
+     * for a leaf), Leaf, Count (leaves below, 1 for a leaf), Key (a stable path: remembers the open branches), Find (lower case text, hint,
+     * value and keywords: the filter) }.
+     * @param {Array<object>} items The items.
+     * @returns {{Roots: Array<object>, All: Array<object>}} The model.
+     */
+    function treeModel(items) {
+        const all = [];
+        const walk = (arr, parent, depth) => (arr || []).filter(Boolean).map(it => {
+            const value = it.Value === undefined ? null : it.Value;
+            const n = {
+                It: it,
+                Text: String(it.Text ?? (value ?? "")),
+                Value: value,
+                Icon: it.Icon || null,
+                Hint: it.Hint == null ? "" : String(it.Hint),
+                Title: it.Title || "",
+                P: parent,
+                D: depth,
+            };
+            n.Key = (parent ? parent.Key + "/" : "") + (value ?? n.Text);
+            n.Kids = Array.isArray(it.Children) && it.Children.length ? walk(it.Children, n, depth + 1) : null;
+            n.Leaf = !n.Kids;
+            n.Count = n.Leaf ? 1 : n.Kids.reduce((s, k) => s + k.Count, 0);
+            n.Find = [n.Text, n.Hint, value ?? "", it.Keywords || ""].join(" ").toLowerCase();
+            all.push(n);
+            return n;
+        });
+        return { Roots: walk(items, null, 0), All: all };
+    }
+
+    /**
+     * A tree of items to browse, filter and choose from (an ARIA tree: div.sw-tree > ul[role=tree] > li[role=treeitem][aria-level]
+     * [aria-expanded] > div.sw-tree-row + ul[role=group]). Branches (items with Children) fold, the leaves are chosen.
+     * Options: Items ([{ Text, Value, Icon (a name, class or url), Hint (secondary text: a code, shown at the right end), Title (tool tip),
+     *          Keywords (more text the filter finds), Children, Data }]), Value (the current leaf: revealed and marked), Key (local storage
+     *          key: the open branches and OneBranch are remembered), OneBranch (opening a branch closes its open siblings; default false or
+     *          the remembered choice), Counts (branches show how many leaves they hold, default true), CurrentText (the badge of the
+     *          current leaf, default "Current", false: none), Label (the accessible name), MaxMatches (filter: at most this many matching
+     *          leaves are drawn, default 400), OnSelect(item, tree) (a leaf was chosen: click, Enter or Space), OnStatus(status, tree)
+     *          (after every draw), Class.
+     * Children are drawn when their branch opens, so large trees (thousands of leaves) stay fast.
+     * Filter (SetFilter): the items whose text, hint, value or keywords contain every word, with their branches open and the words marked; a
+     * matching branch keeps all of its items. Scope (SetScope): only one top level item (a group).
+     * Keys (one tab stop): Up / Down, Home / End, Right (open / first child), Left (close / parent), Enter / Space (choose a leaf, fold a
+     * branch); a printable key calls OnType(key) when given (ex: move to a search box).
+     * Methods: SetItems(items, value), Get() (the current value), SetFilter(text), SetScope(item | null), Groups() (the top level items with
+     * their Count), CollapseAll(), SetOneBranch(bool), Reveal(value), Focus(), Status() -> { Total, Shown, Matches, Capped, Filtered, Empty }.
+     * Sw.Tree.Pick(o) shows a tree in a dialog with a search box, group chips and the tool bar, and resolves to the chosen value.
+     */
+    class Tree {
+        /**
+         * @param {object} [o] Options (see the class description).
+         */
+        constructor(o) {
+            checkOpts("Tree", o);
+            const t = this;
+            o = o || {};
+            t.O = o;
+            /** @type {Set<string>} The open branches (keys; remembered with Key). */
+            t.Open = new Set(t.Load("Open", []));
+            /** @type {boolean} Opening a branch closes its open siblings (the remembered choice, else the option). */
+            const one = t.Load("OneBranch", null);
+            t.One = typeof one === "boolean" ? one : !!o.OneBranch;
+            /** @type {?object} The top level node the tree is limited to. */
+            t.Scope = null;
+            /** @type {string[]} The filter words (lower case). */
+            t.Words = [];
+            /** @type {?{Inc: Set<object>, Full: Set<object>, Open: Set<string>, Count: number}} The filter result. */
+            t.Hits = null;
+            /** @type {Map<string, HTMLElement>} The drawn items by key. */
+            t.Items = new Map();
+            t.List = el("ul.sw-tree-list", { attrs: { role: "tree", "aria-label": o.Label || _TF("Tree", "Accessible name of a tree of items without a name") } });
+            t.Empty = el("div.sw-tree-empty", { attrs: { role: "status" } },
+                Icon("search", "sw-tree-empty-icon"),
+                el("div", null,
+                    el("div.sw-tree-empty-title", { text: _TF("Nothing matches", "Title of the empty state of a filtered tree") }),
+                    el("div.sw-tree-empty-text", { text: _TF("Try other words, or show all groups.", "Text of the empty state of a filtered tree") })));
+            t.Empty.hidden = true;
+            t.E = el("div.sw-tree", { class: o.Class || null }, t.List, t.Empty);
+            t.List.addEventListener("click", ev => t.OnClick(ev));
+            t.List.addEventListener("keydown", ev => t.OnKey(ev));
+            t.SetItems(o.Items || [], o.Value);
+        }
+
+        /** Read a remembered value (with Key). */
+        Load(name, def) {
+            if (!this.O.Key)
+                return def;
+            const v = Sw.Storage.Local.GetJson(this.O.Key + "." + name, def);
+            return v == null ? def : v;
+        }
+
+        /** Remember a value (with Key). */
+        Save(name, v) {
+            if (this.O.Key)
+                Sw.Storage.Local.SetJson(this.O.Key + "." + name, v);
+        }
+
+        /**
+         * Set the items (the filter, scope and open branches stay).
+         * @param {Array<object>} items The items.
+         * @param {*} [value] The current leaf (revealed and marked), undefined: keep the current value.
+         */
+        SetItems(items, value) {
+            const t = this;
+            //  (developer mode: the first item is checked, not thousands)
+            if (Array.isArray(items) && items[0])
+                checkOpts("Tree item", items[0]);
+            t.Model = treeModel(items);
+            if (value !== undefined)
+                t.Value = value;
+            t.Current = t.Value == null ? null : t.Model.All.find(n => n.Leaf && n.Value === t.Value) || null;
+            //  (the current leaf is revealed: its branches open)
+            if (t.Current)
+                for (let p = t.Current.P; p; p = p.P)
+                    t.Open.add(p.Key);
+            if (t.Scope)
+                t.Scope = t.Model.Roots.find(n => n.Key === t.Scope.Key) || null;
+            t.Search();
+            t.Draw();
+        }
+
+        /** @returns {*} The current value. */
+        Get() {
+            return this.Value ?? null;
+        }
+
+        /**
+         * Filter the tree.
+         * @param {string} text The words (all must be found, case insensitive); empty: no filter.
+         */
+        SetFilter(text) {
+            this.Words = String(text || "").toLowerCase().split(/\s+/).filter(Boolean);
+            this.Search();
+            this.Draw();
+        }
+
+        /**
+         * Limit the tree to one top level item (a group).
+         * @param {?object} item The item (one of the top level Items, or a node of Groups()), null: all.
+         */
+        SetScope(item) {
+            const t = this;
+            const it = item && item.It ? item.It : item;
+            t.Scope = it ? t.Model.Roots.find(n => n.It === it) || null : null;
+            //  (one group: it opens)
+            if (t.Scope && !t.Scope.Leaf && !t.Open.has(t.Scope.Key)) {
+                t.Open.add(t.Scope.Key);
+                t.SaveOpen();
+            }
+            t.Search();
+            t.Draw();
+        }
+
+        /** @returns {Array<{It: object, Text: string, Icon: *, Count: number}>} The top level items (groups) with their leaf count. */
+        Groups() {
+            return this.Model.Roots.map(n => ({ It: n.It, Text: n.Text, Icon: n.Icon, Count: n.Count }));
+        }
+
+        /** Close every branch. */
+        CollapseAll() {
+            const t = this;
+            if (t.Hits)
+                t.Hits.Open.clear();
+            else {
+                t.Open.clear();
+                t.SaveOpen();
+            }
+            t.Draw();
+        }
+
+        /**
+         * Opening a branch closes its open siblings (remembered with Key).
+         * @param {boolean} on On.
+         */
+        SetOneBranch(on) {
+            this.One = !!on;
+            this.Save("OneBranch", this.One);
+        }
+
+        /**
+         * Open the branches of a leaf and scroll to it.
+         * @param {*} value The value of the leaf.
+         * @returns {boolean} True if found.
+         */
+        Reveal(value) {
+            const t = this;
+            const n = t.Model.All.find(x => x.Value === value);
+            if (!n)
+                return false;
+            let changed = false;
+            for (let p = n.P; p; p = p.P)
+                if (!t.Open.has(p.Key)) {
+                    t.Open.add(p.Key);
+                    changed = true;
+                }
+            if (changed || !t.Items.has(n.Key)) {
+                t.SaveOpen();
+                t.Draw();
+            }
+            const li = t.Items.get(n.Key);
+            if (li)
+                li.querySelector(":scope > .sw-tree-row").scrollIntoView({ block: "center" });
+            return !!li;
+        }
+
+        /** Focus the tab stop of the tree (the current leaf, else the first item). */
+        Focus() {
+            const li = this.List.querySelector("li[tabindex='0']") || this.List.querySelector("li");
+            if (li)
+                this.FocusItem(li);
+        }
+
+        /** @returns {{Total: number, Shown: number, Matches: number, Capped: boolean, Filtered: boolean, Empty: boolean}} What is shown. */
+        Status() {
+            const t = this;
+            const total = t.Scope ? t.Scope.Count : t.Model.Roots.reduce((s, n) => s + n.Count, 0);
+            const h = t.Hits;
+            return {
+                Total: total,
+                Matches: h ? h.Count : total,
+                Shown: h ? Math.min(h.Count, t.Max()) : total,
+                Capped: !!h && h.Count > t.Max(),
+                Filtered: !!h,
+                Empty: !t.List.firstChild,
+            };
+        }
+
+        /** @returns {number} The most matches drawn. */
+        Max() {
+            return Math.max(1, this.O.MaxMatches || 400);
+        }
+
+        SaveOpen() {
+            this.Save("Open", [...this.Open]);
+        }
+
+        // ---- filter
+
+        /** Find the items that match the filter words (in the scope). */
+        Search() {
+            const t = this;
+            if (!t.Words.length) {
+                t.Hits = null;
+                return;
+            }
+            const inc = new Set();
+            const full = new Set();
+            const open = new Set();
+            let count = 0;
+            const max = t.Max();
+            const root = n => { while (n.P) n = n.P; return n; };
+            for (const n of t.Model.All) {
+                if (t.Scope && root(n) !== t.Scope)
+                    continue;
+                if (!t.Words.every(w => n.Find.includes(w)))
+                    continue;
+                if (n.Leaf) {
+                    if (++count > max)
+                        continue;
+                }
+                else
+                    full.add(n);
+                inc.add(n);
+                for (let p = n.P; p; p = p.P) {
+                    inc.add(p);
+                    open.add(p.Key);
+                }
+            }
+            t.Hits = { Inc: inc, Full: full, Open: open, Count: count };
+        }
+
+        /** A text with the filter words marked (nodes). */
+        Marked(text) {
+            text = String(text || "");
+            const words = this.Words;
+            if (!words.length || !text)
+                return [text];
+            const low = text.toLowerCase();
+            const spans = [];
+            for (const w of words)
+                for (let i = low.indexOf(w); i >= 0; i = low.indexOf(w, i + w.length))
+                    spans.push([i, i + w.length]);
+            if (!spans.length)
+                return [text];
+            spans.sort((a, b) => a[0] - b[0]);
+            const out = [];
+            let at = 0;
+            for (const [s, e] of spans) {
+                if (e <= at)
+                    continue;
+                const from = Math.max(s, at);
+                if (from > at)
+                    out.push(text.substring(at, from));
+                out.push(el("mark.sw-tree-mark", { text: text.substring(from, e) }));
+                at = e;
+            }
+            if (at < text.length)
+                out.push(text.substring(at));
+            return out;
+        }
+
+        /** The children of a branch that are shown (filter: the matches, all of a matching branch). */
+        KidsOf(n) {
+            const h = this.Hits;
+            if (!h)
+                return n.Kids;
+            for (let p = n; p; p = p.P)
+                if (h.Full.has(p))
+                    return n.Kids;
+            return n.Kids.filter(k => h.Inc.has(k));
+        }
+
+        // ---- drawing
+
+        /** The tree item of a node (its open children drawn too). */
+        Item(n) {
+            const t = this;
+            const o = t.O;
+            const li = el("li.sw-tree-item", { tabIndex: -1, attrs: { role: "treeitem", "aria-level": String(n.D + 1) } });
+            li.SwNode = n;
+            t.Items.set(n.Key, li);
+            const cur = n === t.Current;
+            li.setAttribute("aria-selected", cur ? "true" : "false");
+            if (cur)
+                li.classList.add("sw-tree-current");
+            const curText = o.CurrentText === false ? null : (o.CurrentText || _TF("Current", "Badge on the current item of a tree"));
+            const row = el("div.sw-tree-row", { title: n.Title || null },
+                n.Leaf ? el("span.sw-tree-caret") : Icon("right", "sw-tree-caret"),
+                n.Icon ? Icon(n.Icon, "sw-tree-icon") : null,
+                el("span.sw-tree-text", null, ...t.Marked(n.Text)),
+                n.Hint ? el("span.sw-tree-hint", null, ...t.Marked(n.Hint)) : null,
+                !n.Leaf && o.Counts !== false ? el("span.sw-tree-count", { text: Sw.Format.Number(n.Count), attrs: { "aria-label": _T("{0} items", Sw.Format.Number(n.Count), "Accessible text of the number of items in a branch of a tree; {0} the number") } }) : null,
+                cur && curText ? el("span.sw-tree-badge", { text: curText }) : null);
+            //  (the indent: a custom property)
+            row.style.setProperty("--sw-tree-depth", String(n.D));
+            li.append(row);
+            if (!n.Leaf) {
+                li.setAttribute("aria-expanded", "false");
+                if (t.Hits ? t.Hits.Open.has(n.Key) : t.Open.has(n.Key))
+                    t.Expand(li, false);
+            }
+            return li;
+        }
+
+        /** Draw the children of a branch (open it). */
+        Expand(li, user) {
+            const t = this;
+            if (li.getAttribute("aria-expanded") === "true")
+                return;
+            const n = li.SwNode;
+            //  One branch open: the open siblings close (not while filtering: the matches stay in view)
+            if (user && t.One && !t.Hits)
+                for (const sib of li.parentElement.children)
+                    if (sib !== li && sib.getAttribute("aria-expanded") === "true")
+                        t.Collapse(sib, true);
+            const group = el("ul.sw-tree-group", { attrs: { role: "group" } });
+            for (const k of t.KidsOf(n))
+                group.append(t.Item(k));
+            li.append(group);
+            li.setAttribute("aria-expanded", "true");
+            if (user) {
+                (t.Hits ? t.Hits.Open : t.Open).add(n.Key);
+                if (!t.Hits)
+                    t.SaveOpen();
+            }
+        }
+
+        /** Remove the children of a branch (close it). */
+        Collapse(li, user) {
+            const t = this;
+            const group = li.querySelector(":scope > ul");
+            if (group) {
+                group.querySelectorAll("li").forEach(x => t.Items.delete(x.SwNode.Key));
+                group.remove();
+            }
+            li.setAttribute("aria-expanded", "false");
+            if (user) {
+                (t.Hits ? t.Hits.Open : t.Open).delete(li.SwNode.Key);
+                if (!t.Hits)
+                    t.SaveOpen();
+            }
+        }
+
+        /** Draw the whole tree, keeping the focused item when it is still there. */
+        Draw() {
+            const t = this;
+            const act = document.activeElement;
+            const hadFocus = t.List.contains(act);
+            const focused = hadFocus && act.SwNode ? act.SwNode.Key : null;
+            t.Items.clear();
+            const roots = (t.Scope ? [t.Scope] : t.Model.Roots).filter(n => !t.Hits || t.Hits.Inc.has(n));
+            t.List.replaceChildren(...roots.map(n => t.Item(n)));
+            const stop = (focused && t.Items.get(focused)) || (t.Current && t.Items.get(t.Current.Key)) || t.List.querySelector("li");
+            t.SetStop(stop);
+            if (hadFocus && stop)
+                stop.focus({ preventScroll: true });
+            t.Empty.hidden = !!roots.length || !t.Hits;
+            t.O.OnStatus && t.O.OnStatus(t.Status(), t);
+        }
+
+        // ---- keyboard and mouse
+
+        SetStop(li) {
+            this.List.querySelectorAll("li[tabindex='0']").forEach(x => { x.tabIndex = -1; });
+            if (li)
+                li.tabIndex = 0;
+        }
+
+        FocusItem(li) {
+            if (!li)
+                return;
+            this.SetStop(li);
+            li.focus({ preventScroll: true });
+            li.querySelector(":scope > .sw-tree-row").scrollIntoView({ block: "nearest" });
+        }
+
+        Toggle(li) {
+            if (li.getAttribute("aria-expanded") === "true")
+                this.Collapse(li, true);
+            else
+                this.Expand(li, true);
+        }
+
+        /** Choose a leaf. */
+        Choose(n) {
+            if (!n || !n.Leaf)
+                return;
+            this.Value = n.Value;
+            this.O.OnSelect && this.O.OnSelect(n.It, this);
+        }
+
+        OnClick(ev) {
+            if (Sw.BadClick(ev))
+                return;
+            const row = ev.target.closest(".sw-tree-row");
+            if (!row)
+                return;
+            const li = row.parentElement;
+            this.FocusItem(li);
+            if (li.SwNode.Leaf)
+                this.Choose(li.SwNode);
+            else
+                this.Toggle(li);
+        }
+
+        OnKey(ev) {
+            const t = this;
+            const li = ev.target.closest("li[role=treeitem]");
+            if (!li || !Sw.IsPureEvent(ev))
+                return;
+            const n = li.SwNode;
+            const list = [...t.List.querySelectorAll("li[role=treeitem]")];
+            const at = list.indexOf(li);
+            const isOpen = li.getAttribute("aria-expanded") === "true";
+            switch (ev.key) {
+                case "ArrowDown": t.FocusItem(list[at + 1]); break;
+                case "ArrowUp":
+                    if (at <= 0 && t.OnTop)
+                        t.OnTop();
+                    else
+                        t.FocusItem(list[at - 1]);
+                    break;
+                case "Home": t.FocusItem(list[0]); break;
+                case "End": t.FocusItem(list[list.length - 1]); break;
+                case "ArrowRight":
+                    if (n.Leaf)
+                        return;
+                    if (!isOpen)
+                        t.Expand(li, true);
+                    else
+                        t.FocusItem(li.querySelector(":scope > ul > li"));
+                    break;
+                case "ArrowLeft":
+                    if (!n.Leaf && isOpen)
+                        t.Collapse(li, true);
+                    else if (n.P)
+                        t.FocusItem(li.parentElement.closest("li[role=treeitem]"));
+                    break;
+                case "Enter":
+                case " ":
+                    if (n.Leaf)
+                        t.Choose(n);
+                    else
+                        t.Toggle(li);
+                    break;
+                default:
+                    //  (a printable key: ex: to a search box)
+                    if (t.OnType && ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey)
+                        t.OnType(ev.key);
+                    return;
+            }
+            ev.preventDefault();
+        }
+    }
+
+    /**
+     * Show a tree in a dialog and let the user choose a leaf: a search box (filters as you type; Down moves into the tree, Enter with one
+     * matching leaf chooses it), chips of the top level groups (Groups, default true), "One branch open" and "Collapse all", the tree and its
+     * status. A click on a leaf (or Enter) chooses it and closes the dialog.
+     * Options: Title, Items, Value, Key (remembers the open branches and One branch open), Label, Placeholder, Groups, OneBranch (the
+     * default when nothing is remembered, default true), Counts, CurrentText, MaxMatches, Id (the dialog kind: its size is remembered),
+     * Status(status) -> text (the status line; default "{0} items", "{0} matching items" ...).
+     * @param {object} o Options.
+     * @returns {Promise<*>} The value of the chosen leaf, null when closed without one.
+     */
+    Tree.Pick = async function Pick(o) {
+        checkOpts("Tree.Pick", o);
+        o = o || {};
+        let close = null;
+        const statusE = el("div.sw-tree-status", { attrs: { role: "status" } });
+        const statusText = s => o.Status ? o.Status(s)
+            : s.Filtered && !s.Matches ? _TF("Nothing matches the search.", "Status of a tree dialog when the search finds nothing")
+                : s.Capped ? _T("{0} of {1} matches are shown; type more to narrow the search.", Sw.Format.Number(s.Shown), Sw.Format.Number(s.Matches), "Status of a tree dialog when the search finds too many items; {0} the shown number, {1} all matches")
+                    : s.Filtered ? _T("{0} matches", Sw.Format.Number(s.Matches), "Status of a tree dialog: how many items match the search; {0} the number")
+                        : _T("{0} items", Sw.Format.Number(s.Total), "Status of a tree dialog: how many items there are; {0} the number");
+        const tree = new Tree({
+            Items: o.Items || [], Value: o.Value, Key: o.Key, Label: o.Label || o.Title,
+            OneBranch: o.OneBranch !== false,
+            Counts: o.Counts, CurrentText: o.CurrentText, MaxMatches: o.MaxMatches,
+            OnSelect: it => close && close(it.Value),
+            OnStatus: s => { statusE.textContent = statusText(s); },
+        });
+        tree.E.classList.add("sw-tree-framed");
+        const apply = Sw.Util.Debounce(v => tree.SetFilter(v), 120);
+        const search = new Sw.TextBox({
+            AriaLabel: o.Label ? _T("Search {0}", o.Label, "Accessible name of the search box of a tree dialog; {0} what the tree holds") : _TF("Search", "Accessible name of the search box of a tree dialog"),
+            Placeholder: o.Placeholder || _TF("Search…", "Placeholder of the search box of a tree dialog"),
+            Icon: "search",
+            Clear: true,
+            OnInput: v => apply(v),
+        });
+        search.E.classList.add("sw-tree-search");
+        search.Input.addEventListener("keydown", ev => {
+            if (!Sw.IsPureEvent(ev))
+                return;
+            if (ev.key === "ArrowDown") {
+                ev.preventDefault();
+                apply.Cancel();
+                tree.SetFilter(search.Input.value);
+                tree.Focus();
+            }
+            else if (ev.key === "Enter") {
+                //  (Enter with one matching leaf chooses it)
+                apply.Cancel();
+                tree.SetFilter(search.Input.value);
+                const leaves = [...tree.List.querySelectorAll("li[role=treeitem]:not([aria-expanded])")];
+                if (tree.Words.length && leaves.length === 1) {
+                    ev.preventDefault();
+                    tree.Choose(leaves[0].SwNode);
+                }
+            }
+        });
+        tree.OnTop = () => search.Focus();
+        tree.OnType = () => search.Focus();
+
+        //  The chips: all groups, or one top level group
+        let chips = null;
+        const groups = tree.Groups();
+        if (o.Groups !== false && groups.length > 1) {
+            chips = el("div.sw-tree-chips", { attrs: { role: "group", "aria-label": _TF("Show", "Accessible name of the group chips of a tree dialog") } });
+            const all = groups.reduce((s, g) => s + g.Count, 0);
+            const chip = g => {
+                const b = el("button.sw-tree-chip", { type: "button", attrs: { "aria-pressed": String(!g) } },
+                    g && g.Icon ? Icon(g.Icon, "sw-tree-chip-icon") : null,
+                    el("span", { text: g ? g.Text : _TF("All", "Chip of a tree dialog: show every group") }),
+                    el("span.sw-tree-chip-count", { text: Sw.Format.Number(g ? g.Count : all) }));
+                b.addEventListener("click", ev => {
+                    if (Sw.BadClick(ev))
+                        return;
+                    chips.querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+                    tree.SetScope(g ? g.It : null);
+                });
+                return b;
+            };
+            chips.append(chip(null), ...groups.map(chip));
+        }
+
+        const one = new Sw.Toggle({
+            Label: _TF("One branch open", "Switch of a tree dialog: opening a branch closes the other open branches"),
+            Title: _TF("Opening a branch closes the other open branches at the same level", "Tool tip of the One branch open switch of a tree dialog"),
+            Value: tree.One,
+            OnChange: v => tree.SetOneBranch(v),
+        });
+        const collapse = new Sw.Button({
+            Text: _TF("Collapse all", "Button of a tree dialog that closes every branch"), Icon: "collapseAll", Kind: "ghost", Small: true,
+            OnClick: () => tree.CollapseAll(),
+        });
+        const content = el("div.sw-tree-pick", null,
+            el("div.sw-tree-bar", null, search.E, el("div.sw-tree-tools", null, one.E, collapse.E)),
+            chips,
+            tree.E,
+            statusE);
+        content.querySelectorAll("input").forEach(x => x.setAttribute("data-sw-nodirty", ""));
+
+        const res = await Sw.Dialog.Show({
+            Title: o.Title || _TF("Choose", "Default title of a tree dialog"),
+            Id: o.Id || "sw.tree",
+            Wide: true,
+            Full: true,
+            AutoDirty: false,
+            Class: "sw-tree-dialog",
+            Content: (body, c) => {
+                close = c;
+                return content;
+            },
+            OnShow: () => {
+                if (tree.Current)
+                    tree.Reveal(tree.Current.Value);
+                search.Focus();
+            },
+            Buttons: [
+                { Text: _TF("Cancel", "Button that closes a tree dialog without choosing"), Value: null, Dismiss: true },
+            ],
+        });
+        return res ?? null;
+    };
+
     //  A component is not text (FD R4 F16: native append of a component showed "[object Object]"): "" and a developer warning
-    for (const cls of [Tabs, Split, Pager, Columns, PageHeader, EmptyState])
+    for (const cls of [Tabs, Split, Pager, Columns, PageHeader, EmptyState, Tree])
         if (!Object.prototype.hasOwnProperty.call(cls.prototype, "toString"))
             Object.defineProperty(cls.prototype, "toString", {
                 value() {
@@ -1046,6 +1696,7 @@
             });
 
     Object.assign(Sw, {
+        Tree,
         Tabs,
         Split,
         Pager,

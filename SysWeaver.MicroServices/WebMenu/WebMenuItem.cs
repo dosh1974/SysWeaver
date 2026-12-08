@@ -21,6 +21,7 @@ namespace SysWeaver.MicroService
         [AutoTranslate(false)]
         [AutoTranslateContext("This is the title text of a menu item, keep it short")]
         [AutoTranslateContext("The tool tip description for the title text is: \"{0}\"", nameof(Title))]
+        [AutoTranslateContext("The text contains the placeholder {0} that is replaced with a name (ex: a product or company name), keep {0} exactly as is", nameof(NameArgPlaceholder))]
         public String Name;
         /// <summary>
         /// The type of the item
@@ -32,7 +33,18 @@ namespace SysWeaver.MicroService
         [AutoTranslate(false)]
         [AutoTranslateContext("This is the tool tip description of a menu item.")]
         [AutoTranslateContext("The title of the menu item is \"{0}\"", nameof(Name))]
+        [AutoTranslateContext("The text contains the placeholder {0} that is replaced with a name (ex: a product or company name), keep {0} exactly as is", nameof(NameArgPlaceholder))]
         public String Title;
+        /// <summary>
+        /// Optional: a name (ex: a product or company name) that the client puts in place of the placeholder "{0}" in <see cref="Name"/> and <see cref="Title"/>
+        /// after they are translated (never translated, and never part of the translation, so a text is translated once for every name).
+        /// </summary>
+        public String NameArg;
+
+        /// <summary>
+        /// The placeholder "{0}" if <see cref="NameArg"/> is set, else null (a translation context of <see cref="Name"/> and <see cref="Title"/>: only added when there is an argument, and never the argument itself)
+        /// </summary>
+        String NameArgPlaceholder() => NameArg == null ? null : "{0}";
         /// <summary>
         /// Class name for an icon
         /// </summary>

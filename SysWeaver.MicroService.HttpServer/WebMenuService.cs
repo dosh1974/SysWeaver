@@ -34,9 +34,11 @@ namespace SysWeaver.MicroService
         /// Add the menu items of the published APIs and of the registered services, and follow later changes.
         /// </summary>
         /// <param name="manager">The service manager</param>
-        public WebMenuService(ServiceManager manager)
+        /// <param name="p">Optional parameters (items to exclude)</param>
+        public WebMenuService(ServiceManager manager, WebMenuParams p = null)
         {
             Manager = manager;
+            Exclude = (p?.Exclude ?? []).Select(x => x?.Trim()).Where(x => !String.IsNullOrEmpty(x)).ToArray();
             var api = manager.Get<ApiHttpServerModule>();
             Api = api;
             if (api != null)
@@ -217,6 +219,39 @@ namespace SysWeaver.MicroService
         readonly String DefaultMenu = "Default";
 
         /// <summary>
+        /// The patterns of the items that are never added (<see cref="WebMenuParams.Exclude"/>)
+        /// </summary>
+        readonly String[] Exclude;
+
+        /// <summary>
+        /// True if an item is excluded by <see cref="WebMenuParams.Exclude"/>: a pattern is an item id ("A/B/C"; * and ? are wildcards, case sensitive),
+        /// optionally prefixed by the menu and a colon ("Default:AllTasks"); without a menu it applies to every menu.
+        /// </summary>
+        /// <param name="menu">The menu</param>
+        /// <param name="id">The item id</param>
+        /// <returns>True to skip the item</returns>
+        bool IsExcluded(String menu, String id)
+        {
+            var ex = Exclude;
+            if (ex.Length <= 0 || id == null)
+                return false;
+            foreach (var p in ex)
+            {
+                var pat = p;
+                var c = pat.IndexOf(':');
+                if (c >= 0)
+                {
+                    if (!String.Equals(pat.Substring(0, c), menu, StringComparison.Ordinal))
+                        continue;
+                    pat = pat.Substring(c + 1);
+                }
+                if (Wildcard.Match(id, pat, true))
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>
         /// The parent path of a menu item id ("A/B/C" -> "A/B")
         /// </summary>
         /// <param name="name">The item id</param>
@@ -268,6 +303,8 @@ namespace SysWeaver.MicroService
         public void SetItem(Object instance, String menu, String id, WebMenuItemTypes? type, String name, String data, String title, String iconClass, String auth, float order, bool noUserRequired, String dynamic, Object owner = null)
         {
             menu = menu ?? DefaultMenu;
+            if (IsExcluded(menu, id))
+                return;
             var ms = Menus;
             if (!ms.TryGetValue(menu, out var m))
             {
@@ -317,13 +354,13 @@ namespace SysWeaver.MicroService
                         dtype = instance.GetType();
                     }
                     var methodName = p[pl];
-                    //  The first accepted signature that the type has (see DynSigs)
+                    //  The first accepted signature that the type has (see DynSigs), returning Task<bool> (show / hide) or Task<WebMenuItem[]> (replace with any number of items)
                     MethodInfo method = null;
                     Expression[] args = null;
                     foreach (var (types, values) in DynSigs)
                     {
                         method = dtype.GetMethod(methodName, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance, types);
-                        if ((method != null) && (method.ReturnType == typeof(Task<Boolean>)))
+                        if ((method != null) && ((method.ReturnType == typeof(Task<Boolean>)) || (method.ReturnType == typeof(Task<WebMenuItem[]>))))
                         {
                             args = values;
                             break;
@@ -331,7 +368,17 @@ namespace SysWeaver.MicroService
                     }
                     if (args == null)
                         throw new Exception("No method named " + methodName.ToQuoted() + " with the signature " + DynSigText + " found in the type " + dtype.FullName.ToQuoted());
-                    item.Dynamic = Expression.Lambda<Func<HttpServerRequest, WebMenuItem, Task<bool>>>(method.IsStatic ? Expression.Call(method, args) : Expression.Call(Expression.Constant(instance, instance.GetType()), method, args), Params).Compile();
+                    var call = method.IsStatic ? Expression.Call(method, args) : Expression.Call(Expression.Constant(instance, instance.GetType()), method, args);
+                    if (method.ReturnType == typeof(Task<WebMenuItem[]>))
+                    {
+                        item.Dynamic = null;
+                        item.DynamicItems = Expression.Lambda<Func<HttpServerRequest, WebMenuItem, Task<WebMenuItem[]>>>(call, Params).Compile();
+                    }
+                    else
+                    {
+                        item.DynamicItems = null;
+                        item.Dynamic = Expression.Lambda<Func<HttpServerRequest, WebMenuItem, Task<bool>>>(call, Params).Compile();
+                    }
                 }
             }
             for (; ;)
@@ -356,8 +403,12 @@ namespace SysWeaver.MicroService
         static readonly Expression ParamAuth = Expression.PropertyOrField(Expression.PropertyOrField(ParamReq, nameof(HttpServerRequest.Session)), nameof(HttpSession.Auth));
         static readonly ParameterExpression ParamItem = Expression.Parameter(typeof(WebMenuItem), "item");
         /// <summary>
-        /// The accepted signatures of a dynamic menu item method (all return Task&lt;bool&gt;), in the order they are looked for, with the
+        /// The accepted signatures of a dynamic menu item method, in the order they are looked for, with the
         /// arguments passed to each: (HttpServerRequest, WebMenuItem), (Authorization, WebMenuItem), (HttpServerRequest), (Authorization).
+        /// The method returns Task&lt;bool&gt; (true to show the item, it may change the item), or Task&lt;WebMenuItem[]&gt; to replace the item
+        /// (a template) with any number of items (none to hide it) per request, ex: one item per external login. The returned items are siblings
+        /// of the template (the same parent, sorted with the template's order, then by name), their ids must be unique among the siblings
+        /// (no '/'), they can't have children (other items can't be added under them).
         /// </summary>
         static readonly (Type[] Types, Expression[] Args)[] DynSigs =
         [
@@ -366,7 +417,7 @@ namespace SysWeaver.MicroService
             ([typeof(HttpServerRequest)], [ParamReq]),
             ([typeof(Auth.Authorization)], [ParamAuth]),
         ];
-        static readonly String DynSigText = String.Join(" or ", DynSigs.Select(s => String.Concat(typeof(Task<Boolean>), " Method(", String.Join(", ", s.Types.Select(x => x.ToString())), ')')));
+        static readonly String DynSigText = String.Join(" or ", DynSigs.Select(s => String.Concat(typeof(Task<Boolean>), " (or ", typeof(Task<WebMenuItem[]>), ") Method(", String.Join(", ", s.Types.Select(x => x.ToString())), ')')));
         static readonly ParameterExpression[] Params = [ParamReq, ParamItem];
 
 
@@ -424,6 +475,16 @@ namespace SysWeaver.MicroService
                 var parentNode = root;
                 if ((parentId != null) && !nodes.TryGetValue(parentId, out parentNode))
                     continue;
+                //  A template that is replaced by any number of items (siblings, they can't have children)
+                if (val.DynamicItems != null)
+                {
+                    var dits = await val.GetItems(id, context).ConfigureAwait(false);
+                    if (dits != null)
+                        foreach (var x in dits)
+                            if (x != null)
+                                parentNode.Children.Add(new BuildItem(x, val.Order));
+                    continue;
+                }
                 var dit = await val.Get(id, context).ConfigureAwait(false);
                 if (dit == null)
                     continue;
@@ -534,6 +595,11 @@ namespace SysWeaver.MicroService
             public Func<HttpServerRequest, WebMenuItem, Task<bool>> Dynamic;
 
             /// <summary>
+            /// If set, the item is a template that is replaced with the returned items (see DynSigs)
+            /// </summary>
+            public Func<HttpServerRequest, WebMenuItem, Task<WebMenuItem[]>> DynamicItems;
+
+            /// <summary>
             /// What declared the item (a service instance or an api end point, by reference; lock the item): the item is removed when
             /// the last one is removed (<see cref="RemoveOwner"/>). Empty for folders added for a missing parent (they are hidden when empty).
             /// </summary>
@@ -554,6 +620,20 @@ namespace SysWeaver.MicroService
                 if (d == null)
                     return t;
                 return (await d(req, t).ConfigureAwait(false)) ? t : null;
+            }
+
+            public Task<WebMenuItem[]> GetItems(String id, HttpServerRequest req)
+            {
+                var t = new WebMenuItem
+                {
+                    Id = id,
+                    Name = Name,
+                    Data = Data,
+                    IconClass = IconClass,
+                    Title = Title,
+                    Type = Type,
+                };
+                return DynamicItems(req, t);
             }
 
         }

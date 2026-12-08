@@ -860,6 +860,111 @@
         currencyLoad.then(fn);
     }
 
+    /** @type {Promise|null} The load of iso_data/phone_prefixes.js (once). */
+    let phoneLoad = null;
+    /** @type {boolean} True when the load of iso_data/phone_prefixes.js has finished (loaded or failed). */
+    let phoneDone = false;
+
+    /**
+     * The phone prefix lookups (iso_data/phone_prefixes.js, the global PhonePrefix class of the IsoData service: GetCountry, Format).
+     * @returns {object|null|undefined} The class, null if missing (an older IsoData service, or none), undefined while not loaded.
+     */
+    function phonePrefixes() {
+        // eslint-disable-next-line no-undef
+        if (typeof PhonePrefix !== "undefined" && PhonePrefix.GetCountry && PhonePrefix.Format)
+            // eslint-disable-next-line no-undef
+            return PhonePrefix;
+        return phoneDone ? null : undefined;
+    }
+
+    /**
+     * Load iso_data/phone_prefixes.js once (without it a phone number is shown as is, a link to a lookup), then call fn.
+     * @param {function():void} fn Called when the load has finished.
+     */
+    function loadPhonePrefixes(fn) {
+        if (!phoneLoad)
+            phoneLoad = isoData()
+                .then(have => have ? Sw.Net.IncludeJs(null, Sw.Url.Root + "iso_data/phone_prefixes.js", true) : null)
+                .catch(() => null)
+                .then(() => { phoneDone = true; });
+        phoneLoad.then(fn);
+    }
+
+    /** The information page of a country, the url of TableDataIsoCountryAttribute (TableDataConsts.ExternalInfoRoot + "country/{0}", keep them the same). */
+    const CountryInfoUrl = "https://link.sysweaver.com/externalInfo/country/";
+
+    /**
+     * The name of a country in the page's language (Intl), else the given name.
+     * @param {string} iso The ISO 3166 alpha-2 code. @param {string} name The fallback name.
+     * @returns {string} The name.
+     */
+    function countryName(iso, name) {
+        try {
+            const lang = (Sw.I18n && Sw.I18n.Language) ? Sw.I18n.Language() : (document.documentElement.getAttribute("lang") || undefined);
+            return new Intl.DisplayNames(lang ? [lang] : undefined, { type: "region" }).of(iso) || name;
+        }
+        catch {
+            return name;
+        }
+    }
+
+    /**
+     * A "Url" cell of a phone number (formats[4] = "Phone", C# TableDataPhone) with iso_data/phone_prefixes.js: two links, the flag
+     * (formats[5]) to information about the country of the number (the country of the flag: the most populated one when several share the
+     * prefix) and the number, grouped (PhonePrefix.Format: "+46 701 234 567"), to a lookup of the number (formats[2], the server's url).
+     * Without the file (loading, or no IsoData service) the Url cell renders it (the flag and the number as one link to the lookup).
+     * @param {HTMLElement} e The cell. @param {*} value The value. @param {string[]} formats The format arguments. @param {*} nextValue The next value.
+     * @param {string|false} flash Flash class. @param {string} type The C# type. @param {function} onRefresh Refresh callback.
+     * @returns {boolean} True when rendered here.
+     */
+    function PhoneCell(e, value, formats, nextValue, flash, type, onRefresh) {
+        const iconSrc = formats[5] ? sf(formats[5], value, nextValue) : "";
+        if (!iconSrc)
+            return false;
+        const P = phonePrefixes();
+        const st = state(e);
+        st.Phone = String(value);
+        if (P === undefined) {
+            //  Not loaded yet: render as is now, again when iso_data/phone_prefixes.js is loaded (if the cell still shows this value)
+            const sig = st.Phone;
+            loadPhonePrefixes(() => {
+                if (st.Phone === sig && e.isConnected && phonePrefixes())
+                    Url(e, value, formats, nextValue, false, type, onRefresh);
+            });
+            return false;
+        }
+        if (!P)
+            return false;
+        const text = sf(formats[1] ?? "{0}", P.Format(value), nextValue);
+        const country = P.GetCountry(value);
+        //  The number: a link to the lookup of the number (the server's url and tool tip)
+        const url = absUrl(UrlTarget(sf(formats[2] ?? "{2}", value, nextValue, text))[0]);
+        const ext = External(url);
+        let title = url ? sf(formats[3] ?? "", value, nextValue, text, url) : "";
+        if (ext)
+            title = F().JoinNonEmpty("\n", title, ext.Title);
+        //  The flag: a link to information about the country
+        const cUrl = country ? CountryInfoUrl + encodeURIComponent(country.IsoCountry) : "";
+        const cExt = cUrl ? External(cUrl) : null;
+        const cTitle = country ? _T("Show information about {0}, the country of the phone number", countryName(country.IsoCountry, country.Name), "Tool tip of the flag of a phone number in a table: a click shows information about the country of the number. {0} is the country name, filled in later, ex: Sweden") : "";
+        e.classList.toggle(Classes.Link, !!url);
+        SetNodes(e, "ph" + iconSrc + "\n" + text + "\n" + url + "\n" + cUrl + (ext && ext.Offline ? "\no" : ""), () => {
+            let flag = CellIcon(iconSrc);
+            if (cUrl && !(cExt && cExt.Offline)) {
+                const a = CreateLink(cUrl, null, "_blank", cTitle, false, { Class: "sw-cell-phone-flag" });
+                a.rel = "noopener noreferrer";
+                a.setAttribute("aria-label", cTitle);
+                a.append(flag);
+                flag = a;
+            }
+            const number = !url || (ext && ext.Offline)
+                ? el("span.sw-cell-icon-text", { text, title: title || null })
+                : ExternalLink(url, text, ext, title);
+            return [el("span.sw-cell-iconed.sw-cell-phone", null, flag, number)];
+        }, "", flash);
+        return true;
+    }
+
     /**
      * Renderer "Number" (classes Right, Mono): formats[1] = decimals (negative / missing: that many decimals only for decimal types, default -2),
      * formats[2] = text ({0} formatted, {1} nextValue, {2} raw; exactly "{0} s" = a number of seconds, shown as a duration, spanText),
@@ -869,6 +974,8 @@
      * shown with the currency symbol from iso_data/currencies.js (loaded on demand, currencyInfo) and the usual separators for every currency
      * ("$1 234.50", "1 234.50 kr"), so a column reads the same on every row; negative decimals = the decimals of the currency. Unknown currency
      * (or no IsoData service): "1 234.50 XYZ".
+     * formats[6] = a number of stars (C# TableDataRating): the value is a rating, shown as that many stars (full, half full or empty: the
+     * value rounded to the nearest half star; icons starFull, starHalf, star in span.sw-cell-stars) before the text.
      * @param {HTMLElement} e The cell. @param {*} value The value. @param {string[]} formats The format arguments. @param {*} nextValue The next value.
      * @param {string|false} flash Flash class. @param {string} type The C# type. @param {function} onRefresh Refresh callback.
      */
@@ -908,7 +1015,21 @@
         const copy = formats[4];
         if (copy || copy === undefined)
             title = F().JoinNonEmpty("\n\n", title, copyClick(e, value));
-        SetText(e, text, title, flash);
+        //  A rating: the stars before the value (the value stays the text: copy, search and screen readers use it)
+        const stars = Math.min(20, parseInt(formats[6]) || 0);
+        if (stars > 0 && vs !== "") {
+            const halves = Math.max(0, Math.min(2 * stars, Math.round(2 * (+value))));
+            SetNodes(e, "stars:" + stars + ":" + halves + ":" + text, () => {
+                const row = el("span.sw-cell-stars", { attrs: { "aria-hidden": "true" } });
+                for (let i = 0; i < stars; ++i) {
+                    const h = halves - 2 * i;
+                    row.append(Icon(h >= 2 ? "starFull" : h === 1 ? "starHalf" : "star", h > 0 ? "sw-star-on" : "sw-star-off"));
+                }
+                return [row, el("span.sw-cell-stars-value", { text: text })];
+            }, title, flash);
+        }
+        else
+            SetText(e, text, title, flash);
         e.classList.toggle(Classes.False, value < 0);
         e.classList.toggle(Classes.Null, !(value < 0) && !(value > 0));
     }
@@ -985,7 +1106,8 @@
 
     /**
      * Renderer "Url": text = formats[1] (default "{0}"), url = formats[2] (default "{2}" = the text; a target prefix + _blank, * _self, ^ _top, - _parent),
-     * title = formats[3] (default 'Click to open "{3}".'), formats[4] = "UserAgent" (a user agent string, shown short), formats[5] = the url of an
+     * title = formats[3] (default 'Click to open "{3}".'), formats[4] = "UserAgent" (a user agent string, shown short) or "Phone" (an international
+     * phone number, C# TableDataPhone: with iso_data/phone_prefixes.js grouped, "+46 701 234 567", a link to its country, see PhoneCell), formats[5] = the url of an
      * icon shown before the text (ex: a flag; {0} value, {1} nextValue, {_0} the value in lower case; none for an empty value).
      * Args: {0} value, {1} nextValue, {2} text, {3} absolute url. Plain text without an url.
      * @param {HTMLElement} e The cell. @param {*} value The value. @param {string[]} formats The format arguments. @param {*} nextValue The next value.
@@ -997,6 +1119,8 @@
             SetText(e, "", "", flash);
             return;
         }
+        if (formats[4] === "Phone" && PhoneCell(e, value, formats, nextValue, flash, type, onRefresh))
+            return;
         const ua = formats[4] === "UserAgent";
         const text = ua ? UserAgentText(value) : sf(formats[1] ?? "{0}", value, nextValue);
         const iconSrc = formats[5] ? sf(formats[5], value, nextValue) : "";

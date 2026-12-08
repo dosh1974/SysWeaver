@@ -2184,6 +2184,25 @@
                 keyButton.E.hidden = true;
             });
         }
+        await ExternalButtons(page, status, {
+            Before: () => {
+                autofill?.Stop();
+                leak.Clear();
+                signIn.SetDisabled(true, waitReason());
+                keyButton?.SetDisabled(true, waitReason());
+            },
+            After: async ok => {
+                if (ok) {
+                    await signedIn();
+                    return false;
+                }
+                signIn.SetDisabled(false);
+                keyButton?.SetDisabled(false);
+                autofill?.Start();
+                await update();
+                return true;
+            },
+        });
         await update();
         user.Focus();
         //  Browsers may autofill after load without an event (or without exposing the values): re-check for a while
@@ -2197,6 +2216,200 @@
                 update();
             }, ms);
         }
+    }
+
+    // ------------------------------------------------------------------ external logins (Janus, Google ...)
+
+    /**
+     * Add a row with a button for each external login (Sw.Auth.ExternalLogins, see SysWeaver.Auth.ExternalLogin) to a sign in page;
+     * nothing when there are none. A button opens the provider in a pop up (opened in the click, so it isn't blocked) or navigates
+     * to it, and shows the progress / failure in the given status line.
+     * @param {AuthPage} page The page.
+     * @param {Status} status The status line of the page.
+     * @param {object} [o] Options: { Before: () => void (a sign in starts), After: async (ok) => boolean (ended; false: the page
+     *  took over, ex: navigated: no failure is shown), Filter: login => boolean (the logins to show), Class: extra row class }.
+     * @returns {Promise<Array<object>>} The buttons ({Login, Button}).
+     */
+    async function ExternalButtons(page, status, o) {
+        o = o || {};
+        let logins = await A.ExternalLogins();
+        if (o.Filter)
+            logins = logins.filter(o.Filter);
+        if (!logins.length)
+            return [];
+        const row = Buttons(page);
+        row.classList.add("auth-external");
+        if (o.Class)
+            row.classList.add(o.Class);
+        const res = [];
+        for (const l of logins) {
+            const b = Button(row, {
+                Text: l.Text,
+                Title: l.Title || l.Text,
+                Icon: l.Icon || "IconAuthPassword",
+                OnClick: () => {
+                    //  (before anything is awaited: a pop up opened later may be blocked)
+                    const popup = A.OpenExternalPopup(l);
+                    page.Run(() => useExternal(l, popup), b);
+                },
+            });
+            res.push({ Login: l, Button: b });
+        }
+        /**
+         * Sign in with an external login.
+         * @param {object} l The login.
+         * @param {Window|null} popup The pop up (null: this window navigates to the provider).
+         * @returns {Promise<void>}
+         */
+        async function useExternal(l, popup) {
+            o.Before?.();
+            if (A.IsEmbeddedLogin(l))
+                status.Clear();
+            else
+                status.Set(popup
+                    ? _TF("Complete the sign in in the other window ..", "Text on the sign in page while the user signs in using another site (ex: Google) in a pop up window")
+                    : _TF("Going to the sign in page ..", "Text on the sign in page while the browser goes to another site (ex: Google) to sign in"), "info");
+            let r;
+            try {
+                r = await A.ExternalLogin(l, popup);
+            }
+            catch (e) {
+                r = { Succeeded: false, Error: "failed", Message: Sw.ErrorMessage(e) };
+            }
+            const show = o.After ? await o.After(!!r.Succeeded) : true;
+            if (r.Succeeded || !show)
+                return;
+            const t = A.ExternalLoginErrorText(r.Error);
+            if (t)
+                status.Set(t, "error", { Title: r.Message || "" });
+            else
+                status.Clear();
+        }
+        return res;
+    }
+
+    /**
+     * Entry point of auth/ExternalLogin.html?key=[key] (the user menu items of the external logins, AuthManagerService.ExternalLoginMenu):
+     * signs in with one external login (Sw.Auth.ExternalLogins Key). The page shows its button; an embedded login (Embeddable) opens its dialog at once
+     * (no pop up that a browser could block), the others wait for the click (a pop up needs one). Signed in: Sw.Auth.StartPage.
+     * @returns {Promise<void>}
+     */
+    async function ExternalLoginMain() {
+        const key = Sw.Url.Get("key") || "";
+        const login = (await A.ExternalLogins()).find(x => x.Key === key) || null;
+        document.title = login?.Text || _TF("Sign in", "Title of the sign in page (the browser tab)");
+        let start = null;
+        await Page(null, async page => {
+            Brand(page);
+            const who = A.MaybeSignedIn() ? await A.GetUser().catch(() => null) : null;
+            if (who) {
+                SignedInView(page, who);
+                return;
+            }
+            const status = new Status(page);
+            if (!login) {
+                status.Set(_TF("This way of signing in is not available.", "Error on the page that signs in using another site (ex: Google) when that site is no longer offered"), "error");
+                return;
+            }
+            const buttons = await ExternalButtons(page, status, {
+                Filter: x => x.Key === key,
+                After: async ok => {
+                    if (!ok)
+                        return true;
+                    status.Set(_TF("User signed in.", "Text displayed when a user have successfully signed in"), "ok");
+                    page.SetBusy(true);
+                    page.Running = true;
+                    await A.StartPage();
+                    return false;
+                },
+            });
+            const b = buttons[0]?.Button;
+            if (b) {
+                page.Focus?.(b.E);
+                if (A.IsEmbeddedLogin(login))
+                    start = b;
+            }
+        }, { Class: "auth-login", Dialog: false });
+        //  (after the page is shown: the dialog opens over it)
+        start?.E.click();
+    }
+
+    /**
+     * Entry point of auth/ExternalLoginDone.html, where an external login ends (the server redirects here from the callback "auth/external"):
+     * url params r (the result: "ok" or an error), s (the state) and u (only for a sign in in this window that failed: the page to try again from).
+     * In a pop up it tells the sign in page (postMessage to the opener and a BroadcastChannel) and closes itself; the page says the result
+     * for the case the window can't be closed by script.
+     * @returns {Promise<void>}
+     */
+    async function ExternalLoginDoneMain() {
+        const r = Sw.Url.Get("r") || "failed";
+        const s = Sw.Url.Get("s") || "";
+        const u = Sw.Url.Get("u");
+        const ok = r === "ok";
+        //  In an iframe (an embedded sign in): the sign in page is the parent, it closes the dialog
+        const framed = window.parent && window.parent !== window;
+        if (!u) {
+            const msg = { type: A.ExternalDoneType, State: s, Result: r };
+            try {
+                (framed ? window.parent : window.opener)?.postMessage(msg, location.origin);
+            }
+            catch {
+            }
+            if (!framed) {
+                try {
+                    const bc = new BroadcastChannel(A.ExternalDoneType);
+                    bc.postMessage(msg);
+                    bc.close();
+                }
+                catch {
+                }
+                setTimeout(() => {
+                    try {
+                        window.close();
+                    }
+                    catch {
+                    }
+                }, 100);
+            }
+        }
+        //  Only a page of this site to try again from (the url is a query parameter: anyone can make a link)
+        let back = null;
+        if (u) {
+            try {
+                const b = new URL(u, location.href);
+                if (b.origin === location.origin && (b.protocol === "https:" || b.protocol === "http:"))
+                    back = b.href;
+            }
+            catch {
+            }
+        }
+        document.title = _TF("Sign in", "Title of the sign in page (the browser tab)");
+        await Page(null, async page => {
+            Brand(page);
+            const status = new Status(page, { Class: "auth-big" });
+            if (ok)
+                status.Set(_TF("You are signed in, you can close this window.", "Text in a pop up window when a sign in using another site (ex: Google) worked, if the window can't close itself"), "ok");
+            else
+                status.Set(A.ExternalLoginErrorText(r) || _TF("The sign in was cancelled.", "Text when a sign in using another site (ex: Google) was cancelled by the user"), r === "cancelled" ? "warning" : "error");
+            const row = Buttons(page);
+            if (back)
+                Button(row, {
+                    Text: _TF("Try again", "Text of a button that goes back to the sign in page after a failed sign in using another site (ex: Google)"),
+                    Icon: "IconRetry", Submit: true,
+                }, page);
+            else
+                Button(row, {
+                    Text: _TF("Close", "Text of a button that closes a pop up window"),
+                    Icon: "IconClose", Submit: true,
+                }, page);
+            page.OnSubmit = () => {
+                if (back)
+                    location.replace(back);
+                else
+                    window.close();
+            };
+            page.Loaded?.();
+        }, { Class: "auth-login", Dialog: false });
     }
 
     // ------------------------------------------------------------------ logout page
@@ -2278,6 +2491,9 @@
         Brand,
         LoginMain,
         LogoutMain,
+        ExternalButtons,
+        ExternalLoginMain,
+        ExternalLoginDoneMain,
         LoadPassKeys,
         PassKeys: passKeys,
         WaitReason: waitReason,

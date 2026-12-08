@@ -6,8 +6,9 @@
  * not a server template; stand-alone the tab title is "<app name> - Welcome"); when signing in is possible a short lead text and a large
  * primary "Sign in" button are added, and the logo becomes clickable too. When the browser supports passkeys and the passkey service
  * runs, a "Sign in with passkey" button follows (welcomePasskey; ../auth/Auth.js and ../auth/Passkey.js are loaded on demand).
+ * After that, a button for each external login (ex: Janus, Google; welcomeExternal, Api/auth/GetExternalLogins).
  *
- * Globals defined: `welcomeMain`, `welcomeSignIn`, `welcomePasskey`, `welcomeAppName`.
+ * Globals defined: `welcomeMain`, `welcomeSignIn`, `welcomePasskey`, `welcomeExternal`, `welcomeAppName`.
  * Dependencies: Sw core / ui (`Sw.Page`, `Sw.Net`, `Sw.Url`, `Sw.Fail`, `Sw.el`, `Sw.Button`, `Sw.BadClick`).
  * Navigation: `Sw.Page.Navigate("../auth/Login.html", "_self")`, so the shell gets `IframeNavigating` (history entry,
  * deep link hash) before the content frame navigates.
@@ -99,6 +100,71 @@ async function welcomePasskey(after) {
 }
 
 /**
+ * Add a large button for each external login (ex: Janus, Google; `Sw.Auth.ExternalLogins`, Api/auth/GetExternalLogins) in the
+ * container `slot`, placed after the sign in button. ../auth/Auth.js is loaded on demand (before the buttons are shown: a pop up must
+ * be opened directly from the click, before anything is awaited, or the browser may block it). Signed in: `Sw.Auth.StartPage`
+ * (the shell reloads, stand-alone the start page opens); a login without a pop up navigates this window to the provider and the
+ * server returns to this page. A failure is shown in a line under the buttons (a cancelled sign in shows nothing).
+ * Nothing is added when there are no external logins (or the auth service doesn't run).
+ * @param {HTMLElement} slot - The (empty) container to add the buttons to.
+ * @returns {Promise<void>}
+ */
+async function welcomeExternal(slot) {
+    const auth = await Sw.Net.IncludeJs(null, Sw.Url.Root + "auth/Auth.js", true);
+    if (!auth || !auth.loaded || !Sw.Auth || !Sw.Auth.ExternalLogins)
+        return;
+    const A = Sw.Auth;
+    const logins = await A.ExternalLogins();
+    if (!logins.length || !slot.isConnected)
+        return;
+    const status = Sw.el("p.Status", { attrs: { role: "status", "aria-live": "polite" } });
+    status.hidden = true;
+    const show = (text, cls, title) => {
+        status.textContent = text;
+        status.title = title || "";
+        status.className = "Status " + cls;
+        status.hidden = !text;
+    };
+    let busy = false;
+    for (const l of logins) {
+        const b = new Sw.Button({
+            Text: l.Text,
+            Title: l.Title || l.Text,
+            Icon: l.Icon || "login",
+            Class: "SignIn SignInExternal",
+            OnClick: async () => {
+                if (busy)
+                    return;
+                //  (before anything is awaited: a pop up opened later may be blocked)
+                const popup = A.OpenExternalPopup(l);
+                busy = true;
+                show(A.IsEmbeddedLogin && A.IsEmbeddedLogin(l) ? ""
+                    : popup ? _TF("Complete the sign in in the other window ..", "Text on the welcome page while the user signs in using another site (ex: Google) in a pop up window")
+                    : _TF("Going to the sign in page ..", "Text on the welcome page while the browser goes to another site (ex: Google) to sign in"), "");
+                let r;
+                try {
+                    r = await A.ExternalLogin(l, popup);
+                }
+                catch (e) {
+                    r = { Succeeded: false, Error: "failed", Message: e.message || String(e) };
+                }
+                finally {
+                    busy = false;
+                }
+                if (r.Succeeded) {
+                    show(_TF("Signed in.", "Text on the welcome page after a sign in using another site (ex: Google) succeeded, before the application opens"), "Ok");
+                    await A.StartPage(300);
+                    return;
+                }
+                show(A.ExternalLoginErrorText(r.Error), "Error", r.Message);
+            },
+        });
+        slot.append(b.E);
+    }
+    slot.append(status);
+}
+
+/**
  * The application name: the title of the shell (the templated index.html title, kept as `SysWeaverAppTitle`) when
  * this page is shown in a same origin shell, else null.
  * @returns {string|null} The name.
@@ -158,9 +224,12 @@ async function welcomeMain() {
             OnClick: (x, ev) => welcomeSignIn(ev),
         });
         button = b.E;
-        (h && h.isConnected ? h : logo).after(lead, button);
-        //  (not awaited: the passkey button follows when the passkey service answers, the page is usable at once)
+        //  (external logins go in their own container, so they stay after the passkey button whichever answers first)
+        const external = Sw.el("div.SignInExternals");
+        (h && h.isConnected ? h : logo).after(lead, button, external);
+        //  (not awaited: the passkey and external buttons follow when the services answer, the page is usable at once)
         welcomePasskey(button).catch(e => console.warn("Welcome: passkey sign in not offered: " + (e.message || e)));
+        welcomeExternal(external).catch(e => console.warn("Welcome: external sign in not offered: " + (e.message || e)));
     }
     catch (e) {
         Sw.Fail(e.message || String(e));

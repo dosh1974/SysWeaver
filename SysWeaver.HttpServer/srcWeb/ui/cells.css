@@ -39,6 +39,31 @@
     white-space: nowrap;
 }
 
+/* A rating (Number with a star count, C# TableDataRating): the stars, then the value. --sw-cell-star: the colour of a filled star */
+.sw-cell-stars {
+    display: inline-flex;
+    align-items: center;
+    gap: 1px;
+    margin-inline-end: 0.4em;
+    vertical-align: -0.15em;
+}
+
+.sw-cell-stars > .sw-icon {
+    width: 1.05em;
+    height: 1.05em;
+    flex: none;
+    stroke-width: 1.6;
+}
+
+.sw-cell-stars > .sw-star-on {
+    color: var(--sw-cell-star, #e8a90c);
+}
+
+.sw-cell-stars > .sw-star-off {
+    color: var(--sw-text-3, currentColor);
+    opacity: 0.7;
+}
+
 /* Shortened text: an accent ellipsis, click opens the full text */
 .sw-capped::after {
     content: " \2026";
@@ -203,6 +228,21 @@ a.sw-link.sw-link-ext.sw-link-image .sw-link-ext-icon {
     .sw-cell-iconed .sw-cell-icon-text {
         white-space: normal;
     }
+
+/* A phone number (cells.js PhoneCell): the flag is its own link (to the country), the number another (to the number lookup) */
+.sw-cell-phone-flag {
+    display: inline-block;
+    text-decoration: none;
+    border-radius: var(--sw-radius-sm);
+}
+
+    .sw-cell-phone-flag > .sw-cell-icon {
+        margin-right: 0;
+    }
+
+.sw-cell-phone-flag + * {
+    margin-left: 0.35em;
+}
 
 /* Tags (auth tokens, compression formats ...): as the original (owner report 4 #9), a filled pill in the first accent with bold text
    in the page colour (the original: every span in a table cell, --ThemeAcc1 / --ThemeBackground, bold, the input radius); the text is

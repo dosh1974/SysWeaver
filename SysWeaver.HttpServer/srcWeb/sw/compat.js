@@ -69,14 +69,37 @@ window.Sw.Sources["shell/menu.js"] = "sw/compat.js";
     });
 
     /**
+     * Put the names of items in their texts: an item with a NameArg (C# WebMenuItem.NameArg, ex: the provider of an external login) has the
+     * placeholder {0} in its (translated) Name and Title, replaced with NameArg here (the name is never translated, so a text is translated once).
+     * @param {Array<object>} items The items (and their children, in place).
+     * @returns {Array<object>} The items.
+     */
+    function FillNameArgs(items) {
+        for (const it of items || []) {
+            if (!it)
+                continue;
+            if (it.NameArg != null) {
+                if (it.Name)
+                    it.Name = String(it.Name).split("{0}").join(it.NameArg);
+                if (it.Title)
+                    it.Title = String(it.Title).split("{0}").join(it.NameArg);
+            }
+            if (Array.isArray(it.Children))
+                FillNameArgs(it.Children);
+        }
+        return items;
+    }
+
+    /**
      * Request server menus.
      * @param {string} names Comma separated menu names ("Default", "User", "Theme" ...).
-     * @returns {Promise<{RootUri: string, Items: Array<object>, Name: string}>} The menu (Items is never null).
+     * @returns {Promise<{RootUri: string, Items: Array<object>, Name: string}>} The menu (Items is never null, the NameArg of the items is filled in, FillNameArgs).
      */
     async function GetMenu(names) {
         const m = (await Sw.Net.Send(Sw.Url.Root + "Api/application/GetMenu", names)) || {};
         if (!Array.isArray(m.Items))
             m.Items = [];
+        FillNameArgs(m.Items);
         return m;
     }
 
@@ -1303,6 +1326,7 @@ window.Sw.Sources["shell/menu.js"] = "sw/compat.js";
         MenuTypes,
         MenuFlags,
         GetMenu,
+        FillNameArgs,
         ItemUrl,
         NormalizeUrl,
         HasAction,

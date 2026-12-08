@@ -794,3 +794,12 @@ body.auth-dialog-page {
     user-select: text;
     -webkit-user-select: text;
 }
+
+/* External logins (Janus, Google ..., AuthUi ExternalButtons): their own row below the sign in buttons, one full width button each */
+.auth-buttons.auth-external {
+    flex-wrap: wrap;
+}
+
+    .auth-buttons.auth-external .sw-button {
+        flex: 1 1 100%;
+    }

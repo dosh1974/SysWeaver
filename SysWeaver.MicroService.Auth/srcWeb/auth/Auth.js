@@ -1366,6 +1366,393 @@
         return _TF("User name", "Label of an input box where the user enters their user id, on a site where only user names can be used");
     }
 
+    // ------------------------------------------------------------------ external logins (Janus, Google ...)
+
+    /** The message type that auth/ExternalLoginDone.html sends (window.postMessage and a BroadcastChannel of the same name). */
+    const ExternalDoneType = "SysWeaver.ExternalLogin";
+
+    /**
+     * Put a name in place of the placeholder {0} of a (translated) text: the server sends texts like "Sign in with {0}" and the name apart, so a text
+     * is translated once, not once per name (C# ExternalLoginInfo.Name, WebMenuItem.NameArg).
+     * @param {string} text The text (null / empty is returned as is).
+     * @param {string} name The name (null: the text is returned as is).
+     * @returns {string} The text with the name.
+     */
+    function FillName(text, name) {
+        return text && name != null ? String(text).split("{0}").join(name) : text;
+    }
+
+    /** @type {Promise<object[]>|null} The external logins (ExternalLogins, asked once per page). */
+    let externalLogins = null;
+
+    /**
+     * The ways to sign in using an external login provider (Api/auth/GetExternalLogins, one button each): [{Key, Text, Title, Icon,
+     * Popup, PopupWidth, PopupHeight, Preferred, Embeddable, Name, IconAsIs}]. An Icon that is an url relative to the site root is made absolute (Sw.Icon accepts urls),
+     * with IconAsIs it gets a trailing '*' (Sw.Icon then shows the image in its own colors, else the theme colors it).
+     * Text and Title come translated with the placeholder {0}, it's replaced with Name here (the name is never translated).
+     * Embeddable: the provider page is shown in an iframe in a dialog on this page (ExternalLogin), Popup is ignored.
+     * @param {boolean} [refresh] Ask the server again.
+     * @returns {Promise<object[]>} The logins, empty when there are none (or the request failed).
+     */
+    function ExternalLogins(refresh) {
+        if (!externalLogins || refresh)
+            externalLogins = Sw.Net.Send(api() + "GetExternalLogins", null, { Post: true, NoNavigate: true }).then(x => {
+                if (!Array.isArray(x))
+                    return [];
+                for (const l of x) {
+                    const isUrl = !!l.Icon && (l.Icon.indexOf("/") >= 0 || l.Icon.indexOf(".") >= 0);
+                    if (isUrl && !/^[a-z]+:|^\/|^\.\.?\//i.test(l.Icon))
+                        l.Icon = Sw.Url.Root + l.Icon;
+                    if (isUrl && l.IconAsIs && !l.Icon.endsWith("*"))
+                        l.Icon += "*";
+                    l.Text = FillName(l.Text, l.Name);
+                    l.Title = FillName(l.Title, l.Name);
+                }
+                return x;
+            }, () => []);
+        return externalLogins;
+    }
+
+    /**
+     * Open an (empty) pop up window for an external login. Call it directly from the click handler (no await before it), else the browser
+     * may block it, then pass the window to ExternalLogin.
+     * @param {object} login The login (from ExternalLogins).
+     * @returns {Window|null} The pop up, null when the login doesn't use one (an embedded login doesn't either) or the browser blocked it
+     * (ExternalLogin then navigates this window).
+     */
+    function OpenExternalPopup(login) {
+        if (!login || !login.Popup || canEmbed(login))
+            return null;
+        const w = Math.min(login.PopupWidth || 480, window.screen?.availWidth || 10000);
+        const h = Math.min(login.PopupHeight || 720, window.screen?.availHeight || 10000);
+        const left = Math.max(0, Math.round((window.screenX || 0) + ((window.outerWidth || w) - w) / 2));
+        const top = Math.max(0, Math.round((window.screenY || 0) + ((window.outerHeight || h) - h) / 2));
+        try {
+            return window.open("about:blank", "sw_external_login", "popup=yes,width=" + w + ",height=" + h + ",left=" + left + ",top=" + top) || null;
+        }
+        catch {
+            return null;
+        }
+    }
+
+    /**
+     * Wait for the end of an external login in a pop up: auth/ExternalLoginDone.html tells it (postMessage to the opener, and a BroadcastChannel
+     * in case the provider's page cut the link to the opener). A pop up that is closed without an answer: asks the server who is signed in.
+     * @param {string} state The state of the sign in (BeginExternalLogin).
+     * @param {Window} popup The pop up.
+     * @returns {Promise<{Succeeded:boolean, Error?:string}>} The result.
+     */
+    function waitExternal(state, popup) {
+        return new Promise(resolve => {
+            let done = false;
+            let bc = null;
+            let timer = 0;
+            const finish = r => {
+                if (done)
+                    return;
+                done = true;
+                window.removeEventListener("message", onMessage);
+                clearInterval(timer);
+                try {
+                    bc?.close();
+                }
+                catch {
+                }
+                resolve(r);
+            };
+            const onData = d => {
+                if (!d || d.type !== ExternalDoneType || d.State !== state)
+                    return;
+                finish(d.Result === "ok" ? { Succeeded: true } : { Succeeded: false, Error: d.Result || "failed" });
+            };
+            const onMessage = ev => {
+                if (ev.origin === location.origin)
+                    onData(ev.data);
+            };
+            window.addEventListener("message", onMessage);
+            if (typeof BroadcastChannel === "function") {
+                bc = new BroadcastChannel(ExternalDoneType);
+                bc.onmessage = ev => onData(ev.data);
+            }
+            let closedChecks = 0;
+            timer = setInterval(async () => {
+                if (done)
+                    return;
+                let closed = false;
+                try {
+                    closed = popup.closed;
+                }
+                catch {
+                    closed = true;
+                }
+                if (!closed)
+                    return;
+                //  (a late message may still be on its way: wait a moment, then ask the server)
+                if (++closedChecks < 2)
+                    return;
+                clearInterval(timer);
+                let who = null;
+                try {
+                    who = await GetUser();
+                }
+                catch {
+                }
+                finish(who ? { Succeeded: true } : { Succeeded: false, Error: "cancelled" });
+            }, 500);
+        });
+    }
+
+    /**
+     * True if a login is shown in an iframe in a dialog on this page (the login is Embeddable and Sw.Dialog is loaded).
+     * @param {object} login The login (from ExternalLogins).
+     * @returns {boolean} True to embed.
+     */
+    function canEmbed(login) {
+        return !!(login && login.Embeddable && Sw.Dialog && typeof Sw.Dialog.Open === "function");
+    }
+
+    /**
+     * Sign in using an embedded external login: the provider page in an iframe in a dialog (Sw.Dialog). It ends with a message from the provider
+     * page (BeginExternalLogin MessageOrigin / MessageType: its values go to Api/auth/CompleteExternalLogin), or on auth/ExternalLoginDone.html in
+     * the iframe that tells this page. Closing the dialog cancels.
+     * @param {object} login The login (from ExternalLogins).
+     * @returns {Promise<{Succeeded:boolean, Error?:string, Message?:string}>} The result.
+     */
+    async function externalEmbedded(login) {
+        const res = await Sw.Net.Send(api() + "BeginExternalLogin", { Key: login.Key, Embedded: true }, post);
+        if (!res || !res.Url)
+            return { Succeeded: false, Error: "failed" };
+        const frame = Sw.el("iframe.auth-external-frame", {
+            //  (no src yet: the provider page is loaded when the dialog is in place, see loadWhenPlaced)
+            attrs: {
+                title: login.Title || login.Text || "",
+                //  (passkeys at the provider, in a cross origin frame they need the permission)
+                allow: "publickey-credentials-get *; publickey-credentials-create *",
+                referrerpolicy: "origin",
+            },
+        });
+        //  (inline: pages without Auth.css use this too, ex: the welcome page). The dialog is "sw-dialog-fill": the holder of the frame follows
+        //  a resize of the dialog (UX-POP-7), its initial height is the flex-basis (not a fixed height). The frame fills the holder, it's not
+        //  displayed until the provider page has loaded (see show below), the holder keeps the room meanwhile (the dialog doesn't change size).
+        const holder = Sw.el("div.auth-external-holder");
+        Object.assign(holder.style, {
+            position: "relative", flex: "1 1 min(" + (login.PopupHeight || 720) + "px, calc(100dvh - 10rem))", minHeight: "12rem",
+        });
+        Object.assign(frame.style, {
+            display: "none", position: "absolute", inset: "0", width: "100%", height: "100%", border: "0",
+            borderRadius: "var(--sw-radius-md, 6px)", background: "#fff",
+        });
+        holder.append(frame);
+        return await new Promise(resolve => {
+            let done = false;
+            let completing = false;
+            let dlg = null;
+            const finish = r => {
+                if (done)
+                    return;
+                done = true;
+                window.removeEventListener("message", onMessage);
+                try {
+                    dlg?.Close(null);
+                }
+                catch {
+                }
+                resolve(r);
+            };
+            const onMessage = async ev => {
+                if (done || completing || ev.source !== frame.contentWindow)
+                    return;
+                const d = ev.data;
+                if (!d || typeof d !== "object")
+                    return;
+                //  The iframe ended on auth/ExternalLoginDone.html (the provider redirected to the callback)
+                if (ev.origin === location.origin) {
+                    if (d.type === ExternalDoneType && d.State === res.State)
+                        finish(d.Result === "ok" ? { Succeeded: true } : { Succeeded: false, Error: d.Result || "failed" });
+                    return;
+                }
+                //  The provider page reports with a message (only from its origin, only the message type that ends the sign in)
+                if (!res.MessageOrigin || ev.origin !== res.MessageOrigin) {
+                    console.debug("External login: ignored a message from " + ev.origin + " (expected " + res.MessageOrigin + ")", d.type);
+                    return;
+                }
+                if (res.MessageType && d.type !== res.MessageType) {
+                    console.debug("External login: ignored a message of type " + d.type + " (expected " + res.MessageType + ")");
+                    return;
+                }
+                const values = [];
+                for (const [k, v] of Object.entries(d))
+                    if (typeof v === "string" || typeof v === "number" || typeof v === "boolean")
+                        values.push({ Name: k, Value: String(v) });
+                //  (one answer: the pending sign in is one time use; closing the dialog now doesn't cancel what the server does)
+                completing = true;
+                let r;
+                try {
+                    r = await Sw.Net.Send(api() + "CompleteExternalLogin", { State: res.State, Values: values }, post);
+                }
+                catch (e) {
+                    r = { Succeeded: false, Error: "failed", Message: e.message || String(e) };
+                }
+                finish(r && r.Succeeded ? { Succeeded: true } : { Succeeded: false, Error: (r && r.Error) || "failed", Message: r && r.Message });
+            };
+            window.addEventListener("message", onMessage);
+            dlg = Sw.Dialog.Open({
+                Title: login.Text || "", Icon: login.Icon || null, Content: holder, Class: "sw-dialog-fill auth-external-dialog",
+                Buttons: [{
+                    Text: _TF("Cancel", "Text of the button of the dialog that shows the sign in page of another site (ex: Janus), closes the dialog without signing in"),
+                    Value: null,
+                }],
+                OnClose: () => {
+                    if (!completing)
+                        finish({ Succeeded: false, Error: "cancelled" });
+                },
+            });
+            //  (the initial width: a css variable, an inline width would stop a sideways resize, UX-POP-7; set in the same task as the open,
+            //  so the dialog is never shown, or placed, at another width)
+            if (dlg?.Box)
+                dlg.Box.style.setProperty("--sw-dlg-init-w", "min(" + ((login.PopupWidth || 480) + 2) + "px, calc(100vw - 32px))");
+            loadWhenPlaced(dlg?.Box, () => {
+                if (done)
+                    return;
+                //  The frame isn't displayed until the provider page has loaded and settled: a provider page (another site, its own process)
+                //  that is cached focuses its first field a few ms after it starts loading, before the browser knows where the frame is, and the
+                //  browser's autofill / password list was shown at the wrong place. Hidden (visibility) or inert isn't enough: Chrome still
+                //  focuses the field of a cross site frame and shows the list (then a flash when it's closed); a field in a frame that isn't
+                //  displayed has no box, so no list is shown.
+                let shown = false;
+                const show = () => {
+                    if (shown || done)
+                        return;
+                    shown = true;
+                    frame.style.display = "block";
+                    //  The focus out of the frame and back (after the layout of the displayed frame): the provider's field (focused by the page
+                    //  while not displayed, or not at all) gets a focus event now that the frame is in place, the list (if any) is shown at the
+                    //  field. (Without a focused field, the frame gets the keyboard focus: Tab goes on to the provider's first field.)
+                    requestAnimationFrame(() => {
+                        if (done)
+                            return;
+                        try {
+                            frame.blur();
+                            frame.focus();
+                        }
+                        catch {
+                        }
+                    });
+                };
+                frame.addEventListener("load", () => setTimeout(show, 150), { once: true });
+                //  (never stay hidden: a slow page shows when it has loaded, but at most after 10 seconds)
+                setTimeout(show, 10000);
+                frame.src = res.Url;
+            });
+        });
+    }
+
+    /**
+     * Run load once a just opened dialog is at its final place and size: after its entrance animation (the box gets "sw-shown"), or at once
+     * when it has none (reduced motion). Used to load a provider page in an iframe only when the dialog is in place (the frame is also kept
+     * hidden until the page has settled, see externalEmbedded: the browser's autofill list of a field focused right away was misplaced).
+     * @param {HTMLElement|null} box The dialog box (null: load now).
+     * @param {function():void} load Loads the content (called once).
+     */
+    function loadWhenPlaced(box, load) {
+        let called = false;
+        let obs = null;
+        let timer = 0;
+        const go = () => {
+            if (called)
+                return;
+            called = true;
+            obs?.disconnect();
+            clearTimeout(timer);
+            //  (one more frame: the layout of the final state is done)
+            requestAnimationFrame(() => requestAnimationFrame(load));
+        };
+        if (!box || box.classList.contains("sw-shown") || !box.getAnimations || box.getAnimations().length <= 0) {
+            go();
+            return;
+        }
+        obs = new MutationObserver(() => {
+            if (box.classList.contains("sw-shown"))
+                go();
+        });
+        obs.observe(box, { attributes: true, attributeFilter: ["class"] });
+        //  (the dialog marks itself shown after at most 900 ms, never wait longer than that)
+        timer = setTimeout(go, 1000);
+    }
+
+    /**
+     * Sign in using an external login provider (see SysWeaver.Auth.ExternalLogin): asks the server to begin (Api/auth/BeginExternalLogin),
+     * then opens the provider in the pop up (OpenExternalPopup) and waits for the end, or (no pop up) navigates this window to the provider:
+     * it comes back to returnUrl when signed in (the returned promise never settles then).
+     * An Embeddable login shows the provider page in an iframe in a dialog on this page instead (popup and returnUrl are not used).
+     * @param {object} login The login (from ExternalLogins).
+     * @param {Window|null} [popup] The pop up opened by OpenExternalPopup in the click handler, null to navigate this window.
+     * @param {string} [returnUrl] The url (on this site) to come back to after a redirect sign in, default: this page.
+     * @returns {Promise<{Succeeded:boolean, Error?:string}>} The result (Error: "cancelled", "failed", "expired", "unknown_state", "provider", "denied" = signed in at the provider but the account may not sign in here).
+     */
+    async function ExternalLogin(login, popup, returnUrl) {
+        if (canEmbed(login)) {
+            popup?.close();
+            const r = await externalEmbedded(login);
+            if (r.Succeeded)
+                SetUser(await GetUser().catch(() => null));
+            return r;
+        }
+        let res;
+        try {
+            res = await Sw.Net.Send(api() + "BeginExternalLogin", {
+                Key: login.Key,
+                Popup: !!popup,
+                ReturnUrl: returnUrl || location.href,
+            }, post);
+        }
+        catch (e) {
+            popup?.close();
+            throw e;
+        }
+        if (!res || !res.Url) {
+            popup?.close();
+            return { Succeeded: false, Error: "failed" };
+        }
+        if (!popup) {
+            if (Sw.Page && typeof Sw.Page.LeaveByCode === "function")
+                Sw.Page.LeaveByCode();
+            location.assign(res.Url);
+            return new Promise(() => { });
+        }
+        popup.location.href = res.Url;
+        try {
+            popup.focus();
+        }
+        catch {
+        }
+        const r = await waitExternal(res.State, popup);
+        if (r.Succeeded)
+            SetUser(await GetUser().catch(() => null));
+        return r;
+    }
+
+    /**
+     * The text of a failed external login.
+     * @param {string} error The error (ExternalLogin result).
+     * @returns {string} The text, "" for a cancelled sign in.
+     */
+    function ExternalLoginErrorText(error) {
+        switch (error) {
+            case "cancelled":
+                return "";
+            case "expired":
+            case "unknown_state":
+                return _TF("The sign in took too long or was started in another window, please try again.", "Error message when a sign in using another site (ex: Google) came back too late or to another browser window");
+            case "provider":
+                return _TF("The other site refused the sign in.", "Error message when a sign in using another site (ex: Google) was refused by that site");
+            case "denied":
+                return _TF("Your account isn't allowed to sign in here.", "Error message when a sign in using another site (ex: Google) worked, but that account doesn't have permission to use this site (ex: a missing role), trying again doesn't help");
+            default:
+                return _TF("Sign in failed, please try again.", "Error message displayed under the sign in form when the sign in request failed (not a wrong password)");
+        }
+    }
+
     /**
      * @namespace Sw.Auth - UI-less authentication helpers (see the file header).
      */
@@ -1419,6 +1806,13 @@
         ValidateShortCode,
         QueryToken,
         StartPage,
+        ExternalLogins,
+        OpenExternalPopup,
+        ExternalLogin,
+        IsEmbeddedLogin: canEmbed,
+        FillName,
+        ExternalLoginErrorText,
+        ExternalDoneType,
         /**
          * Call an Api/auth/ method (POST, no cache, throws on a redirect).
          * @param {string} name Method name.

@@ -324,7 +324,8 @@ namespace SysWeaver.Net.IsoDataModule
             for (int i = 0; i < l; ++i)
             {
                 var data = c[i];
-                sb.Append("      new PhonePrefix('").Append(data.CountryCode).Append("','").Append(data.Name).Append("','").Append(data.IsoCountry)
+                //  (a ' in a name, "Côte d'Ivoire", is written as ’: the file stays valid js, and readers that parse the text with a regex keep working)
+                sb.Append("      new PhonePrefix('").Append(data.CountryCode).Append("','").Append(data.Name?.Replace('\'', '’').Replace("\\", "")).Append("','").Append(data.IsoCountry)
                             .Append("','").Append(data.IntPrefix).Append("','").Append(data.NatPrefix).Append("','").Append(data.RegionPrefix)
                             .Append("',[").Append(String.Join(',', data.LocalCounts)).Append("],").Append(data.Rank)
                     ;
@@ -334,7 +335,170 @@ namespace SysWeaver.Net.IsoDataModule
                     sb.AppendLine("),");
             }
             sb.Append(
-@"      ];  
+@"      ];
+
+    // The lookups of the C# PhonePrefix class (the same results): Identify, IdentifyEx, GetCountry, plus Format.
+    // Null / empty fields of the C# class are empty strings here.
+
+    static #Root = null;
+
+    /** The digit trie of all country codes + region prefixes (built once, as the C# static constructor). */
+    static #GetRoot()
+    {
+        let root = PhonePrefix.#Root;
+        if (root)
+            return root;
+        const level = () => ({ Next: new Array(10).fill(null), Partial: [], Exact: [] });
+        root = level();
+        for (const x of PhonePrefix.Codes)
+        {
+            const prefixes = x.RegionPrefix ? x.RegionPrefix.split(',') : [''];
+            for (const pre of prefixes)
+            {
+                let node = root;
+                for (const c of x.CountryCode + pre)
+                {
+                    const v = c.charCodeAt(0) - 48;
+                    let next = node.Next[v];
+                    if (!next)
+                        next = node.Next[v] = level();
+                    next.Partial.push(x);
+                    node = next;
+                }
+                node.Exact.push(x);
+            }
+        }
+        const fix = codes =>
+        {
+            codes.sort((a, b) => b.Rank - a.Rank);
+            let o = 0;
+            for (let i = 1; i < codes.length; ++i)
+                if (codes[i] !== codes[o])
+                    codes[++o] = codes[i];
+            codes.length = codes.length > 0 ? o + 1 : 0;
+        };
+        const fixRec = l =>
+        {
+            if (!l)
+                return;
+            fix(l.Partial);
+            fix(l.Exact);
+            if (!l.Next.some(x => x))
+            {
+                l.Next = null;
+                return;
+            }
+            l.Next.forEach(fixRec);
+        };
+        fixRec(root);
+        PhonePrefix.#Root = root;
+        return root;
+    }
+
+    /**
+     * Given the start of an international phone number (without an international dialing prefix such as ""00""; only digits count, other
+     * characters are skipped), identify which phone code(s) it can be (longest match of the country code + region prefix).
+     * @param {string} internationalNumber The number, ex: ""+46 70 123"".
+     * @param {boolean} [matchExact] Only the exact matches (the longest complete prefix found); also the result when the number has more
+     * digits than any matching prefix.
+     * @returns {{Prefixes: PhonePrefix[]|null, NextChar: number}} Prefixes: null if the input is empty or no digit matches, else the phone
+     * codes (highest Rank first; may be empty in exact mode, don't modify it). NextChar: the position in the input of the first character
+     * that isn't a part of the prefix, -1 if nothing was parsed.
+     */
+    static IdentifyEx(internationalNumber, matchExact = false)
+    {
+        const s = internationalNumber == null ? '' : String(internationalNumber);
+        if (!s)
+            return { Prefixes: null, NextChar: -1 };
+        const root = PhonePrefix.#GetRoot();
+        let node = root;
+        let exact = node;
+        let exactIndex = 0;
+        let i;
+        for (i = 0; i < s.length; ++i)
+        {
+            const nexts = node.Next;
+            if (!nexts)
+                break;
+            const v = s.charCodeAt(i) - 48;
+            if (v < 0 || v > 9)
+                continue;
+            const next = nexts[v];
+            if (!next)
+            {
+                matchExact = true;
+                break;
+            }
+            node = next;
+            if (node.Exact.length > 0)
+            {
+                exact = node;
+                exactIndex = i + 1;
+            }
+        }
+        if (node === root)
+            return { Prefixes: null, NextChar: -1 };
+        if (matchExact)
+            return { Prefixes: exact.Exact, NextChar: exactIndex };
+        if (exact !== node)
+        {
+            const comb = exact.Exact.concat(node.Partial);
+            comb.sort((a, b) => b.Rank - a.Rank);
+            return { Prefixes: comb, NextChar: i };
+        }
+        return { Prefixes: node.Partial, NextChar: i };
+    }
+
+    /**
+     * Given the start of an international phone number, identify which phone code(s) it can be. Ex: ""+4"" returns all codes starting with 4,
+     * ""+46 70 123"" returns Sweden.
+     * @param {string} internationalNumber The number, only digits count.
+     * @param {boolean} [matchExact] Only the exact matches.
+     * @returns {PhonePrefix[]|null} Null if no digit matches, else the phone codes, highest Rank first (don't modify it).
+     */
+    static Identify(internationalNumber, matchExact = false)
+    {
+        return PhonePrefix.IdentifyEx(internationalNumber, matchExact).Prefixes;
+    }
+
+    /**
+     * The phone code of the country of an international phone number: the first (highest ranked, the most populated) match that is a country
+     * (the country of the flag iso_data/phone_prefix/{digits}.svg).
+     * @param {string} internationalNumber The number, only digits count.
+     * @returns {PhonePrefix|null} The phone code (IsoCountry, Name, CountryCode ...), null if unknown.
+     */
+    static GetCountry(internationalNumber)
+    {
+        const l = PhonePrefix.Identify(internationalNumber);
+        if (l)
+            for (const x of l)
+                if (x.IsoCountry)
+                    return x;
+        return null;
+    }
+
+    /**
+     * Format an international phone number for people: ""+"", the country code, a space, then the rest of the digits in groups of at most
+     * 3 digits (a last group of 1 digit joins the group before it), ex: ""+46 701 234 567"", ""+1 684 123 4567"".
+     * @param {string} internationalNumber The number, only digits count.
+     * @returns {string} The formatted number, the value as is when it has no digits or no known country code.
+     */
+    static Format(internationalNumber)
+    {
+        const s = internationalNumber == null ? '' : String(internationalNumber);
+        const digits = s.replace(/\D/g, '');
+        const l = PhonePrefix.Identify(digits, true);
+        const cc = l && l.length > 0 ? l[0].CountryCode : null;
+        if (!cc)
+            return s.trim();
+        const rest = digits.substring(cc.length);
+        const groups = [];
+        for (let i = 0; i < rest.length; i += 3)
+            groups.push(rest.substring(i, i + 3));
+        if (groups.length > 1 && groups[groups.length - 1].length === 1)
+            groups[groups.length - 2] += groups.pop();
+        return '+' + cc + (groups.length > 0 ? ' ' + groups.join(' ') : '');
+    }
 }
 ");
             var code = sb.ToString();

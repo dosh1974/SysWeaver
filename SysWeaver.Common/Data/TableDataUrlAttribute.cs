@@ -51,6 +51,20 @@ namespace SysWeaver.Data
             : base(TableDataFormats.Url, textFormat ?? "{0}", urlFormat ?? "{2}", titleFormat ?? "Click to open \"{3}\".", "", iconFormat ?? "")
         {
         }
+
+        /// <summary>
+        /// A clickable link with an icon before the text and a kind: the 5th format part, telling the web client how to render the value (ex: "Phone": a phone number,
+        /// see <see cref="TableDataPhoneAttribute"/>). Clients that don't know the kind render the link with the icon.
+        /// </summary>
+        /// <param name="textFormat">{0} = This value, {1} = Next value (must exist).</param>
+        /// <param name="urlFormat">{0} = This value, {1} = Next value (must exist), {2} = The text (after formatting), a target prefix is allowed.</param>
+        /// <param name="titleFormat">{0} = This value, {1} = Next value (must exist), {2} = The text (after formatting), {3} = The url (after formatting).</param>
+        /// <param name="iconFormat">The url of the icon (relative to the table page), {0} = This value, {1} = Next value, {_0} = lower case, {#0} = the digits of the value.</param>
+        /// <param name="kind">The kind of value (the 5th format part), ex: "Phone".</param>
+        protected TableDataUrlAttribute(String textFormat, String urlFormat, String titleFormat, String iconFormat, String kind)
+            : base(TableDataFormats.Url, textFormat ?? "{0}", urlFormat ?? "{2}", titleFormat ?? "Click to open \"{3}\".", kind ?? "", iconFormat ?? "")
+        {
+        }
     }
 
 

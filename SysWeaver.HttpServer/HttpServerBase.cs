@@ -31,7 +31,7 @@ namespace SysWeaver.Net
     /// </summary>
     /// <remarks>
     /// Request pipeline (see <see cref="Handle"/>): server rate limit, raw modules, session (cookie), session rate limit, forced end points
-    /// ("logout", "auth/redirect", "auth/logout_user", "serverTime"), folder redirects, module handlers (prefix modules first, then the other modules in order),
+    /// ("logout", "auth/redirect", "auth/logout_user", "auth/external", "serverTime"), folder redirects, module handlers (prefix modules first, then the other modules in order),
     /// optional end points (generated favicons, logo, "login" etc), handler rate limits, auth, 304 handling, request cache, templates, transformers,
     /// compression and range handling.
     /// Thread safe, all members may be used concurrently.
@@ -212,6 +212,8 @@ namespace SysWeaver.Net
             feps["logout"] = new(HandleLogout);
             feps["auth/redirect"] = new(HandleAuthRedirect, HttpEndPointRateLimits.Create(p.AuthRedirectLimits, p.AuthRedirectIpLimits));
             feps["auth/logout_user"] = new(HandleLogoutUser);
+            //  (the callback of external logins, the same limits as the other one time token sign in)
+            feps[ExternalLoginCallbackPath] = new(HandleExternalLogin, HttpEndPointRateLimits.Create(p.AuthRedirectLimits, p.AuthRedirectIpLimits));
             feps["serverTime"] = new(HandleServerTime);
             feps[ScriptPolicyReportUrl] = new(HandleScriptPolicyReport);
 

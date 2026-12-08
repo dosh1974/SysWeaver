@@ -2141,7 +2141,8 @@
      * only), `RowActions` ("always", the default and only mode, kept for compatibility: the row action buttons of an Actions column show
      * on every row, quiet at rest; UX guide LST-2), `CardTitle` (the column name of the card title and of the row in action messages; default: TitleCol), `MenuName` (a promise of the page header title, table.html: the menu item name; the
      * title stays hidden until it resolves, so it never changes after the first frame), `Scroll` (true: infinite scrolling instead of pages, the rows load on demand with half a
-     * screen ready below the view; "Current view" of an export is the rows in view), `Card` ("name@path": a card template, explore/README "Card templates"; default TableData.Card; false: none), `AutoHideEmpty` (true: a grid wider than its area hides
+     * screen ready below the view; "Current view" of an export is the rows in view), `LiveSearch` (default true: the typed search
+     * text applies after a short pause, Enter at once; false: only on Enter / leaving the field / Clear; table.html "livesearch=0"), `Card` ("name@path": a card template, explore/README "Card templates"; default TableData.Card; false: none), `AutoHideEmpty` (true: a grid wider than its area hides
      * the columns that are empty on the shown rows; default false: every column is shown, like the original table), `HostFit` (embedded
      * tables in a host with a fixed height: default on when the frame overflows the host; true: the host has a fixed height, keep the
      * table in it from the first fit, so "Auto" rows fill the host also when the table sits far down a long page; false: never).
@@ -2183,6 +2184,7 @@
         Timeout: { Type: "number", Min: 1 },
         Card: ["string", "boolean"],
         Scroll: "boolean",
+        LiveSearch: "boolean",
     };
 
     /**
@@ -4472,22 +4474,40 @@
             t.ProblemsB.SwLabel = el("span.sw-table-blabel.sw-table-tlabel", { text: _TF("Warnings and errors", "Short label of the quick filter button below a log table that shows only warnings and errors"), attrs: { "aria-hidden": "true" } });
             t.ProblemsB.E.append(t.ProblemsB.SwLabel);
             t.ProblemsB.E.hidden = true;
-            //  The search applies on Enter / leaving the field / Clear (the input's change), like the original table (one request per
-            //  search, none while typing). SearchApply stays for callers (FlushPending): it commits the typed text.
+            //  The search applies while typing (option LiveSearch, default on: SearchDelay after the last key stroke), and at once on
+            //  Enter / leaving the field / Clear (the input's change). LiveSearch false: only on those, like the original table (one
+            //  request per search, none while typing). SearchApply is also used by FlushPending: it commits the typed text.
+            /** @type {boolean} The typed search text applies after a pause (option LiveSearch; table.html "livesearch=0" turns it off). */
+            t.LiveSearch = t.O.LiveSearch !== false;
+            /** @type {boolean} The running commit is a live one (a pause while typing): an unchanged (trimmed) text doesn't load again. */
+            t.SearchLive = false;
             /** @type {function} The pending (debounced) apply of the typed search text (Cancel() drops it; FlushPending applies it). */
-            t.SearchApply = Sw.Util.Debounce(() => t.Search.Commit(), SearchDelay);
+            t.SearchApply = Sw.Util.Debounce(() => {
+                t.SearchLive = true;
+                try {
+                    t.Search.Commit();
+                }
+                finally {
+                    t.SearchLive = false;
+                }
+            }, SearchDelay);
             t.Search = new Sw.TextBox({
                 Value: r.SearchText || "",
                 Placeholder: _TF("Search...", "A placehodler text for an input field that contains textual keyword used for searching a table of data"),
-                Title: _TF("Search the table (press Enter to search)", "Tool tip of the search field of a data table, the search is applied on Enter or when leaving the field"),
+                Title: t.LiveSearch
+                    ? _TF("Search the table (the rows are filtered as you type)", "Tool tip of the search field of a data table, the search is applied while typing")
+                    : _TF("Search the table (press Enter to search)", "Tool tip of the search field of a data table, the search is applied on Enter or when leaving the field"),
                 Icon: "search",
                 Clear: true,
+                OnInput: t.LiveSearch ? () => t.SearchApply() : undefined,
                 OnChange: v => {
                     t.SearchApply.Cancel();
                     const st = v.trim();
-                    //  (the original refetched on every change, also with the same text; a new text starts at the first page)
+                    //  (the original refetched on every change, also with the same text; a new text starts at the first page;
+                    //  a live commit of the same words, ex: a typed space, loads nothing)
                     if (st === (r.SearchText || "")) {
-                        t.Changed(true);
+                        if (!t.SearchLive)
+                            t.Changed(true);
                         return;
                     }
                     r.SearchText = st;
@@ -10506,6 +10526,9 @@
             //  "card=name@path": the card template (before the server's TableData.Card); "card=0" or "card=false": no card template at all
             const cardArg = U.Get("card");
             const card = !cardArg ? null : /^(?:0|false)$/i.test(cardArg) ? false : cardArg;
+            //  "livesearch=0" or "livesearch=false": the search applies on Enter only (default: while typing)
+            const ls = U.Get("livesearch");
+            const liveSearch = ls !== null && ls !== undefined && /^(?:0|false)$/i.test(ls) ? false : undefined;
             //  Security: "jp" (javascript from the url, run to compute the Param) was removed: a crafted link could run script in
             //  the signed in user's session. Nothing in any SysWeaver project produced it; links pass the Param as "p".
             //  An old jp link must not silently show other rows (the original used the computed Param, the rewrite can't): the page
@@ -10527,7 +10550,7 @@
                 Url: abs === U.SafeSameOrigin(url) ? url : abs, Param: p, KeyParam: uniqueParam || undefined, Name: name, State: U.Get("s"), Filter: U.Get("f"), Page: true,
                 MenuName: menuP,
                 Header: hdr === "false" || hdr === "0" ? false : undefined, HeaderTitle: ttl === "false" || ttl === "0" ? false : undefined, EmptyTitle: plain(U.Get("et")), EmptyText: plain(U.Get("ed")),
-                Card: card, Scroll: scroll,
+                Card: card, Scroll: scroll, LiveSearch: liveSearch,
                 OnFirstLoad: remove,
                 OnFirstData: (data, t) => {
                     //  (in the shell the document title is the menu name, set by the table with its header)

@@ -253,6 +253,19 @@
         catch {
             return [];
         }
+        //  Items with a NameArg (C# WebMenuItem.NameArg) have the placeholder {0} in their translated Name / Title (as Sw.Shell.FillNameArgs)
+        const fill = items => {
+            for (const it of items || []) {
+                if (!it)
+                    continue;
+                if (it.NameArg != null) {
+                    it.Name = Sw.Auth.FillName(it.Name, it.NameArg);
+                    it.Title = Sw.Auth.FillName(it.Title, it.NameArg);
+                }
+                fill(it.Children);
+            }
+        };
+        fill(m && m.Items);
         const out = [];
         //  A folder in the menu (ex: "Management") is a group of its own, named as the folder
         const walk = (items, folder) => {

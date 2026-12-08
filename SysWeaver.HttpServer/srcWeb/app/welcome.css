@@ -86,6 +86,16 @@
         margin-top: 0;
     }
 
+/* The external login buttons (welcomeExternal, ex: Janus, Google) and their status: the container keeps them after the passkey button,
+   "display: contents" lays them out in the page column like the other buttons. */
+.Welcome div.SignInExternals {
+    display: contents;
+}
+
+    .Welcome button.SignIn.SignInExternal {
+        margin-top: 0;
+    }
+
 /* The result of a passkey sign in under the buttons (a failure with the reason, or "Signed in."). */
 .Welcome p.Status {
     margin: 0;

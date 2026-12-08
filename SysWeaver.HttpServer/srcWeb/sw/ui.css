@@ -885,7 +885,7 @@ html.SwMobile[data-theme="pro"] {
  *
  * Icons (sw-icon), buttons (sw-button), groups (sw-group: a card with a header row), switches (sw-toggle), segmented controls (sw-seg), sliders
  * (sw-slider), inputs (sw-input, sw-number, sw-text), selects (sw-select, sw-listpicker), color pickers (sw-swatch, sw-cp), badges / chips,
- * progress bars, spinners, tabs (sw-tabs), splits (sw-split), pagers (sw-pager), columns (sw-columns), the property editor (sw-props),
+ * progress bars, spinners, tabs (sw-tabs), splits (sw-split), trees (sw-tree), pagers (sw-pager), columns (sw-columns), the property editor (sw-props),
  * keyboard keys (sw-kbd), the "not allowed" state (sw-denied, core/access.js).
  * Design v2 rules: permanent surfaces are flat (1 px hairlines and tonal steps, no shadows, no gradients); copper marks meaning only
  * (the primary action, the current / selected item); every size comes from the tokens (density: --sw-control-h, --sw-icon ...).
@@ -1706,22 +1706,6 @@ textarea.sw-input {
 .sw-input[readonly] {
     background: var(--sw-surface-sunken);
     border-color: var(--sw-border);
-}
-
-/* Read only only to keep the browser from filling it in (Sw.Auth.ConfirmIdentity): it unlocks on the first click or key, so it looks editable */
-.sw-input[readonly][data-sw-fill-lock] {
-    background: var(--sw-surface);
-    border-color: var(--sw-border-input);
-}
-
-/* The reason a dialog's action failed (ex: a wrong password in Sw.Auth.ConfirmIdentity), below its fields; takes no room while empty */
-.sw-dialog-error {
-    color: var(--sw-danger);
-    margin: 0.5em 0 0;
-}
-
-.sw-dialog-error:empty {
-    display: none;
 }
 
 .sw-input[aria-invalid="true"], .sw-input.sw-invalid {
@@ -2890,6 +2874,255 @@ html.SwMobile .sw-number {
 
 .sw-split-dragging iframe, .sw-split-dragging canvas {
     pointer-events: none;
+}
+
+/* ---------- Tree (Sw.Tree, Sw.Tree.Pick) ---------- */
+
+/* The tree scrolls in its own box; the host gives it a height (Tree.Pick: the dialog's free height) */
+.sw-tree {
+    min-height: 0;
+    overflow: auto;
+}
+
+.sw-tree-framed {
+    flex: 1;
+    border: 1px solid var(--sw-border);
+    border-radius: var(--sw-radius-md);
+    background: var(--sw-surface-sunken);
+    padding: var(--sw-space-1);
+}
+
+.sw-tree-list, .sw-tree-group {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.sw-tree-item {
+    outline: none;
+}
+
+.sw-tree-row {
+    display: flex;
+    align-items: center;
+    gap: var(--sw-space-2);
+    min-height: var(--sw-row-h);
+    padding: 0 var(--sw-space-3) 0 calc(var(--sw-space-2) + var(--sw-tree-depth, 0) * 1.35rem);
+    border-radius: var(--sw-radius-sm);
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+@media (hover: hover) {
+    .sw-tree-row:hover {
+        background: var(--sw-hover);
+    }
+}
+
+.sw-tree-item:focus-visible > .sw-tree-row {
+    box-shadow: inset var(--sw-focus-ring);
+}
+
+.sw-tree-current > .sw-tree-row {
+    background: var(--sw-selected);
+}
+
+.sw-tree-caret {
+    flex: none;
+    width: 1rem;
+    height: 1rem;
+    color: var(--sw-text-3);
+    transition: transform var(--sw-dur-1) var(--sw-ease);
+}
+
+.sw-tree-item[aria-expanded="true"] > .sw-tree-row > .sw-tree-caret {
+    transform: rotate(90deg);
+}
+
+.sw-tree-icon {
+    flex: none;
+    width: 1.1rem;
+    height: 1.1rem;
+    color: var(--sw-text-2);
+}
+
+.sw-tree-item:not([aria-expanded]) > .sw-tree-row > .sw-tree-icon {
+    color: var(--sw-text-3);
+}
+
+.sw-tree-text {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.sw-tree-item[aria-expanded] > .sw-tree-row > .sw-tree-text {
+    font-weight: var(--sw-weight-medium);
+}
+
+.sw-tree-hint {
+    flex: 0 1 auto;
+    min-width: 0;
+    margin-left: auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--sw-text-3);
+    font-family: var(--sw-mono);
+    font-size: var(--sw-text-xs);
+}
+
+.sw-tree-count {
+    flex: none;
+    margin-left: auto;
+    padding: 0 var(--sw-space-2);
+    border-radius: var(--sw-radius-pill);
+    background: var(--sw-surface);
+    color: var(--sw-text-2);
+    font-size: var(--sw-text-xs);
+    font-variant-numeric: tabular-nums;
+}
+
+.sw-tree-hint + .sw-tree-count {
+    margin-left: 0;
+}
+
+.sw-tree-badge {
+    flex: none;
+    padding: 0 var(--sw-space-2);
+    border-radius: var(--sw-radius-pill);
+    background: var(--sw-accent1-soft);
+    color: var(--sw-text);
+    font-size: var(--sw-text-xs);
+}
+
+.sw-tree-mark {
+    background: var(--sw-warning-soft);
+    color: inherit;
+    border-radius: var(--sw-radius-sm);
+}
+
+.sw-tree-empty {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--sw-space-3);
+    padding: var(--sw-space-3);
+    color: var(--sw-text-2);
+}
+
+.sw-tree-empty[hidden] {
+    display: none;
+}
+
+.sw-tree-empty-icon {
+    flex: none;
+    width: 1.25rem;
+    height: 1.25rem;
+}
+
+.sw-tree-empty-title {
+    color: var(--sw-text);
+    font-weight: var(--sw-weight-medium);
+}
+
+.sw-tree-empty-text {
+    font-size: var(--sw-text-sm);
+}
+
+/* Tree.Pick: the search bar, the group chips, the tree and the status fill the dialog */
+.sw-tree-dialog > .sw-dialog-body {
+    display: flex;
+    flex-direction: column;
+}
+
+.sw-tree-pick {
+    flex: 1;
+    min-height: min(32rem, 70vh);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sw-space-3);
+}
+
+.sw-tree-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sw-space-2) var(--sw-space-4);
+}
+
+.sw-tree-search {
+    flex: 1 1 18rem;
+    min-width: 0;
+}
+
+.sw-tree-tools {
+    display: flex;
+    align-items: center;
+    gap: var(--sw-space-3);
+}
+
+.sw-tree-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sw-space-2);
+}
+
+.sw-tree-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sw-space-2);
+    min-height: var(--sw-control-h-sm);
+    padding: 0 var(--sw-space-3);
+    border: 1px solid var(--sw-border);
+    border-radius: var(--sw-radius-pill);
+    background: transparent;
+    color: var(--sw-text-2);
+    font: inherit;
+    font-size: var(--sw-text-sm);
+    cursor: pointer;
+    transition: background var(--sw-dur-1) var(--sw-ease), border-color var(--sw-dur-1) var(--sw-ease), color var(--sw-dur-1) var(--sw-ease);
+}
+
+@media (hover: hover) {
+    .sw-tree-chip:hover {
+        background: var(--sw-hover);
+        color: var(--sw-text);
+    }
+}
+
+.sw-tree-chip[aria-pressed="true"] {
+    background: var(--sw-selected);
+    border-color: var(--sw-selected-strong);
+    color: var(--sw-text);
+}
+
+.sw-tree-chip:focus-visible {
+    outline: none;
+    box-shadow: var(--sw-focus-ring);
+}
+
+.sw-tree-chip-icon {
+    width: 1.1em;
+    height: 1.1em;
+}
+
+.sw-tree-chip-count {
+    color: var(--sw-text-3);
+    font-variant-numeric: tabular-nums;
+}
+
+.sw-tree-status {
+    color: var(--sw-text-2);
+    font-size: var(--sw-text-sm);
+}
+
+@media (max-width: 600px) {
+    .sw-tree-hint {
+        display: none;
+    }
 }
 
 /* ---------- Pager (Sw.Pager): a horizontal strip scrolled by pages, no scroll bar ---------- */
@@ -4313,13 +4546,15 @@ iframe.sw-frame-modal {
 /* ---------- Dialogs (Sw.Dialog): raised surface, elevation 2, scrim; phones: a bottom sheet ---------- */
 
 /* Centered by inset + auto margins (no transform: fixed descendants such as the toasts that move into an open dialog stay relative to
-   the viewport); a moved / resized dialog sets --sw-dlg-l / -t / -w / -h (overlay.js geometry, desktop layout only) */
+   the viewport); a moved / resized dialog sets --sw-dlg-l / -t / -w / -h (overlay.js geometry, desktop layout only).
+   A dialog that needs another initial width sets --sw-dlg-init-w on the box, never an inline width: an inline width beats the
+   resized width (.sw-sized) and the dialog can't be resized sideways (UX-POP-7) */
 .sw-dialog {
     position: fixed;
     z-index: 1001;
     inset: 0;
     margin: auto;
-    width: min(32rem, calc(100vw - 32px));
+    width: var(--sw-dlg-init-w, min(32rem, calc(100vw - 32px)));
     height: fit-content;
     max-height: calc(100vh - 32px);
     max-height: calc(100dvh - 32px);
@@ -4518,6 +4753,21 @@ iframe.sw-frame-modal {
 .sw-text-dialog .sw-dialog-body {
     padding: var(--sw-space-3) var(--sw-space-4);
 }
+
+/* Content that fills the dialog (UX-POP-7: a resized dialog's content follows the size): Class "sw-dialog-fill" makes the body a column whose
+   children share its height (an iframe, a list, an editor, a chart ...). Give a child its natural / initial height as flex-basis
+   (ex: style.flex = "1 1 40rem"), not as height: without a set size the dialog wraps the content at that height, sized (resized, maximized,
+   remembered) the content grows and shrinks with it. min-height keeps a usable least size (the resize stops there: never two way scrolling). */
+.sw-dialog-fill > .sw-dialog-body {
+    display: flex;
+    flex-direction: column;
+}
+
+    .sw-dialog-fill > .sw-dialog-body > * {
+        flex: 1 1 auto;
+        min-height: 6rem;
+        min-width: 0;
+    }
 
 /* Selection dialogs (Sw.Dialog.Select, Sw.SearchSelection) */
 .sw-select-dialog {
@@ -5634,6 +5884,31 @@ iframe.sw-frame-modal {
     white-space: nowrap;
 }
 
+/* A rating (Number with a star count, C# TableDataRating): the stars, then the value. --sw-cell-star: the colour of a filled star */
+.sw-cell-stars {
+    display: inline-flex;
+    align-items: center;
+    gap: 1px;
+    margin-inline-end: 0.4em;
+    vertical-align: -0.15em;
+}
+
+.sw-cell-stars > .sw-icon {
+    width: 1.05em;
+    height: 1.05em;
+    flex: none;
+    stroke-width: 1.6;
+}
+
+.sw-cell-stars > .sw-star-on {
+    color: var(--sw-cell-star, #e8a90c);
+}
+
+.sw-cell-stars > .sw-star-off {
+    color: var(--sw-text-3, currentColor);
+    opacity: 0.7;
+}
+
 /* Shortened text: an accent ellipsis, click opens the full text */
 .sw-capped::after {
     content: " \2026";
@@ -5798,6 +6073,21 @@ a.sw-link.sw-link-ext.sw-link-image .sw-link-ext-icon {
     .sw-cell-iconed .sw-cell-icon-text {
         white-space: normal;
     }
+
+/* A phone number (cells.js PhoneCell): the flag is its own link (to the country), the number another (to the number lookup) */
+.sw-cell-phone-flag {
+    display: inline-block;
+    text-decoration: none;
+    border-radius: var(--sw-radius-sm);
+}
+
+    .sw-cell-phone-flag > .sw-cell-icon {
+        margin-right: 0;
+    }
+
+.sw-cell-phone-flag + * {
+    margin-left: 0.35em;
+}
 
 /* Tags (auth tokens, compression formats ...): as the original (owner report 4 #9), a filled pill in the first accent with bold text
    in the page colour (the original: every span in a table cell, --ThemeAcc1 / --ThemeBackground, bold, the input radius); the text is

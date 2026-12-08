@@ -20,7 +20,7 @@ namespace SysWeaver.Auth
     /// and they are re-validated earlier when the owning authorizer's <see cref="AuthorizerBase.ChangeCounter"/> changes.
     /// Thread safe.
     /// </remarks>
-    public sealed class AuthManager : IDisposable
+    public sealed partial class AuthManager : IDisposable
     {
 
         /// <inheritdoc/>
