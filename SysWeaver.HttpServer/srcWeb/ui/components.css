@@ -512,6 +512,337 @@ svg.sw-icon {
     }
 }
 
+/* ---------- Radio group (Sw.RadioGroup): native radios, a choice per line in two aligned columns: the choices, then the content of
+   each choice (ex: a number box) and its hint; Inline: the choices side by side ---------- */
+
+.sw-radio-group {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    column-gap: var(--sw-space-4);
+    row-gap: var(--sw-space-2);
+    align-items: center;
+    min-width: 0;
+}
+
+.sw-radio-legend {
+    grid-column: 1 / -1;
+}
+
+/* Each choice is a row of the group's columns (subgrid): its label in the first, its content and hint in the second */
+.sw-radio-item {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: subgrid;
+    column-gap: inherit;
+    row-gap: 2px;
+    align-items: start;
+    min-width: 0;
+}
+
+.sw-radio-line {
+    display: contents;
+}
+
+.sw-radio-label {
+    grid-column: 1;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sw-space-2);
+    min-width: 0;
+    min-height: var(--sw-control-h);
+    color: var(--sw-text);
+    font-size: var(--sw-text-sm);
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.sw-radio-input {
+    flex: none;
+    /* SwWeb:allow ux-inp-24 (the target is the whole label around the radio: its text and at least the control height) */
+    width: 1.05rem;
+    /* SwWeb:allow ux-inp-24 (the same: the label is the target) */
+    height: 1.05rem;
+    margin: 0;
+    accent-color: var(--sw-accent1);
+    cursor: pointer;
+}
+
+.sw-radio-input:focus-visible {
+    outline: 2px solid var(--sw-focus);
+    outline-offset: 2px;
+}
+
+.sw-radio-content {
+    grid-column: 2;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--sw-space-2);
+    min-width: 0;
+    transition: opacity var(--sw-dur-1);
+}
+
+/* The fields of a choice keep their own width (a dialog stretches its fields to the full width: here they sit side by side); their
+   message wraps under the field instead of widening it */
+.sw-radio-group .sw-radio-content :is(.sw-field, .sw-text) {
+    width: auto;
+}
+
+.sw-radio-content :is(.sw-field, .sw-text) > :is(.sw-text-error-slot, .sw-text-error) {
+    contain: inline-size;
+    white-space: nowrap;
+}
+
+/* A choice that is not chosen shows no messages (choosing another clears them): its fields keep no room for one, only the chosen
+   choice does (the layout changes on a click, never while typing) */
+.sw-radio-item:not(.sw-on) .sw-radio-content :is(.sw-text-error-slot, .sw-text-error) {
+    display: none !important;
+}
+
+/* The hint of a choice without content: on the line of its label */
+.sw-radio-item:not(:has(.sw-radio-content)) > .sw-radio-hint {
+    align-self: center;
+}
+
+/* The content of a choice that is not chosen is quiet (focusing it chooses it) */
+.sw-radio-item:not(.sw-on) > .sw-radio-line > .sw-radio-content {
+    opacity: 0.55;
+}
+
+.sw-radio-item:not(.sw-on) > .sw-radio-line > .sw-radio-content:focus-within {
+    opacity: 1;
+}
+
+/* The hint in the second column: next to a choice without content, under the content of one with it */
+.sw-radio-hint {
+    grid-column: 2;
+    color: var(--sw-text-3, var(--sw-text-2));
+    font-size: var(--sw-text-xs, 0.75rem);
+    line-height: 1.4;
+}
+
+.sw-radio-group.sw-disabled .sw-radio-label,
+.sw-radio-input[aria-disabled="true"] + .sw-radio-text {
+    color: var(--sw-text-3, var(--sw-text-2));
+    cursor: not-allowed;
+}
+
+/* Side by side: no columns */
+.sw-radio-group.sw-radio-inline {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: var(--sw-space-5);
+}
+
+.sw-radio-inline > .sw-radio-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: var(--sw-space-3);
+}
+
+
+/* ---------- Time zone picker (Sw.TimeZoneSelect): the drop down and the map button; the map dialog ---------- */
+
+.sw-tz {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sw-space-1);
+    min-width: 0;
+    max-width: 100%;
+}
+
+.sw-tz > .sw-select {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.sw-field-tz > .sw-tz {
+    display: flex;
+}
+
+/* The map dialog: the map takes the room the zones line and the zone list leave; the whole map always shows (contain), nothing scrolls.
+   A resized / maximized dialog gives the map its height. */
+.sw-tz-dialog {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sw-space-3);
+    width: min(60rem, 100%);
+    min-width: min(40rem, 86vw);
+    height: min(38rem, calc(100dvh - 13rem));
+    min-height: 16rem;
+    overflow: hidden;
+    /* (a size container: the zone list is capped to a share of its height) */
+    container-type: size;
+}
+
+.sw-dialog.sw-tz-map-dialog .sw-tz-dialog {
+    width: auto;
+}
+
+.sw-dialog.sw-tz-map-dialog:is(.sw-sized, .sw-max, .sw-full, .sw-sheet-sized) > .sw-dialog-body {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.sw-dialog.sw-tz-map-dialog:is(.sw-sized, .sw-max, .sw-full, .sw-sheet-sized) .sw-tz-dialog {
+    flex: 1 1 auto;
+    height: auto;
+    min-height: 0;
+    min-width: 0;
+}
+
+.sw-tz-map {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 7rem;
+    border: 1px solid var(--sw-border);
+    border-radius: var(--sw-radius-md, var(--sw-radius));
+    background: color-mix(in srgb, var(--sw-focus) 7%, var(--sw-surface-sunken));
+    overflow: hidden;
+}
+
+.sw-tz-map:focus-visible {
+    outline: 2px solid var(--sw-focus);
+    outline-offset: 2px;
+}
+
+.sw-tz-loading, .sw-tz-error {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--sw-space-5);
+    color: var(--sw-text-2);
+    font-size: var(--sw-text-sm);
+    text-align: center;
+}
+
+/* The map fills the box and shows whole (the svg's meet: contain) */
+.sw-tz-svg {
+    position: absolute;
+    inset: 0;
+    line-height: 0;
+}
+
+.sw-tz-svg > svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+    user-select: none;
+}
+
+.sw-tz-svg > svg.sw-zoomed {
+    cursor: grab;
+}
+
+.sw-tz-svg > svg.sw-dragging, .sw-tz-svg > svg.sw-dragging path.sw-tz-country {
+    cursor: grabbing;
+}
+
+/* Zoom in / out / the whole map: a small bar in the corner of the map */
+.sw-tz-zoom {
+    position: absolute;
+    top: var(--sw-space-2);
+    right: var(--sw-space-2);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid var(--sw-border);
+    border-radius: var(--sw-radius);
+    background: var(--sw-surface);
+    box-shadow: var(--sw-elev-1);
+}
+
+.sw-tz-svg path {
+    stroke: var(--sw-surface);
+    stroke-width: 0.6px;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+    transition: fill var(--sw-dur-1);
+}
+
+.sw-tz-svg path.sw-tz-none {
+    fill: color-mix(in srgb, var(--sw-text) 10%, transparent);
+}
+
+/* The offsets as alternating bands, as on a time zone map */
+.sw-tz-svg path.sw-tz-band0 {
+    fill: color-mix(in srgb, var(--sw-text) 22%, var(--sw-surface));
+}
+
+.sw-tz-svg path.sw-tz-band1 {
+    fill: color-mix(in srgb, var(--sw-text) 34%, var(--sw-surface));
+}
+
+.sw-tz-svg path.sw-tz-country {
+    cursor: pointer;
+}
+
+.sw-tz-svg path.sw-tz-on {
+    fill: var(--sw-accent1);
+}
+
+.sw-tz-svg path.sw-tz-hover {
+    fill: color-mix(in srgb, var(--sw-focus) 70%, var(--sw-surface));
+}
+
+.sw-tz-svg path.sw-tz-on.sw-tz-hover {
+    fill: color-mix(in srgb, var(--sw-accent1) 75%, var(--sw-focus));
+}
+
+.sw-tz-status {
+    flex: none;
+    min-height: 1.4em;
+    color: var(--sw-text-2);
+    font-size: var(--sw-text-sm);
+}
+
+/* The zones of a country with several: under the map, at most a third of the room (the list scrolls inside, the map stays whole) */
+.sw-tz-choices {
+    flex: 0 1 auto;
+    display: flex;
+    flex-direction: column;
+    max-height: 38cqh;
+    min-height: 0;
+}
+
+.sw-tz-choices:empty {
+    display: none;
+}
+
+.sw-tz-choices-head {
+    flex: none;
+    margin-bottom: var(--sw-space-2);
+    color: var(--sw-text);
+    font-size: var(--sw-text-sm);
+    font-weight: var(--sw-weight-medium);
+}
+
+.sw-tz-choice-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sw-space-2);
+    min-height: 0;
+    overflow-y: auto;
+    padding: 2px;
+}
+
+@media (forced-colors: active) {
+    .sw-tz-svg path {
+        stroke: CanvasText;
+        fill: Canvas;
+    }
+
+    .sw-tz-svg path.sw-tz-on, .sw-tz-svg path.sw-tz-hover {
+        fill: Highlight;
+    }
+}
+
 /* ---------- Segmented control (Sw.Segmented): a sunken track, the selected segment raised ---------- */
 
 .sw-seg {
@@ -1008,6 +1339,7 @@ html.SwMobile .sw-number {
 
 .sw-number-field > .sw-number {
     flex: 1;
+    min-width: 0;
     padding-right: var(--sw-control-h);
 }
 

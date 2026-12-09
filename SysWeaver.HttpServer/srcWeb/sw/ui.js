@@ -4807,6 +4807,10 @@ window.Sw.Sources["ui/controls.js"] = "sw/ui.js";
             $Check: o => [o.Items && o.Options ? "Items and Options are the same option (Options is the alias): pass one." : "", notAmong(o.Items || o.Options, o.Value)],
         }),
         Toggle: Object.assign({ Label: Str, Value: "boolean" }, ValueOpts),
+        RadioGroup: Object.assign({ Items: "array", Options: "array", Value: "any", Label: LabelCollide, AriaLabel: Str, Inline: "boolean", Class: Str }, ValueOpts, {
+            $Check: o => [o.Items && o.Options ? "Items and Options are the same option (Options is the alias): pass one." : "", notAmong(o.Items || o.Options, o.Value)],
+        }),
+        TimeZoneSelect: Object.assign({ Value: Str, Label: LabelCollide, AriaLabel: Str, Hint: Str, Width: Str, Extra: "array", Map: "boolean", MapTitle: Str, Class: Str }, ValueOpts),
         Slider: {
             Min: "number", Max: "number", Step: "number", Value: "number", Default: "number", Log: "boolean", Vertical: "boolean", Fader: "boolean",
             Accent2: "boolean", Center: "number", Title: Str, Label: Str, AriaLabel: Str, Disabled: "boolean|string",
@@ -6233,6 +6237,753 @@ window.Sw.Sources["ui/controls.js"] = "sw/ui.js";
         }
     }
 
+    // ------------------------------------------------------------------ radio group
+
+    /**
+     * A radio group: a few mutually exclusive choices listed one under the other (Inline: side by side). Each choice may have a Hint (a
+     * muted line under it) and Content (an element or a component next to it, ex: the number box of "Remove after"): the content of a
+     * choice that is not chosen is dimmed, and focusing it (a click, Tab) chooses its choice.
+     * Options: Items ([{Value, Text, Hint, Content, Title, Disabled}]), Value, Label (the visible label above the group), AriaLabel (only
+     *   the accessible name), Inline, Class, OnChange(value, item), Required (with Value null: Validate() shows "Choose a value"),
+     *   Validate(value), Disabled.
+     * Native radio inputs (role radio: the arrows move and choose, as the browser does); role radiogroup on E.
+     * Properties: E (div.sw-radio-group), Inputs (the radio inputs, also Buttons), Rows (the div.sw-radio-item of each choice).
+     * Methods: Get(), Set(value, silent), SetDisabled(bool, reason), and the common methods (Focus, SetLabel, SetError, Validate, Destroy).
+     */
+    class RadioGroup {
+        /**
+         * @param {object} [o] Options (see the class description).
+         */
+        constructor(o) {
+            const t = this;
+            o = o || {};
+            t.O = o;
+            t.Items = canonItems(o.Items || o.Options, "Text");
+            const name = uid("sw-radio");
+            t.E = el("div.sw-radio-group", {
+                class: [o.Inline ? "sw-radio-inline" : "", o.Class || ""].join(" ").trim() || null,
+                attrs: { role: "radiogroup", "aria-label": o.AriaLabel || null, "aria-required": o.Required ? "true" : null },
+            });
+            if (o.Label && !o.AriaLabel) {
+                t.LabelE = el("div.sw-field-label.sw-radio-legend", { id: uid("sw-radio-l"), text: o.Label }, requiredMark(o));
+                t.E.setAttribute("aria-labelledby", t.LabelE.id);
+                t.E.append(t.LabelE);
+            }
+            t.Inputs = [];
+            t.Rows = t.Items.map(it => {
+                const input = el("input.sw-radio-input", { type: "radio", id: uid("sw-radio-i"), attrs: { name, value: String(it.Value) } });
+                const hint = it.Hint ? el("div.sw-radio-hint", { id: uid("sw-radio-h"), text: it.Hint }) : null;
+                if (hint)
+                    input.setAttribute("aria-describedby", hint.id);
+                const content = it.Content ? (it.Content instanceof Node ? it.Content : it.Content.E) : null;
+                const lab = el("label.sw-radio-label", { title: it.Title || null, attrs: { for: input.id } }, input, el("span.sw-radio-text", { text: it.Text || "" }));
+                const box = content ? el("div.sw-radio-content", null, content) : null;
+                const row = el("div.sw-radio-item", null, el("div.sw-radio-line", null, lab, box), hint);
+                if (it.Disabled)
+                    Sw.Disabled.Set(input, true, typeof it.Disabled === "string" ? it.Disabled : undefined);
+                input.addEventListener("change", () => {
+                    if (input.checked) {
+                        t.Pick(it.Value);
+                        //  (a refused pick, ex: while locked, keeps the old choice checked)
+                        t.Sync();
+                    }
+                });
+                //  Using the content of a choice chooses it (ex: typing the days of "Remove after")
+                if (box)
+                    box.addEventListener("focusin", () => {
+                        if (t.Value !== it.Value && !t.Disabled && !it.Disabled && !t.IsLocked) {
+                            t.Pick(it.Value);
+                            t.Sync();
+                        }
+                    });
+                t.E.append(row);
+                t.Inputs.push(input);
+                return row;
+            });
+            //  (the common methods treat the inputs as the group's buttons: the error and the label are on the group)
+            t.Buttons = t.Inputs;
+            t.Value = undefined;
+            t.Set(o.Value !== undefined ? o.Value : null, true);
+            applyDisabled(t, o);
+            ctlInit(t, "Sw.RadioGroup", Schema.RadioGroup, true);
+        }
+
+        /**
+         * Get the chosen value.
+         * @returns {*} The value (null when none is chosen).
+         */
+        Get() {
+            return this.Value;
+        }
+
+        /**
+         * Choose a value.
+         * @param {*} v The value (null: none).
+         * @param {boolean|object} [silent] Don't call OnChange.
+         */
+        Set(v, silent) {
+            const t = this;
+            if (!t.InUser && !codeSet(t, v, silent))
+                setBase(t, v);
+            silent = silentOf(silent);
+            const changed = v !== t.Value;
+            t.Value = v;
+            t.Sync();
+            if (t.Error)
+                t.Validate();
+            if (changed && !silent && t.O.OnChange)
+                t.O.OnChange(v, t.Items.find(it => it.Value === v));
+        }
+
+        /** Show the chosen value (the checked input, the chosen row). */
+        Sync() {
+            const t = this;
+            let any = false;
+            t.Items.forEach((it, i) => {
+                const on = it.Value === t.Value;
+                any = any || on;
+                t.Inputs[i].checked = on;
+                t.Rows[i].classList.toggle("sw-on", on);
+            });
+            t.E.classList.toggle("sw-radio-none", !any);
+        }
+
+        /**
+         * Enable or disable every choice (aria-disabled: they stay focusable and say why, INP-12; a choice's own Disabled stays).
+         * @param {boolean} d Disabled.
+         * @param {string} [reason] Why (the tool tip while disabled).
+         */
+        SetDisabled(d, reason) {
+            const t = this;
+            t.Disabled = !!d;
+            if (t.Disabled)
+                t.E.setAttribute("aria-disabled", "true");
+            else
+                t.E.removeAttribute("aria-disabled");
+            t.E.classList.toggle("sw-disabled", t.Disabled);
+            t.Inputs.forEach((b, i) => {
+                const it = t.Items[i];
+                const own = typeof it.Disabled === "string" ? it.Disabled : undefined;
+                Sw.Disabled.Set(b, !!d || !!it.Disabled, d ? reason : own);
+            });
+        }
+    }
+
+    // ------------------------------------------------------------------ time zones
+
+    /**
+     * @namespace Sw.TimeZone - time zone helpers (IANA ids as the browser knows them, ex: "Europe/Stockholm"): the wall clock of an
+     * instant in a zone and back, offsets, the zones of the browser.
+     */
+    const TimeZone = (() => {
+        const pad = n => String(n).padStart(2, "0");
+        const fmts = new Map();
+        /** @param {string} tz The zone. @returns {Intl.DateTimeFormat} The machine format of its wall clock (throws for an unknown zone). */
+        function fmt(tz) {
+            let f = fmts.get(tz);
+            if (!f)
+                fmts.set(tz, f = new Intl.DateTimeFormat("en-US", {
+                    timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+                }));
+            return f;
+        }
+        /**
+         * The wall clock of an instant in a zone.
+         * @param {Date} d The instant. @param {string} tz The zone.
+         * @returns {{Y: number, M: number, D: number, h: number, m: number, s: number}} The parts (M 1..12).
+         */
+        function parts(d, tz) {
+            const p = {};
+            for (const x of fmt(tz).formatToParts(d))
+                p[x.type] = x.value;
+            return { Y: +p.year, M: +p.month, D: +p.day, h: (+p.hour) % 24, m: +p.minute, s: +p.second };
+        }
+        /** @returns {string} The zone of the browser ("UTC" when unknown). */
+        function local() {
+            try {
+                return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+            }
+            catch {
+                return "UTC";
+            }
+        }
+        /** @param {string} tz A zone. @returns {boolean} True when the browser knows it. */
+        function valid(tz) {
+            if (!tz || typeof tz !== "string")
+                return false;
+            try {
+                fmt(tz);
+                return true;
+            }
+            catch {
+                return false;
+            }
+        }
+        /**
+         * The offset of a zone from UTC at an instant (minutes, east positive: Stockholm in winter is 60).
+         * @param {string} tz The zone. @param {Date} [d] The instant (default now).
+         * @returns {number} The minutes.
+         */
+        function offset(tz, d) {
+            d = d || new Date();
+            const p = parts(d, tz);
+            const ms = d.getTime() - d.getUTCMilliseconds();
+            return Math.round((Date.UTC(p.Y, p.M - 1, p.D, p.h, p.m, p.s) - ms) / 60000);
+        }
+        /** @param {number} min An offset (minutes). @returns {string} "UTC+01:00", "UTC−05:30" (a real minus sign), "UTC". */
+        function offsetText(min) {
+            if (!min)
+                return "UTC";
+            const a = Math.abs(min);
+            return "UTC" + (min < 0 ? "−" : "+") + pad(Math.floor(a / 60)) + ":" + pad(a % 60);
+        }
+        /**
+         * The instant of a wall clock in a zone ("2026-12-24T18:00" in "Europe/Stockholm"); a time skipped when the clocks go forward moves
+         * forward by the gap (02:30 is 03:30, as the browser does), a repeated time is one of its two instants.
+         * @param {string} wall "yyyy-MM-ddTHH:mm[:ss]" (the value of a datetime-local input).
+         * @param {string} tz The zone.
+         * @returns {Date|null} The instant, null for an invalid wall clock.
+         */
+        function toUtc(wall, tz) {
+            const m = /^(\d{4,})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?/.exec(String(wall || ""));
+            if (!m || !valid(tz))
+                return null;
+            const guess = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0));
+            let t = guess - offset(tz, new Date(guess)) * 60000;
+            t = guess - offset(tz, new Date(t)) * 60000;
+            return new Date(t);
+        }
+        /**
+         * The wall clock of an instant in a zone, as a datetime-local input value.
+         * @param {Date|string|number} d The instant. @param {string} tz The zone.
+         * @returns {string} "yyyy-MM-ddTHH:mm" ("" for an invalid instant).
+         */
+        function fromUtc(d, tz) {
+            d = d instanceof Date ? d : new Date(d);
+            if (isNaN(d.getTime()) || !valid(tz))
+                return "";
+            const p = parts(d, tz);
+            return String(p.Y).padStart(4, "0") + "-" + pad(p.M) + "-" + pad(p.D) + "T" + pad(p.h) + ":" + pad(p.m);
+        }
+        /** @returns {string[]} The zones the browser knows (with "UTC"). */
+        function list() {
+            let all = [];
+            try {
+                all = Intl.supportedValuesOf ? Intl.supportedValuesOf("timeZone") : [];
+            }
+            catch {
+                all = [];
+            }
+            if (!all.includes("UTC"))
+                all = all.concat("UTC");
+            if (!all.includes(local()))
+                all = all.concat(local());
+            return all;
+        }
+        /** @param {string} tz A zone. @returns {string|null} The browser's id of the same zone (ex: an old name "Asia/Calcutta"), null if unknown. */
+        function canon(tz) {
+            try {
+                return new Intl.DateTimeFormat("en-US", { timeZone: tz }).resolvedOptions().timeZone;
+            }
+            catch {
+                return null;
+            }
+        }
+        /** @param {string} tz A zone. @returns {string} Its name to show: "America/New York" (no underscores). */
+        const name = tz => String(tz || "").replace(/_/g, " ");
+        return { Local: local, Valid: valid, Offset: offset, OffsetText: offsetText, ToUtc: toUtc, FromUtc: fromUtc, List: list, Canon: canon, Name: name, Parts: parts };
+    })();
+
+    /** @returns {string|undefined} The locale of the formats (Sw.Format.Locale(), a function), undefined: the browser's. */
+    function fmtLocale() {
+        const l = Sw.Format && Sw.Format.Locale;
+        return (typeof l === "function" ? l() : l) || undefined;
+    }
+
+    /**
+     * Pan and zoom an svg through its viewBox: the wheel zooms at the pointer, a drag pans, two fingers pinch and pan; on the host (a
+     * focusable element) + / - zoom, the arrows pan and 0 shows all. Never smaller than the whole picture, at most MaxZoom times larger.
+     * @param {SVGSVGElement} svg The picture (its viewBox is the whole of it).
+     * @param {HTMLElement} host The focusable element around it (keyboard).
+     * @param {number} [maxZoom] The largest zoom (default 16).
+     * @returns {{Dragged: function(): boolean, ZoomBy: function(number): void, Reset: function(): void, Zoom: function(): number}}
+     *  Dragged: the last press moved the picture (its click is no click), ZoomBy(factor) at the centre, Reset (show all), Zoom (the factor now).
+     */
+    function svgPanZoom(svg, host, maxZoom) {
+        const max = maxZoom || 16;
+        const b = svg.viewBox.baseVal;
+        const base = { x: b.x, y: b.y, w: b.width, h: b.height };
+        const v = Object.assign({}, base);
+        const apply = () => {
+            v.w = Math.min(base.w, Math.max(base.w / max, v.w));
+            v.h = v.w * base.h / base.w;
+            v.x = Math.min(base.x + base.w - v.w, Math.max(base.x, v.x));
+            v.y = Math.min(base.y + base.h - v.h, Math.max(base.y, v.y));
+            svg.setAttribute("viewBox", v.x + " " + v.y + " " + v.w + " " + v.h);
+            svg.classList.toggle("sw-zoomed", v.w < base.w - 0.001);
+        };
+        /** The map point under a screen point (the centre of the view without one). */
+        const at = (cx, cy) => {
+            const m = cx === undefined ? null : svg.getScreenCTM();
+            if (!m)
+                return { x: v.x + v.w / 2, y: v.y + v.h / 2 };
+            return new window.DOMPoint(cx, cy).matrixTransform(m.inverse());
+        };
+        const zoomAt = (f, cx, cy) => {
+            const p = at(cx, cy);
+            const w = Math.min(base.w, Math.max(base.w / max, v.w / f));
+            const k = w / v.w;
+            v.x = p.x - (p.x - v.x) * k;
+            v.y = p.y - (p.y - v.y) * k;
+            v.w = w;
+            apply();
+        };
+        const panPx = (dx, dy) => {
+            const m = svg.getScreenCTM();
+            const s = m && m.a ? m.a : 1;
+            v.x -= dx / s;
+            v.y -= dy / s;
+            apply();
+        };
+        svg.addEventListener("wheel", e => {
+            e.preventDefault();
+            const d = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+            zoomAt(Math.exp(-d * 0.0018), e.clientX, e.clientY);
+        }, { passive: false });
+        const pts = new Map();
+        let start = null;
+        let dragged = false;
+        svg.addEventListener("pointerdown", e => {
+            if (e.pointerType === "mouse" && e.button !== 0)
+                return;
+            pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+            if (pts.size === 1) {
+                dragged = false;
+                start = { x: e.clientX, y: e.clientY };
+            }
+            else
+                dragged = true;
+        });
+        svg.addEventListener("pointermove", e => {
+            const prev = pts.get(e.pointerId);
+            if (!prev)
+                return;
+            const cur = { x: e.clientX, y: e.clientY };
+            if (pts.size === 1) {
+                //  (a few pixels of a press are still a click)
+                if (!dragged && Math.hypot(cur.x - start.x, cur.y - start.y) > 5) {
+                    dragged = true;
+                    try {
+                        svg.setPointerCapture(e.pointerId);
+                    }
+                    catch {
+                        //  (the pointer is gone)
+                    }
+                    svg.classList.add("sw-dragging");
+                }
+                if (dragged)
+                    panPx(cur.x - prev.x, cur.y - prev.y);
+            }
+            else if (pts.size === 2) {
+                const other = Array.from(pts.entries()).find(([id]) => id !== e.pointerId)[1];
+                const d0 = Math.hypot(prev.x - other.x, prev.y - other.y);
+                const d1 = Math.hypot(cur.x - other.x, cur.y - other.y);
+                const m0 = { x: (prev.x + other.x) / 2, y: (prev.y + other.y) / 2 };
+                const m1 = { x: (cur.x + other.x) / 2, y: (cur.y + other.y) / 2 };
+                if (d0 > 0)
+                    zoomAt(d1 / d0, m1.x, m1.y);
+                panPx(m1.x - m0.x, m1.y - m0.y);
+            }
+            pts.set(e.pointerId, cur);
+        });
+        const up = e => {
+            pts.delete(e.pointerId);
+            if (!pts.size)
+                svg.classList.remove("sw-dragging");
+        };
+        svg.addEventListener("pointerup", up);
+        svg.addEventListener("pointercancel", up);
+        host.addEventListener("keydown", e => {
+            if (e.ctrlKey || e.metaKey || e.altKey)
+                return;
+            const step = 48;
+            const keys = {
+                "+": () => zoomAt(1.5), "=": () => zoomAt(1.5), "-": () => zoomAt(1 / 1.5), "0": () => reset(),
+                ArrowLeft: () => panPx(step, 0), ArrowRight: () => panPx(-step, 0), ArrowUp: () => panPx(0, step), ArrowDown: () => panPx(0, -step),
+            };
+            const f = keys[e.key];
+            if (!f)
+                return;
+            e.preventDefault();
+            f();
+        });
+        const reset = () => {
+            Object.assign(v, base);
+            apply();
+        };
+        return { Dragged: () => dragged, ZoomBy: f => zoomAt(f), Reset: reset, Zoom: () => base.w / v.w };
+    }
+
+    /** The map data of the time zone picker (ui/tz/world.svg: a path per country, class = ISO 3166 code; ui/tz/zones.json: the zones of each country), loaded once. */
+    let tzMapP = null;
+    function tzMapData() {
+        if (!tzMapP) {
+            const get = (file, json) => fetch(Sw.Url.Root + "ui/tz/" + file, { credentials: "same-origin" }).then(r => {
+                if (!r.ok)
+                    throw new Error(r.status + " " + r.statusText);
+                return json ? r.json() : r.text();
+            });
+            tzMapP = Promise.all([get("world.svg", false), get("zones.json", true)]).then(([svg, zones]) => ({ Svg: svg, Zones: zones }))
+                .catch(e => {
+                    tzMapP = null;
+                    throw e;
+                });
+        }
+        return tzMapP;
+    }
+
+    /**
+     * A time zone picker: a drop down of the time zones the browser knows, sorted by their offset, each with its UTC offset and the time
+     * there now (the filter finds a city, a region or an offset, ex: "+05:30"), and a map button: a world map where a click on a country
+     * picks its time zone (a country with several zones lists them to pick from); the countries of the chosen zone are marked.
+     * Options: Value (an IANA id, ex: "Europe/Stockholm"; default: the browser's zone), Label, AriaLabel, Hint, Width, Extra (choices
+     *   shown first that are no zone, ex: [{ Value: "*", Label: "Mine", Icon: "user" }]; the map never picks them), Map (false: no map
+     *   button), MapTitle (the title of the map dialog), Required, Validate(value), Disabled, OnChange(value).
+     * Properties: E (the field with a Label, else div.sw-tz), Select (the Sw.Select), Button (its button), MapButton (Sw.Button, null without).
+     * Methods: Get(), Set(value, silent), SetDisabled(bool, reason), OpenMap(), and the common methods.
+     */
+    class TimeZoneSelect {
+        /**
+         * @param {object} [o] Options (see the class description).
+         */
+        constructor(o) {
+            const t = this;
+            o = o || {};
+            t.O = o;
+            t.Extra = canonItems(o.Extra || [], "Label");
+            const value = t.Norm(o.Value !== undefined && o.Value !== null ? o.Value : TimeZone.Local());
+            t.Select = new Select({
+                Options: t.Options(),
+                Value: value,
+                Search: true,
+                AriaLabel: o.AriaLabel || (o.Label ? null : _TF("Time zone", "Accessible name of a time zone picker")),
+                Title: o.Title,
+                Width: o.Label ? null : o.Width,
+                Dirty: o.Dirty,
+                OnChange: v => o.OnChange ? o.OnChange(v) : undefined,
+            });
+            t.Button = t.Select.Button;
+            t.MapButton = o.Map === false ? null : new Button({
+                Icon: "globe", Kind: "ghost", Class: "sw-tz-map-button",
+                Title: _TF("Pick the time zone on a map", "Tool tip of the map button of a time zone picker"),
+                AriaLabel: _TF("Pick the time zone on a map", "Tool tip of the map button of a time zone picker"),
+                OnClick: () => t.OpenMap(),
+            });
+            const row = el("div.sw-tz", null, t.Select.E, t.MapButton ? t.MapButton.E : null);
+            t.E = row;
+            if (o.Label && !o.AriaLabel) {
+                const f = fieldOf(t.Button, o, row);
+                f.LabelE.id = uid("sw-field-l");
+                t.Button.setAttribute("aria-labelledby", f.LabelE.id + " " + t.Select.Label.id);
+                t.E = f.E;
+                t.LabelE = f.LabelE;
+                t.E.classList.add("sw-field-select", "sw-field-tz");
+            }
+            else if (o.Width)
+                row.style.width = o.Width;
+            if (!t.Select.Label.id)
+                t.Select.Label.id = uid("sw-select-v");
+            if (o.Required)
+                t.Button.setAttribute("aria-required", "true");
+            if (o.Class)
+                t.E.classList.add(...String(o.Class).split(/\s+/).filter(Boolean));
+            applyDisabled(t, o);
+            ctlInit(t, "Sw.TimeZoneSelect", Schema.TimeZoneSelect, false);
+        }
+
+        /**
+         * The browser's id of a zone (an old name the browser knows under another id is that id; an Extra value stays).
+         * @param {string} v The value. @returns {string} The value to show.
+         */
+        Norm(v) {
+            if (this.Extra.some(x => x.Value === v) || !v)
+                return v;
+            const all = TimeZone.List();
+            if (all.includes(v))
+                return v;
+            const c = TimeZone.Canon(v);
+            return c ? (all.find(z => TimeZone.Canon(z) === c) || c) : v;
+        }
+
+        /** @returns {Array<object>} The choices: Extra, then every zone (by offset, then name) with its offset and time now. */
+        Options() {
+            const now = new Date();
+            const tf = new Intl.DateTimeFormat(fmtLocale(), { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
+            const extra = new Set(this.Extra.map(x => x.Value));
+            const zones = TimeZone.List().filter(z => !extra.has(z)).map(z => {
+                let off = 0;
+                try {
+                    off = TimeZone.Offset(z, now);
+                }
+                catch {
+                    off = 0;
+                }
+                return { Z: z, Off: off };
+            });
+            zones.sort((a, b) => a.Off - b.Off || a.Z.localeCompare(b.Z));
+            return this.Extra.concat(zones.map(x => ({
+                Value: x.Z,
+                Label: TimeZone.Name(x.Z),
+                Hint: TimeZone.OffsetText(x.Off) + " · " + tf.format(new Date(now.getTime() + x.Off * 60000)),
+            })));
+        }
+
+        /** @returns {string} The chosen zone (or Extra value). */
+        Get() {
+            return this.Select.Get();
+        }
+
+        /**
+         * Choose a zone.
+         * @param {string} v The zone (or an Extra value). @param {boolean|object} [silent] Don't call OnChange.
+         */
+        Set(v, silent) {
+            this.Select.Set(this.Norm(v), silent);
+            if (this.Error)
+                this.Validate();
+        }
+
+        /** Choose a zone as the user did (the map): OnChange, the page dirty state. @param {string} v The zone. */
+        Pick(v) {
+            this.Select.Pick(this.Norm(v));
+            if (this.Error)
+                this.Validate();
+        }
+
+        /**
+         * Enable or disable the picker and its map button.
+         * @param {boolean} d Disabled. @param {string} [reason] Why (the tool tip while disabled).
+         */
+        SetDisabled(d, reason) {
+            this.Disabled = !!d;
+            this.Select.SetDisabled(d, reason);
+            if (this.MapButton)
+                this.MapButton.SetDisabled(d, reason);
+        }
+
+        /**
+         * Lock or unlock while work runs (see the common Locked): the drop down and the map button.
+         * @param {boolean} [on] Locked. @param {Promise|function} [work] Locked until it settles.
+         * @returns {boolean} The state.
+         */
+        Locked(on, work) {
+            if (on !== undefined && this.MapButton)
+                this.MapButton.Locked(on, work);
+            return this.Select.Locked(on, work);
+        }
+
+        /**
+         * Show the world map: a click on a country picks its zone (or lists its zones); the countries of the chosen zone are marked.
+         * @returns {Promise<string|null>} The picked zone, null when closed without one.
+         */
+        async OpenMap() {
+            const t = this;
+            if (t.Disabled)
+                return null;
+            const status = el("div.sw-tz-status", { attrs: { role: "status", "aria-live": "polite" } });
+            const choices = el("div.sw-tz-choices");
+            //  (focusable: + / - zoom, the arrows pan, 0 shows the whole map)
+            const holder = el("div.sw-tz-map", {
+                tabIndex: 0,
+                title: _TF("Scroll or pinch to zoom, drag to move the map; + / - zoom, the arrows move, 0 shows the whole map", "Tool tip of the world map of a time zone picker: how to zoom and move it"),
+            }, el("div.sw-tz-loading", { text: _TF("Loading the map…", "Shown while the world map of a time zone picker loads") }));
+            const body = el("div.sw-tz-dialog", null, holder, status, choices);
+            const d = Sw.Dialog.Open({
+                Title: t.O.MapTitle || _TF("Choose a time zone", "Title of the map dialog of a time zone picker"),
+                Id: "sw.timezone-map",
+                Wide: true,
+                Class: "sw-tz-map-dialog",
+                Content: body,
+                Buttons: [{ Text: _TF("Cancel", "Button that closes the time zone map without choosing"), Value: null, Dismiss: true }],
+            });
+            let data;
+            try {
+                data = await tzMapData();
+            }
+            catch (e) {
+                holder.replaceChildren(el("div.sw-tz-error", { text: _TF("The map could not be loaded; choose the time zone in the list instead.", "Error in the time zone map dialog when its map failed to load") }));
+                return d.Result;
+            }
+            const all = TimeZone.List();
+            const byCanon = new Map();
+            for (const z of all) {
+                const c = TimeZone.Canon(z);
+                if (c && !byCanon.has(c))
+                    byCanon.set(c, z);
+            }
+            /** The browser's id of a zone of the data (ICU names), null when the browser doesn't know it. */
+            const known = z => all.includes(z) ? z : (byCanon.get(TimeZone.Canon(z)) || null);
+            const zonesOf = new Map();
+            const countriesOf = new Map();
+            for (const [cc, list] of Object.entries(data.Zones || {})) {
+                const zs = Array.from(new Set(list.map(known).filter(Boolean)));
+                if (!zs.length)
+                    continue;
+                zonesOf.set(cc, zs);
+                for (const z of zs) {
+                    if (!countriesOf.has(z))
+                        countriesOf.set(z, []);
+                    countriesOf.get(z).push(cc);
+                }
+            }
+            const now = new Date();
+            const locale = fmtLocale();
+            let regions = null;
+            try {
+                regions = new Intl.DisplayNames(locale ? [locale] : undefined, { type: "region" });
+            }
+            catch {
+                regions = null;
+            }
+            const countryName = cc => {
+                try {
+                    return (regions && regions.of(cc)) || cc;
+                }
+                catch {
+                    return cc;
+                }
+            };
+            const tf = new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", timeZone: "UTC" });
+            const offOf = z => {
+                try {
+                    return TimeZone.Offset(z, now);
+                }
+                catch {
+                    return 0;
+                }
+            };
+            const zoneText = z => {
+                const off = offOf(z);
+                return _T("{0} ({1}, {2} now)", TimeZone.Name(z), TimeZone.OffsetText(off), tf.format(new Date(now.getTime() + off * 60000)), "A time zone on the time zone map: {0} its name, ex: Europe/Stockholm; {1} its UTC offset, ex: UTC+01:00; {2} the time there now, ex: 14:32");
+            };
+            //  The map: every country shaded by the offset of its (middle) zone, alternating bands as on a time zone map
+            const box = el("div.sw-tz-svg");
+            box.innerHTML = data.Svg;
+            const svg = box.querySelector("svg");
+            if (svg) {
+                svg.removeAttribute("style");
+                svg.setAttribute("role", "img");
+                svg.setAttribute("aria-label", _TF("World map: a click on a country picks its time zone", "Accessible name of the world map of a time zone picker"));
+                svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+            }
+            const paths = box.querySelectorAll("path[class]");
+            for (const p of paths) {
+                const cc = p.getAttribute("class");
+                p.setAttribute("data-cc", cc);
+                p.removeAttribute("class");
+                const zs = zonesOf.get(cc);
+                if (!zs) {
+                    p.classList.add("sw-tz-none");
+                    continue;
+                }
+                const offs = zs.map(offOf).sort((a, b) => a - b);
+                const mid = offs[Math.floor(offs.length / 2)];
+                p.classList.add("sw-tz-country", "sw-tz-band" + (((Math.round(mid / 60) % 2) + 2) % 2));
+                const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
+                title.textContent = countryName(cc);
+                p.append(title);
+            }
+            holder.replaceChildren(box);
+            //  Pan and zoom (the wheel, a drag, a pinch, the keys), and buttons for them
+            const pz = svg && svg.viewBox && svg.viewBox.baseVal && svg.viewBox.baseVal.width ? svgPanZoom(svg, holder) : null;
+            if (pz) {
+                const zb = (icon, title, fn) => new Button({ Icon: icon, Kind: "ghost", Small: true, Title: title, AriaLabel: title, OnClick: fn });
+                holder.append(el("div.sw-tz-zoom", null,
+                    zb("plus", _TF("Zoom in", "Button of the time zone map"), () => pz.ZoomBy(1.6)),
+                    zb("minus", _TF("Zoom out", "Button of the time zone map"), () => pz.ZoomBy(1 / 1.6)),
+                    zb("reset", _TF("Show the whole map", "Button of the time zone map that zooms out to the whole world"), () => pz.Reset())));
+            }
+            const mark = () => {
+                const cur = t.Get();
+                const on = new Set(countriesOf.get(cur) || []);
+                for (const p of paths)
+                    p.classList.toggle("sw-tz-on", on.has(p.getAttribute("data-cc")));
+                status.textContent = countriesOf.has(cur)
+                    ? _T("Chosen: {0}", zoneText(cur), "The chosen time zone under the time zone map; {0} the zone, its offset and time")
+                    : _TF("Hover a country to see its time zone, click it to choose.", "Help text under the time zone map");
+            };
+            mark();
+            const pick = z => {
+                t.Pick(z);
+                d.Close(z);
+            };
+            /** Show the zones of a country with several to pick from (by offset). */
+            const listZones = cc => {
+                const zs = (zonesOf.get(cc) || []).slice().sort((a, b) => offOf(a) - offOf(b) || a.localeCompare(b));
+                choices.replaceChildren(
+                    el("div.sw-tz-choices-head", { text: _T("{0} has {1} time zones:", countryName(cc), zs.length, "Heading above the time zones of a country on the time zone map; {0} the country, {1} how many zones") }),
+                    el("div.sw-tz-choice-list", null, zs.map(z => {
+                        const b = new Button({
+                            Text: zoneText(z), Small: true, Kind: z === t.Get() ? "primary" : "secondary",
+                            OnClick: () => pick(z),
+                        }).E;
+                        b.dataset.swTz = z;
+                        return b;
+                    })));
+                //  (the chosen zone, else the first: focused and scrolled into the list)
+                const at = Array.from(choices.querySelectorAll("button")).find(b => b.dataset.swTz === t.Get()) || choices.querySelector("button");
+                if (at) {
+                    at.focus({ preventScroll: true });
+                    at.scrollIntoView({ block: "nearest" });
+                }
+            };
+            let hover = null;
+            box.addEventListener("pointermove", e => {
+                const p = e.target.closest && e.target.closest("path.sw-tz-country");
+                if (p === hover)
+                    return;
+                if (hover)
+                    hover.classList.remove("sw-tz-hover");
+                hover = p;
+                if (!p) {
+                    mark();
+                    return;
+                }
+                p.classList.add("sw-tz-hover");
+                const cc = p.getAttribute("data-cc");
+                const zs = zonesOf.get(cc) || [];
+                status.textContent = zs.length === 1
+                    ? _T("{0}: {1}", countryName(cc), zoneText(zs[0]), "A country and its time zone on the time zone map; {0} the country, {1} the zone, its offset and time")
+                    : _T("{0}: {1} time zones, click to choose one", countryName(cc), zs.length, "A country with several time zones on the time zone map; {0} the country, {1} how many");
+            });
+            box.addEventListener("pointerleave", () => {
+                if (hover)
+                    hover.classList.remove("sw-tz-hover");
+                hover = null;
+                mark();
+            });
+            box.addEventListener("click", e => {
+                //  (the end of a drag or a pinch is no click)
+                if (Sw.BadClick(e) || (pz && pz.Dragged()))
+                    return;
+                const p = e.target.closest && e.target.closest("path.sw-tz-country");
+                if (!p)
+                    return;
+                const cc = p.getAttribute("data-cc");
+                const zs = zonesOf.get(cc) || [];
+                if (zs.length === 1)
+                    pick(zs[0]);
+                else if (zs.length > 1)
+                    listZones(cc);
+            });
+            //  A chosen zone in a country with several: list them at once (the others of the country are one click away)
+            const curCountries = countriesOf.get(t.Get()) || [];
+            if (curCountries.length === 1 && (zonesOf.get(curCountries[0]) || []).length > 1)
+                listZones(curCountries[0]);
+            return d.Result;
+        }
+    }
+
     // ------------------------------------------------------------------ toggle (switch)
 
     /**
@@ -6954,8 +7705,11 @@ window.Sw.Sources["ui/controls.js"] = "sw/ui.js";
                 t.PresetsButton.E.tabIndex = -1;
                 t.PresetsMenu = Sw.MenuButton(t.PresetsButton.E, () => t.PresetItems(), { Menu: { Label: o.Label || title } });
                 holder = el("div.sw-text-field.sw-number-field", null, t.Input, t.PresetsButton.E);
-                if (o.Width)
+                //  (the width is the box's: the input fills it, room for the button included; a width on the input too overflowed it)
+                if (o.Width) {
                     holder.style.width = o.Width;
+                    t.Input.style.width = "";
+                }
                 t.E = holder;
                 if (t.Disabled)
                     t.PresetsButton.SetDisabled(true);
@@ -8978,7 +9732,7 @@ window.Sw.Sources["ui/controls.js"] = "sw/ui.js";
 
     /** The components that get the common methods: controls all of them (a value control also SetError / Validate), displays fewer. */
     const CommonOf = [
-        [[Button, Segmented, Toggle, Slider, NumberBox, Field, TextBox, Select, ColorPicker, Chip], ["Focus", "SetLabel", "SetError", "Validate", "Destroy", "Locked", "toString"]],
+        [[Button, Segmented, RadioGroup, TimeZoneSelect, Toggle, Slider, NumberBox, Field, TextBox, Select, ColorPicker, Chip], ["Focus", "SetLabel", "SetError", "Validate", "Destroy", "Locked", "toString"]],
         [[ProgressBar], ["SetLabel", "Destroy", "toString"]],
         [[Group, Spinner], ["Destroy", "toString"]],
     ];
@@ -9008,10 +9762,13 @@ window.Sw.Sources["ui/controls.js"] = "sw/ui.js";
         const sc = t.O.OnChange ? callChange(t, t.O.OnChange, args) : null;
         userEdit(t, t.Get(), sc ? (savesItself(sc) ? sc : "applied") : null);
     };
+    RadioGroup.prototype.ChangeArgs = function (v) {
+        return [v, this.Items.find(it => it.Value === v)];
+    };
     Segmented.prototype.ChangeArgs = function (v) {
         return [v, this.Items.find(it => it.Value === v)];
     };
-    for (const cls of [Segmented, Toggle, Select, TextBox, NumberBox])
+    for (const cls of [Segmented, RadioGroup, Toggle, Select, TextBox, NumberBox])
         for (const name of Object.keys(DirtyMethods))
             if (typeof cls.prototype[name] !== "function")
                 Object.defineProperty(cls.prototype, name, { value: DirtyMethods[name], writable: true, configurable: true });
@@ -9084,6 +9841,9 @@ window.Sw.Sources["ui/controls.js"] = "sw/ui.js";
         ButtonRow,
         Group,
         Segmented,
+        RadioGroup,
+        TimeZoneSelect,
+        TimeZone,
         Toggle,
         Slider,
         NumberBox,
@@ -19655,6 +20415,27 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
     }
 
     /**
+     * Run a client action of the page ("!name:arg"): the page registered the handler (Sw.Cells.ClientActions), it asks for what it needs
+     * (ex: a dialog) and makes the request itself; a truthy result refreshes the data.
+     * @param {string} link The link, "!name:arg".
+     * @param {HTMLElement} b The control that was clicked.
+     * @param {HTMLElement} e The cell.
+     * @param {function} [onRefresh] Refresh callback.
+     * @returns {Promise<void>}
+     */
+    async function RunClientAction(link, b, e, onRefresh) {
+        const s = link.substring(1);
+        const i = s.indexOf(":");
+        const h = Sw.Cells.ClientActions[i < 0 ? s : s.substring(0, i)];
+        if (typeof h !== "function") {
+            Sw.Fail(_TF("This action is not available on this page.", "Error when a table action needs code of the page that isn't loaded"));
+            return;
+        }
+        if (await h(i < 0 ? "" : s.substring(i + 1), b, e))
+            onRefresh && onRefresh();
+    }
+
+    /**
      * Resolve an url against the page.
      * @param {string} u The url.
      * @returns {string} The absolute url ("" for empty).
@@ -20686,7 +21467,8 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
     }
 
     /**
-     * Renderer "Img": formats[1] = src template (a leading '-' aligns left, '+' right, '*' none), formats[2] = click url template (target prefix allowed),
+     * Renderer "Img": formats[1] = src template (a leading '-' aligns left, '+' right, '*' none), formats[2] = click url template (target prefix allowed;
+     * "!name:arg" runs a client action of the page instead, see Sw.Cells.ClientActions),
      * formats[3] = title, formats[4] / [5] = max width / height (px, scaled by --ThemeIconSize and the text size), formats[6] = prefix for relative values,
      * formats[7] = rounding of the corners in percent (0 square .. 100 round: border-radius rounding * 0.5 %), formats[8] = border width in px (0 none).
      * A picture that fails to load shows the cell value as text (ex: "SE", "GET") instead of a broken image; iso_data/ flags are not requested
@@ -20704,7 +21486,10 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
         if (pre && !(Sw.Url && Sw.Url.IsAbsolute ? Sw.Url.IsAbsolute(value) : /^[a-z]+:/i.test(value)))
             value = pre + value;
         let src = sf(formats[1] ?? "{0}", value, nextValue);
-        const ut = UrlTarget(formats[2] ? sf(formats[2], value, nextValue, src) : null);
+        const link = formats[2] ? sf(formats[2], value, nextValue, src) : null;
+        //  A click url "!name:arg" runs a client action of the page (as the Actions renderer), ex: show the row in a dialog
+        const act = link && link.charAt(0) === "!" ? link : "";
+        const ut = UrlTarget(act ? null : link);
         const url = absUrl(ut[0]);
         const target = ut[1];
         let title = sf(formats[3] ?? (url ? _TF('Open "{3}".', "Tool tip that indicates that an image can be viewed by clicking on an element. {3} is the url of the image, filled in later, ex: https://example.com/logo.png. {0}, {1} and {2} are other values of the cell, not used in this text") : ""), value, nextValue, src, url);
@@ -20739,7 +21524,7 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
         const linkUrl = ext && ext.Offline ? "" : url;
         if (ext)
             title = F().JoinNonEmpty("\n", title, ext.Title);
-        SetNodes(e, "i" + src + "\n" + url + "\n" + maxW + "x" + maxH + "r" + round + "b" + border + (ext ? (ext.Offline ? "\no" : "\ne") : ""), () => {
+        SetNodes(e, "i" + src + "\n" + (act || url) + "\n" + maxW + "x" + maxH + "r" + round + "b" + border + (ext ? (ext.Offline ? "\no" : "\ne") : ""), () => {
             const i = Sw.CreateImg({ ShowError: !raw });
             //  Not loadable: show the value as text instead of a broken image
             if (raw)
@@ -20791,6 +21576,24 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
                 });
             else
                 i.src = src;
+            if (act) {
+                const b = el("button.sw-link-image.sw-cell-img-action", { attrs: { type: "button" } });
+                b.append(i);
+                let busy = false;
+                b.addEventListener("click", async ev => {
+                    ev.stopPropagation();
+                    if (busy)
+                        return;
+                    busy = true;
+                    try {
+                        await RunClientAction(act, b, e, onRefresh);
+                    }
+                    finally {
+                        busy = false;
+                    }
+                });
+                return [b];
+            }
             if (!linkUrl)
                 return [i];
             if (ext) {
@@ -22170,19 +22973,8 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
                             return;
                         const u = d.Link;
                         const c = u.charAt(0);
-                        if (c === "!") {
-                            //  A client action of the page ("!name:arg"): the page registered the handler (Sw.Cells.ClientActions), it
-                            //  asks for what it needs (ex: a dialog) and makes the request itself; a truthy result refreshes the data
-                            const s = u.substring(1);
-                            const i = s.indexOf(":");
-                            const h = Sw.Cells.ClientActions[i < 0 ? s : s.substring(0, i)];
-                            if (typeof h !== "function") {
-                                Sw.Fail(_TF("This action is not available on this page.", "Error when a table action needs code of the page that isn't loaded"));
-                                return;
-                            }
-                            if (await h(i < 0 ? "" : s.substring(i + 1), b, e))
-                                onRefresh && onRefresh();
-                        }
+                        if (c === "!")
+                            await RunClientAction(u, b, e, onRefresh);
                         else if (c === "&" || c === "@") {
                             const P = Sw.Page || {};
                             const tgt = c === "&" ? "_self" : "_blank";

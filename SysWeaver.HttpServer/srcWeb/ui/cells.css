@@ -127,6 +127,30 @@ a.sw-link.sw-link-image {
     line-height: 0;
 }
 
+/* A picture whose click runs a client action of the page (cells.js Img, "!name:arg"): a bare button around the image */
+button.sw-cell-img-action {
+    padding: 0;
+    margin: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    line-height: 0;
+    cursor: pointer;
+    border-radius: var(--sw-radius-sm, 4px);
+}
+
+@media (hover: hover) {
+    button.sw-cell-img-action:hover > .sw-cell-img {
+        filter: brightness(1.08);
+    }
+}
+
+button.sw-cell-img-action:focus-visible {
+    outline: 2px solid var(--sw-focus);
+    outline-offset: 2px;
+}
+
 /* A link to another site (Sw.Cells.External / ExternalLink): the external (or web search) icon after the text, so it is visibly not a
    link of this application; it opens a new tab ("Opens <host> ..." tool tip) */
 a.sw-link.sw-link-ext .sw-link-ext-icon {

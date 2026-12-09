@@ -492,7 +492,9 @@ namespace SysWeaver.Net
                         if (df.AssumePreCompressed)
                         {
                             var ti = GetSmallestPreComp(out decoder, out isAccepted, absPath, context.AcceptedEncoders, fi.Exists ? fi.LastWriteTimeUtc : null);
-                            if ((ti != null) && ((!fi.Exists) || (ti.Length < fi.Length)))
+                            //  A copy the client doesn't accept is only used without the file (decompressed for the client): the file is the same content
+                            //  without the work, and smaller when the copy isn't the compressed file (ex: a png's copy is a compressed uncompressed png)
+                            if ((ti != null) && ((!fi.Exists) || (isAccepted && (ti.Length < fi.Length))))
                             {
                                 fi = ti;
                             }

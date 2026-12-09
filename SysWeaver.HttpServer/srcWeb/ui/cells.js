@@ -303,6 +303,27 @@
     }
 
     /**
+     * Run a client action of the page ("!name:arg"): the page registered the handler (Sw.Cells.ClientActions), it asks for what it needs
+     * (ex: a dialog) and makes the request itself; a truthy result refreshes the data.
+     * @param {string} link The link, "!name:arg".
+     * @param {HTMLElement} b The control that was clicked.
+     * @param {HTMLElement} e The cell.
+     * @param {function} [onRefresh] Refresh callback.
+     * @returns {Promise<void>}
+     */
+    async function RunClientAction(link, b, e, onRefresh) {
+        const s = link.substring(1);
+        const i = s.indexOf(":");
+        const h = Sw.Cells.ClientActions[i < 0 ? s : s.substring(0, i)];
+        if (typeof h !== "function") {
+            Sw.Fail(_TF("This action is not available on this page.", "Error when a table action needs code of the page that isn't loaded"));
+            return;
+        }
+        if (await h(i < 0 ? "" : s.substring(i + 1), b, e))
+            onRefresh && onRefresh();
+    }
+
+    /**
      * Resolve an url against the page.
      * @param {string} u The url.
      * @returns {string} The absolute url ("" for empty).
@@ -1334,7 +1355,8 @@
     }
 
     /**
-     * Renderer "Img": formats[1] = src template (a leading '-' aligns left, '+' right, '*' none), formats[2] = click url template (target prefix allowed),
+     * Renderer "Img": formats[1] = src template (a leading '-' aligns left, '+' right, '*' none), formats[2] = click url template (target prefix allowed;
+     * "!name:arg" runs a client action of the page instead, see Sw.Cells.ClientActions),
      * formats[3] = title, formats[4] / [5] = max width / height (px, scaled by --ThemeIconSize and the text size), formats[6] = prefix for relative values,
      * formats[7] = rounding of the corners in percent (0 square .. 100 round: border-radius rounding * 0.5 %), formats[8] = border width in px (0 none).
      * A picture that fails to load shows the cell value as text (ex: "SE", "GET") instead of a broken image; iso_data/ flags are not requested
@@ -1352,7 +1374,10 @@
         if (pre && !(Sw.Url && Sw.Url.IsAbsolute ? Sw.Url.IsAbsolute(value) : /^[a-z]+:/i.test(value)))
             value = pre + value;
         let src = sf(formats[1] ?? "{0}", value, nextValue);
-        const ut = UrlTarget(formats[2] ? sf(formats[2], value, nextValue, src) : null);
+        const link = formats[2] ? sf(formats[2], value, nextValue, src) : null;
+        //  A click url "!name:arg" runs a client action of the page (as the Actions renderer), ex: show the row in a dialog
+        const act = link && link.charAt(0) === "!" ? link : "";
+        const ut = UrlTarget(act ? null : link);
         const url = absUrl(ut[0]);
         const target = ut[1];
         let title = sf(formats[3] ?? (url ? _TF('Open "{3}".', "Tool tip that indicates that an image can be viewed by clicking on an element. {3} is the url of the image, filled in later, ex: https://example.com/logo.png. {0}, {1} and {2} are other values of the cell, not used in this text") : ""), value, nextValue, src, url);
@@ -1387,7 +1412,7 @@
         const linkUrl = ext && ext.Offline ? "" : url;
         if (ext)
             title = F().JoinNonEmpty("\n", title, ext.Title);
-        SetNodes(e, "i" + src + "\n" + url + "\n" + maxW + "x" + maxH + "r" + round + "b" + border + (ext ? (ext.Offline ? "\no" : "\ne") : ""), () => {
+        SetNodes(e, "i" + src + "\n" + (act || url) + "\n" + maxW + "x" + maxH + "r" + round + "b" + border + (ext ? (ext.Offline ? "\no" : "\ne") : ""), () => {
             const i = Sw.CreateImg({ ShowError: !raw });
             //  Not loadable: show the value as text instead of a broken image
             if (raw)
@@ -1439,6 +1464,24 @@
                 });
             else
                 i.src = src;
+            if (act) {
+                const b = el("button.sw-link-image.sw-cell-img-action", { attrs: { type: "button" } });
+                b.append(i);
+                let busy = false;
+                b.addEventListener("click", async ev => {
+                    ev.stopPropagation();
+                    if (busy)
+                        return;
+                    busy = true;
+                    try {
+                        await RunClientAction(act, b, e, onRefresh);
+                    }
+                    finally {
+                        busy = false;
+                    }
+                });
+                return [b];
+            }
             if (!linkUrl)
                 return [i];
             if (ext) {
@@ -2818,19 +2861,8 @@
                             return;
                         const u = d.Link;
                         const c = u.charAt(0);
-                        if (c === "!") {
-                            //  A client action of the page ("!name:arg"): the page registered the handler (Sw.Cells.ClientActions), it
-                            //  asks for what it needs (ex: a dialog) and makes the request itself; a truthy result refreshes the data
-                            const s = u.substring(1);
-                            const i = s.indexOf(":");
-                            const h = Sw.Cells.ClientActions[i < 0 ? s : s.substring(0, i)];
-                            if (typeof h !== "function") {
-                                Sw.Fail(_TF("This action is not available on this page.", "Error when a table action needs code of the page that isn't loaded"));
-                                return;
-                            }
-                            if (await h(i < 0 ? "" : s.substring(i + 1), b, e))
-                                onRefresh && onRefresh();
-                        }
+                        if (c === "!")
+                            await RunClientAction(u, b, e, onRefresh);
                         else if (c === "&" || c === "@") {
                             const P = Sw.Page || {};
                             const tgt = c === "&" ? "_self" : "_blank";
