@@ -180,7 +180,7 @@ namespace SysWeaver.Media
         }
 
         /// <summary>
-        /// Get the kerning (pair adjustments of the OpenType "kern" feature) between the characters of a set.
+        /// Get the kerning (pair adjustments of the OpenType "kern" feature, or of the legacy kern table) between the characters of a set.
         /// The adjustment is added to the advance of the first character when it's followed by the second character.
         /// </summary>
         /// <param name="chars">The characters to get kerning pairs for</param>
@@ -208,15 +208,13 @@ namespace SysWeaver.Media
                 glyphToChars[gi] = l;
             }
             var res = new Dictionary<(Char, Char), double>();
-            foreach (var pair in GetKernPairs())
+            if (glyphToChars.Count == 0)
+                return res;
+            foreach (var pair in OpenTypeKerning.Read(Data, new HashSet<ushort>(glyphToChars.Keys)))
             {
-                var amount = pair.XAdvance * size;
-                if (amount == 0)
-                    continue;
-                if (!glyphToChars.TryGetValue(pair.First, out var fl))
-                    continue;
-                if (!glyphToChars.TryGetValue(pair.Second, out var sl))
-                    continue;
+                var amount = pair.Value * size;
+                var fl = glyphToChars[pair.Key.First];
+                var sl = glyphToChars[pair.Key.Second];
                 if ((fl.More == null) && (sl.More == null))
                 {
                     res.TryAdd((fl.First, sl.First), amount);
@@ -237,38 +235,5 @@ namespace SysWeaver.Media
                     yield return x;
         }
 
-        /// <summary>
-        /// A pair adjustment of the "kern" feature (glyph indices, advance adjustment of the first glyph in em units)
-        /// </summary>
-        readonly record struct KernPair(ushort First, ushort Second, double XAdvance);
-
-        KernPair[] KernPairs;
-
-        /// <summary>
-        /// The pair adjustments of all "kern" features, in feature and map order (built on first use)
-        /// </summary>
-        KernPair[] GetKernPairs()
-        {
-            var p = Volatile.Read(ref KernPairs);
-            if (p != null)
-                return p;
-            var tf = TF;
-            var l = new List<KernPair>();
-            foreach (var feature in tf.GPOSFeatures)
-            {
-                if (feature.Value.FeatureTag != "kern")
-                    continue;
-                foreach (var pair in tf.GetPairAdjustmentMap(feature.Key))
-                {
-                    var k = pair.Key;
-                    if (k.Length < 2)
-                        continue;
-                    l.Add(new KernPair(k[0], k[1], pair.Value.First.XAdvance));
-                }
-            }
-            p = l.ToArray();
-            Volatile.Write(ref KernPairs, p);
-            return p;
-        }
     }
 }

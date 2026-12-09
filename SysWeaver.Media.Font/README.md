@@ -27,12 +27,12 @@ flowchart LR
 
 - Fonts from files (`SvgFont.GetOrCreate(filename)`), streams (`GetOrCreateCreateFromStream`) or found by family, style and weight in the font folders (`GetOrCreate(family, style, weight)`, `AddFontPath`); every font is parsed once and cached
 - Per glyph outlines as absolute svg path data (`M L Q C Z`, y down) with their bounds and advance at any size (`TryGetGlyph`), `HasGlyph`
-- Vertical metrics (`GetAscent`, `GetLineHeight`) and OpenType kerning pairs (`GetKerning`, GPOS pair adjustments)
+- Vertical metrics (`GetAscent`, `GetLineHeight`) and OpenType kerning pairs (`GetKerning`: the GPOS "kern" feature's pair adjustments, glyph pairs and class pairs, and the legacy "kern" table for pairs GPOS doesn't have)
 - The embedded brand fonts (`BrandFonts.Saira`, `BrandFonts.BarlowMedium`, `BrandFonts.BarlowRegular`, SIL Open Font License 1.1) and their file data (`BrandFonts.OpenFile`)
 
 ## Key components
 
-- [`SvgFont`](SvgFont.cs) — loading, caching and finding fonts; glyphs, metrics and kerning in [SvgFont.Glyphs.cs](SvgFont.Glyphs.cs) (`SvgFontGlyph`)
+- [`SvgFont`](SvgFont.cs) — loading, caching and finding fonts; glyphs, metrics and kerning in [SvgFont.Glyphs.cs](SvgFont.Glyphs.cs) (`SvgFontGlyph`); the kerning tables are read by [OpenTypeKerning.cs](OpenTypeKerning.cs)
 - [`BrandFonts`](BrandFonts.cs) — the embedded brand fonts
 
 ## Using it
@@ -47,7 +47,7 @@ var kerning = font.GetKerning("AVWT", 32);       // (first, second) -> adjustmen
 ## Limitations and considerations
 
 - Glyphs are looked up by utf-16 unit: characters outside the basic plane have no glyph
-- No shaping (ligatures, contextual forms), no hinting; kerning is read from GPOS only (the legacy "kern" table is not read)
+- No shaping (ligatures, contextual forms), no hinting; kerning is horizontal pair kerning only (no contextual or mark positioning), the GPOS lookups of every script and language are used together
 - WOFF (1) files are not read directly (convert them to sfnt first, as `SysWeaver.Media.Gpu` does)
 - `AddFontPath` and the font cache are global (static) state
 

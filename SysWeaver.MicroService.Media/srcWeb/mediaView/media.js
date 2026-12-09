@@ -4259,8 +4259,13 @@
                         view.classList.remove("MediaChromeOn");
                         view.classList.add("MediaChromeFresh");
                     }
-                    playB.SetIcon(v ? "play" : "pause");
-                    playB.SetTitle(v ? _TF("Play", "Tool tip of the play button of the media viewer") : _TF("Pause", "Tool tip of the pause button of the media viewer"));
+                    //  (the big button in the middle too: Pause while playing and the controls are shown)
+                    const playIcon = v ? "play" : "pause";
+                    const playTitle = v ? _TF("Play", "Tool tip of the play button of the media viewer") : _TF("Pause", "Tool tip of the pause button of the media viewer");
+                    for (const pb of [playB, bigPlay]) {
+                        pb.SetIcon(playIcon);
+                        pb.SetTitle(playTitle);
+                    }
                     //  Playing again: the bars hide after a moment (not at the start: they are not shown yet)
                     if (!v && !view.classList.contains("MediaChromeFresh"))
                         show();

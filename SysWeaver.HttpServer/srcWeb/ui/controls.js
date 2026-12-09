@@ -108,7 +108,7 @@
         },
         NumberBox: Object.assign({
             Min: "number", Max: "number", Step: "number", Value: "number", Width: Str, Label: LabelCollide, AriaLabel: Str, Hint: Str,
-            Format: "function", Class: Str, EscapeReverts: "boolean",
+            Format: "function", Class: Str, EscapeReverts: "boolean", Presets: "array", PresetsTitle: Str,
         }, ValueOpts, {
             $Check: o => [typeof o.Value === "number" && ((o.Min !== undefined && o.Value < o.Min) || (o.Max !== undefined && o.Value > o.Max)) ? "Value " + o.Value + " is outside Min..Max: it is clamped." : ""],
         }),
@@ -2134,7 +2134,12 @@
      * Hint, Title (tool tip), Disabled, Format(value) -> string, OnChange(value), Required (true, or the message: the box may be empty
      * (Value null) and an empty box shows "Enter a value" under it; the label gets a marker), Validate(value) -> error text or null
      * (checked on change and by Validate(); value is null when empty). Value null starts empty (Get() returns null until a number is entered).
-     * Properties: E (the input, or the field with a Label / Required / Validate), Input (the input).
+     * Presets: common values in a menu, opened by a chevron button inside the box (or Alt+Down); typing any other value still works.
+     *   Items: a number, or { Value (null: empty, for a box that may be empty), Text (default: the value as the box shows it), Hint (right
+     *   aligned, ex: "1 week"), Desc (a muted second line), Disabled }, "-" (separator) or { Title } (a heading). The current value is
+     *   checked. PresetsTitle: the tool tip and accessible name of the button (default "Common values").
+     * Properties: E (the input, the field around it with Presets, or the field with a Label / Required / Validate), Input (the input),
+     * PresetsButton (the Sw.Button of the presets, null without Presets).
      * Methods: Get() (the number, also while it is being typed; null when empty), Set(value, silent), SetError(text), Validate()
      * (check now and show the message; returns the message or null), SetDisabled(bool).
      */
@@ -2198,6 +2203,11 @@
             t.Input.addEventListener("input", () => userEdit(t, t.Get(), null));
             t.Input.addEventListener("focus", () => t.Input.select());
             t.Input.addEventListener("keydown", e => {
+                if (e.altKey && e.key === "ArrowDown" && t.PresetsMenu) {
+                    e.preventDefault();
+                    t.PresetsMenu.Open(e);
+                    return;
+                }
                 if (e.key === "Enter") {
                     userCommit();
                     t.Input.blur();
@@ -2222,9 +2232,26 @@
                     userSet(t, (t.Value ?? 0) + (e.key === "ArrowUp" ? s : -s));
                 }
             });
+            //  Presets: a chevron button inside the box (as the clear button of a TextBox) opens a menu of common values
+            t.PresetsButton = null;
+            t.PresetsMenu = null;
+            let holder = t.Input;
+            if (Array.isArray(o.Presets) && o.Presets.length) {
+                const title = o.PresetsTitle || _TF("Common values", "Tool tip of the button in a number box that shows a menu of common values");
+                t.PresetsButton = new Button({ Icon: "down", Kind: "ghost", Small: true, Class: "sw-number-presets", Title: title, AriaLabel: title });
+                //  (one tab stop: the box; Alt+Down opens the menu from it)
+                t.PresetsButton.E.tabIndex = -1;
+                t.PresetsMenu = Sw.MenuButton(t.PresetsButton.E, () => t.PresetItems(), { Menu: { Label: o.Label || title } });
+                holder = el("div.sw-text-field.sw-number-field", null, t.Input, t.PresetsButton.E);
+                if (o.Width)
+                    holder.style.width = o.Width;
+                t.E = holder;
+                if (t.Disabled)
+                    t.PresetsButton.SetDisabled(true);
+            }
             //  Label is the visible label (the same field as TextBox / Select); AriaLabel only names it
             if (o.Label && !o.AriaLabel) {
-                const f = fieldOf(t.Input, o);
+                const f = fieldOf(t.Input, o, holder);
                 t.E = f.E;
                 t.LabelE = f.LabelE;
                 t.E.classList.add("sw-field-number");
@@ -2233,8 +2260,8 @@
                 t.Input.setAttribute("aria-required", "true");
             //  The validation message under the box (the same as TextBox); a box without a label gets a field around it for it
             if (o.Required || o.Validate) {
-                if (t.E === t.Input)
-                    t.E = el("div.sw-field.sw-field-number", null, t.Input);
+                if (t.E === holder)
+                    t.E = el("div.sw-field.sw-field-number", null, holder);
                 t.ErrorE = errorLine(uid("sw-num-err"));
                 t.ErrorE.hidden = true;
                 //  its line is there before the first message (LAY-9: typing never moves the fields below)
@@ -2256,6 +2283,30 @@
         Parse(s) {
             const v = parseFloat(String(s).replace(",", ".").replace(/\s/g, ""));
             return isFinite(v) ? clamp(v, this.O.Min ?? -Infinity, this.O.Max ?? Infinity) : null;
+        }
+
+        /**
+         * The menu items of the presets (Presets), the current value checked; picking one sets it as the user's change.
+         * @returns {Array<object|string>} The Sw.Menu items.
+         */
+        PresetItems() {
+            const t = this;
+            const cur = t.Get();
+            return (t.O.Presets || []).map(p => {
+                if (p === "-" || (p && typeof p === "object" && p.Title && !("Value" in p)))
+                    return p;
+                const x = typeof p === "number" ? { Value: p } : (p || {});
+                const v = x.Value ?? null;
+                return {
+                    Text: x.Text ?? (v === null ? "" : t.TextOf(v)),
+                    Hint: x.Hint, Desc: x.Desc, Radio: true, Checked: v === cur,
+                    Disabled: !!x.Disabled || (v === null && !t.Nullable),
+                    OnClick: () => {
+                        userSet(t, v);
+                        t.Validate();
+                    },
+                };
+            });
         }
 
         /**
@@ -2287,15 +2338,24 @@
          * @returns {string} Text.
          */
         Text() {
+            return this.TextOf(this.Value);
+        }
+
+        /**
+         * The display text of a value.
+         * @param {?number} v The value.
+         * @returns {string} Text.
+         */
+        TextOf(v) {
             const o = this.O;
-            if (this.Value === null || this.Value === undefined)
+            if (v === null || v === undefined)
                 return "";
             if (o.Format)
-                return o.Format(this.Value);
+                return o.Format(v);
             //  without a Step the value is shown as it is (1, 0.25; up to 6 decimals), not as "1.000"
             if (o.Step === undefined || o.Step === null)
-                return typeof this.Value === "number" && isFinite(this.Value) ? String(Number(this.Value.toFixed(6))) : "";
-            return formatNumber(this.Value, o.Step);
+                return typeof v === "number" && isFinite(v) ? String(Number(v.toFixed(6))) : "";
+            return formatNumber(v, o.Step);
         }
 
         /** Render the value. */
@@ -2356,6 +2416,8 @@
          */
         SetDisabled(d, reason) {
             disableInput(this, d, reason);
+            if (this.PresetsButton)
+                this.PresetsButton.SetDisabled(d, reason);
         }
     }
 

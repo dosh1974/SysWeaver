@@ -4568,6 +4568,42 @@ namespace SysWeaver.Net
         }
 
         /// <summary>
+        /// Invalidate the cached answers of apis, globally and in every session: call it from a create / update / delete api (UX guide
+        /// FBK-10) with the names of the apis whose answers the change makes stale (ex: the table api of the rows), so the next read,
+        /// the page's refresh right after the change, gets the new data instead of an answer cached by [WebApiRequestCache].
+        /// An entry matches when the last segment of its local url is one of the names (case insensitive), ex: "PhonesTable" matches
+        /// "Api/Hypnos/PhonesTable". Apis without a request cache have nothing to invalidate (the call is cheap: one pass over the caches).
+        /// </summary>
+        /// <param name="apiNames">The api names (method names, or the last segment of the url of the api)</param>
+        public void InvalidateApiCache(params String[] apiNames)
+        {
+            if ((apiNames == null) || (apiNames.Length <= 0))
+                return;
+            InvalidateCacheEverywhere(url => IsApiUrl(url, apiNames));
+        }
+
+        /// <summary>
+        /// True when the last segment of the local url is one of the names (case insensitive)
+        /// </summary>
+        static bool IsApiUrl(String localUrl, String[] apiNames)
+        {
+            if (String.IsNullOrEmpty(localUrl))
+                return false;
+            var s = localUrl.AsSpan();
+            var q = s.IndexOf('?');
+            if (q >= 0)
+                s = s.Slice(0, q);
+            s = s.TrimEnd('/');
+            var i = s.LastIndexOf('/');
+            if (i >= 0)
+                s = s.Slice(i + 1);
+            foreach (var n in apiNames)
+                if ((n != null) && s.Equals(n, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            return false;
+        }
+
+        /// <summary>
         /// Invalidate the cache if the predicate returns true, this does not invalidate per session cache entries
         /// (see <see cref="InvalidateCacheEverywhere"/>)
         /// </summary>

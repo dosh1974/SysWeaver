@@ -292,6 +292,16 @@ namespace SysWeaver.Net
             { "mac", v => "https://maclookup.app/search/result?mac=" + Uri.EscapeDataString(v) },
             //  The language part of a code with a region ("en-US", "sv_SE" = "en", "sv")
             { "language", v => "https://en.wikipedia.org/wiki/ISO_639:" + Uri.EscapeDataString(v.Split('-', '_')[0].Trim().FastToLower()) },
+            { "phone",  v =>
+                        {
+                            var t = PhonePrefix.Identify(out var nextChar, v).FirstOrDefault();
+                            if (t == null)
+                                throw new Exception("Invalid phone number!");
+                            var cc = t.IsoCountry;
+                            var num = v.Substring(nextChar).Replace(" ", "");
+                            return $"https://www.ipqualityscore.com/reverse-phone-number-lookup/lookup/{cc}/{num}";
+                        }
+            },
         }.Freeze();
 
         /// <summary>

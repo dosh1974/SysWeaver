@@ -3789,6 +3789,87 @@
         return [p[0] || 0, p[1] || 0, p[2] || 0, p.length > 3 ? p[3] : 1];
     }
 
+    /**
+     * A deterministic seed of a text: FNV-1a over its UTF-8 bytes, then the murmur3 finalizer (every bit of the text moves every bit of the
+     * seed: "Raffle 1" and "Raffle 2" get unrelated colors). The same text always gives the same seed, in every browser.
+     * @param {*} text The text (null / undefined: "").
+     * @returns {number} The seed, an unsigned 32 bit integer.
+     */
+    function hashSeed(text) {
+        const bytes = new TextEncoder().encode(String(text ?? ""));
+        let h = 0x811c9dc5;
+        for (let i = 0; i < bytes.length; ++i) {
+            h ^= bytes[i];
+            h = Math.imul(h, 0x01000193);
+        }
+        h ^= h >>> 16;
+        h = Math.imul(h, 0x85ebca6b);
+        h ^= h >>> 13;
+        h = Math.imul(h, 0xc2b2ae35);
+        h ^= h >>> 16;
+        return h >>> 0;
+    }
+
+    /**
+     * HSL to rgb.
+     * @param {number} h Hue in degrees. @param {number} s Saturation 0..1. @param {number} l Lightness 0..1.
+     * @returns {number[]} [r, g, b] 0..255.
+     */
+    function hslToRgb(h, s, l) {
+        const k = n => (n + h / 30) % 12;
+        const a = s * Math.min(l, 1 - l);
+        const f = n => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+        return [Math.round(f(0) * 255), Math.round(f(8) * 255), Math.round(f(4) * 255)];
+    }
+
+    /**
+     * The color of a text (as C# HashColors gives a theme from a name: a hue in steps and a bounded saturation, from a seed): the same text
+     * (an id, a key, a name) always gets the same color, in tables, cards and other views, so a thing is recognized by its color.
+     * @param {*} text The text (the seed of Sw.Color.HashSeed).
+     * @param {object} [o] Options: Steps (the number of hues, default 36: 10 degrees apart), Saturation ([min, max] 0..1, default
+     *   [0.5, 0.85], 4 levels), Lightness ([min, max] 0..1, default [0.32, 0.66]: dark to light, still a visible mark on light and dark
+     *   backgrounds), LightSteps (the number of lightness levels, default 5). Hue, saturation and lightness come from different bits of the
+     *   seed: 36 hues x 5 lightness levels tell about 180 things apart (two texts with the same hue mostly differ in lightness).
+     * @returns {{Seed: number, Hue: number, Saturation: number, Lightness: number, Css: string, Hex: string}} The color: Hue in degrees,
+     *   Saturation and Lightness 0..1, Css "hsl(...)", Hex "#rrggbb".
+     */
+    function hashColor(text, o) {
+        o = o || {};
+        const seed = hashSeed(text);
+        const steps = Math.max(1, Math.floor(o.Steps || 36));
+        const [s0, s1] = o.Saturation || [0.5, 0.85];
+        const [l0, l1] = o.Lightness || [0.32, 0.66];
+        const lightSteps = Math.max(1, Math.floor(o.LightSteps || 5));
+        const hue = (seed % steps) * 360 / steps;
+        const sat = s0 + (((seed >>> 10) % 4) / 3) * (s1 - s0);
+        const light = lightSteps > 1 ? l0 + (((seed >>> 18) % lightSteps) / (lightSteps - 1)) * (l1 - l0) : (l0 + l1) / 2;
+        const [r, g, b] = hslToRgb(hue, sat, light);
+        return {
+            Seed: seed, Hue: hue, Saturation: sat, Lightness: light,
+            Css: "hsl(" + Math.round(hue) + " " + Math.round(sat * 100) + "% " + Math.round(light * 100) + "%)",
+            Hex: toHex([r / 255, g / 255, b / 255]),
+        };
+    }
+
+    /**
+     * A mark in the color of a text (Sw.Color.Hash): a dot, a ring or a double ring (span.sw-hash-mark; decorative: aria-hidden; the
+     * color is the css variable --sw-hash). The table cell format HashColor shows the same mark.
+     * @param {*} text The text.
+     * @param {string} [shape] "dot" (default), "ring" or "double".
+     * @param {object} [o] Options of Sw.Color.Hash, plus Title (a tool tip: then the mark is not hidden from screen readers).
+     * @returns {HTMLElement} The mark.
+     */
+    function hashMark(text, shape, o) {
+        const c = hashColor(text, o);
+        const s = shape === "ring" || shape === "double" ? shape : "dot";
+        const t = o && o.Title;
+        return el("span.sw-hash-mark.sw-hash-" + s, {
+            style: "--sw-hash: " + c.Css,
+            title: t || null,
+            attrs: t ? { role: "img", "aria-label": t } : { "aria-hidden": "true" },
+        });
+    }
+
     /** Color math helpers. */
     const Color = {
         HsvToRgb: hsvToRgb,
@@ -3796,6 +3877,10 @@
         ToHex: toHex,
         FromHex: fromHex,
         ParseCss: parseCss,
+        HashSeed: hashSeed,
+        Hash: hashColor,
+        HashMark: hashMark,
+        HslToRgb: hslToRgb,
         /**
          * Perceived brightness (luma) of 0..255 rgb values.
          * @param {number} r Red.

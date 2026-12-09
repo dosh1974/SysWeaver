@@ -44,6 +44,12 @@
             Title: Str, Items: "array", Value: "any", Key: Str, Label: Str, Placeholder: Str, Groups: "boolean", OneBranch: "boolean",
             Counts: "boolean", CurrentText: "string|boolean", MaxMatches: "number", Id: Str,
         },
+        TreeSelect: {
+            Items: "array", ChooseBranches: "boolean", DialogTitle: Str, Key: Str, Id: Str, SearchPlaceholder: Str, SearchLabel: Str, Groups: "boolean",
+            OneBranch: "boolean", Counts: "boolean", Status: "function", MaxMatches: "number",
+            Label: Str, AriaLabel: Str, Title: Str, Hint: Str, Value: "any", Placeholder: Str, Small: "boolean", Width: Str,
+            Required: "boolean|string", Validate: "function", Disabled: "boolean|string", Dirty: "boolean|string", OnChange: "function", Messages: "array",
+        },
     };
     /** Check the options of a layout part (DevMode; nothing in production): checkOpts("Tabs", o). */
     const checkOpts = Sw.Work.OptionSet(LayoutSchema);
@@ -1684,6 +1690,113 @@
         return res ?? null;
     };
 
+    /** The options of Sw.TreeSelect that are its own (the rest are Sw.Select's). */
+    const TreeSelectOwn = ["Items", "ChooseBranches", "DialogTitle", "Key", "Id", "SearchPlaceholder", "SearchLabel", "Groups", "OneBranch", "Counts", "Status", "MaxMatches"];
+
+    /**
+     * A field that chooses a value from a tree (Sw.TreeSelect): it looks and works like a Sw.Select (label, hint, Required, Validate,
+     * OnChange, Disabled, the page dirty state), but opens the tree dialog of Sw.Tree.Pick (search, group chips, remembered open
+     * branches) instead of a list: for values that are found by browsing a hierarchy (ex: operator › agent › outlet).
+     * Options: the Sw.Select options (Label, AriaLabel, Title, Hint, Value, Placeholder, Small, Width, Required, Validate, Disabled,
+     *          Dirty, OnChange) except Options / Search, and Items (the Sw.Tree items: { Text, Value, Icon, Hint, Title, Keywords,
+     *          Children }), ChooseBranches (a branch with a Value can be chosen too: it gets a first leaf "All of <branch>"; default false),
+     *          DialogTitle (the dialog title; default the Label), Key, Id, SearchPlaceholder, SearchLabel (what the tree holds, for the
+     *          accessible name of the search box), Groups, OneBranch, Counts, Status, MaxMatches (as Sw.Tree.Pick).
+     * The field shows the text of the chosen item (a branch: its own text); Get() is its Value.
+     * Methods: as Sw.Select, and SetItems(items, value) instead of SetOptions.
+     */
+    class TreeSelect extends Sw.Select {
+        /**
+         * @param {object} [o] Options (see the class description).
+         */
+        constructor(o) {
+            o = o || {};
+            checkOpts("TreeSelect", o);
+            const sel = {};
+            for (const k of Object.keys(o))
+                if (!TreeSelectOwn.includes(k))
+                    sel[k] = o[k];
+            sel.Options = [];
+            //  (the value is set with the tree below: the select's check would compare it with the still empty options)
+            delete sel.Value;
+            super(sel);
+            /** @type {object} The tree options. */
+            this.T = o;
+            //  (the initial value is the clean one, as Sw.Select's Base)
+            this.Base = o.Value;
+            this.SetItems(o.Items || [], o.Value);
+        }
+
+        /**
+         * Replace the tree (no OnChange).
+         * @param {Array<object>} items The Sw.Tree items.
+         * @param {*} [value] Optional new value.
+         */
+        SetItems(items, value) {
+            const t = this;
+            const branches = !!t.T.ChooseBranches;
+            const opts = [];
+            const walk = list => (list || []).map(it => {
+                const kids = it.Children && it.Children.length ? it.Children : null;
+                const hasValue = it.Value !== undefined && it.Value !== null;
+                if (!kids || (branches && hasValue))
+                    opts.push({ Value: it.Value, Label: it.Text, Icon: it.Icon, Hint: it.Hint });
+                if (!kids)
+                    return it;
+                const c = walk(kids);
+                if (branches && hasValue)
+                    c.unshift({
+                        Text: _T("All of {0}", it.Text, "The first leaf of a branch in a tree field: choosing it chooses the branch itself; {0} the branch"),
+                        Value: it.Value, Icon: it.Icon, Hint: it.Hint, Title: it.Title, Keywords: it.Keywords,
+                    });
+                //  (the branch itself is not a leaf in the dialog: its value moves to the "All of" leaf)
+                return Object.assign({}, it, { Value: undefined, Children: c, Keywords: [it.Keywords, hasValue ? String(it.Value) : ""].filter(Boolean).join(" ") || undefined });
+            });
+            /** @type {Array<object>} The tree of the dialog. */
+            t.TreeItems = walk(items);
+            t.SetOptions(opts, value);
+        }
+
+        /** Render the chosen item (a dialog opens: aria-haspopup="dialog"). */
+        Render() {
+            super.Render();
+            this.Button.setAttribute("aria-haspopup", "dialog");
+        }
+
+        /** Open the tree dialog; the chosen value is picked as the user's change. */
+        async Open() {
+            const t = this;
+            if (t.Popup)
+                return;
+            if (t.Disabled) {
+                Sw.Disabled.Reject(t.Button);
+                return;
+            }
+            if (Sw.Disabled.Is(t.Button))
+                return;
+            const o = t.T;
+            t.Popup = { Close: () => null };
+            t.Button.setAttribute("aria-expanded", "true");
+            let v = null;
+            try {
+                const po = { Title: o.DialogTitle || o.Label || o.AriaLabel || _TF("Choose", "Default title of a tree dialog"), Items: t.TreeItems, Value: t.Value };
+                //  (only the options that are given)
+                for (const [k, n] of [["Key", "Key"], ["Id", "Id"], ["SearchLabel", "Label"], ["SearchPlaceholder", "Placeholder"], ["Groups", "Groups"], ["OneBranch", "OneBranch"], ["Counts", "Counts"], ["Status", "Status"], ["MaxMatches", "MaxMatches"]])
+                    if (o[k] !== undefined)
+                        po[n] = o[k];
+                v = await Tree.Pick(po);
+            }
+            finally {
+                t.Popup = null;
+                t.Button.setAttribute("aria-expanded", "false");
+                if (t.Button.isConnected)
+                    t.Button.focus();
+            }
+            if (v !== null && v !== undefined)
+                t.Pick(v);
+        }
+    }
+
     //  A component is not text (FD R4 F16: native append of a component showed "[object Object]"): "" and a developer warning
     for (const cls of [Tabs, Split, Pager, Columns, PageHeader, EmptyState, Tree])
         if (!Object.prototype.hasOwnProperty.call(cls.prototype, "toString"))
@@ -1697,6 +1810,7 @@
 
     Object.assign(Sw, {
         Tree,
+        TreeSelect,
         Tabs,
         Split,
         Pager,

@@ -362,7 +362,8 @@ Media-View {
 
 /*
  * Media-View.MediaChrome: the media fills a dark stage; the controls are on top of it (like a video player).
- * Classes on the view: MediaChromeOn (the bars are shown), MediaPaused (paused: the bars and the big Play button stay),
+ * Classes on the view: MediaChromeOn (the bars are shown), MediaPaused (paused: the bars and the big Play button stay; playing, the big
+ * button is Pause and shows with the bars),
  * MediaAudioOnly (no picture: a speaker in the middle, the bars stay), MediaChromeFresh (the start of MediaView.html: nothing over
  * the picture, also while paused, until the first activity), MediaPointerOut (the mouse left the player or the window: nothing over
  * the picture, also while paused, until the mouse is back; touch and keys still show the bars).
@@ -580,7 +581,7 @@ Media-View.MediaChrome,
     color: var(--media-fg-2);
 }
 
-/* Paused: a big Play button in the middle */
+/* A big Play / Pause button in the middle: paused, or playing while the controls are shown (or audio only) */
 .media-chrome .media-bigplay {
     position: absolute;
     left: 50%;
@@ -595,6 +596,7 @@ Media-View.MediaChrome,
     background: var(--media-scrim);
     color: var(--media-fg);
     pointer-events: auto;
+    transition: opacity var(--sw-dur-2, 200ms) ease;
 }
 
     .media-chrome .media-bigplay .sw-icon {
@@ -602,7 +604,12 @@ Media-View.MediaChrome,
         height: 36px;
     }
 
-    Media-View.MediaChrome:not(.MediaPaused) .media-bigplay,
+    /* Playing: hides with the bars (fades like them) */
+    Media-View.MediaChrome:not(.MediaPaused):not(.MediaChromeOn):not(.MediaAudioOnly) .media-bigplay:not(:focus-visible) {
+        opacity: 0;
+        pointer-events: none;
+    }
+
     Media-View.MediaChrome.MediaChromeFresh .media-bigplay,
     Media-View.MediaChrome.MediaPointerOut:not(.MediaAudioOnly) .media-bigplay {
         display: none;

@@ -1822,6 +1822,7 @@ html.SwMobile .sw-number {
    stretched to it: a segmented track as wide as the field with its items at the left read as broken) */
 .sw-field-select > .sw-select,
 .sw-field-number > .sw-number,
+.sw-field-number > .sw-number-field,
 .sw-field > .sw-seg,
 .sw-field > .sw-toggle,
 .sw-field > .sw-row {
@@ -1880,6 +1881,16 @@ html.SwMobile .sw-number {
 
 .sw-text-field > .sw-button + .sw-button {
     right: calc(var(--sw-control-h) - 2px);
+}
+
+/* A number box with presets (Sw.NumberBox Presets): the chevron button inside it, at the right */
+.sw-number-field {
+    max-width: 100%;
+}
+
+.sw-number-field > .sw-number {
+    flex: 1;
+    padding-right: var(--sw-control-h);
 }
 
 /* Reserved space (Sw.Reserve, UX guide LAY-9: nothing moves while the user types). A reserved line keeps its box when hidden
@@ -3925,6 +3936,31 @@ html.SwMobile .sw-card-rich :is(.sw-facts dt, .sw-facts dd, .sw-card-figure > dt
     box-shadow: inset 0 0 0 2px var(--sw-focus) !important;
     outline-offset: -2px !important;
 }
+
+/* A mark in the color of a text (Sw.Color.HashMark, the HashColor cell): a dot, a ring (a light center) or a double ring; the color
+   is --sw-hash. Inline, the size of the text; the cell puts its text after it. */
+.sw-hash-mark {
+    display: inline-block;
+    flex: none;
+    box-sizing: border-box;
+    width: 0.95em;
+    height: 0.95em;
+    border-radius: 50%;
+    vertical-align: -0.1em;
+    background: var(--sw-hash, currentColor);
+    border: 1px solid color-mix(in srgb, var(--sw-hash, currentColor) 70%, #000);
+}
+.sw-hash-mark.sw-hash-ring {
+    background: color-mix(in srgb, var(--sw-hash, currentColor) 22%, transparent);
+    border: 0.2em solid var(--sw-hash, currentColor);
+}
+.sw-hash-mark.sw-hash-double {
+    width: 1.05em;
+    height: 1.05em;
+    background: color-mix(in srgb, var(--sw-hash, currentColor) 22%, transparent);
+    border: 0.3em double var(--sw-hash, currentColor);
+}
+.sw-hash-text { margin-left: 0.4em; }
 
 /* ---- ui/overlays.css ---- */
 /*

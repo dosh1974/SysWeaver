@@ -236,7 +236,8 @@ namespace SysWeaver.Media
         SvgFont(String filename)
         {
             Filename = filename;
-            using (var s = new FileStream(filename, FileMode.Open, FileAccess.Read))
+            Data = File.ReadAllBytes(filename);
+            using (var s = new MemoryStream(Data, false))
                 TF = new Typeface(s);
         }
 
@@ -244,10 +245,21 @@ namespace SysWeaver.Media
         {
             Filename = filename ?? "<Stream>";
             using (var ss = leaveOpen ? null : s)
-                TF = new Typeface(s);
+            {
+                using var ms = new MemoryStream();
+                s.CopyTo(ms);
+                Data = ms.ToArray();
+            }
+            using (var m = new MemoryStream(Data, false))
+                TF = new Typeface(m);
         }
 
         internal readonly Typeface TF;
+
+        /// <summary>
+        /// The font file data (the kerning is read from it)
+        /// </summary>
+        readonly byte[] Data;
 
     }
 

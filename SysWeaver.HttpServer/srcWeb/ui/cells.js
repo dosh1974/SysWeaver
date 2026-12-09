@@ -3,7 +3,7 @@
  *
  * Sw.Cells.Update(el, type, value, flash, format, nextValue, onRefresh) renders a typed value into an element (a table cell, a property view...)
  * using the server defined TableDataColumn.Format "<FormatName>;arg1;arg2;..." (contract 1.5): Default, Number, Url, Tags, PerRowFormat,
- * ByteSize, ByteSpeed, Toggle, Actions, Img, Duration, Json, Text, MD, Uptime, WebColor; without a format the C# type picks the renderer
+ * ByteSize, ByteSpeed, Toggle, Actions, Img, Duration, Json, Text, MD, Uptime, WebColor, HashColor; without a format the C# type picks the renderer
  * (numbers, DateTime, DateTimeOffset, DateOnly, TimeSpan, Boolean, Type; the .NET min / max dates and TimeSpans, give or take a day, show a dimmed "-" / "∞"), else Default. The semantics (placeholders, defaults, copy on click, url target prefixes,
  * Actions url prefixes) are the same as the old renderers; the texts come from Sw.Format (core/format.js).
  * Renderers have the old signature (el, value, formats, nextValue, flash, type, onRefresh) and are exposed as Sw.Cells.<Name>.
@@ -1062,6 +1062,33 @@
         title += _TF("Alpha", "Prefix for a tool tip value, displaying the alpha part of a RGBA color") + ": " + Math.round(a * 255) + " (" + F().Number(a, -3) + ")\n";
         title += "\n" + copyClick(e, text);
         SetText(e, text, title, flash);
+        return true;
+    }
+
+    /**
+     * Renderer "HashColor": a mark in the color of a text (Sw.Color.HashMark: the same text always has the same color), then a text.
+     * formats[1]: the hashed text (default "{0}"; {0} the value, {1} the next value), formats[2]: the text after the mark ("" or none: only
+     * the mark), formats[3]: the tool tip ({2} the hashed text), formats[4]: the shape, "dot" (default), "ring" or "double" ({1}: the next
+     * value, ex: a shape per row). An empty value clears the cell. C# TableDataHashColorAttribute.
+     * @param {HTMLElement} e The cell. @param {*} value The value. @param {string[]} formats The format arguments. @param {*} nextValue The next value.
+     * @param {string|false} flash Flash class. @param {string} type The C# type. @param {function} onRefresh Refresh callback.
+     * @returns {boolean|undefined} True when a mark was rendered.
+     */
+    function HashColor(e, value, formats, nextValue, flash, type, onRefresh) {
+        if (value === null || value === undefined || value === "") {
+            Reset(e, "");
+            SetText(e, "", "", false);
+            return;
+        }
+        Reset(e, "HashColor");
+        const hashed = sf(formats[1] || "{0}", value, nextValue);
+        const text = sf(formats[2] || "", value, nextValue) || "";
+        const title = sf(formats[3] || "", value, nextValue, hashed) || "";
+        const shape = (sf(formats[4] || "", value, nextValue) || "dot").trim().toLowerCase();
+        SetNodes(e, hashed + "\n" + text + "\n" + shape, () => [
+            Sw.Color.HashMark(hashed, shape, text ? null : { Title: title || hashed }),
+            text ? el("span.sw-hash-text", { text }) : null,
+        ].filter(Boolean), title, flash);
         return true;
     }
 
@@ -2868,6 +2895,7 @@
         ["MD", MarkDown],
         ["Uptime", DateTimeLive],
         ["WebColor", WebColor],
+        ["HashColor", HashColor],
     ]);
 
     /** @type {RegExp} The C# number types (Update: invalidZero). */
@@ -2964,6 +2992,7 @@
         Type,
         Number: NumberCell,
         WebColor,
+        HashColor,
         Url,
         Img,
         DateTimeLive,

@@ -189,6 +189,12 @@ namespace SysWeaver.Data
         /// </summary>
         WebColor,
 
+        /// <summary>
+        /// A colored mark (a dot, a ring or a double ring) whose color is a hash of a text (Sw.Color.Hash: the same text always has the same
+        /// color), before an optional text; see <see cref="TableDataHashColorAttribute"/>
+        /// </summary>
+        HashColor,
+
     }
 
 

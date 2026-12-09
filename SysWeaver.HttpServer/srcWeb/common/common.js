@@ -21249,6 +21249,87 @@ window.Sw.Sources["ui/base.js"] = "common/common.js";
         return [p[0] || 0, p[1] || 0, p[2] || 0, p.length > 3 ? p[3] : 1];
     }
 
+    /**
+     * A deterministic seed of a text: FNV-1a over its UTF-8 bytes, then the murmur3 finalizer (every bit of the text moves every bit of the
+     * seed: "Raffle 1" and "Raffle 2" get unrelated colors). The same text always gives the same seed, in every browser.
+     * @param {*} text The text (null / undefined: "").
+     * @returns {number} The seed, an unsigned 32 bit integer.
+     */
+    function hashSeed(text) {
+        const bytes = new TextEncoder().encode(String(text ?? ""));
+        let h = 0x811c9dc5;
+        for (let i = 0; i < bytes.length; ++i) {
+            h ^= bytes[i];
+            h = Math.imul(h, 0x01000193);
+        }
+        h ^= h >>> 16;
+        h = Math.imul(h, 0x85ebca6b);
+        h ^= h >>> 13;
+        h = Math.imul(h, 0xc2b2ae35);
+        h ^= h >>> 16;
+        return h >>> 0;
+    }
+
+    /**
+     * HSL to rgb.
+     * @param {number} h Hue in degrees. @param {number} s Saturation 0..1. @param {number} l Lightness 0..1.
+     * @returns {number[]} [r, g, b] 0..255.
+     */
+    function hslToRgb(h, s, l) {
+        const k = n => (n + h / 30) % 12;
+        const a = s * Math.min(l, 1 - l);
+        const f = n => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+        return [Math.round(f(0) * 255), Math.round(f(8) * 255), Math.round(f(4) * 255)];
+    }
+
+    /**
+     * The color of a text (as C# HashColors gives a theme from a name: a hue in steps and a bounded saturation, from a seed): the same text
+     * (an id, a key, a name) always gets the same color, in tables, cards and other views, so a thing is recognized by its color.
+     * @param {*} text The text (the seed of Sw.Color.HashSeed).
+     * @param {object} [o] Options: Steps (the number of hues, default 36: 10 degrees apart), Saturation ([min, max] 0..1, default
+     *   [0.5, 0.85], 4 levels), Lightness ([min, max] 0..1, default [0.32, 0.66]: dark to light, still a visible mark on light and dark
+     *   backgrounds), LightSteps (the number of lightness levels, default 5). Hue, saturation and lightness come from different bits of the
+     *   seed: 36 hues x 5 lightness levels tell about 180 things apart (two texts with the same hue mostly differ in lightness).
+     * @returns {{Seed: number, Hue: number, Saturation: number, Lightness: number, Css: string, Hex: string}} The color: Hue in degrees,
+     *   Saturation and Lightness 0..1, Css "hsl(...)", Hex "#rrggbb".
+     */
+    function hashColor(text, o) {
+        o = o || {};
+        const seed = hashSeed(text);
+        const steps = Math.max(1, Math.floor(o.Steps || 36));
+        const [s0, s1] = o.Saturation || [0.5, 0.85];
+        const [l0, l1] = o.Lightness || [0.32, 0.66];
+        const lightSteps = Math.max(1, Math.floor(o.LightSteps || 5));
+        const hue = (seed % steps) * 360 / steps;
+        const sat = s0 + (((seed >>> 10) % 4) / 3) * (s1 - s0);
+        const light = lightSteps > 1 ? l0 + (((seed >>> 18) % lightSteps) / (lightSteps - 1)) * (l1 - l0) : (l0 + l1) / 2;
+        const [r, g, b] = hslToRgb(hue, sat, light);
+        return {
+            Seed: seed, Hue: hue, Saturation: sat, Lightness: light,
+            Css: "hsl(" + Math.round(hue) + " " + Math.round(sat * 100) + "% " + Math.round(light * 100) + "%)",
+            Hex: toHex([r / 255, g / 255, b / 255]),
+        };
+    }
+
+    /**
+     * A mark in the color of a text (Sw.Color.Hash): a dot, a ring or a double ring (span.sw-hash-mark; decorative: aria-hidden; the
+     * color is the css variable --sw-hash). The table cell format HashColor shows the same mark.
+     * @param {*} text The text.
+     * @param {string} [shape] "dot" (default), "ring" or "double".
+     * @param {object} [o] Options of Sw.Color.Hash, plus Title (a tool tip: then the mark is not hidden from screen readers).
+     * @returns {HTMLElement} The mark.
+     */
+    function hashMark(text, shape, o) {
+        const c = hashColor(text, o);
+        const s = shape === "ring" || shape === "double" ? shape : "dot";
+        const t = o && o.Title;
+        return el("span.sw-hash-mark.sw-hash-" + s, {
+            style: "--sw-hash: " + c.Css,
+            title: t || null,
+            attrs: t ? { role: "img", "aria-label": t } : { "aria-hidden": "true" },
+        });
+    }
+
     /** Color math helpers. */
     const Color = {
         HsvToRgb: hsvToRgb,
@@ -21256,6 +21337,10 @@ window.Sw.Sources["ui/base.js"] = "common/common.js";
         ToHex: toHex,
         FromHex: fromHex,
         ParseCss: parseCss,
+        HashSeed: hashSeed,
+        Hash: hashColor,
+        HashMark: hashMark,
+        HslToRgb: hslToRgb,
         /**
          * Perceived brightness (luma) of 0..255 rgb values.
          * @param {number} r Red.
@@ -22172,7 +22257,7 @@ window.Sw.Sources["ui/controls.js"] = "common/common.js";
         },
         NumberBox: Object.assign({
             Min: "number", Max: "number", Step: "number", Value: "number", Width: Str, Label: LabelCollide, AriaLabel: Str, Hint: Str,
-            Format: "function", Class: Str, EscapeReverts: "boolean",
+            Format: "function", Class: Str, EscapeReverts: "boolean", Presets: "array", PresetsTitle: Str,
         }, ValueOpts, {
             $Check: o => [typeof o.Value === "number" && ((o.Min !== undefined && o.Value < o.Min) || (o.Max !== undefined && o.Value > o.Max)) ? "Value " + o.Value + " is outside Min..Max: it is clamped." : ""],
         }),
@@ -24198,7 +24283,12 @@ window.Sw.Sources["ui/controls.js"] = "common/common.js";
      * Hint, Title (tool tip), Disabled, Format(value) -> string, OnChange(value), Required (true, or the message: the box may be empty
      * (Value null) and an empty box shows "Enter a value" under it; the label gets a marker), Validate(value) -> error text or null
      * (checked on change and by Validate(); value is null when empty). Value null starts empty (Get() returns null until a number is entered).
-     * Properties: E (the input, or the field with a Label / Required / Validate), Input (the input).
+     * Presets: common values in a menu, opened by a chevron button inside the box (or Alt+Down); typing any other value still works.
+     *   Items: a number, or { Value (null: empty, for a box that may be empty), Text (default: the value as the box shows it), Hint (right
+     *   aligned, ex: "1 week"), Desc (a muted second line), Disabled }, "-" (separator) or { Title } (a heading). The current value is
+     *   checked. PresetsTitle: the tool tip and accessible name of the button (default "Common values").
+     * Properties: E (the input, the field around it with Presets, or the field with a Label / Required / Validate), Input (the input),
+     * PresetsButton (the Sw.Button of the presets, null without Presets).
      * Methods: Get() (the number, also while it is being typed; null when empty), Set(value, silent), SetError(text), Validate()
      * (check now and show the message; returns the message or null), SetDisabled(bool).
      */
@@ -24262,6 +24352,11 @@ window.Sw.Sources["ui/controls.js"] = "common/common.js";
             t.Input.addEventListener("input", () => userEdit(t, t.Get(), null));
             t.Input.addEventListener("focus", () => t.Input.select());
             t.Input.addEventListener("keydown", e => {
+                if (e.altKey && e.key === "ArrowDown" && t.PresetsMenu) {
+                    e.preventDefault();
+                    t.PresetsMenu.Open(e);
+                    return;
+                }
                 if (e.key === "Enter") {
                     userCommit();
                     t.Input.blur();
@@ -24286,9 +24381,26 @@ window.Sw.Sources["ui/controls.js"] = "common/common.js";
                     userSet(t, (t.Value ?? 0) + (e.key === "ArrowUp" ? s : -s));
                 }
             });
+            //  Presets: a chevron button inside the box (as the clear button of a TextBox) opens a menu of common values
+            t.PresetsButton = null;
+            t.PresetsMenu = null;
+            let holder = t.Input;
+            if (Array.isArray(o.Presets) && o.Presets.length) {
+                const title = o.PresetsTitle || _TF("Common values", "Tool tip of the button in a number box that shows a menu of common values");
+                t.PresetsButton = new Button({ Icon: "down", Kind: "ghost", Small: true, Class: "sw-number-presets", Title: title, AriaLabel: title });
+                //  (one tab stop: the box; Alt+Down opens the menu from it)
+                t.PresetsButton.E.tabIndex = -1;
+                t.PresetsMenu = Sw.MenuButton(t.PresetsButton.E, () => t.PresetItems(), { Menu: { Label: o.Label || title } });
+                holder = el("div.sw-text-field.sw-number-field", null, t.Input, t.PresetsButton.E);
+                if (o.Width)
+                    holder.style.width = o.Width;
+                t.E = holder;
+                if (t.Disabled)
+                    t.PresetsButton.SetDisabled(true);
+            }
             //  Label is the visible label (the same field as TextBox / Select); AriaLabel only names it
             if (o.Label && !o.AriaLabel) {
-                const f = fieldOf(t.Input, o);
+                const f = fieldOf(t.Input, o, holder);
                 t.E = f.E;
                 t.LabelE = f.LabelE;
                 t.E.classList.add("sw-field-number");
@@ -24297,8 +24409,8 @@ window.Sw.Sources["ui/controls.js"] = "common/common.js";
                 t.Input.setAttribute("aria-required", "true");
             //  The validation message under the box (the same as TextBox); a box without a label gets a field around it for it
             if (o.Required || o.Validate) {
-                if (t.E === t.Input)
-                    t.E = el("div.sw-field.sw-field-number", null, t.Input);
+                if (t.E === holder)
+                    t.E = el("div.sw-field.sw-field-number", null, holder);
                 t.ErrorE = errorLine(uid("sw-num-err"));
                 t.ErrorE.hidden = true;
                 //  its line is there before the first message (LAY-9: typing never moves the fields below)
@@ -24320,6 +24432,30 @@ window.Sw.Sources["ui/controls.js"] = "common/common.js";
         Parse(s) {
             const v = parseFloat(String(s).replace(",", ".").replace(/\s/g, ""));
             return isFinite(v) ? clamp(v, this.O.Min ?? -Infinity, this.O.Max ?? Infinity) : null;
+        }
+
+        /**
+         * The menu items of the presets (Presets), the current value checked; picking one sets it as the user's change.
+         * @returns {Array<object|string>} The Sw.Menu items.
+         */
+        PresetItems() {
+            const t = this;
+            const cur = t.Get();
+            return (t.O.Presets || []).map(p => {
+                if (p === "-" || (p && typeof p === "object" && p.Title && !("Value" in p)))
+                    return p;
+                const x = typeof p === "number" ? { Value: p } : (p || {});
+                const v = x.Value ?? null;
+                return {
+                    Text: x.Text ?? (v === null ? "" : t.TextOf(v)),
+                    Hint: x.Hint, Desc: x.Desc, Radio: true, Checked: v === cur,
+                    Disabled: !!x.Disabled || (v === null && !t.Nullable),
+                    OnClick: () => {
+                        userSet(t, v);
+                        t.Validate();
+                    },
+                };
+            });
         }
 
         /**
@@ -24351,15 +24487,24 @@ window.Sw.Sources["ui/controls.js"] = "common/common.js";
          * @returns {string} Text.
          */
         Text() {
+            return this.TextOf(this.Value);
+        }
+
+        /**
+         * The display text of a value.
+         * @param {?number} v The value.
+         * @returns {string} Text.
+         */
+        TextOf(v) {
             const o = this.O;
-            if (this.Value === null || this.Value === undefined)
+            if (v === null || v === undefined)
                 return "";
             if (o.Format)
-                return o.Format(this.Value);
+                return o.Format(v);
             //  without a Step the value is shown as it is (1, 0.25; up to 6 decimals), not as "1.000"
             if (o.Step === undefined || o.Step === null)
-                return typeof this.Value === "number" && isFinite(this.Value) ? String(Number(this.Value.toFixed(6))) : "";
-            return formatNumber(this.Value, o.Step);
+                return typeof v === "number" && isFinite(v) ? String(Number(v.toFixed(6))) : "";
+            return formatNumber(v, o.Step);
         }
 
         /** Render the value. */
@@ -24420,6 +24565,8 @@ window.Sw.Sources["ui/controls.js"] = "common/common.js";
          */
         SetDisabled(d, reason) {
             disableInput(this, d, reason);
+            if (this.PresetsButton)
+                this.PresetsButton.SetDisabled(d, reason);
         }
     }
 
@@ -34585,6 +34732,12 @@ window.Sw.Sources["ui/layout.js"] = "common/common.js";
             Title: Str, Items: "array", Value: "any", Key: Str, Label: Str, Placeholder: Str, Groups: "boolean", OneBranch: "boolean",
             Counts: "boolean", CurrentText: "string|boolean", MaxMatches: "number", Id: Str,
         },
+        TreeSelect: {
+            Items: "array", ChooseBranches: "boolean", DialogTitle: Str, Key: Str, Id: Str, SearchPlaceholder: Str, SearchLabel: Str, Groups: "boolean",
+            OneBranch: "boolean", Counts: "boolean", Status: "function", MaxMatches: "number",
+            Label: Str, AriaLabel: Str, Title: Str, Hint: Str, Value: "any", Placeholder: Str, Small: "boolean", Width: Str,
+            Required: "boolean|string", Validate: "function", Disabled: "boolean|string", Dirty: "boolean|string", OnChange: "function", Messages: "array",
+        },
     };
     /** Check the options of a layout part (DevMode; nothing in production): checkOpts("Tabs", o). */
     const checkOpts = Sw.Work.OptionSet(LayoutSchema);
@@ -36225,6 +36378,113 @@ window.Sw.Sources["ui/layout.js"] = "common/common.js";
         return res ?? null;
     };
 
+    /** The options of Sw.TreeSelect that are its own (the rest are Sw.Select's). */
+    const TreeSelectOwn = ["Items", "ChooseBranches", "DialogTitle", "Key", "Id", "SearchPlaceholder", "SearchLabel", "Groups", "OneBranch", "Counts", "Status", "MaxMatches"];
+
+    /**
+     * A field that chooses a value from a tree (Sw.TreeSelect): it looks and works like a Sw.Select (label, hint, Required, Validate,
+     * OnChange, Disabled, the page dirty state), but opens the tree dialog of Sw.Tree.Pick (search, group chips, remembered open
+     * branches) instead of a list: for values that are found by browsing a hierarchy (ex: operator › agent › outlet).
+     * Options: the Sw.Select options (Label, AriaLabel, Title, Hint, Value, Placeholder, Small, Width, Required, Validate, Disabled,
+     *          Dirty, OnChange) except Options / Search, and Items (the Sw.Tree items: { Text, Value, Icon, Hint, Title, Keywords,
+     *          Children }), ChooseBranches (a branch with a Value can be chosen too: it gets a first leaf "All of <branch>"; default false),
+     *          DialogTitle (the dialog title; default the Label), Key, Id, SearchPlaceholder, SearchLabel (what the tree holds, for the
+     *          accessible name of the search box), Groups, OneBranch, Counts, Status, MaxMatches (as Sw.Tree.Pick).
+     * The field shows the text of the chosen item (a branch: its own text); Get() is its Value.
+     * Methods: as Sw.Select, and SetItems(items, value) instead of SetOptions.
+     */
+    class TreeSelect extends Sw.Select {
+        /**
+         * @param {object} [o] Options (see the class description).
+         */
+        constructor(o) {
+            o = o || {};
+            checkOpts("TreeSelect", o);
+            const sel = {};
+            for (const k of Object.keys(o))
+                if (!TreeSelectOwn.includes(k))
+                    sel[k] = o[k];
+            sel.Options = [];
+            //  (the value is set with the tree below: the select's check would compare it with the still empty options)
+            delete sel.Value;
+            super(sel);
+            /** @type {object} The tree options. */
+            this.T = o;
+            //  (the initial value is the clean one, as Sw.Select's Base)
+            this.Base = o.Value;
+            this.SetItems(o.Items || [], o.Value);
+        }
+
+        /**
+         * Replace the tree (no OnChange).
+         * @param {Array<object>} items The Sw.Tree items.
+         * @param {*} [value] Optional new value.
+         */
+        SetItems(items, value) {
+            const t = this;
+            const branches = !!t.T.ChooseBranches;
+            const opts = [];
+            const walk = list => (list || []).map(it => {
+                const kids = it.Children && it.Children.length ? it.Children : null;
+                const hasValue = it.Value !== undefined && it.Value !== null;
+                if (!kids || (branches && hasValue))
+                    opts.push({ Value: it.Value, Label: it.Text, Icon: it.Icon, Hint: it.Hint });
+                if (!kids)
+                    return it;
+                const c = walk(kids);
+                if (branches && hasValue)
+                    c.unshift({
+                        Text: _T("All of {0}", it.Text, "The first leaf of a branch in a tree field: choosing it chooses the branch itself; {0} the branch"),
+                        Value: it.Value, Icon: it.Icon, Hint: it.Hint, Title: it.Title, Keywords: it.Keywords,
+                    });
+                //  (the branch itself is not a leaf in the dialog: its value moves to the "All of" leaf)
+                return Object.assign({}, it, { Value: undefined, Children: c, Keywords: [it.Keywords, hasValue ? String(it.Value) : ""].filter(Boolean).join(" ") || undefined });
+            });
+            /** @type {Array<object>} The tree of the dialog. */
+            t.TreeItems = walk(items);
+            t.SetOptions(opts, value);
+        }
+
+        /** Render the chosen item (a dialog opens: aria-haspopup="dialog"). */
+        Render() {
+            super.Render();
+            this.Button.setAttribute("aria-haspopup", "dialog");
+        }
+
+        /** Open the tree dialog; the chosen value is picked as the user's change. */
+        async Open() {
+            const t = this;
+            if (t.Popup)
+                return;
+            if (t.Disabled) {
+                Sw.Disabled.Reject(t.Button);
+                return;
+            }
+            if (Sw.Disabled.Is(t.Button))
+                return;
+            const o = t.T;
+            t.Popup = { Close: () => null };
+            t.Button.setAttribute("aria-expanded", "true");
+            let v = null;
+            try {
+                const po = { Title: o.DialogTitle || o.Label || o.AriaLabel || _TF("Choose", "Default title of a tree dialog"), Items: t.TreeItems, Value: t.Value };
+                //  (only the options that are given)
+                for (const [k, n] of [["Key", "Key"], ["Id", "Id"], ["SearchLabel", "Label"], ["SearchPlaceholder", "Placeholder"], ["Groups", "Groups"], ["OneBranch", "OneBranch"], ["Counts", "Counts"], ["Status", "Status"], ["MaxMatches", "MaxMatches"]])
+                    if (o[k] !== undefined)
+                        po[n] = o[k];
+                v = await Tree.Pick(po);
+            }
+            finally {
+                t.Popup = null;
+                t.Button.setAttribute("aria-expanded", "false");
+                if (t.Button.isConnected)
+                    t.Button.focus();
+            }
+            if (v !== null && v !== undefined)
+                t.Pick(v);
+        }
+    }
+
     //  A component is not text (FD R4 F16: native append of a component showed "[object Object]"): "" and a developer warning
     for (const cls of [Tabs, Split, Pager, Columns, PageHeader, EmptyState, Tree])
         if (!Object.prototype.hasOwnProperty.call(cls.prototype, "toString"))
@@ -36238,6 +36498,7 @@ window.Sw.Sources["ui/layout.js"] = "common/common.js";
 
     Object.assign(Sw, {
         Tree,
+        TreeSelect,
         Tabs,
         Split,
         Pager,
@@ -36532,7 +36793,7 @@ window.Sw.Sources["ui/cells.js"] = "common/common.js";
  *
  * Sw.Cells.Update(el, type, value, flash, format, nextValue, onRefresh) renders a typed value into an element (a table cell, a property view...)
  * using the server defined TableDataColumn.Format "<FormatName>;arg1;arg2;..." (contract 1.5): Default, Number, Url, Tags, PerRowFormat,
- * ByteSize, ByteSpeed, Toggle, Actions, Img, Duration, Json, Text, MD, Uptime, WebColor; without a format the C# type picks the renderer
+ * ByteSize, ByteSpeed, Toggle, Actions, Img, Duration, Json, Text, MD, Uptime, WebColor, HashColor; without a format the C# type picks the renderer
  * (numbers, DateTime, DateTimeOffset, DateOnly, TimeSpan, Boolean, Type; the .NET min / max dates and TimeSpans, give or take a day, show a dimmed "-" / "∞"), else Default. The semantics (placeholders, defaults, copy on click, url target prefixes,
  * Actions url prefixes) are the same as the old renderers; the texts come from Sw.Format (core/format.js).
  * Renderers have the old signature (el, value, formats, nextValue, flash, type, onRefresh) and are exposed as Sw.Cells.<Name>.
@@ -37591,6 +37852,33 @@ window.Sw.Sources["ui/cells.js"] = "common/common.js";
         title += _TF("Alpha", "Prefix for a tool tip value, displaying the alpha part of a RGBA color") + ": " + Math.round(a * 255) + " (" + F().Number(a, -3) + ")\n";
         title += "\n" + copyClick(e, text);
         SetText(e, text, title, flash);
+        return true;
+    }
+
+    /**
+     * Renderer "HashColor": a mark in the color of a text (Sw.Color.HashMark: the same text always has the same color), then a text.
+     * formats[1]: the hashed text (default "{0}"; {0} the value, {1} the next value), formats[2]: the text after the mark ("" or none: only
+     * the mark), formats[3]: the tool tip ({2} the hashed text), formats[4]: the shape, "dot" (default), "ring" or "double" ({1}: the next
+     * value, ex: a shape per row). An empty value clears the cell. C# TableDataHashColorAttribute.
+     * @param {HTMLElement} e The cell. @param {*} value The value. @param {string[]} formats The format arguments. @param {*} nextValue The next value.
+     * @param {string|false} flash Flash class. @param {string} type The C# type. @param {function} onRefresh Refresh callback.
+     * @returns {boolean|undefined} True when a mark was rendered.
+     */
+    function HashColor(e, value, formats, nextValue, flash, type, onRefresh) {
+        if (value === null || value === undefined || value === "") {
+            Reset(e, "");
+            SetText(e, "", "", false);
+            return;
+        }
+        Reset(e, "HashColor");
+        const hashed = sf(formats[1] || "{0}", value, nextValue);
+        const text = sf(formats[2] || "", value, nextValue) || "";
+        const title = sf(formats[3] || "", value, nextValue, hashed) || "";
+        const shape = (sf(formats[4] || "", value, nextValue) || "dot").trim().toLowerCase();
+        SetNodes(e, hashed + "\n" + text + "\n" + shape, () => [
+            Sw.Color.HashMark(hashed, shape, text ? null : { Title: title || hashed }),
+            text ? el("span.sw-hash-text", { text }) : null,
+        ].filter(Boolean), title, flash);
         return true;
     }
 
@@ -39397,6 +39685,7 @@ window.Sw.Sources["ui/cells.js"] = "common/common.js";
         ["MD", MarkDown],
         ["Uptime", DateTimeLive],
         ["WebColor", WebColor],
+        ["HashColor", HashColor],
     ]);
 
     /** @type {RegExp} The C# number types (Update: invalidZero). */
@@ -39493,6 +39782,7 @@ window.Sw.Sources["ui/cells.js"] = "common/common.js";
         Type,
         Number: NumberCell,
         WebColor,
+        HashColor,
         Url,
         Img,
         DateTimeLive,

@@ -2091,8 +2091,9 @@
                 }
                 else if (v.Col && v.Format === "+" && !v.Encoder && !textOnly) {
                     const c = x.Cell(v);
-                    //  (an empty value, and a date that isn't set, "-", look the same: nothing)
-                    if ((c.textContent.trim() && c.textContent.trim() !== "-") || c.querySelector("img, svg, button, a"))
+                    //  (an empty value, and a date that isn't set, "-", look the same: nothing; a cell that is only a picture or a mark
+                    //  without text stays, ex: a HashColor mark)
+                    if ((c.textContent.trim() && c.textContent.trim() !== "-") || c.querySelector("img, svg, button, a, .sw-hash-mark"))
                         n.replaceWith(c);
                     else
                         n.nodeValue = "";
@@ -2329,6 +2330,8 @@
             this.Cc = 0;
             /** @type {boolean} The next request is caused by the user (no flash, reload). */
             this.UserChange = true;
+            /** @type {boolean} The next request bypasses the caches (UpdateNow: the data changed, UX guide FBK-10), without being a user change. */
+            this.Fresh = false;
             /** @type {boolean} True until the first response. */
             this.First = true;
             /** @type {number} Refresh timer. */
@@ -5504,9 +5507,12 @@
 
         /**
          * Fetch now (cancels the refresh timer; a user change supersedes a running request, else it runs right after it).
+         * The request bypasses the caches (Sw.Net Reload): call it after the page changed the data (a create / update / delete, UX guide
+         * FBK-10), so the rows show the change at once.
          * @returns {Promise<void>} Resolves when the new data is shown (or the request failed).
          */
         UpdateNow() {
+            this.Fresh = true;
             const p = new Promise(res => this.Waiters.push(res));
             this.Schedule(0);
             return p;
@@ -5769,7 +5775,10 @@
                 }
                 return d;
             };
-            let data = await get(user);
+            //  (a user change or UpdateNow (the data changed) bypasses the caches; a timed refresh may use them)
+            const fresh = user || t.Fresh;
+            t.Fresh = false;
+            let data = await get(fresh);
             //  (TableData.DefaultOrder, the server's order for a request without one, is not copied into the request: the original table
             //  sent no order until the viewer chose one)
             if (t.First) {
@@ -7591,6 +7600,7 @@
                 t.KeepRow({ Item: p.Item, Row: p.Tr.SwRow, At: Array.prototype.indexOf.call(t.Body.rows, p.Tr), Cols: t.ColSig, State: finalState(p.Text) });
                 //  The counts follow at once (a quiet live re-read: the row stays in place, the range says "1 row (withdrawn, shown until
                 //  you refresh)", sw-table-count tells tab badges), not only with the next refresh (tables without one stayed stale)
+                t.Fresh = true;
                 t.Schedule(300);
             }
             t.KeepFocusPlace(p, hadFocus);
@@ -7668,8 +7678,10 @@
             if (p.InPlace && Sw.Page.Announce)
                 Sw.Page.Announce(t.ActionMessage(p, out));
             //  (the counts follow at once: a quiet re-read, the row stays in place)
-            if (final)
+            if (final) {
+                t.Fresh = true;
                 t.Schedule(300);
+            }
             t.KeepFocusPlace(p, hadFocus);
         }
 

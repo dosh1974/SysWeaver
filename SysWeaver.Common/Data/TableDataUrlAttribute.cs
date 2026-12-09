@@ -96,6 +96,28 @@ namespace SysWeaver.Data
     }
 
 
+    /// <summary>
+    /// Show a colored mark (a dot, a ring or a double ring) whose color is a hash of a text (Sw.Color.Hash in the browser: the same text
+    /// always gets the same color, so a thing is recognized by its color in tables, cards and other views), before an optional text.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Field | AttributeTargets.Property)]
+    public class TableDataHashColorAttribute : TableDataRawFormatAttribute
+    {
+        /// <summary>
+        /// A hash colored mark.
+        /// </summary>
+        /// <param name="hashFormat">The text whose hash is the color: {0} = This value, {1} = Next value (must exist).</param>
+        /// <param name="textFormat">The text after the mark ("": only the mark): {0} = This value, {1} = Next value (must exist).</param>
+        /// <param name="titleFormat">The tool tip: {0} = This value, {1} = Next value (must exist), {2} = The hashed text.</param>
+        /// <param name="shapeFormat">The shape: "dot" (default), "ring" or "double"; {0} = This value, {1} = Next value (must exist), ex:
+        /// "{1}" with the shape in the next field.</param>
+        public TableDataHashColorAttribute(String hashFormat = "{0}", String textFormat = "", String titleFormat = null, String shapeFormat = null)
+            : base(TableDataFormats.HashColor, hashFormat ?? "{0}", textFormat ?? "", titleFormat ?? "", shapeFormat ?? "")
+        {
+        }
+    }
+
+
 }
 
 
