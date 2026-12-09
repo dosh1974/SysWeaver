@@ -923,6 +923,17 @@
             Title (tool tip)
             </summary>
         </member>
+        <member name="F:SysWeaver.MicroService.WebMenuItem.NameArg">
+            <summary>
+            Optional: a name (ex: a product or company name) that the client puts in place of the placeholder "{0}" in <see cref="F:SysWeaver.MicroService.WebMenuItem.Name"/> and <see cref="F:SysWeaver.MicroService.WebMenuItem.Title"/>
+            after they are translated (never translated, and never part of the translation, so a text is translated once for every name).
+            </summary>
+        </member>
+        <member name="M:SysWeaver.MicroService.WebMenuItem.NameArgPlaceholder">
+            <summary>
+            The placeholder "{0}" if <see cref="F:SysWeaver.MicroService.WebMenuItem.NameArg"/> is set, else null (a translation context of <see cref="F:SysWeaver.MicroService.WebMenuItem.Name"/> and <see cref="F:SysWeaver.MicroService.WebMenuItem.Title"/>: only added when there is an argument, and never the argument itself)
+            </summary>
+        </member>
         <member name="F:SysWeaver.MicroService.WebMenuItem.IconClass">
             <summary>
             Class name for an icon

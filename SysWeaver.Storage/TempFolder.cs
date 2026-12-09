@@ -63,8 +63,9 @@ namespace SysWeaver
             {
                 try
                 {
+                    //  (C is the negative expiration in days, 0 = no pruning)
                     var c = folder.C;
-                    if (c <= 0)
+                    if (c >= 0)
                         continue;
                     var killOlderThan = DateTime.UtcNow.AddDays(c);
                     var p = folder.P;

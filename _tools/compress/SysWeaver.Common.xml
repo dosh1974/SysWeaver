@@ -5674,6 +5674,14 @@
             in its place, muted and without actions, until the user refreshes, and does not offer the action again.
             </summary>
         </member>
+        <member name="F:SysWeaver.Data.TableDataActionFlags.Main">
+            <summary>
+            A main action of the row (ex: Stop and Start of a service): when a row has two or more actions the web table shows the first main action that can
+            be used on the row (its link is not empty on that row), else the first main action (disabled), as the button next to the row menu, even when it
+            looks destructive, and the row menu then lists all the row's actions (the button is a shortcut, the menu is the same on every row).
+            Give several actions this flag to let the row's state pick the button, ex: Stop on a running service, Start on a stopped one.
+            </summary>
+        </member>
         <member name="T:SysWeaver.Data.TableDataActionsAttribute">
             <summary>
             Action buttons.
@@ -5760,8 +5768,9 @@
             <para>"done": the text the web client shows after the action succeeded (the result note in the row and the announcement), instead of
             its generic "&lt;text&gt;: done (&lt;row&gt;)", ex: "{2} must choose a new password at the next sign in". An empty string (or null) means
             the generic text. A done text that the request's own outcome carries still wins.</para>
-            <para>The encoded format has an 8th part per button, "final": "final" when the button's <see cref="T:SysWeaver.Data.TableDataActionFlags"/> include
-            <see cref="F:SysWeaver.Data.TableDataActionFlags.Final"/> (the action ends or removes the row's item, ex: Delete, Kill, Withdraw invitation), else empty. Every button of
+            <para>The encoded format has an 8th part per button, the flags: "final" when the button's <see cref="T:SysWeaver.Data.TableDataActionFlags"/> include
+            <see cref="F:SysWeaver.Data.TableDataActionFlags.Final"/> (the action ends or removes the row's item, ex: Delete, Kill, Withdraw invitation), "main" when they include
+            <see cref="F:SysWeaver.Data.TableDataActionFlags.Main"/> (a main action of the row), "final,main" for both, else empty. Every button of
             this attribute has the part, so the web client knows what each action does from the server and never guesses it from the words (G47);
             set the flags with <see cref="M:SysWeaver.Data.TableDataActionsFullAttribute.#ctor(SysWeaver.Data.TableDataActionFlags[],System.String[])"/>. Actions without the part (<see cref="T:SysWeaver.Data.TableDataActionsAttribute"/>,
             <see cref="T:SysWeaver.Data.TableDataActionsExAttribute"/>) are not final: the table re-reads the row after them, as it always did.</para>
@@ -5782,6 +5791,16 @@
         <member name="F:SysWeaver.Data.TableDataActionsFullAttribute.FinalPart">
             <summary>
             The 8th part of a button whose action is final (<see cref="F:SysWeaver.Data.TableDataActionFlags.Final"/>), else the part is empty.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Data.TableDataActionsFullAttribute.MainPart">
+            <summary>
+            The flag in the 8th part of a button that is a main action of its row (<see cref="F:SysWeaver.Data.TableDataActionFlags.Main"/>), after "final" (comma separated) when both apply.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Data.TableDataActionsFullAttribute.FlagsPart(SysWeaver.Data.TableDataActionFlags)">
+            <summary>
+            The encoded flags (the 8th part) of a button.
             </summary>
         </member>
         <member name="M:SysWeaver.Data.TableDataActionsFullAttribute.#ctor(System.String[])">
@@ -6101,6 +6120,20 @@
             Clients that don't know the flag offer more than the server accepts (the server refuses those requests), as before the flag.
             </summary>
         </member>
+        <member name="F:SysWeaver.Data.TableDataColumnProps.MarkRow">
+            <summary>
+            A true value of the column (true, 1, "1", "true") marks its row (ex: the caller's own account in a list of accounts): renderers make
+            the row and its card stand out (the explore table: an accent tint and edge, an accent outline around a card). Hidden or not, the
+            column only marks. Set using <see cref="T:SysWeaver.Data.TableDataMarkRowAttribute"/>.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Data.TableDataColumnProps.InvalidZero">
+            <summary>
+            A number column where zero or less means "no value" (ex: a count that is not known, an id that is not set): renderers show such a
+            value as a dimmed "-" instead of the number (sorting, filtering and exports still use the value).
+            Set using <see cref="T:SysWeaver.Data.TableDataInvalidZeroAttribute"/>.
+            </summary>
+        </member>
         <member name="F:SysWeaver.Data.TableDataColumnProps.AnyFilters">
             <summary>
             Mask of all filter flags
@@ -6168,8 +6201,8 @@
         </member>
         <member name="F:SysWeaver.Data.TableDataConsts.PhoneLookupFormat">
             <summary>
-            Phone number lookup, {#0} = the digits of the international number (the web client keeps only the digits, %2B = the leading '+').
-            To be replaced by an <see cref="F:SysWeaver.Data.TableDataConsts.ExternalInfoRoot"/> redirect ("phone/..."), as for countries.
+            Phone number lookup, {#0} = the digits of the international number (country code first, without the leading '+': only the digits
+            of the value are kept), ex: ".../phone/46701234567". An <see cref="F:SysWeaver.Data.TableDataConsts.ExternalInfoRoot"/> redirect ("phone/..."), as for countries.
             </summary>
         </member>
         <member name="F:SysWeaver.Data.TableDataConsts.ImgMaxWidth">
@@ -6464,14 +6497,19 @@
         </member>
         <member name="T:SysWeaver.Data.TableDataPhoneAttribute">
             <summary>
-            Format values (international phone numbers, ex: "+46 701234567") as the flag of the country of the number and the number, a link to a lookup of the number.
-            The flag comes from the IsoDataModule (iso_data/phone_prefix/, the longest matching country code and region prefix), without it only the number is shown.
-            Only the digits of the number are used in the icon and the link ({#0}), so spaces, dashes and brackets don't matter.
+            Format values (international phone numbers, ex: "+46 701234567") as the flag of the country of the number and the number.
+            The flag comes from the IsoDataModule (iso_data/phone_prefix/, the longest matching country code and region prefix, the most populated country
+            when several share it), without it only the number is shown. Only the digits of the number are used in the icon and the link ({#0}), so spaces,
+            dashes and brackets don't matter.
+            The web client (with iso_data/phone_prefixes.js of the IsoDataModule) shows the number grouped ("+46 701 234 567": a space after the country
+            code, then groups of at most 3 digits, a last group of 1 digit joins the one before); the flag links to information about the country of the
+            number, the number to a lookup of the number (<see cref="F:SysWeaver.Data.TableDataConsts.PhoneLookupFormat"/>: externalInfo/phone/{digits}).
+            Other clients (and the web client without the IsoDataModule) show the value as is, the flag and the number one link to the lookup.
             </summary>
         </member>
         <member name="M:SysWeaver.Data.TableDataPhoneAttribute.#ctor(System.String)">
             <summary>
-            Format values (international phone numbers, ex: "+46 701234567") as the flag of the country of the number and the number, a link to a lookup of the number.
+            Format values (international phone numbers, ex: "+46 701234567") as the flag of the country of the number and the number, a link to a lookup of the number (the web client: the flag links to the country).
             </summary>
             <param name="textFormat">The text to display, {0} = This value.</param>
         </member>
@@ -6560,63 +6598,75 @@
             Format values (ISO 3166 alpha-2 country codes) as a country flag linking to information about the country.
             </summary>
         </member>
-        <member name="M:SysWeaver.Data.TableDataIsoCountryImageAttribute.#ctor">
+        <member name="M:SysWeaver.Data.TableDataIsoCountryImageAttribute.#ctor(System.Int32,System.Int32)">
             <summary>
             Format values (ISO 3166 alpha-2 country codes) as a country flag linking to information about the country.
             </summary>
+            <param name="rounding">The rounding of the image corners in percent [0, 100], see <see cref="P:SysWeaver.Data.TableDataImgAttribute.Rounding"/></param>
+            <param name="border">The width of the border around the image in px [0, 8], see <see cref="P:SysWeaver.Data.TableDataImgAttribute.Border"/></param>
         </member>
         <member name="T:SysWeaver.Data.TableDataIsoLanguageImageAttribute">
             <summary>
             Format values (ISO language codes) as a language flag.
             </summary>
         </member>
-        <member name="M:SysWeaver.Data.TableDataIsoLanguageImageAttribute.#ctor">
+        <member name="M:SysWeaver.Data.TableDataIsoLanguageImageAttribute.#ctor(System.Int32,System.Int32)">
             <summary>
             Format values (ISO language codes) as a language flag.
             </summary>
+            <param name="rounding">The rounding of the image corners in percent [0, 100], see <see cref="P:SysWeaver.Data.TableDataImgAttribute.Rounding"/></param>
+            <param name="border">The width of the border around the image in px [0, 8], see <see cref="P:SysWeaver.Data.TableDataImgAttribute.Border"/></param>
         </member>
         <member name="T:SysWeaver.Data.TableDataWikipediaImageAttribute">
             <summary>
             Format values as a wikipedia icon linking to a wikipedia page.
             </summary>
         </member>
-        <member name="M:SysWeaver.Data.TableDataWikipediaImageAttribute.#ctor(System.String)">
+        <member name="M:SysWeaver.Data.TableDataWikipediaImageAttribute.#ctor(System.String,System.Int32,System.Int32)">
             <summary>
             Format values as a wikipedia icon linking to a wikipedia page.
             </summary>
             <param name="searchFormat">The wikipedia page name format, {0} = This value.</param>
+            <param name="rounding">The rounding of the image corners in percent [0, 100], see <see cref="P:SysWeaver.Data.TableDataImgAttribute.Rounding"/></param>
+            <param name="border">The width of the border around the image in px [0, 8], see <see cref="P:SysWeaver.Data.TableDataImgAttribute.Border"/></param>
         </member>
         <member name="T:SysWeaver.Data.TableDataGoogleSearchImageAttribute">
             <summary>
             Format values as a google search icon linking to a google search.
             </summary>
         </member>
-        <member name="M:SysWeaver.Data.TableDataGoogleSearchImageAttribute.#ctor(System.String)">
+        <member name="M:SysWeaver.Data.TableDataGoogleSearchImageAttribute.#ctor(System.String,System.Int32,System.Int32)">
             <summary>
             Format values as a google search icon linking to a google search.
             </summary>
             <param name="searchFormat">The search term format, {0} = This value.</param>
+            <param name="rounding">The rounding of the image corners in percent [0, 100], see <see cref="P:SysWeaver.Data.TableDataImgAttribute.Rounding"/></param>
+            <param name="border">The width of the border around the image in px [0, 8], see <see cref="P:SysWeaver.Data.TableDataImgAttribute.Border"/></param>
         </member>
         <member name="T:SysWeaver.Data.TableDataFileExtensionImageAttribute">
             <summary>
             Format values (file extensions without the leading dot) as a file type icon linking to a google search about the file extension.
             </summary>
         </member>
-        <member name="M:SysWeaver.Data.TableDataFileExtensionImageAttribute.#ctor">
+        <member name="M:SysWeaver.Data.TableDataFileExtensionImageAttribute.#ctor(System.Int32,System.Int32)">
             <summary>
             Format values (file extensions without the leading dot) as a file type icon linking to a google search about the file extension.
             </summary>
+            <param name="rounding">The rounding of the image corners in percent [0, 100], see <see cref="P:SysWeaver.Data.TableDataImgAttribute.Rounding"/></param>
+            <param name="border">The width of the border around the image in px [0, 8], see <see cref="P:SysWeaver.Data.TableDataImgAttribute.Border"/></param>
         </member>
         <member name="T:SysWeaver.Data.TableDataGoogleMapsPlaceImageAttribute">
             <summary>
             Format values as a google maps icon linking to a google maps place page.
             </summary>
         </member>
-        <member name="M:SysWeaver.Data.TableDataGoogleMapsPlaceImageAttribute.#ctor(System.String)">
+        <member name="M:SysWeaver.Data.TableDataGoogleMapsPlaceImageAttribute.#ctor(System.String,System.Int32,System.Int32)">
             <summary>
             Format values as a google maps icon linking to a google maps place page.
             </summary>
             <param name="searchFormat">The place format, {0} = This value.</param>
+            <param name="rounding">The rounding of the image corners in percent [0, 100], see <see cref="P:SysWeaver.Data.TableDataImgAttribute.Rounding"/></param>
+            <param name="border">The width of the border around the image in px [0, 8], see <see cref="P:SysWeaver.Data.TableDataImgAttribute.Border"/></param>
         </member>
         <member name="T:SysWeaver.Data.TableDataFilterBase">
             <summary>
@@ -6958,7 +7008,8 @@
             confirm = the confirmation question (empty = the renderer decides, "-" = never ask),
             visible = empty for always visible, else the action is hidden on a row when the formatted text is empty, "0", "false" or "no".
             done = the text shown after the action succeeded (empty = the generic text), set by <see cref="T:SysWeaver.Data.TableDataActionsFullAttribute"/>.
-            final = "final" when the action ends or removes the row's item (Delete, Kill, Withdraw ...), else empty; set by <see cref="T:SysWeaver.Data.TableDataActionsFullAttribute"/> (<see cref="F:SysWeaver.Data.TableDataActionFlags.Final"/>). Without the part the action is not final.
+            final = the declared flags, comma separated: "final" when the action ends or removes the row's item (Delete, Kill, Withdraw ...), "main" for a main action of the row (the button of a row with a menu), else empty;
+            set by <see cref="T:SysWeaver.Data.TableDataActionsFullAttribute"/> (<see cref="F:SysWeaver.Data.TableDataActionFlags.Final"/>, <see cref="F:SysWeaver.Data.TableDataActionFlags.Main"/>). Without the part the action is neither.
             {0} is the value (its first part when it is a comma separated string).
             {1} is the next value.
             Optionally {2} to {x} are the following comma separated parts of the value (ex: "token,who": {0} = token, {2} = who).
@@ -6980,6 +7031,8 @@
             {3} = The url (after formatting).
             Fourth and fifth arguments are the max width and max height of the image (ignored if zero or less).
             The sixth argument is a prefix to add to relative image urls.
+            The optional seventh argument is the rounding of the corners in percent [0, 100] (0 square, 100 round: border-radius rounding * 0.5%),
+            the optional eighth argument the width of a border around the image in px [0, 8] (0 none), see <see cref="T:SysWeaver.Data.TableDataImgAttribute"/>.
             </summary>
         </member>
         <member name="F:SysWeaver.Data.TableDataFormats.Duration">
@@ -7034,7 +7087,7 @@
             A clickable image link.
             </summary>
         </member>
-        <member name="M:SysWeaver.Data.TableDataImgAttribute.#ctor(System.String,System.String,System.String,System.Int32,System.Int32,System.String)">
+        <member name="M:SysWeaver.Data.TableDataImgAttribute.#ctor(System.String,System.String,System.String,System.Int32,System.Int32,System.String,System.Int32,System.Int32)">
             <summary>
             A clickable image.
             </summary>
@@ -7065,13 +7118,32 @@
             <param name="maxWidth">If greater than 0, set the max-width property</param>
             <param name="maxHeight">If greater than 0, set the max-height property</param>
             <param name="relativeUrlPrefix">If this is non-empty AND the url value is a non-absolute url, the prefix is added to the relative url</param>
+            <param name="rounding">The rounding of the image corners in percent [0, 100] (clamped): 0 is square, 100 is round (a circle for a square image),
+            the border-radius is rounding * 0.5%. Ex: 100 for a user picture</param>
+            <param name="border">The width of a border around the image in px [0, 8] (clamped, scaled with the text size), 0 for none: a line in the theme's
+            border colour that gets 1 px wider and stronger while the image link is hovered. Ex: 1 for a user picture (the look of the app's user menu)</param>
+        </member>
+        <member name="M:SysWeaver.Data.TableDataImgAttribute.Options(System.String,System.String,System.String,System.Int32,System.Int32,System.String,System.Int32,System.Int32)">
+            <summary>
+            The format options; the rounding and the border only when one of them is set (the format of a plain image is unchanged).
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Data.TableDataImgAttribute.Rounding">
+            <summary>
+            The rounding of the image corners in percent [0, 100]: 0 is square, 100 is round (the border-radius is Rounding * 0.5%).
+            </summary>
+        </member>
+        <member name="P:SysWeaver.Data.TableDataImgAttribute.Border">
+            <summary>
+            The width of the border around the image in px [0, 8], 0 for none.
+            </summary>
         </member>
         <member name="T:SysWeaver.Data.TableDataUserIconAttribute">
             <summary>
             Format values (user id's) as a clickable user icon, the image is fetched from "auth/UserImages/{id}/{size}".
             </summary>
         </member>
-        <member name="M:SysWeaver.Data.TableDataUserIconAttribute.#ctor(System.String,System.String,System.String,System.String,System.Int32,System.Int32)">
+        <member name="M:SysWeaver.Data.TableDataUserIconAttribute.#ctor(System.String,System.String,System.String,System.String,System.Int32,System.Int32,System.Int32,System.Int32)">
             <summary>
             A clickable user icon.
             </summary>
@@ -7095,6 +7167,37 @@
             </param>
             <param name="maxWidth">If greater than 0, set the max-width property</param>
             <param name="maxHeight">If greater than 0, set the max-height property</param>
+            <param name="rounding">The rounding of the image corners in percent [0, 100], default 100: round, as the user picture of the app's user menu (see <see cref="P:SysWeaver.Data.TableDataImgAttribute.Rounding"/>)</param>
+            <param name="border">The width of the border around the image in px [0, 8], default 1: as the user picture of the app's user menu (see <see cref="P:SysWeaver.Data.TableDataImgAttribute.Border"/>)</param>
+        </member>
+        <member name="T:SysWeaver.Data.TableDataInvalidZeroAttribute">
+            <summary>
+            Put on a number member where zero or less means "no value" (ex: a count that is not known, an id that is not set): the value is
+            shown as a dimmed "-" instead of the number (sets <see cref="F:SysWeaver.Data.TableDataColumnProps.InvalidZero"/>). Works with every number format
+            (plain, <see cref="T:SysWeaver.Data.TableDataNumberAttribute"/>, byte sizes ..); sorting, filtering and exports still use the value.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Data.TableDataInvalidZeroAttribute.#ctor(System.Boolean)">
+            <summary>
+            Show zero or less as a dimmed "-" (or not).
+            </summary>
+            <param name="invalidZero">True to show zero or less as a dimmed "-"</param>
+        </member>
+        <member name="F:SysWeaver.Data.TableDataInvalidZeroAttribute.InvalidZero">
+            <summary>
+            True if zero or less is shown as a dimmed "-"
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Data.TableDataMarkRowAttribute">
+            <summary>
+            Put on a member whose true value (true, 1, "1", "true") marks its row, so it stands out in the table (sets
+            <see cref="F:SysWeaver.Data.TableDataColumnProps.MarkRow"/>), ex: the caller's own account in a list of accounts. Combine it with
+            <see cref="T:SysWeaver.Data.TableDataHideAttribute"/> when the value itself means nothing to the reader; a card template can also show it (ex: a
+            tag with data-sw-match).
+            </summary>
+            <remarks>
+            The explore table gives a marked row an accent tint and an accent edge at its start, and its card an accent outline.
+            </remarks>
         </member>
         <member name="T:SysWeaver.Data.TableDataNameAttribute">
             <summary>
@@ -7457,6 +7560,44 @@
             Format each value using the type and format specified in the next column.
             </summary>
         </member>
+        <member name="T:SysWeaver.Data.TableDataProtectAttribute">
+            <summary>
+            Put on a String member to serve its values masked with <see cref="M:SysWeaver.StringTools.Protect(System.String)"/> (e-mail addresses, IP addresses, host names,
+            phone numbers, keys and free text get a mask that can be recognized but not guessed).
+            Used by TableDataTools (Get, GetTyped, GetAll, GetStaticTableFn ...) and by DbTableData (typed tables).
+            </summary>
+            <remarks>
+            The column can't be sorted, filtered or searched (that would reveal the hidden part one guess at a time): its sort and filter props are not set,
+            sort orders and filters on it are ignored by TableDataTools and refused by DbTableData, the text search skips it.
+            Typed tables (TableDataTools.GetTyped) serve copies of the row objects with the member masked (the member must then be writable).
+            Use <see cref="T:SysWeaver.Data.TableDataIgnoreAttribute"/> for a value that may not be shown at all.
+            </remarks>
+        </member>
+        <member name="T:SysWeaver.Data.TableDataRatingAttribute">
+            <summary>
+            Format values as a rating: a row of stars (full, half full or empty) followed by the value, ex: "★★★⯪☆ 3.50".
+            </summary>
+            <remarks>
+            The format is a <see cref="F:SysWeaver.Data.TableDataFormats.Number"/> format with a seventh option: the number of stars (the fifth, the copy on click
+            flag, is off and the sixth, the currency, is empty), so renderers and exporters that don't know about ratings show (and export) a plain
+            number. The web client (Sw.Cells "Number") draws the stars before the number: a value is rounded to the nearest half star.
+            </remarks>
+        </member>
+        <member name="M:SysWeaver.Data.TableDataRatingAttribute.#ctor(System.Int32,System.Int32)">
+            <summary>
+            Format values as a rating: a row of stars (full, half full or empty) followed by the value.
+            </summary>
+            <param name="maxCount">The number of stars, the highest rating (at least 1, at most 20)</param>
+            <param name="decimals">
+            The number of decimals of the value.
+            If less than zero, integer number will have zero decimals and floating point values will have -decimals decimal values.
+            </param>
+        </member>
+        <member name="F:SysWeaver.Data.TableDataRatingAttribute.MaxCount">
+            <summary>
+            The number of stars, the highest rating
+            </summary>
+        </member>
         <member name="T:SysWeaver.Data.TableDataRawFormatAttribute">
             <summary>
             Format hint, the value is copied to <see cref="F:SysWeaver.Data.TableDataColumn.Format"/> and interpreted by the renderer (the web client).
@@ -7665,7 +7806,7 @@
             An optional value can be present using a colon, ex: "Banana:Yellow, Apple:Green, Orange:Orange".
             </summary>
         </member>
-        <member name="M:SysWeaver.Data.TableDataTagsAttribute.#ctor(System.String,System.String,System.String,System.Boolean)">
+        <member name="M:SysWeaver.Data.TableDataTagsAttribute.#ctor(System.String,System.String,System.String,System.Boolean,System.String)">
             <summary>
             List of tags separated by a comma, ex: "Banana, Apple, Orange". 
             An optional value can be present using a colon, ex: "Banana:Yellow, Apple:Green, Orange:Orange".
@@ -7691,6 +7832,11 @@
             </param>
             <param name="copyOnClick">Copy all tags (raw value) to the clipboard on click (on the cell).
             Independent of <paramref name="copyFormat"/>, a single tag is copied on click (on the tag) if <paramref name="copyFormat"/> is non-empty.</param>
+            <param name="looks">An optional icon and colour per tag (the tag's key, case insensitive), so kinds tell apart at a glance:
+            comma separated "Key=icon/tone/label", ex: "Stored=user/5/User,ApiKey=key/4/API key". The icon is a name of the web client's icon set
+            (Sw.Icons, empty: none), the tone a chart colour slot 1 to 7 (empty: the default tag colour), the label (optional) the text shown instead
+            of the key (filters and copies keep the value); "*" is the look of any other key. The text stays, so the colour never carries the meaning
+            alone. Can't contain ';', ',', '=' or '/' (except as separators).</param>
         </member>
         <member name="T:SysWeaver.Data.TableDataTextFormat">
             <summary>
@@ -7770,6 +7916,17 @@
             <param name="titleFormat">{0} = This value, {1} = Next value (must exist), {2} = The text (after formatting), {3} = The url (after formatting).</param>
             <param name="iconFormat">The url of the icon (relative to the table page), {0} = This value, {1} = Next value (must exist), {_0} = This value in lower case.
             No icon is shown for an empty value.</param>
+        </member>
+        <member name="M:SysWeaver.Data.TableDataUrlAttribute.#ctor(System.String,System.String,System.String,System.String,System.String)">
+            <summary>
+            A clickable link with an icon before the text and a kind: the 5th format part, telling the web client how to render the value (ex: "Phone": a phone number,
+            see <see cref="T:SysWeaver.Data.TableDataPhoneAttribute"/>). Clients that don't know the kind render the link with the icon.
+            </summary>
+            <param name="textFormat">{0} = This value, {1} = Next value (must exist).</param>
+            <param name="urlFormat">{0} = This value, {1} = Next value (must exist), {2} = The text (after formatting), a target prefix is allowed.</param>
+            <param name="titleFormat">{0} = This value, {1} = Next value (must exist), {2} = The text (after formatting), {3} = The url (after formatting).</param>
+            <param name="iconFormat">The url of the icon (relative to the table page), {0} = This value, {1} = Next value, {_0} = lower case, {#0} = the digits of the value.</param>
+            <param name="kind">The kind of value (the 5th format part), ex: "Phone".</param>
         </member>
         <member name="T:SysWeaver.Data.TableDataWebColorAttribute">
             <summary>
@@ -26535,6 +26692,132 @@
             <param name="nbsp">If true, any spaces are converted to non breaking spaces to prevent word wrapping, if false any non breaking spaces are converted to spaces</param>
             <param name="all">If true, +, - and . are also escaped</param>
             <returns>Escaped text, an empty string if the text is null or empty, the input instance if nothing changed</returns>
+        </member>
+        <member name="F:SysWeaver.StringTools.ProtectMinGuesses">
+            <summary>
+            The number of guesses <see cref="M:SysWeaver.StringTools.Protect(System.String)"/> aims for: the hidden part of a value must have at least this many possible values
+            (4 hidden digits or 3 hidden letters), counting 10 per digit, 26 per letter and 16 per other char.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.StringTools.ProtectKeyMinLength">
+            <summary>
+            A value without white space of at least this many chars (base64 / hex / url safe chars only) is treated as a key, token or encoded data
+            by <see cref="M:SysWeaver.StringTools.Protect(System.String)"/>: at most 10% of it is shown
+            </summary>
+        </member>
+        <member name="F:SysWeaver.StringTools.ProtectChar">
+            <summary>
+            The char that replaces the hidden chars of <see cref="M:SysWeaver.StringTools.Protect(System.String)"/>
+            </summary>
+        </member>
+        <member name="F:SysWeaver.StringTools.ProtectKeyMaxChars">
+            <summary>
+            The hidden part of a key (see <see cref="F:SysWeaver.StringTools.ProtectKeyMinLength"/>) is replaced by at most this many <see cref="F:SysWeaver.StringTools.ProtectChar"/>'s
+            (the length of long keys and encoded data isn't kept)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.StringTools.ProtectMaxShownTld">
+            <summary>
+            Top level domains up to this long are shown by <see cref="M:SysWeaver.StringTools.Protect(System.String)"/> ("com", "se", "info"), longer ones are masked like any
+            other label (a "john.smith" would otherwise show the last name)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.StringTools.Protect(System.String)">
+            <summary>
+            Mask a value so that it can be shown (logs, admin pages) without revealing it: the value can be recognized by someone who knows it,
+            but not guessed from what is shown. Recognized values get a dedicated mask, the hidden part of any value needs at least
+            <see cref="F:SysWeaver.StringTools.ProtectMinGuesses"/> guesses (4 digits / 3 letters) when the value is long enough to allow it (shorter values are masked completely):
+            <list type="bullet">
+            <item>E-mail addresses: the first char of the local part (only when enough is left hidden) and the domain as a host name: "john.doe@example.com" => "j*******@e******.com".</item>
+            <item>IPv4 addresses: the first two octets (and a port): "192.168.10.20:80" => "192.168.*.*:80".</item>
+            <item>IPv6 addresses: the first three groups (a /48): "2001:db8:85a3::8a2e:370:7334" => "2001:db8:85a3:*:*:*:*:*", an IPv4 mapped address as IPv4.</item>
+            <item>Host (DNS) names: the first char of every label and a short top level domain: "mail.example.com" => "m***.e******.com".</item>
+            <item>Phone numbers (7 to 15 digits, an optional leading +, spaces, '-', '.', '/' and parentheses): at most the first 3 and the last 2 digits,
+            at least 4 (and at least all but 5) digits are hidden, the formatting is kept: "+46 70 123 45 67" => "+46 7* *** ** 67".</item>
+            <item>URL's (scheme://host...): the scheme, the host as above, the port and at most 10% of the rest, user info is hidden: "https://user:pw@example.com/reset?token=abc" => "https://***@e******.com/r**************".</item>
+            <item>Keys, tokens and encoded data (no white space, at least <see cref="F:SysWeaver.StringTools.ProtectKeyMinLength"/> base64 / hex / url safe chars, or a PEM block):
+            at most 10% is shown (half at the start, half at the end), the rest is replaced by at most 16 <see cref="F:SysWeaver.StringTools.ProtectChar"/>'s.</item>
+            <item>Any other text: the first char of every word (run of letters and digits) of at least 3 chars, separators (white space, punctuation) are kept:
+            "John Smith" => "J*** S****". If that leaves too little hidden, every letter and digit is hidden.</item>
+            </list>
+            White space around the value is kept as is. Masked chars are replaced by <see cref="F:SysWeaver.StringTools.ProtectChar"/>, one per char (except for keys).
+            The mask is meant for display, it is NOT a hash or an encryption: the same input always gives the same output and different inputs can give the same output.
+            </summary>
+            <param name="value">The value to protect, may be null</param>
+            <returns>The protected value, the input if it is null, empty or only white space</returns>
+        </member>
+        <member name="M:SysWeaver.StringTools.ProtectCore(System.Text.StringBuilder,System.ReadOnlySpan{System.Char})">
+            <summary>
+            Protect a trimmed (non empty) value, see <see cref="M:SysWeaver.StringTools.Protect(System.String)"/>
+            </summary>
+        </member>
+        <member name="M:SysWeaver.StringTools.ProtectGuesses(System.Char)">
+            <summary>
+            The number of values a hidden char can have
+            </summary>
+        </member>
+        <member name="M:SysWeaver.StringTools.IsKeyLike(System.ReadOnlySpan{System.Char})">
+            <summary>
+            A key, token or encoded data: at least <see cref="F:SysWeaver.StringTools.ProtectKeyMinLength"/> chars from the base64, base64url, hex and url safe sets
+            (ex: an api key, a JWT, a GUID, a hash)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.StringTools.ProtectKey(System.Text.StringBuilder,System.ReadOnlySpan{System.Char})">
+            <summary>
+            Show at most 10% of the value (half at the start, half at the end), the rest is replaced by at most <see cref="F:SysWeaver.StringTools.ProtectKeyMaxChars"/> chars
+            </summary>
+        </member>
+        <member name="M:SysWeaver.StringTools.ProtectText(System.Text.StringBuilder,System.ReadOnlySpan{System.Char})">
+            <summary>
+            Free text: the first char of every word (letters and digits) of at least 3 chars, everything if too little is hidden
+            </summary>
+        </member>
+        <member name="M:SysWeaver.StringTools.IsShownWordStart(System.ReadOnlySpan{System.Char},System.Int32)">
+            <summary>
+            True if the char at <paramref name="i"/> (a letter or digit) starts a word of at least 3 letters / digits
+            </summary>
+        </member>
+        <member name="M:SysWeaver.StringTools.TryProtectEmail(System.Text.StringBuilder,System.ReadOnlySpan{System.Char})">
+            <summary>
+            local@host: the first char of the local part when enough is left hidden (else all of it), the host as a host name or IP address
+            </summary>
+        </member>
+        <member name="M:SysWeaver.StringTools.TryProtectUrl(System.Text.StringBuilder,System.ReadOnlySpan{System.Char})">
+            <summary>
+            scheme://[userinfo@]host[:port][rest]
+            </summary>
+        </member>
+        <member name="M:SysWeaver.StringTools.IsSingleLabel(System.ReadOnlySpan{System.Char})">
+            <summary>
+            A host name without a dot (ex: localhost, a NetBIOS name)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.StringTools.IsHost(System.ReadOnlySpan{System.Char})">
+            <summary>
+            A DNS name: at least two labels (letters, digits, '-', '_'), a top level domain of letters (or punycode), an optional trailing dot
+            </summary>
+        </member>
+        <member name="M:SysWeaver.StringTools.ProtectHost(System.Text.StringBuilder,System.ReadOnlySpan{System.Char})">
+            <summary>
+            The first char of every label (when enough is left hidden, else nothing) and a short top level domain
+            </summary>
+        </member>
+        <member name="M:SysWeaver.StringTools.TryProtectIp(System.Text.StringBuilder,System.ReadOnlySpan{System.Char})">
+            <summary>
+            An IPv4 address (four decimal octets) with an optional port: the first two octets, an IPv6 address (optionally in brackets with a port,
+            with a zone): the first three groups
+            </summary>
+        </member>
+        <member name="M:SysWeaver.StringTools.TryIpV4(System.ReadOnlySpan{System.Char},System.Int32@,System.Int32@,System.ReadOnlySpan{System.Char}@)">
+            <summary>
+            Four decimal octets (0 - 255, at most 3 digits each) with an optional ":port"
+            </summary>
+        </member>
+        <member name="M:SysWeaver.StringTools.TryProtectPhone(System.Text.StringBuilder,System.ReadOnlySpan{System.Char})">
+            <summary>
+            7 to 15 digits, an optional leading '+', and only spaces, '-', '.', '/' and parentheses between them:
+            at most the first 3 and the last 2 digits are shown, at least 4 (and all but 5) are hidden
+            </summary>
         </member>
         <member name="T:SysWeaver.StringTree">
             <summary>
