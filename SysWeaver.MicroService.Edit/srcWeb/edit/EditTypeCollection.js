@@ -619,6 +619,13 @@
                 await ie.SetObject(C.getVal(obj[mn], key));
                 if (numbered) {
                     ie.Element.classList.add("sw-edit-numbered");
+                    //  (an element type of its own names its one row ("Media"): the narrow number column shows the number, as the other
+                    //  numbered lists; the name ran under the row's buttons)
+                    const names = ie.Body.querySelectorAll(":scope > .sw-edit-row > .sw-edit-label .sw-edit-name");
+                    if (names.length === 1 && names[0].textContent !== label) {
+                        names[0].title = names[0].textContent;
+                        names[0].textContent = label;
+                    }
                     for (const c of ie.Body.querySelectorAll("input, select, textarea, [role=slider], [role=combobox], [role=switch]"))
                         if ((c.getAttribute("aria-label") || "") === label)
                             c.setAttribute("aria-label", o.KeyName);

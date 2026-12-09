@@ -3059,6 +3059,7 @@
         "Sw.Dialog.Confirm({...})": Object.assign({ Title: "string", Text: "string", OkText: "string" }, ConfirmSchema),
         "Sw.Dialog.Form": {
             Text: "string", OkText: "string", CancelText: "string", Id: "string", Wide: "any", Validate: "function", OnOk: "function", OnChange: "function", OnReady: "function", After: "element",
+            Hints: "boolean", OwnDefaults: "boolean",
         },
         "Sw.Dialog.Prompt": {
             Text: "string", Label: "string", Multiline: "boolean", Rows: "number", Type: "string", Validate: "function", OkText: "string", CancelText: "string",
@@ -3198,9 +3199,13 @@
         const cur = {};
         for (const d of defs || [])
             cur[d.Key] = values && values[d.Key] !== undefined ? values[d.Key] : d.Default;
-        //  A form starts unmodified: the initial values are the fields' defaults (no "modified" marks; a reset goes back to them)
+        //  A form starts unmodified: the initial values are the fields' defaults (no "modified" marks; a reset goes back to them).
+        //  o.OwnDefaults: a form of settings (ex: the settings of a media): the fields keep their own defaults and show the changed
+        //  marks, as the same settings do in a page
         const pe = new Sw.PropertyEditor({
-            Defs: (defs || []).map(d => Object.assign({}, d, { Default: cur[d.Key] })), Values: cur, Hints: o.Hints,
+            Defs: (defs || []).map(d => o.OwnDefaults ? Object.assign({}, d) : Object.assign({}, d, { Default: cur[d.Key] })), Values: cur, Hints: o.Hints,
+            //  (a form has no "modified" marks: every field is an input the user fills, not a setting away from its default)
+            MarkChanged: !!o.OwnDefaults,
             OnInput: (k, v) => cur[k] = v,
             OnChange: (k, v) => {
                 cur[k] = v;
@@ -6233,7 +6238,7 @@
          * @param {object} [o] Options: { Text (a description above the fields), OkText, CancelText, Id, Wide,
          * Validate(values) -> null | { key: message } (shown under the fields) | "message" (a toast), checked on OK and Enter,
          * OnOk(values) -> the work of OK (may return a promise: the dialog is busy; it stays open when it returns false or { key: message },
-         * a thrown error is shown), OnChange(key, value, values, editor) (ex: to enable fields), OnReady(editor, values, form) (the form is built: ex: disable fields; form.SetOk(enabled, reason) enables / disables OK, ex: nothing to write; form.Set(values) sets fields as if typed, ex: a one click fix), After (an element under the fields, ex: a preview of the result) }.
+         * a thrown error is shown), OnChange(key, value, values, editor) (ex: to enable fields), OnReady(editor, values, form) (the form is built: ex: disable fields; form.SetOk(enabled, reason) enables / disables OK, ex: nothing to write; form.Set(values) sets fields as if typed, ex: a one click fix), After (an element under the fields, ex: a preview of the result), OwnDefaults (a form of settings: the fields keep their own defaults and show the changed marks) }.
          * @returns {Promise<object|null>} All values (the defaults filled in), or null if cancelled.
          */
         Form(title, defs, values, o) {

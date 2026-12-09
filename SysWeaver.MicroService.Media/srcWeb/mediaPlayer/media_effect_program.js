@@ -297,9 +297,16 @@ class EffectProgramData {
         //  into defaults, editor members and rewrite closures. Lines starting with "//" skip feature detection
         //  but still reach the annotation parser if char 5 is whitespace (normally they are then rejected).
         const lc = lines.length;
+        //  (the section of the variables, a "// --- Sand ---" line above them: VarGroup of the members, a heading in the editors)
+        let section = null;
         for (let i = 0; i < lc; ++i) {
             const line = lines[i].trim();
             lines[i] = line;
+            const sm = /^\/\/\s*-{2,}\s*([^-].*?)\s*-{2,}\s*$/.exec(line);
+            if (sm) {
+                section = sm[1];
+                continue;
+            }
             if (!line.startsWith("//")) {
                 if (!havePrecision)
                     havePrecision |= haveSpaceIdentifier(line, "precision");
@@ -381,6 +388,13 @@ class EffectProgramData {
                 const summary = desc.desc;
                 if (summary)
                     member.Summary = summary;
+                //  (the unit and the shown scale of the variable ("unit": "%", "scale": 100 shows 0 .. 1 as 0 .. 100), its section)
+                if (typeof desc.unit === "string" && desc.unit)
+                    member.VarUnit = desc.unit;
+                if ((typeof desc.scale === "number") && (desc.scale > 0))
+                    member.VarScale = desc.scale;
+                if (section)
+                    member.VarGroup = section;
                 if (haveMinMax === 2) {
                     member.Flags |= 8;
                     const step = desc.step;
@@ -435,6 +449,9 @@ class EffectProgramData {
                 const sum = ((cd.Desc || "") + range).trim();
                 if (sum)
                     member.Summary = sum;
+                //  (the editors show the control in the units it drives: "Inset 8 to 128 px", stored as 0 .. 1)
+                if (range)
+                    member.ControlMap = { Min: map.Min, Max: map.Max, Unit: map.Unit || (map.Format ? String(map.Format).replace("{0}", "").trim() : "") };
                 member.Control = i;
                 members.push(member);
                 if (dynTypeName.length > 0)
@@ -679,6 +696,12 @@ uniform vec4 iDate;                 // (year, month, day, time in seconds)
         gl.compileShader(vs);
         //  Wait for compilation to finish (or abort)
         if (!(await t.waitCompilation(vs, abortCheckFn))) {
+            //  (a context lost while it compiled reports a failure with no message: not an error of the effect, it is built again when
+            //  the context comes back (a frame stayed empty in a busy editor with "Failed to compile vertex shader"))
+            if (gl.isContextLost && gl.isContextLost()) {
+                program.Dispose();
+                return "Aborted";
+            }
             let err;
             try {
                 err = gl.getShaderInfoLog(vs);
@@ -692,6 +715,10 @@ uniform vec4 iDate;                 // (year, month, day, time in seconds)
             return null;
         }
         if (!(await t.waitCompilation(fs, abortCheckFn))) {
+            if (gl.isContextLost && gl.isContextLost()) {
+                program.Dispose();
+                return "Aborted";
+            }
             let err;
             try {
                 err = gl.getShaderInfoLog(fs);
@@ -721,6 +748,11 @@ uniform vec4 iDate;                 // (year, month, day, time in seconds)
 		//  Link the program and wait for finish (or abort)
         gl.linkProgram(p);
         if (!(await t.waitLinking(p, abortCheckFn))) {
+            //  (as for the compile: a context lost while it linked is not an error of the effect)
+            if (gl.isContextLost && gl.isContextLost()) {
+                program.Dispose();
+                return "Aborted";
+            }
             console.warn("Failed to initialize the shader program \"" + c + "\":\n" + gl.getProgramInfoLog(p));
             program.Dispose();
             return null;

@@ -18,7 +18,8 @@
  * - Files: files to upload at once (ex: files dropped on the host's media field).
  * - Count: page size (default 48). More files load when the list is scrolled to its end (and with "Show more").
  * An item: { Name, Thumb (image url), Type (MediaTypes: Image 0, Video 1, Audio 2, YouTube 3, Effect 4), Url (for the player, relative to
- * the page), Title (tool tip), Info (one line under the player), Desc (optional description, markdown, under Info), Badge (optional short text on the tile, ex: "Video 0:32"), Width, Height
+ * the page), Title (tool tip), Info (one line under the player), Desc (optional description, markdown, under Info), LoadDesc (optional
+ * async function that returns a longer description, markdown, shown in place of Desc once the item is selected), Badge (optional short text on the tile, ex: "Video 0:32"), Width, Height
  * (optional: the player keeps this aspect ratio, else 16:9; audio gets a short player), Value (anything the app needs back) }. The promise
  * resolves with the chosen item (Value included) or null when cancelled. "Open in a new tab" shows the selected media in MediaView.html.
  */
@@ -97,11 +98,26 @@
             },
         });
         openTab.E.hidden = true;
-        //  (an item's description, markdown, under the info line: Sw.Markdown when there, else plain text)
-        const desc = el("div", "sw-mpick-desc");
+        //  (an item's description, markdown, under the info line: Sw.Markdown when there, else plain text; the markdown look of the
+        //  framework, sw-md)
+        const desc = el("div", "sw-mpick-desc sw-md");
         desc.hidden = true;
+        //  (a description that doesn't fit is read in a dialog of its own)
+        let descText = "";
+        const readAll = new Sw.Button({
+            Text: _T("Read all", "Button of the media picker that shows the whole description of the selected media in a dialog"),
+            Icon: "info", Kind: "ghost", Small: true,
+            Title: _T("Show the whole description in a dialog", "Tool tip of the media picker button that shows the description of the selected media in a dialog"),
+            OnClick: () => {
+                if (descText && Sw.Cells && Sw.Cells.ShowMarkdown)
+                    Sw.Cells.ShowMarkdown(descText, descText, selected ? selected.Name : "");
+            },
+        });
+        readAll.E.hidden = true;
+        const tools = el("div", "sw-mpick-tools");
+        tools.append(readAll.E, openTab.E);
         stage.append(empty, frame);
-        right.append(stage, name, info, desc, openTab.E);
+        right.append(stage, name, info, desc, tools);
         frame.hidden = true;
         body.append(tabBar, el("div", "sw-mpick-main"));
         body.lastChild.append(left, right);
@@ -113,7 +129,7 @@
             const w = right.clientWidth;
             if (w <= 0)
                 return;
-            const other = name.offsetHeight + info.offsetHeight + openTab.E.offsetHeight + 40;
+            const other = name.offsetHeight + info.offsetHeight + tools.offsetHeight + 40;
             const maxH = Math.max(140, narrow.matches ? window.innerHeight * 0.35 : (right.clientHeight - other));
             const fw = Math.max(80, Math.min(w, maxH * ar));
             stage.style.width = Math.floor(fw) + "px";
@@ -122,6 +138,27 @@
         const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => fit()) : null;
         if (ro)
             ro.observe(right);
+
+        /** Show the description (markdown) of the selected item; "Read all" when it is longer than its area. */
+        function showDesc(item, dText) {
+            descText = dText;
+            desc.hidden = !dText;
+            desc.replaceChildren();
+            desc.scrollTop = 0;
+            readAll.E.hidden = true;
+            if (!dText)
+                return;
+            const done = () => {
+                if ((selected === item) && (descText === dText))
+                    readAll.E.hidden = desc.scrollHeight <= desc.clientHeight + 4;
+            };
+            if (Sw.Markdown && Sw.Markdown.Set)
+                Sw.Markdown.Set(desc, dText).catch(() => { desc.textContent = dText; }).then(done);
+            else {
+                desc.textContent = dText;
+                done();
+            }
+        }
 
         function select(item, tile) {
             selected = item;
@@ -134,15 +171,14 @@
             openTab.E.hidden = !item;
             name.textContent = item ? item.Name : "";
             info.textContent = item ? (item.Info || "") : "";
-            const dText = item && item.Desc ? String(item.Desc).trim() : "";
-            desc.hidden = !dText;
-            desc.replaceChildren();
-            if (dText) {
-                if (Sw.Markdown && Sw.Markdown.Set)
-                    Sw.Markdown.Set(desc, dText).catch(() => { desc.textContent = dText; });
-                else
-                    desc.textContent = dText;
-            }
+            showDesc(item, item && item.Desc ? String(item.Desc).trim() : "");
+            //  (a longer description that is read when the item is selected, ex: the whole description file of a stock media)
+            if (item && (typeof item.LoadDesc === "function"))
+                Promise.resolve().then(() => item.LoadDesc()).then(t => {
+                    t = t ? String(t).trim() : "";
+                    if (t && (selected === item) && (t !== descText))
+                        showDesc(item, t);
+                }, () => { });
             if (item)
                 frame.src = viewUrl(item, true);
             else

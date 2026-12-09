@@ -149,6 +149,9 @@ class MediaPlayerEffect {
         }
     })();
 
+    /** @type {Set<string>} Effects (url) without a still next to them. */
+    static NoPoster = new Set();
+
     /** @type {number} The cross-fade (ms) from the still (poster) to the effect's first frame. */
     static PosterFadeMs = 500;
 
@@ -167,6 +170,10 @@ class MediaPlayerEffect {
         }
         if (!/\.glsl$/i.test(u.pathname))
             return null;
+        //  (an effect without a still: asked once per page, not by every player of it (a 404 each time))
+        const key = u.href;
+        if (MediaPlayerEffect.NoPoster.has(key))
+            return null;
         for (const ext of [".jpg", ".png"]) {
             const img = new Image();
             //  (a still of another site is only usable as a texture with cors)
@@ -181,6 +188,7 @@ class MediaPlayerEffect {
             catch {
             }
         }
+        MediaPlayerEffect.NoPoster.add(key);
         return null;
     }
 

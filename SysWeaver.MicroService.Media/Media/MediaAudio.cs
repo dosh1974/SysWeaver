@@ -24,7 +24,18 @@ namespace SysWeaver.MicroService.Media
             StartAt = x < 0 ? 0 : x;
             x = EndAt;
             EndAt = x < 0 ? 0 : x;
+            var d = Duration;
+            Duration = d < 0 ? 0 : d > MediaLimits.MaxPlayDuration ? MediaLimits.MaxPlayDuration : d;
         }
+
+        /// <summary>
+        /// In a play list (a slide show, see mediaView/mediaPlayList.js): the most seconds it plays before the next media,
+        /// 0 = to its end (or EndAt). Edited by the play list editor (hidden in the settings of the media itself).
+        /// </summary>
+        [EditRange(0, MediaLimits.MaxPlayDuration)]
+        [EditDefault(0)]
+        [EditHide]
+        public int Duration;
 
         /// <summary>
         /// Start playing at this time stamp (in seconds)
@@ -77,6 +88,8 @@ namespace SysWeaver.MicroService.Media
             if (Effect != other.Effect)
                 return false;
             if (!Equals(EffectParams, other.EffectParams))
+                return false;
+            if (Duration != other.Duration)
                 return false;
             return true;
         }

@@ -135,7 +135,7 @@
             data.classList.add("DataRow");
             const row = editContext.Row || editContext.PrevRow;
             const info = Sw.el("span.sw-edit-info");
-            E.SetToString(info, obj[mn], type);
+            E.SetToString(info, obj[mn], type, !!(options && options.PlainHints));
             const btn = new Sw.Button({ Kind: "ghost", Small: true, Icon: "right", Class: "sw-edit-expand" });
             let expanded = false;
             let child = null;
@@ -168,7 +168,7 @@
                             const n = child.GetObject();
                             await editor.Invoke(it => it && it.SetValue(n), it => it && it.SetValue(null), _TF("Create object", "Command text stored in a log when a nested object was created"), mn);
                         }
-                        child.Element.addEventListener("EditChange", () => E.SetToString(info, obj[mn], type));
+                        child.Element.addEventListener("EditChange", () => E.SetToString(info, obj[mn], type, !!(options && options.PlainHints)));
                         const entry = Sw.el("div.sw-edit-entry", null, Sw.el("div.sw-edit-entryvalue.SysWeaver-EditEntryValue", null, child.Element));
                         entry.Edit = child;
                         data.append(entry);
@@ -184,7 +184,7 @@
                 row.classList.toggle("EditorExpanded", expanded);
                 row.classList.toggle("sw-edit-expanded", expanded);
                 setBtn();
-                E.SetToString(info, obj[mn], type);
+                E.SetToString(info, obj[mn], type, !!(options && options.PlainHints));
             };
             btn.O.OnClick = () => toggle();
             setBtn();
@@ -208,7 +208,7 @@
             item.UpdateValue = async () => {
                 if (internal)
                     return;
-                E.SetToString(info, obj[mn], type);
+                E.SetToString(info, obj[mn], type, !!(options && options.PlainHints));
                 if (expanded)
                     await toggle();
                 if (obj[mn] !== null && obj[mn] !== undefined)

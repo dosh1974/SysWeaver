@@ -156,8 +156,19 @@ namespace SysWeaver.MicroService.Media
         /// </summary>
         public double[] Controls;
 
+        /// <summary>
+        /// In a play list (a slide show, see mediaView/mediaPlayList.js): the seconds the effect is shown before the next media,
+        /// 0 = the default of the list. Edited by the play list editor (hidden in the settings of the effect itself).
+        /// </summary>
+        [EditRange(0, MediaLimits.MaxImageDuration)]
+        [EditDefault(0)]
+        [EditHide]
+        public int Duration;
+
         public virtual void Validate()
         {
+            var dur = Duration;
+            Duration = dur < 0 ? 0 : dur > MediaLimits.MaxImageDuration ? MediaLimits.MaxImageDuration : dur;
             var c = Controls;
             if (c != null)
             {
@@ -246,6 +257,8 @@ namespace SysWeaver.MicroService.Media
             if (FxProps != other.FxProps)
                 return false;
             if (!((Controls ?? []).AsSpan().SequenceEqual(other.Controls ?? [])))
+                return false;
+            if (Duration != other.Duration)
                 return false;
             return true;
         }

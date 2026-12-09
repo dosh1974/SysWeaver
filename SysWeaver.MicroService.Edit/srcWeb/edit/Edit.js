@@ -330,6 +330,10 @@
          */
         OnKey(ev) {
             Edit.LastEdit = this;
+            //  (Options.NoUndo: the page owns the undo of these values (ex: settings inside a bigger editor that writes each change as
+            //  one step of its own): the keys go on to it)
+            if (this.Options && this.Options.NoUndo)
+                return;
             if (Edit.HandleUndoKey(ev, this.UndoStack))
                 ev.stopPropagation();
         }
@@ -391,7 +395,7 @@
             const js = ["type.js", "UndoStack.js", "EditDesktop.js", "EditMobile.js", "EditCollectionArray.js",
                 "EditCollectionMap.js", "EditTypeBoolean.js", "EditTypeDefault.js", "EditTypeEnum.js", "EditTypeInteger.js",
                 "EditTypeNumber.js", "EditTypeString.js", "EditTypeCollection.js", "EditTypeObject.js", "EditTypeDateTime.js",
-                "EditTypeTimeSpan.js", "EditTypeColor.js", "EditTypeSpecs.js", "EditTypeUnit.js"];
+                "EditTypeTimeSpan.js", "EditTypeColor.js", "EditTypeSpecs.js", "EditTypeUnit.js", "EditDefs.js"];
             const css = ["Edit.css", "EditDesktop.css", "EditMobile.css"];
             Edit.Ready = Promise.all(js.map(f => Sw.Net.IncludeJs(ScriptUrl, f)).concat(css.map(f => Sw.Net.IncludeCss(ScriptUrl, f, true))))
                 .then(() => undefined);
@@ -927,8 +931,9 @@
             const cssColor = cf === "Css" || cf === "Hex" || (cf === "Auto" && member.TypeName === "System.String");
             if (cf && (/^(Rgb|HdrRgb|Rgb8|UInt32Rgb)$/.test(cf) || (cssColor && spec.indexOf("Alpha") < 2)))
                 parts.push(_TF("no alpha", "Part of the hint line of a color member that has no alpha (opacity) channel"));
-            const min = Has(member.Min) && member.Min !== "" ? member.Min : null;
-            const max = Has(member.Max) && member.Max !== "" ? member.Max : null;
+            //  (metadata may write "0,2": shown with a point, as the value next to it)
+            const min = Has(member.Min) && member.Min !== "" ? String(member.Min).replace(/^(-?\d+),(\d+)$/, "$1.$2") : null;
+            const max = Has(member.Max) && member.Max !== "" ? String(member.Max).replace(/^(-?\d+),(\d+)$/, "$1.$2") : null;
             const unit = (f & Flags.Collection) !== 0 ? " " + _TF("items", "Unit in the hint line of a collection member, ex: 1 to 5 items")
                 : member.TypeName === "System.String" ? " " + _TF("chars", "Unit in the hint line of a text member, ex: max 64 chars")
                     : unitSpec && unitSpec.Suffix ? " " + unitSpec.Suffix : "";
@@ -973,8 +978,9 @@
                 parts.push(_TF("web address", "Hint line of a member that takes a web address / url (forms for end users)"));
             else if (kind === "Phone")
                 parts.push(_TF("phone number", "Hint line of a member that takes a phone number (forms for end users)"));
-            const min = Has(member.Min) && member.Min !== "" ? member.Min : null;
-            const max = Has(member.Max) && member.Max !== "" ? member.Max : null;
+            //  (metadata may write "0,2": shown with a point, as the value next to it)
+            const min = Has(member.Min) && member.Min !== "" ? String(member.Min).replace(/^(-?\d+),(\d+)$/, "$1.$2") : null;
+            const max = Has(member.Max) && member.Max !== "" ? String(member.Max).replace(/^(-?\d+),(\d+)$/, "$1.$2") : null;
             const ranged = (f & Flags.IsEnum) === 0 && (!spec || unitSpec || kind === "Email" || kind === "Url" || kind === "Phone");
             if (ranged && (min !== null || max !== null)) {
                 const coll = (f & Flags.Collection) !== 0;
@@ -1144,7 +1150,14 @@
                     catch {
                         def = undefined;
                     }
-                item.Row.classList.toggle("sw-edit-changed", def !== undefined && Edit.IsDifferent(obj[member.Name], def));
+                const changed = def !== undefined && Edit.IsDifferent(obj[member.Name], def);
+                item.Row.classList.toggle("sw-edit-changed", changed);
+                //  (the dot explained where it is: critics asked what the orange dots were)
+                const nm = item.Row.querySelector(":scope > .sw-edit-label > .sw-edit-name");
+                if (nm && (changed || nm.dataset.swChanged)) {
+                    nm.title = changed ? _TF("Changed: not the default (the menu of the name puts it back)", "Tool tip of the name of a setting that was changed (it shows a dot): the value is not the default") : "";
+                    changed ? (nm.dataset.swChanged = "1") : delete nm.dataset.swChanged;
+                }
             }
         }
 
@@ -1843,11 +1856,15 @@
          * Make an element a drag source for a value (application/json + text/plain).
          * @param {HTMLElement} e - The element.
          * @param {function():string} getJson - Returns the json text.
+         * @param {function():object} [getMeta] - Returns what is known of the dragged value on this page ({Unit}).
          */
-        static DragSource(e, getJson) {
+        static DragSource(e, getJson, getMeta) {
             e.draggable = true;
             e.classList.add("EditDraggable", "sw-edit-draggable");
+            //  (what is dragged on this page (its unit): a drop on a member of another unit is refused, see SetMember)
+            e.addEventListener("dragend", () => setTimeout(() => { Edit.DragMeta = null; }, 0));
             e.addEventListener("dragstart", ev => {
+                Edit.DragMeta = getMeta ? getMeta() : null;
                 const t = ev.target;
                 if (t !== e && t && t.closest && t.closest("input,textarea,select"))
                     return;
@@ -1974,17 +1991,34 @@
                 editContext.Row.classList.add("sw-edit-ro");
                 c.classList.add("EditReadOnly");
             }
-            Edit.DragSource(c, () => editor.GetCopyMember(member, true));
+            Edit.DragSource(c, () => editor.GetCopyMember(member, true), () => ({ Unit: member.Unit || "" }));
             if (!readOnly) {
                 Edit.DropTarget(c, async (text, json) => {
+                    //  (a number of another unit is not copied: a critic dropped 70 % on a speed and got 2.00 x; a setting without a unit takes it, as before (some name their unit: "Glow (%)"))
+                    const dm = Edit.DragMeta;
+                    if (dm && json && dm.Unit && member.Unit && dm.Unit !== member.Unit) {
+                        Sw.Fail(_T("Not copied: the value is in {0}, this setting in {1}", dm.Unit || _TF("no unit", "A value or setting without a unit (in the message: Not copied: the value is in no unit, this setting in %)"), member.Unit || _TF("no unit", "A value or setting without a unit (in the message: Not copied: the value is in no unit, this setting in %)"), "Message when a dragged value of one unit is dropped on a setting of another unit (ex: % on px).{0} is the unit of the dragged value.{1} is the unit of the setting"));
+                        return;
+                    }
                     const r = Edit.ParseValue(text, member, th, options, json);
                     if (!r.Ok) {
                         //  The handler may take other values (a collection appends a dropped item of its element type)
+                        //  (a drop says it as a drop: "Not a valid object on the clipboard" was shown for a colour dropped on a number)
                         if (!res.AcceptText || !await res.AcceptText(text, _T("Dropped: {0}", text, "Command text stored in a log when a property value was replaced by drag and drop.{0} is replaced with the value that was dragged onto the property.")))
-                            Sw.Fail(r.Reason);
+                            Sw.Fail(_T("Not copied: the dragged value does not fit {0}", member.DisplayName || member.Name, "Message when a dragged value of another kind (ex: a colour) is dropped on a setting (ex: a number).{0} is the name of the setting"));
                         return;
                     }
                     const old = editor.Object[mn];
+                    //  (a dropped number outside the range is kept in it, and it says so, as a typed one (it was silent))
+                    const dropped = parseFloat(String(text).replace(/^"|"$/g, ""));
+                    if (typeof r.Value === "number" && isFinite(dropped) && typeof th.Range === "function" && Sw.Toast) {
+                        try {
+                            const rg = th.Range(member, options || {});
+                            if (rg && (dropped < rg.Min || dropped > rg.Max))
+                                Sw.Toast(_T("{0}: {1} is outside {2} to {3}, the nearest value is used", member.DisplayName || member.Name, String(dropped), String(+rg.Min), String(+rg.Max), "Message when a typed number was outside the range of a setting and the nearest allowed value was used.{0} is the name of the setting.{1} the typed value.{2} the smallest and {3} the largest value"), { Kind: "info", Duration: 4000 });
+                        }
+                        catch { }
+                    }
                     const v = await editor.KeepMemberReadOnly(member, r.Value);
                     if (!Edit.IsDifferent(old, v))
                         return;
@@ -1995,6 +2029,9 @@
             const open = ev => editor.ShowMemberMenu(res, member, ev);
             c.addEventListener("click", ev => {
                 if (Sw.BadClick(ev) || Sw.HasSelectionIn(c))
+                    return;
+                //  (a click on the hint text under the name only reads it: a critic clicked a hint and got the menu)
+                if (ev.target && ev.target.closest && ev.target.closest(".sw-edit-typehint"))
                     return;
                 open(ev);
             });
@@ -2076,7 +2113,7 @@
                 Title: _T("Reset the value to the default: {0}", defText, "Tool tip description for a menu item that if selected resets a property to the default value.{0} is replaced with the default value of the property."),
                 OnClick: () => editor.ResetMember(item, member),
             });
-            b.E.setAttribute("aria-label", _TF("Set default", "Text for a menu item that if selected resets a property to the default value"));
+            b.E.setAttribute("aria-label", _TF("Reset to default", "Text for a menu item that if selected resets a property to the default value"));
             cell.append(b.E);
             const mn = member.Name;
             const update = () => {
@@ -2263,7 +2300,7 @@
             if (def === undefined || !Edit.IsDifferent(old, def))
                 return;
             const defText = item.DefValueText ?? (typeof def === "object" ? JSON.stringify(def) : String(def));
-            await this.SetMemberValue(member, await this.KeepMemberReadOnly(member, def), old, _T("Set default: {0}", defText, "Command text stored in a log when a property value was reset to it's default.{0} is replaced with the default value of the property."));
+            await this.SetMemberValue(member, await this.KeepMemberReadOnly(member, def), old, _T("Reset to default: {0}", defText, "Command text stored in a log when a property value was reset to it's default.{0} is replaced with the default value of the property."));
         }
 
         /**
@@ -2313,7 +2350,7 @@
                 title = _TF("Value is read only", "Tool tip description on a property value that can't be edited");
             }
             items.push({
-                Text: _TF("Set default", "Text for a menu item that if selected resets a property to the default value"), Icon: "reset", Title: title, Disabled: !enabled,
+                Text: _TF("Reset to default", "Text for a menu item that if selected resets a property to the default value"), Icon: "reset", Title: title, Disabled: !enabled,
                 Hint: enabled ? Edit.Short(defText) : null,
                 OnClick: () => editor.ResetMember(item, member),
             });
@@ -2782,9 +2819,9 @@
             const val = this.GetCopyObject();
             const replace = (newVal, title) => edit.ReplaceObject(newVal, title);
             const items = [{
-                Text: _TF("Set default", "Text for a menu item that if selected resets a property to the default value"), Icon: "reset", Disabled: readOnly,
+                Text: _TF("Reset to default", "Text for a menu item that if selected resets a property to the default value"), Icon: "reset", Disabled: readOnly,
                 Title: readOnly ? _TF("Value is read only", "Tool tip description on a property value that can't be edited") : _TF("Reset the value to the default", "Tool tip description for a menu item that if selected resets a property to the default value."),
-                OnClick: async () => replace(await Edit.CreateDefault(type, edit.Options), _TF("Set default", "Text for a menu item that if selected resets a property to the default value")),
+                OnClick: async () => replace(await Edit.CreateDefault(type, edit.Options), _TF("Reset to default", "Text for a menu item that if selected resets a property to the default value")),
             }, {
                 Text: _TF("Copy", "Text for a menu item that if selected copies the value of a property to the clip board"), Icon: "copy",
                 Title: _T("Copy \"{0}\" to the clipboard.", val, "Text for a menu item that if selected copies the value of a property to the clip board.{0} is replaced with the value of the property."),
@@ -2987,11 +3024,12 @@
          * @param {HTMLElement} element - Target.
          * @param {*} obj - The value.
          * @param {?object} [type] - The TypeDesc of an object (member order of the summary).
+         * @param {boolean} [plain] - Forms for people (PlainHints): a missing object reads "none" instead of "null" (as a missing collection).
          */
-        static SetToString(element, obj, type) {
+        static SetToString(element, obj, type, plain) {
             element.classList.toggle("sw-edit-nulltoken", obj === null || obj === undefined);
             if (obj === null || obj === undefined) {
-                element.textContent = "null";
+                element.textContent = plain ? _TF("none", "Text of a value that is not set (forms for end users), in place of null") : "null";
                 element.title = _TF("No object available", "Tool tip description of a property value input box when no object is available");
                 return;
             }
@@ -3085,9 +3123,17 @@
                 orgVal = getValue();
                 token = {};
             });
+            //  (a commit (change, Enter) while a change is still processed runs after it: else the box kept showing a typed value the
+            //  parse had changed, ex: 150 kept at 100 % showed 150)
+            let pendingFinal = null;
             const onChange = async (ev, isTemp) => {
-                if (internal || !setValue)
+                if (!setValue)
                     return;
+                if (internal) {
+                    if (!isTemp)
+                        pendingFinal = ev;
+                    return;
+                }
                 internal = true;
                 try {
                     let v = parseValue(i.value);
@@ -3102,6 +3148,11 @@
                 }
                 finally {
                     internal = false;
+                    if (pendingFinal) {
+                        const p = pendingFinal;
+                        pendingFinal = null;
+                        onChange(p, false);
+                    }
                 }
             };
             i.addEventListener("change", ev => onChange(ev, false));
@@ -3804,9 +3855,9 @@
          */
         Parse(v) {
             if (typeof v === "number")
-                return this.IsInteger ? Math.trunc(v) : v;
+                return this.IsInteger ? Math.round(v) : v;
             const n = parseFloat(("" + v).trim().replace(",", "."));
-            return this.IsInteger ? Math.trunc(n) : n;
+            return this.IsInteger ? Math.round(n) : n;
         }
 
         /**
@@ -3983,8 +4034,14 @@
                     return nullOk && !s ? null : r.Def;
                 let v = t.Parse(s);
                 if (isNaN(v))
-                    v = r.Def;
-                return Math.min(Math.max(v, r.Min), r.Max);
+                    //  (a text that is not a number keeps the value it had: a critic typed "abc" and got the default)
+                    v = typeof obj[mn] === "number" ? obj[mn] : r.Def;
+                v = Math.min(Math.max(v, r.Min), r.Max);
+                //  (a slider member keeps the decimals of its step, as the slider does: a typed 2.345 showed as typed, a value kept in
+                //  range as "4.00", side by side on one page)
+                if (decimals >= 0 && typeof v === "number")
+                    v = +v.toFixed(decimals);
+                return v;
             };
             const lenMax = this.IsInteger ? Math.max(("" + r.Min).length, ("" + r.Max).length) : this.MaxLen;
             const commit = async (v, token) => {
@@ -3997,10 +4054,39 @@
                 (ch, pos, val) => {
                     if (ch === "-")
                         return pos === 0 && signed && val.indexOf("-") < 0;
-                    if (ch === "." && !t.IsInteger)
-                        return val.indexOf(".") < 0;
+                    //  (a decimal comma is a decimal point (it was dropped: "3,5" became 35); a whole number takes one too, it is rounded)
+                    if (ch === "." || ch === ",")
+                        return val.indexOf(".") < 0 && val.indexOf(",") < 0;
                     return ch >= "0" && ch <= "9";
                 }, lenMax + (signed ? 1 : 0) + 1, r.Def, readOnly);
+            //  (a typed value outside the range is kept in it, and it says so when it is set (Tab, Enter): critics saw 999 become 128
+            //  without a word; capture: before the field shows the kept value)
+            if (!readOnly)
+                text.addEventListener("change", () => {
+                    if (!Sw.Toast)
+                        return;
+                    const s = ("" + text.value).trim();
+                    //  (one message per typed value: the same correction came twice, stacked)
+                    const said = member.Name + "\n" + s;
+                    if (text.SwSaid === said && Date.now() - (text.SwSaidAt || 0) < 2000)
+                        return;
+                    text.SwSaid = said;
+                    text.SwSaidAt = Date.now();
+                    //  (an emptied field goes back to the default: said, as the other corrections)
+                    if ((!s || s === "-") && !nullOk) {
+                        Sw.Toast(_T("{0}: empty, back to its default ({1})", Handler.Label(member), fmt(r.Def), "Message when a number field of a setting was emptied and the default was used.{0} is the name of the setting.{1} the default value"), { Kind: "info", Duration: 4000 });
+                        return;
+                    }
+                    const raw = t.Parse(s);
+                    //  (a text that is not a number: the value stays, said as the other corrections)
+                    if (isNaN(raw) && s !== "-") {
+                        Sw.Toast(_T("{0}: \"{1}\" is not a number, the value stays", Handler.Label(member), s, "Message when a text that is not a number was typed in the number field of a setting.{0} is the name of the setting.{1} the typed text"), { Kind: "info", Duration: 4000 });
+                        return;
+                    }
+                    if (!isFinite(raw) || (raw >= r.Min && raw <= r.Max))
+                        return;
+                    Sw.Toast(_T("{0}: {1} is outside {2} to {3}, the nearest value is used", Handler.Label(member), s, String(+r.Min), String(+r.Max), "Message when a typed number was outside the range of a setting and the nearest allowed value was used.{0} is the name of the setting.{1} the typed value.{2} the smallest and {3} the largest value"), { Kind: "info", Duration: 4000 });
+                }, true);
             text.inputMode = this.IsInteger ? "numeric" : "decimal";
             text.classList.add("sw-edit-number");
             text.style.setProperty("--sw-edit-chars", Math.min(lenMax + 2, 24));
@@ -4015,6 +4101,8 @@
                 let token = null;
                 slider = new Sw.Slider({
                     Min: r.Min, Max: r.Max, Step: step, Value: obj[mn] ?? r.Def, Default: r.Def, Disabled: readOnly,
+                    //  (a client member's Log: a logarithmic slider centred on the default, ex: a speed)
+                    Log: !!member.Log, Center: member.Log ? r.Def : undefined,
                     Title: member.DisplayName || mn,
                     OnStart: () => token = {},
                     OnInput: v => commit(fmtNum(v), token || (token = {})),

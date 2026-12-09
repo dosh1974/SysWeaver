@@ -435,23 +435,6 @@ body.media-edit-page.me-page {
     color: var(--sw-text-2);
 }
 
-/* The ⋮ of a setting shows on hover / focus with a mouse (the right click menu is always there); touch keeps it visible */
-@media (hover: hover) {
-    .me-edit .sw-edit-row > .sw-edit-icon > * {
-        opacity: 0;
-        visibility: hidden;
-        transition: opacity var(--sw-dur-1, 0.12s), visibility 0s linear var(--sw-dur-1, 0.12s);
-    }
-
-    .me-edit .sw-edit-row:hover > .sw-edit-icon > *,
-    .me-edit .sw-edit-row:focus-within > .sw-edit-icon > *,
-    .me-edit .sw-edit-row > .sw-edit-icon > [aria-expanded="true"] {
-        opacity: 1;
-        visibility: visible;
-        transition: opacity var(--sw-dur-1, 0.12s), visibility 0s;
-    }
-}
-
 /* One rule for every number row: box, unit, then the slider on the same line (it shrinks first) */
 .me-edit .sw-edit-hasslider {
     flex-wrap: nowrap;

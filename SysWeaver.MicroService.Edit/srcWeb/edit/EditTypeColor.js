@@ -581,8 +581,9 @@
                 //  SwWeb:allow-design (the swatch shows the real colour over a checkerboard)
                 picker.Swatch.style.background = "linear-gradient(" + css + "," + css + "), repeating-conic-gradient(#999 0 25%, #fff 0 50%) 0 0 / 10px 10px";
                 picker.E.classList.toggle("sw-edit-colornull", isNull);
+                //  (forms for people (PlainHints): no colour of its own reads "automatic", as an empty list reads "none")
                 if (isNull)
-                    text.placeholder = "null";
+                    text.placeholder = (options && options.PlainHints) ? _TF("automatic", "Placeholder of a colour field without a colour of its own (forms for end users), in place of null: the colour comes from elsewhere") : "null";
                 text.UpdateValue();
                 text.classList.remove("sw-invalid");
                 const n = textNote && !E.IsDifferent(textNote.Value, v) ? textNote : null;
@@ -595,7 +596,8 @@
                     intensity.Set(c ? Math.max(1, c[0], c[1], c[2]) : 1, true);
             };
             sync();
-            const defText = def === null ? "null" : t.ToText(def);
+            //  (forms for people (PlainHints): "Set default: automatic", as the field reads, not "null")
+            const defText = def === null ? ((options && options.PlainHints) ? _TF("automatic", "Placeholder of a colour field without a colour of its own (forms for end users), in place of null: the colour comes from elsewhere") : "null") : t.ToText(def);
             return E.Handler.Item(obj, editor, member, {
                 Focus: text, Title: E.Util.AddLine(null, _TF("Default value", "Header of a tool tip row with the default value of a property"), defText),
                 DefValue: def, DefValueText: defText, Update: sync,

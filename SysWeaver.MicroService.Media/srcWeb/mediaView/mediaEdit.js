@@ -26,14 +26,8 @@
     /** Media type numbers (MediaTypes of media_player.js, loaded later by media.js). */
     const TImage = 0, TVideo = 1, TAudio = 2, TYouTube = 3, TEffect = 4, TText = 5;
 
-    /** @type {number} A number for the names of the client types of the object editor (one per rendering). */
-    let EditTypeSeq = 0;
-
     /** @type {number} Milliseconds after the last committed change before a rebuild of the player. */
     const RebuildMs = 350;
-
-    /** @type {string} Storage key: "hidden" = the tip above the settings was dismissed. */
-    const TipKey = "SysWeaver.MediaEdit.Tip";
 
     /** @type {string} Storage key of the width of the settings pane (Sw.Split). */
     const SplitKey = "SysWeaver.MediaEdit.Split";
@@ -627,6 +621,27 @@
                 }
                 else
                     d.NoSlider = true;
+                //  The variable's own unit and shown scale ("unit": "%", "scale": 100: 0 .. 1 shown as 0 .. 100 %), as every editor of
+                //  effects shows it (a critic saw Opacity 0 to 1 here and 0 to 100 % in the theme editor)
+                if (d.Type === "float" && m.VarScale > 0 && m.VarScale !== 1)
+                    d.Scale = m.VarScale;
+                if (m.VarUnit)
+                    d.Unit = m.VarUnit === "x" ? "×" : m.VarUnit;
+            }
+            if (m.VarGroup)
+                d.Group = m.VarGroup;
+            //  A live control (0 .. 1) in the units it drives ("Inset 8 to 128 px"), as the editors of QuizzWeaver show it; stored as 0 .. 1
+            const cm = m.ControlMap;
+            if (d.Type === "float" && cm && cm.Max > cm.Min && !(cm.Min === 0 && cm.Max === 1 && !cm.Unit)) {
+                d.Lin = [cm.Min, cm.Max];
+                d.Min = cm.Min;
+                d.Max = cm.Max;
+                const span = cm.Max - cm.Min;
+                d.Step = span >= 50 ? 1 : +(span / 100).toPrecision(1);
+                if (cm.Unit)
+                    d.Unit = cm.Unit === "x" ? "×" : cm.Unit;
+                if (d.Desc)
+                    d.Desc = d.Desc.replace(/\s*\([^()]*\.\.[^()]*\)\s*$/, "");
             }
             d.Default = FxToEd(d, def);
             out.push(d);
@@ -652,6 +667,12 @@
             v = v || {};
             return ["x", "y", "z", "w"].slice(0, +d.Conv[3]).map(k => v[k] ?? 0);
         }
+        //  (a live control in the units it drives, see FxDefs; rounded to its step)
+        if (d.Lin && (typeof v === "number")) {
+            const x = d.Lin[0] + (d.Lin[1] - d.Lin[0]) * v;
+            const dec = Math.max(0, -Math.floor(Math.log10(d.Step || 1)));
+            return +x.toFixed(dec);
+        }
         return v;
     }
 
@@ -673,6 +694,8 @@
             ["x", "y", "z", "w"].slice(0, +d.Conv[3]).forEach((k, i) => o[k] = v[i] ?? 0);
             return o;
         }
+        if (d.Lin && (typeof v === "number"))
+            return Math.min(1, Math.max(0, (v - d.Lin[0]) / (d.Lin[1] - d.Lin[0])));
         return v;
     }
 
@@ -856,7 +879,10 @@
             const es = t.EditStack();
             t.UndoB.SetDisabled(!t.UndoStack.length && !(es && es.CanUndo()), _TF("Nothing to undo", "Why the undo button of the media editor is disabled"));
             t.RedoB.SetDisabled(!t.RedoStack.length && !(es && es.CanRedo()), _TF("Nothing to redo", "Why the redo button of the media editor is disabled"));
-            const n = none ? 0 : Object.keys(t.Changed()).length;
+            //  (the rows marked changed: the effect variables are one stored setting, each changed one counts (a critic saw "1 changed" with
+            //  5 changed variables))
+            const marked = !none && t.Ed && t.Ed.E ? t.Ed.E.querySelectorAll(".sw-edit-row.sw-edit-changed").length : 0;
+            const n = none ? 0 : Math.max(marked, Object.keys(t.Changed()).length);
             t.ResetB.SetDisabled(!n || !t.CanEdit, _TF("Every setting has its default", "Why the reset button of the media editor is disabled"));
             //  The heading of the settings
             if (none) {
@@ -1149,6 +1175,9 @@
             t.Player = player;
             MV.CreateChrome(view, () => t.Player, {
                 Stats: true,
+                //  (the live controls are rows of the settings on the right (EffectProgramData ControlMap): no second panel of the same values,
+                //  a critic set one and the other kept its old value)
+                Controls: false,
                 StartHidden: true,
                 //  The name over the picture, as the viewer shows it (not the page title "... - Media editor")
                 Title: () => t.LocalName || MediaName(t.Type, t.Data),
@@ -1372,6 +1401,12 @@
             const ctx = t.Ctx();
             t.RenderedDuration = ctx.Duration;
             const base = Schema(t.Type, ctx);
+            //  (an effect with a variable named like a setting of the player, ex: its own "Speed" and the time line's "Speed": the
+            //  player's says what it is)
+            const fxLabels = new Set(fx.map(d => String(d.Label || "").toLowerCase()));
+            for (const d of base)
+                if ((d.Key === "Speed" || d.Key === "EffectParams.Speed") && fxLabels.has(String(d.Label || "").toLowerCase()))
+                    d.Label = _TF("Playback speed", "Setting in the media editor: the speed of the time line of a media or effect (shown so when the effect has a variable of its own named Speed)");
             t.Defs = t.Type === TEffect ? fx.concat(base) : base.concat(fx);
             t.DefMap = new Map(t.Defs.map(d => [d.Key, d]));
             const keep = t.Side.querySelector(".me-side-scroll");
@@ -1381,200 +1416,54 @@
                 if (keep)
                     keep.scrollTop = top;
             };
-            //  The object editor of the Edit service (the editor of the api pages: copy / paste, drag and drop, undo per member), else
-            //  the plain property grid
+            //  The object editor of the Edit service (Sw.Edit.Defs: copy / paste, drag and drop, undo per member)
             (t.HaveEdit === undefined ? MV.LoadEditor().then(ok => t.HaveEdit = ok) : Promise.resolve(t.HaveEdit)).then(async ok => {
                 if (seq !== t.RenderSeq)
                     return;
-                if (ok)
+                if (ok && Sw.Edit.Defs)
                     await t.RenderEdit();
                 else
-                    t.RenderGrid();
+                    t.Props_.replaceChildren(el("p.sw-muted", { text: _TF("The settings can't be shown: the editor could not be loaded.", "Text shown instead of the settings of the media editor when the object editor could not be loaded") }));
                 if (seq === t.RenderSeq)
                     done();
             });
         }
 
         /**
-         * The settings in a Sw.PropertyEditor (when the Edit service is missing).
-         */
-        RenderGrid() {
-            const t = this;
-            t.EdKind = "grid";
-            const ro = !t.CanEdit;
-            t.Ed = new Sw.PropertyEditor({
-                Defs: t.Defs.map(d => EdDef(d, ro)),
-                Values: t.EdValues(),
-                OnInput: (k, v) => t.Change(k, v, false),
-                OnChange: (k, v) => t.Change(k, v, true),
-            });
-            t.Props_.replaceChildren(t.Ed.E);
-            t.Fx_.textContent = "";
-        }
-
-        /**
-         * The settings in the object editor of the Edit service (Sw.Edit): the definitions become the members of a client type (labels,
-         * groups, units, hints, sliders, enums, css / HDR colors, show rules, row menus), the editor edits a view object of their
-         * values; every change (typed, a slider, a member's Paste / Set default / drop, Sw.Edit's undo) is read back (SyncEdit) and
-         * applied like a change of the grid (Change: live or a rebuild).
+         * The settings in the object editor of the Edit service (Sw.Edit.Defs): every change (typed, a slider, a member's Paste / Set
+         * default / drop, Sw.Edit's undo) is applied like a change of the settings (Change: live while a slider is dragged, else a rebuild).
          * @returns {Promise<void>}
          */
         async RenderEdit() {
             const t = this;
             t.EdKind = "edit";
-            const E = Sw.Edit;
-            const Fl = E.Flags;
-            const members = [];
-            const map = new Map();
-            const vals = t.EdValues();
-            const vm = {};
-            const seq = ++EditTypeSeq;
-            const name = k => "m_" + k.replace(/[^A-Za-z0-9]/g, "_");
             const ro = !t.CanEdit;
-            for (const d of t.Defs) {
-                const base = {
-                    DisplayName: d.Label || d.Key, Summary: d.Desc || null, Group: d.Group || null, Flags: Fl.IsPrimitive | (ro ? Fl.ReadOnly : 0),
-                };
-                if (d.Hint !== undefined)
-                    base.Hint = d.Hint;
+            const defs = t.Defs.map(d => {
+                const o = EdDef(d, ro);
+                //  (a css color of a text style: the editor keeps the css text, with alpha)
+                if (d.Color)
+                    o.Css = true;
                 if (d.Show)
-                    base.HideIf = () => !d.Show(t.Props);
-                if (d.Menu)
-                    base.MenuItems = () => typeof d.Menu === "function" ? d.Menu(d) : d.Menu;
-                const add = (n, m, conv) => {
-                    const mem = Object.assign({}, base, m, { Name: n });
-                    if (m.Flags)
-                        mem.Flags = base.Flags | m.Flags;
-                    members.push(mem);
-                    map.set(n, { Def: d, Conv: conv });
-                    vm[n] = conv.To(vals[d.Key]);
-                };
-                const S = d.Scale && d.Scale !== 1 ? d.Scale : 1;
-                const num = (m, comp) => {
-                    const slider = !d.NoSlider && d.Min !== undefined && d.Max !== undefined;
-                    const isInt = d.Type === "int" && S === 1;
-                    const step = d.Step !== undefined ? d.Step * S : undefined;
-                    return Object.assign({
-                        TypeName: isInt ? "System.Int32" : "System.Double", Flags: slider ? Fl.Slider : 0,
-                        Min: d.Min !== undefined ? String(+(d.Min * S).toFixed(6)) : null, Max: d.Max !== undefined ? String(+(d.Max * S).toFixed(6)) : null,
-                        EditParams: step !== undefined ? String(+step.toFixed(6)) : null, Unit: d.Unit || null,
-                        Default: String(+((comp === undefined ? d.Default : (Array.isArray(d.Default) ? d.Default[comp] : 0)) * S).toFixed(6)),
-                    }, m);
-                };
-                switch (d.Type) {
-                    case "float":
-                    case "int":
-                        add(name(d.Key), num({}), { To: v => typeof v === "number" ? +(v * S).toFixed(6) : v, From: v => typeof v === "number" ? v / S : v });
-                        break;
-                    case "bool":
-                        add(name(d.Key), { TypeName: "System.Boolean", Default: d.Default ? "true" : "false" }, { To: v => !!v, From: v => !!v });
-                        break;
-                    case "enum": {
-                        const opts = d.Options || [];
-                        const clean = s => String(s ?? "").replace(/[<>|]/g, " ");
-                        const di = Math.max(0, opts.findIndex(o => o.Value === d.Default));
-                        add(name(d.Key), {
-                            TypeName: "SysWeaver.MediaEdit.Enum" + seq + "_" + d.Key.replace(/[^A-Za-z0-9]/g, ""), Flags: Fl.IsEnum,
-                            Default: di + ">" + opts.map((o, i) => i + "<" + clean(o.Label) + (o.Hint ? "<" + clean(o.Hint) : "")).join("|"),
-                        }, { To: v => Math.max(0, opts.findIndex(o => o.Value === v)), From: i => (opts[i] || opts[0] || {}).Value });
-                        break;
-                    }
-                    case "string":
-                        add(name(d.Key), { TypeName: "System.String", Flags: d.Multiline ? Fl.Multiline : 0, Default: d.Default || "" }, { To: v => v ?? "", From: v => v ?? "" });
-                        break;
-                    case "color":
-                    case "color4":
-                        if (d.Color)    //  a css color of a text style: the editor keeps the css text (with alpha)
-                            add(name(d.Key), { TypeName: "System.String", Type: "Color:Css:Alpha", Default: colorToCss(d.Default) }, { To: v => colorToCss(v || [0, 0, 0, 0]), From: v => cssToColor(v) });
-                        else if ((d.Default || []).slice(0, 3).every(x => x <= 1)) //  an effect color in 0..1: as hex, like the text colors
-                            add(name(d.Key), { TypeName: "System.String", Type: d.Type === "color4" ? "Color:Hex:Alpha" : "Color:Hex", Default: colorToCss(d.Default || [1, 1, 1]) }, {
-                                To: v => colorToCss(v || [1, 1, 1]), From: v => { const c = cssToColor(v); return d.Type === "color4" ? c : c.slice(0, 3); },
-                            });
-                        else            //  an HDR effect color (above 1): 0..1 floats with an intensity
-                            add(name(d.Key), { TypeName: "System.Single[]", Type: d.Type === "color4" ? "Color:HdrRgba::16" : "Color:HdrRgb::16", Default: JSON.stringify(d.Default || []) }, { To: v => (v || []).slice(), From: v => (v || []).slice() });
-                        break;
-                    case "vec2":
-                    case "vec3":
-                    case "vec4": {
-                        //  A vector: one number per component ("Bg color x"), each with the vector's range
-                        const n = +d.Type[3];
-                        const names = d.Names || ["x", "y", "z", "w"];
-                        for (let i = 0; i < n; ++i)
-                            add(name(d.Key) + "_" + i, num({ DisplayName: (d.Label || d.Key) + " " + names[i] }, i), {
-                                Comp: i, To: v => Array.isArray(v) ? v[i] ?? 0 : 0, From: v => v,
-                            });
-                        break;
-                    }
-                }
-            }
-            const type = { TypeName: "SysWeaver.MediaEdit.Settings" + seq, DisplayName: _TF("Media settings", "Name of the settings object of the media editor"), Flags: Fl.IsObject, Members: members, Asm: "mediaEdit.js" };
-            E.AddType(type);
-            const options = E.Options.CleanMenu.Clone();
-            options.PlainHints = true;
-            options.MarkChanged = true;
-            options.TypeHints = true;
-            options.ReadOnly = ro;
-            options.UndoStack = new E.UndoStack();
-            //  The side by side layout (name | value) in the settings pane, the stacked one on phones (the pane is narrower than the
-            //  editor's own switch width)
-            const ed = new E(type, window.matchMedia("(max-width: 760px)").matches ? "Mobile" : "Desktop", options);
-            t.EditMap = map;
-            t.VM = vm;
-            t.VMLast = {};
-            for (const k of Object.keys(vm))
-                t.VMLast[k] = JSON.stringify(vm[k]);
-            await ed.SetObject(vm);
-            t.Ed = ed;
-            ed.Element.classList.add("me-edit");
-            ed.Element.addEventListener("EditChange", () => t.SyncEdit());
-            options.UndoStack.OnChange(() => {
-                t.SyncEdit();
-                t.UpdateChrome();
+                    o.Show = () => d.Show(t.Props);
+                return o;
             });
-            //  How to reach the member actions (the framework editor's menu, copy / paste, drag and drop)
-            const touch = window.matchMedia("(hover: none)").matches;
-            /* SwWeb:allow ux-tip-7 (one tip above the whole settings editor, not a text per row) */
-            const tipTouch = _TF("Long press a setting's name to reset, copy or paste it.", "Tip above the settings of the media editor on touch screens");
-            /* SwWeb:allow ux-tip-7 (one tip above the whole settings editor, not a text per row) */
-            const tipMouse = _TF("Right click a setting to reset, copy or paste it; drag its name onto another setting to copy the value.", "Tip above the settings of the media editor");
-            //  Shown until dismissed (remembered)
-            let tip = null;
-            if (!ro && Sw.Storage.Get(TipKey) !== "hidden") {
-                const close = new Sw.Button({
-                    Icon: "close", Kind: "ghost", Small: true, Title: _TF("Hide this tip", "Tool tip of the button that hides the tip above the settings of the media editor"),
-                    OnClick: () => {
-                        Sw.Storage.Set(TipKey, "hidden");
-                        tip.remove();
-                    },
-                });
-                tip = el("div.me-edit-tip", null, el("span", { text: touch ? tipTouch : tipMouse }), close.E);
-            }
-            t.Props_.replaceChildren(...[tip, ed.Element].filter(x => x));
+            const ed = new Sw.Edit.Defs({
+                Defs: defs, Values: t.EdValues(), ReadOnly: ro, Tip: true,
+                //  The side by side layout (name | value) in the settings pane, the stacked one on phones
+                Layout: window.matchMedia("(max-width: 760px)").matches ? "Mobile" : "Desktop",
+                OnInput: (k, v) => t.Change(k, v, false),
+                OnChange: (k, v) => {
+                    t.Change(k, v, true);
+                    t.UpdateChrome();
+                },
+            });
+            t.Ed = ed;
+            t.Props_.replaceChildren(ed.E);
             t.Fx_.textContent = "";
-        }
-
-        /**
-         * Read the view object of the object editor back: every member that changed is applied (Change), so a typed value, a slider, a
-         * member's Paste / Set default / drop and Sw.Edit's own undo / redo all reach the player.
-         */
-        SyncEdit() {
-            const t = this;
-            if (t.EdKind !== "edit" || !t.VM)
-                return;
-            const vm = t.Ed.Object || t.VM;
-            for (const [n, m] of t.EditMap) {
-                const j = JSON.stringify(vm[n]);
-                if (j === t.VMLast[n])
-                    continue;
-                t.VMLast[n] = j;
-                const d = m.Def;
-                let v = m.Conv.From(vm[n]);
-                if (m.Conv.Comp !== undefined) {
-                    const cur = (t.EdValues()[d.Key] || []).slice();
-                    cur[m.Conv.Comp] = v;
-                    v = cur;
-                }
-                t.Change(d.Key, v, true);
+            await ed.Ready;
+            if (ed.Editor) {
+                ed.Editor.Element.classList.add("me-edit");
+                ed.UndoStack.OnChange(() => t.UpdateChrome());
             }
         }
 
@@ -1583,7 +1472,7 @@
          */
         RefreshValues() {
             const t = this;
-            if (t.EdKind === "grid" && t.Ed)
+            if (t.Ed && t.Ed.Editor)
                 t.Ed.SetValues(t.EdValues());
             else
                 t.RenderProps();
@@ -1595,43 +1484,16 @@
         }
 
         /**
-         * Show / hide the settings that depend on others (Show of the definitions), and the crop note of an effect.
+         * Show / hide the settings that depend on others (Show of the definitions), and the help lines under rows.
          */
         ApplyVisibility() {
             const t = this;
             const cropNote = t.DefMap && t.DefMap.has("$Crop") && t.DefMap.has("Effect") && t.Props.Effect && t.Props.Crop
                 ? _TF("Some effects draw the whole picture. The dashed frame on the player shows what the crop keeps.", "Help under the crop setting of the media editor when an effect is used") : null;
-            if (t.EdKind === "grid" && t.Ed) {
-                for (const d of t.Defs || [])
-                    if (d.Show)
-                        t.Ed.SetVisible(d.Key, !!d.Show(t.Props));
+            if (t.Ed && t.Ed.Editor) {
+                t.Ed.UpdateVisible();
                 if (t.DefMap && t.DefMap.has("$Crop"))
-                    t.Ed.SetHelp("$Crop", cropNote);
-            }
-            else if (t.EdKind === "edit" && t.Ed && t.Ed.MemberMap) {
-                for (const [n, item] of t.Ed.MemberMap) {
-                    const m = t.EditMap.get(n);
-                    if (m && m.Def.Show && item.Hide)
-                        m.Def.Show(t.Props) ? item.Show() : item.Hide();
-                }
-                t.Ed.UpdateGroups && t.Ed.UpdateGroups();
-                //  Help lines under rows (they wrap, unlike the hint line under a name): a definition's Help, the crop notes
-                const note = (n, text) => {
-                    const item = t.Ed.MemberMap.get(n);
-                    if (!item || !item.Row)
-                        return;
-                    let h = item.Row.nextElementSibling && item.Row.nextElementSibling.classList.contains("me-edit-help") ? item.Row.nextElementSibling : null;
-                    if (text && !h)
-                        item.Row.after(h = el("div.me-edit-help", { attrs: { role: "note" } }));
-                    if (h) {
-                        h.textContent = text || "";
-                        h.hidden = !text || item.Row.classList.contains("sw-hide");
-                    }
-                };
-                for (const d of t.Defs || [])
-                    if (d.Help)
-                        note("m_" + d.Key.replace(/[^A-Za-z0-9]/g, "_"), d.Help);
-                note("m__Crop", cropNote || (t.Type === TYouTube && t.Props.Crop ? _TF("The YouTube player is square: this crop (the default) shows its 16:9 picture.", "Help under the crop setting of the media editor for a YouTube video") : null));
+                    t.Ed.SetHelp("$Crop", cropNote || (t.Type === TYouTube && t.Props.Crop ? _TF("The YouTube player is square: this crop (the default) shows its 16:9 picture.", "Help under the crop setting of the media editor for a YouTube video") : null));
             }
             t.UpdateCropFrame();
         }
@@ -1699,8 +1561,6 @@
             const t = this;
             if (!d)
                 return;
-            if (final && t.EdKind !== "edit")
-                t.PushUndo(true, "fx:" + d.Fx);
             const vals = t.FxValues();
             vals[d.Fx] = FxFromEd(d, v);
             const tg = t.FxTarget(true);
@@ -1737,9 +1597,6 @@
                 t.ChangeFx(d, v, final);
                 return;
             }
-            //  The object editor has its own undo of the settings (the bar's Undo uses it first)
-            if (final && t.EdKind !== "edit")
-                t.PushUndo(true, key);
             if (d.Set)
                 d.Set(t.Props, v);
             else
@@ -1936,7 +1793,7 @@
             t.Committed();
         }
 
-        /** @returns {?object} The undo stack of the object editor of the settings (null for the plain grid). */
+        /** @returns {?object} The undo stack of the object editor of the settings (null before it is shown). */
         EditStack() {
             const t = this;
             return t.EdKind === "edit" && t.Ed && t.Ed.UndoStack ? t.Ed.UndoStack : null;

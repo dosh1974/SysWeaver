@@ -10,5 +10,10 @@
         /// </summary>
         public const int MaxImageDuration = 5 * 60;
 
+        /// <summary>
+        /// Maximum number of seconds a sound or video can be set to play in a play list (MediaAudio.Duration)
+        /// </summary>
+        public const int MaxPlayDuration = 60 * 60;
+
     }
 }

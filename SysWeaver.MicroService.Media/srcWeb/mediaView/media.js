@@ -3591,12 +3591,34 @@
                     p.SetControls(c);
                 }
                 const values = typeof p.GetControls === "function" ? p.GetControls() : [];
+                //  A control with a range it stands for (Map: Min, Max, Unit / Format) is shown in that range, as the media editor and
+                //  the apps show it ("Inset 8 to 128 px", not 0.300 "= 44 px"); stored 0 .. 1
+                const rangeOf = d => {
+                    const m = d.Map;
+                    if (!m || typeof m.Min !== "number" || typeof m.Max !== "number" || !(m.Max > m.Min))
+                        return null;
+                    const span = m.Max - m.Min;
+                    const step = Math.pow(10, Math.floor(Math.log10(span / 100)));
+                    let unit = m.Unit || (m.Format ? String(m.Format).replace(/\{0[^}]*\}/g, "").trim() : "");
+                    //  (a multiplier: the sign of the other places)
+                    if (unit === "x")
+                        unit = "×";
+                    return { Min: m.Min, Max: m.Max, Step: step, Unit: unit || undefined, To: v => +(m.Min + span * v).toFixed(6), From: v => Math.max(0, Math.min(1, (v - m.Min) / span)) };
+                };
+                const ranges = new Map(ctlDefs.map(d => [d.Index, rangeOf(d)]));
+                const shown = (d, v) => { const r = ranges.get(d.Index); return r ? r.To(v) : v; };
+                const stored = (i, v) => { const r = ranges.get(i); return r ? r.From(v) : v; };
                 ctlEditor = new Sw.PropertyEditor({
-                    Defs: ctlDefs.map(d => ({ Key: "c" + d.Index, Label: d.Name, Type: "float", Min: 0, Max: 1, Step: 0.001, Default: d.Default, Map: d.Map || undefined, Desc: d.Desc || undefined })),
-                    Values: Object.fromEntries(ctlDefs.map(d => ["c" + d.Index, values[d.Index] ?? d.Default])),
+                    Defs: ctlDefs.map(d => {
+                        const r = ranges.get(d.Index);
+                        return r
+                            ? { Key: "c" + d.Index, Label: d.Name, Type: "float", Min: r.Min, Max: r.Max, Step: r.Step, Unit: r.Unit, Default: r.To(d.Default), Desc: d.Desc || undefined }
+                            : { Key: "c" + d.Index, Label: d.Name, Type: "float", Min: 0, Max: 1, Step: 0.001, Default: d.Default, Map: d.Map || undefined, Desc: d.Desc || undefined };
+                    }),
+                    Values: Object.fromEntries(ctlDefs.map(d => ["c" + d.Index, shown(d, values[d.Index] ?? d.Default)])),
                     ResetButtons: true,
-                    OnInput: (k, v) => setControl(+k.slice(1), v),
-                    OnChange: (k, v) => setControl(+k.slice(1), v),
+                    OnInput: (k, v) => setControl(+k.slice(1), stored(+k.slice(1), v)),
+                    OnChange: (k, v) => setControl(+k.slice(1), stored(+k.slice(1), v)),
                 });
                 //  (a control the effect's code doesn't read: dimmed)
                 for (const d of ctlDefs)

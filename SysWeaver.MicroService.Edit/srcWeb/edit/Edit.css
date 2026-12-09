@@ -301,7 +301,9 @@ textarea.sw-edit-multiline {
     white-space: nowrap;
 }
 
-.sw-edit:not(.sw-edit-units) .sw-edit-suffix {
+/* (shown by the editor that has units: an editor inside another one (ex: the settings of an effect in a list) has its own; a
+   ":not(.sw-edit-units)" on the outer editor hid the units of the inner one) */
+.sw-edit-suffix:not(.sw-edit-units .sw-edit-suffix) {
     display: none;
 }
 
@@ -706,6 +708,8 @@ textarea.sw-edit-multiline {
     overflow-wrap: anywhere;
     /* Secondary to the name by size and the quiet text colour only: no opacity (0.5 gave 2.2:1 in the light theme, UX guide 12,
        4.5:1; hover never happens on touch) */
+    /* (only read: a click on it does not open the menu of the name) */
+    cursor: default;
 }
 
 /* The member description (option Descriptions: the summary on a line of its own under the field in the value cell, the help of
@@ -1091,4 +1095,58 @@ textarea.sw-edit-multiline {
 :where(.sw-edit-desc, .sw-edit-summary, .sw-edit-hintpart, .sw-edit-fielderror, .sw-edit-typeerror) {
     user-select: text;
     -webkit-user-select: text;
+}
+
+/* Sw.Edit.Defs (EditDefs.js): settings edited in the object editor: help / error lines under a row, disabled rows, the tip */
+.sw-edit-defs-help,
+.sw-edit-defs-error {
+    grid-column: 1 / -1;
+    padding: 0 4px var(--sw-space-2, 8px);
+    font-size: var(--sw-text-sm, 0.875rem);
+    color: var(--sw-text-2);
+}
+
+.sw-edit-defs-error {
+    color: var(--sw-danger);
+}
+
+    .sw-edit-defs-help.sw-hide,
+    .sw-edit-defs-error.sw-hide {
+        display: none;
+    }
+
+.sw-edit-defs .sw-edit-row.sw-disabled > .sw-edit-value,
+.sw-edit-defs .sw-edit-row.sw-disabled > .sw-edit-name {
+    opacity: 0.5;
+}
+
+.sw-edit-defs-tip {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--sw-space-2, 8px);
+    margin: 0 0 var(--sw-space-2, 8px);
+    font-size: var(--sw-text-sm, 0.875rem);
+    color: var(--sw-text-2);
+}
+
+    .sw-edit-defs-tip > span {
+        flex: 1;
+    }
+
+/* Settings: the number boxes narrower, so the slider beside the box gets the room */
+.sw-edit-defs .sw-edit {
+    --sw-edit-number-w: 5.5rem;
+}
+
+/* Settings in a narrow place (the variables of an effect under it): the color text shrinks to its hex, so the swatch, the text and the
+   reset stay on one line */
+.sw-edit-defs .sw-edit-color > .sw-edit-colortext {
+    flex: 0 1 7.5rem;
+    min-width: 6rem;
+}
+
+/* (and the slider: the reset button wrapped to a line of its own under the box and slider) */
+.sw-edit-defs .sw-edit-hasslider > .sw-slider {
+    flex: 1 1 4em;
+    min-width: 3.5em;
 }
