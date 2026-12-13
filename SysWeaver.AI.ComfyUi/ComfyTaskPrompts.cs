@@ -155,7 +155,23 @@ namespace SysWeaver.AI
 
             #region Image
 
-            G("FLUX.2", @"flux[_\-.]?2", Negatives.Ignored, """
+            //  Before FLUX.2 (Ideogram 4.6 uses the FLUX.2 VAE)
+            G("Ideogram 4.6", @"ideogram", Negatives.Ignored, """
+                Full sentences of natural language (or a structured JSON caption), in this order: the format and use (ex: "Fashion poster", "Product photo"), the subject, the setting, the placement of the elements, the lighting, then the camera.
+                Name materials and colors precisely; colors can be given as hex values (ex: "tomato #D6402C").
+                Text rendering is a strength: put the exact text in quotes and describe where it goes, its size, font style and color.
+                Weights like "::1" or "(word)" and flags like "--ar" have no effect (they are read as plain words), and negative prompts are ignored: describe what you want instead.
+                When the workflow's magic prompt is on, a short brief is expanded into a detailed caption; when it's off, the prompt is followed as written, so make it a complete brief.
+                For edits give one change per instruction, refer to reference images by number ("image 1") and state what must stay the same.
+                """),
+            //  Before Qwen-Image (Krea 2 uses the Qwen-Image VAE), "krea2" and not "krea", so FLUX.1 Krea isn't matched
+            G("Krea 2", @"krea[_\-.]?2", Negatives.Ignored, """
+                A complete, detailed natural language description (not a tag list): subject, appearance, action, setting, composition and framing, lighting, color palette, and the style or medium (ex: "35mm film photo", "watercolor illustration").
+                About 40-150 words; detailed prompts work best.
+                The turbo model runs without guidance (CFG 1), so negative prompts have no effect: describe what you want instead.
+                Weighting syntax like "(word:1.2)" isn't supported by a standard workflow.
+                """),
+            G("FLUX.2",@"flux[_\-.]?2", Negatives.Ignored, """
                 Natural language prose. Put the most important elements first (earlier words weigh more): Subject + Action + Style + Context.
                 Length: about 30-80 words for most images, up to 150 for complex scenes; don't pad with filler or quality tags.
                 Describe what you want positively (ex: "sharp focus throughout" instead of "no blur"); the model ignores negative prompts.
