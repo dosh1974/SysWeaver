@@ -249,7 +249,7 @@ namespace SysWeaver
             {
                 if (DateTime.UtcNow < val.Item1)
                 {
-                    Interlocked.Increment(ref HitCount);
+                    HitCount.Increment();
                     return val.Item2;
                 }
             }
@@ -303,7 +303,7 @@ namespace SysWeaver
             {
                 if (DateTime.UtcNow < val.Item1)
                 {
-                    Interlocked.Increment(ref HitCount);
+                    HitCount.Increment();
                     return val.Item2;
                 }
             }
@@ -360,7 +360,7 @@ namespace SysWeaver
             {
                 if (DateTime.UtcNow < val.Item1)
                 {
-                    Interlocked.Increment(ref HitCount);
+                    HitCount.Increment();
                     return val.Item2;
                 }
             }
@@ -421,7 +421,7 @@ namespace SysWeaver
                     //  A running update is waited for (and retried if it fails) by the internal method
                     if ((!waitUntilReady) || (task == null) || task.IsCompletedSuccessfully)
                     {
-                        Interlocked.Increment(ref HitCount);
+                        HitCount.Increment();
                         return ValueTask.FromResult(((task != null) && task.IsCompletedSuccessfully) ? task.Result : val.Item2);
                     }
                 }
@@ -458,7 +458,7 @@ namespace SysWeaver
                     //  A running update is waited for (and retried if it fails) by the internal method
                     if ((!waitUntilReady) || (task == null) || task.IsCompletedSuccessfully)
                     {
-                        Interlocked.Increment(ref HitCount);
+                        HitCount.Increment();
                         return ValueTask.FromResult(((task != null) && task.IsCompletedSuccessfully) ? task.Result : val.Item2);
                     }
                 }
@@ -498,7 +498,7 @@ namespace SysWeaver
                     //  A running update is waited for (and retried if it fails) by the internal method
                     if ((!waitUntilReady) || (task == null) || task.IsCompletedSuccessfully)
                     {
-                        Interlocked.Increment(ref HitCount);
+                        HitCount.Increment();
                         return ValueTask.FromResult(((task != null) && task.IsCompletedSuccessfully) ? task.Result : val.Item2);
                     }
                 }
@@ -537,7 +537,7 @@ namespace SysWeaver
                     //  A running update is waited for (and retried if it fails) by the internal method
                     if ((!waitUntilReady) || (task == null) || task.IsCompletedSuccessfully)
                     {
-                        Interlocked.Increment(ref HitCount);
+                        HitCount.Increment();
                         return ValueTask.FromResult(((task != null) && task.IsCompletedSuccessfully) ? task.Result : val.Item2);
                     }
                 }
@@ -574,7 +574,7 @@ namespace SysWeaver
                     //  A running update is waited for (and retried if it fails) by the internal method
                     if ((!waitUntilReady) || (task == null) || task.IsCompletedSuccessfully)
                     {
-                        Interlocked.Increment(ref HitCount);
+                        HitCount.Increment();
                         return ValueTask.FromResult(((task != null) && task.IsCompletedSuccessfully) ? task.Result : val.Item2);
                     }
                 }
@@ -614,7 +614,7 @@ namespace SysWeaver
                     //  A running update is waited for (and retried if it fails) by the internal method
                     if ((!waitUntilReady) || (task == null) || task.IsCompletedSuccessfully)
                     {
-                        Interlocked.Increment(ref HitCount);
+                        HitCount.Increment();
                         return ValueTask.FromResult(((task != null) && task.IsCompletedSuccessfully) ? task.Result : val.Item2);
                     }
                 }
@@ -650,7 +650,7 @@ namespace SysWeaver
             {
                 if (DateTime.UtcNow < val.Item1)
                 {
-                    Interlocked.Increment(ref HitCount);
+                    HitCount.Increment();
                     return val.Item2;
                 }
             }
@@ -703,7 +703,7 @@ namespace SysWeaver
             {
                 if (DateTime.UtcNow < val.Item1)
                 {
-                    Interlocked.Increment(ref HitCount);
+                    HitCount.Increment();
                     return val.Item2;
                 }
             }
@@ -759,7 +759,7 @@ namespace SysWeaver
             {
                 if (DateTime.UtcNow < val.Item1)
                 {
-                    Interlocked.Increment(ref HitCount);
+                    HitCount.Increment();
                     return val.Item2;
                 }
             }
@@ -821,7 +821,7 @@ namespace SysWeaver
                     //  A running update is waited for (and retried if it fails) by the internal method
                     if ((!waitUntilReady) || (task == null) || task.IsCompletedSuccessfully)
                     {
-                        Interlocked.Increment(ref HitCount);
+                        HitCount.Increment();
                         return ValueTask.FromResult(((task != null) && task.IsCompletedSuccessfully) ? task.Result : val.Item2);
                     }
                 }
@@ -857,7 +857,7 @@ namespace SysWeaver
                     //  A running update is waited for (and retried if it fails) by the internal method
                     if ((!waitUntilReady) || (task == null) || task.IsCompletedSuccessfully)
                     {
-                        Interlocked.Increment(ref HitCount);
+                        HitCount.Increment();
                         return ValueTask.FromResult(((task != null) && task.IsCompletedSuccessfully) ? task.Result : val.Item2);
                     }
                 }
@@ -896,7 +896,7 @@ namespace SysWeaver
                     //  A running update is waited for (and retried if it fails) by the internal method
                     if ((!waitUntilReady) || (task == null) || task.IsCompletedSuccessfully)
                     {
-                        Interlocked.Increment(ref HitCount);
+                        HitCount.Increment();
                         return ValueTask.FromResult(((task != null) && task.IsCompletedSuccessfully) ? task.Result : val.Item2);
                     }
                 }
@@ -934,7 +934,7 @@ namespace SysWeaver
                     //  A running update is waited for (and retried if it fails) by the internal method
                     if ((!waitUntilReady) || (task == null) || task.IsCompletedSuccessfully)
                     {
-                        Interlocked.Increment(ref HitCount);
+                        HitCount.Increment();
                         return ValueTask.FromResult(((task != null) && task.IsCompletedSuccessfully) ? task.Result : val.Item2);
                     }
                 }
@@ -970,7 +970,7 @@ namespace SysWeaver
                     //  A running update is waited for (and retried if it fails) by the internal method
                     if ((!waitUntilReady) || (task == null) || task.IsCompletedSuccessfully)
                     {
-                        Interlocked.Increment(ref HitCount);
+                        HitCount.Increment();
                         return ValueTask.FromResult(((task != null) && task.IsCompletedSuccessfully) ? task.Result : val.Item2);
                     }
                 }
@@ -1009,7 +1009,7 @@ namespace SysWeaver
                     //  A running update is waited for (and retried if it fails) by the internal method
                     if ((!waitUntilReady) || (task == null) || task.IsCompletedSuccessfully)
                     {
-                        Interlocked.Increment(ref HitCount);
+                        HitCount.Increment();
                         return ValueTask.FromResult(((task != null) && task.IsCompletedSuccessfully) ? task.Result : val.Item2);
                     }
                 }
@@ -1277,7 +1277,7 @@ namespace SysWeaver
         public IEnumerable<Stats> GetStats(String system, String prefix = "")
         {
             prefix = prefix ?? "";
-            var h = Interlocked.Read(ref HitCount);
+            var h = HitCount.Value;
             var s = Interlocked.Read(ref SemiHitCount);
             var m = Interlocked.Read(ref MissCount);
             var count = C.Count;
@@ -1308,7 +1308,7 @@ namespace SysWeaver
             out double hitRatio, out double semiHitRatio, out double missRatio,
             out long hitCount, out long semiHitCount, out long missCount, out long size)
         {
-            hitCount = Interlocked.Read(ref HitCount);
+            hitCount = HitCount.Value;
             semiHitCount = Interlocked.Read(ref SemiHitCount);
             missCount = Interlocked.Read(ref MissCount);
             size = C.Count;
@@ -1333,7 +1333,7 @@ namespace SysWeaver
         public void GetStats(
             out long hitCount, out long semiHitCount, out long missCount, out long size)
         {
-            hitCount = Interlocked.Read(ref HitCount);
+            hitCount = HitCount.Value;
             semiHitCount = Interlocked.Read(ref SemiHitCount);
             missCount = Interlocked.Read(ref MissCount);
             size = C.Count;
@@ -1345,7 +1345,7 @@ namespace SysWeaver
         /// </summary>
         public void ResetStats()
         {
-            Interlocked.Exchange(ref HitCount, 0);
+            HitCount.Reset();
             Interlocked.Exchange(ref SemiHitCount, 0);
             Interlocked.Exchange(ref MissCount, 0);
         }
@@ -1606,7 +1606,7 @@ namespace SysWeaver
 
 
 
-        long HitCount;
+        readonly StripedCounter HitCount = new StripedCounter(16);
         long SemiHitCount;
         long MissCount;
 

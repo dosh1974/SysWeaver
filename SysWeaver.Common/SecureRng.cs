@@ -365,6 +365,13 @@ namespace SysWeaver
         /// <returns>An instance that is owned by the caller until disposed</returns>
         public static SecureRng Get()
         {
+            //  The instance this thread returned last (no shared state, no allocation)
+            var t = ThreadInstance;
+            if (t != null)
+            {
+                ThreadInstance = null;
+                return t;
+            }
             var i = Instances;
             if (i.TryPop(out var r))
                 return r;
@@ -412,6 +419,12 @@ namespace SysWeaver
         /// </summary>
         public void Dispose()
         {
+            //  One instance per thread is kept in a thread static (a push to the shared stack allocates a node and every core uses its head)
+            if (ThreadInstance == null)
+            {
+                ThreadInstance = this;
+                return;
+            }
             Instances.Push(this);
         }
 
@@ -591,6 +604,12 @@ namespace SysWeaver
         readonly RandomNumberGenerator Rng = RandomNumberGenerator.Create();
 
         static readonly ConcurrentStack<SecureRng> Instances = new ConcurrentStack<SecureRng>();
+
+        /// <summary>
+        /// The last instance returned on this thread (taken first by <see cref="Get"/>), null if none
+        /// </summary>
+        [ThreadStatic]
+        static SecureRng ThreadInstance;
 
 
 

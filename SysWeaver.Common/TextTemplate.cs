@@ -422,6 +422,60 @@ namespace SysWeaver
         }
 
         /// <summary>
+        /// Get the UTF-8 encoding of the text from the template with the specified replacements (the same bytes as <c>Encoding.UTF8.GetBytes(Get(state, getVars))</c>, without the string).
+        /// </summary>
+        /// <typeparam name="TState">The type of the state</typeparam>
+        /// <param name="state">The state passed to <paramref name="getVars"/></param>
+        /// <param name="getVars">A function that returns the value for the given state and key, if not found return null.
+        /// Called once per variable name (every occurrence of the variable gets that value), use a static lambda to avoid allocating a closure per call.</param>
+        /// <returns>The UTF-8 encoded text (a new array of the exact size)</returns>
+        public Byte[] GetUtf8<TState>(TState state, Func<TState, String, String> getVars)
+            => GetUtf8Core(state, getVars, false, out _);
+
+        /// <summary>
+        /// The same bytes as <see cref="GetUtf8{TState}(TState, Func{TState, string, string})"/>, in a buffer rented with <see cref="ArrayPoolStream.Rent(int)"/>
+        /// (no new array per call): the caller returns it with <see cref="ArrayPoolStream.Return(byte[])"/> when the bytes are no longer used.
+        /// </summary>
+        /// <typeparam name="TState">The type of the state</typeparam>
+        /// <param name="state">The state passed to <paramref name="getVars"/></param>
+        /// <param name="getVars">A function that returns the value for the given state and key, if not found return null.
+        /// Called once per variable name (every occurrence of the variable gets that value), use a static lambda to avoid allocating a closure per call.</param>
+        /// <param name="length">The number of bytes written to the start of the buffer</param>
+        /// <returns>The rented buffer (may be longer than <paramref name="length"/>)</returns>
+        public Byte[] GetUtf8Rented<TState>(TState state, Func<TState, String, String> getVars, out int length)
+            => GetUtf8Core(state, getVars, true, out length);
+
+        Byte[] GetUtf8Core<TState>(TState state, Func<TState, String, String> getVars, bool rent, out int length)
+        {
+            var count = Lookups.Length + Slots.Length;
+            String[] values = null;
+            if (count > 0)
+                values = ArrayPool<String>.Shared.Rent(count);
+            Char[] chars = null;
+            try
+            {
+                var len = count > 0 ? Resolve(values, state, getVars) : StaticLen;
+                chars = ArrayPool<Char>.Shared.Rent(Math.Max(1, len));
+                var text = chars.AsSpan(0, len);
+                Build(text, values);
+                var bl = Encoding.UTF8.GetByteCount(text);
+                var bytes = rent ? ArrayPoolStream.Rent(Math.Max(1, bl)) : new Byte[bl];
+                length = Encoding.UTF8.GetBytes(text, bytes);
+                return bytes;
+            }
+            finally
+            {
+                if (chars != null)
+                    ArrayPool<Char>.Shared.Return(chars);
+                if (values != null)
+                {
+                    Array.Clear(values, 0, count);
+                    ArrayPool<String>.Shared.Return(values);
+                }
+            }
+        }
+
+        /// <summary>
         /// Append the text from the template with the specified replacements to a string builder (the same text as <see cref="Get{TState}(TState, Func{TState, string, string})"/>, without creating a string).
         /// </summary>
         /// <typeparam name="TState">The type of the state</typeparam>

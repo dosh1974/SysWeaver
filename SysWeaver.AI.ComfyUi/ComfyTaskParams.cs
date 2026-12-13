@@ -36,6 +36,10 @@ namespace SysWeaver.AI
         /// Create a sound (effect) from a text prompt
         /// </summary>
         TextToSound,
+        /// <summary>
+        /// Create a 3D model (ex: a textured glb mesh) from one or more reference images (ex: a picture of the object)
+        /// </summary>
+        ImagesTo3D,
     }
 
     /// <summary>
@@ -484,6 +488,59 @@ namespace SysWeaver.AI
         /// <inheritdoc/>
         [EditDefault(10)]
         public double Duration { get; set; } = 10;
+    }
+
+    /// <summary>
+    /// Parameters for creating a 3D model from one or more reference images (ex: a picture of the object on a plain background).
+    /// At least one file is required.
+    /// The result is the 3D file that the workflow saves (ex: model/gltf-binary, a glb file with the mesh and its textures).
+    /// The <see cref="ComfyParams.Prompt"/> is only used if the workflow has a prompt (most image to 3D models don't).
+    /// </summary>
+    public sealed class ImagesTo3DParams : ComfyParams, IReferenceComfyParams
+    {
+        /// <inheritdoc/>
+        public override ComfyTaskTypes TaskType => ComfyTaskTypes.ImagesTo3D;
+
+        /// <inheritdoc/>
+        protected override void Append(StringBuilder sb)
+        {
+            if (TextureSize > 0)
+                sb.Append(", texture ").Append(TextureSize);
+            if (FaceCount > 0)
+                sb.Append(", ").Append(FaceCount).Append(" faces");
+            if (!RemoveBackground)
+                sb.Append(", keep background");
+        }
+
+        /// <summary>
+        /// The reference images (at least one, ex: a picture of the object), in the order of the "Load Image" nodes of the workflow (ordered by node id).
+        /// Files with data are uploaded, files without data (links) are downloaded by the server from the url in Name.
+        /// </summary>
+        public MemoryFile[] Files { get; set; }
+
+        /// <summary>
+        /// The size in pixels of the (square) textures, ex: 2048 or 4096, 0 to use the workflow default.
+        /// Only respected if the workflow has a texture size (an input named "texture_size" / "texture_resolution", or a node annotated "$TextureSize").
+        /// </summary>
+        [EditDefault(0)]
+        [EditRange(0, 16384)]
+        public int TextureSize { get; set; }
+
+        /// <summary>
+        /// The (maximum) number of faces of the mesh, ex: 100000, 0 to use the workflow default.
+        /// Only respected if the workflow has a face count (an input named "target_face_count" / "face_count" / "max_faces", or a node annotated "$FaceCount").
+        /// </summary>
+        [EditDefault(0)]
+        [EditRange(0, 100000000)]
+        public int FaceCount { get; set; }
+
+        /// <summary>
+        /// If true, the background of the reference image is removed before the model is created (use false if the image already has a transparent or plain background).
+        /// Only respected if the workflow has a background removal option (a boolean or switch titled "remove background", or a node annotated "$RemoveBackground").
+        /// Note that this value is always sent.
+        /// </summary>
+        [EditDefault(true)]
+        public bool RemoveBackground { get; set; } = true;
     }
 
 }

@@ -100,10 +100,21 @@ namespace SysWeaver.Net
         }
 
         /// <summary>
-        /// Dispose <see cref="Custom"/> if it's disposable.
+        /// Dispose <see cref="Custom"/> if it's disposable (and return a request body kept by the server's cache key look up).
         /// </summary>
         public virtual void Dispose()
         {
+            if (ApiBodyRead)
+            {
+                //  A body kept by the server's cache key look up (not taken by an invoker), unless Custom was replaced since (then disposed below)
+                ApiBodyRead = false;
+                if (Custom is Byte[] b)
+                {
+                    Custom = null;
+                    ArrayPoolStream.Return(b);
+                    return;
+                }
+            }
             var c = Custom as IDisposable;
             if (c != null)
                 c.Dispose();
@@ -345,6 +356,48 @@ namespace SysWeaver.Net
         internal bool ApiAcceptRead;
 
         /// <summary>
+        /// The request body read by the POST cache key of <see cref="ApiHttpEntry.PrepareCacheKey(HttpServerRequest)"/> (the server's lookup), kept for the invoker:
+        /// a buffer rented using <see cref="ArrayPoolStream.Rent(int)"/> (null for an empty body), <see cref="ApiBodyLength"/> bytes. Only valid if <see cref="ApiBodyRead"/> is true.
+        /// Kept in <see cref="Custom"/> (no field of its own: every request object would grow), taken by the invoker (<see cref="TakeApiBody"/>) before the api is called,
+        /// else returned to the pool when the request is disposed (a cache hit: no object per request for the body).
+        /// </summary>
+        internal Byte[] ApiBody => ApiBodyRead ? Custom as Byte[] : null;
+
+        /// <summary>
+        /// The number of bytes in <see cref="ApiBody"/>.
+        /// </summary>
+        internal int ApiBodyLength;
+
+        /// <summary>
+        /// True if the request body was read into <see cref="ApiBody"/> (the input stream is consumed).
+        /// </summary>
+        internal bool ApiBodyRead;
+
+        /// <summary>
+        /// Keep the request body read by the cache key (the ownership of the buffer is transferred to the request).
+        /// </summary>
+        /// <param name="body">The body</param>
+        internal void SetApiBody(ApiIoParams.RentedBody body)
+        {
+            Custom = body.Buffer;
+            ApiBodyLength = body.Length;
+            ApiBodyRead = true;
+        }
+
+        /// <summary>
+        /// Take the request body read by the cache key (only if <see cref="ApiBodyRead"/> is true), the caller returns it (see <see cref="ApiIoParams.RentedBody.Return"/>).
+        /// </summary>
+        /// <returns>The body (default for an empty body)</returns>
+        internal ApiIoParams.RentedBody TakeApiBody()
+        {
+            var b = new ApiIoParams.RentedBody(ApiBody, ApiBodyLength);
+            Custom = null;
+            ApiBodyLength = 0;
+            ApiBodyRead = false;
+            return b;
+        }
+
+        /// <summary>
         /// The Content-Encoding header as read by the POST cache key of <see cref="ApiHttpEntry.GetCacheKey(HttpServerRequest)"/>, reused (and released) when the body is deserialized,
         /// so the header is read once per cached API POST. Only valid if <see cref="ApiContentRead"/> is true.
         /// </summary>
@@ -361,15 +414,49 @@ namespace SysWeaver.Net
         /// </summary>
         internal bool ApiContentRead;
 
+        /// <summary>
+        /// Set by the server to the api it invokes when the response isn't stored in the request cache: the result of that api (only) may then be serialized
+        /// into a pooled buffer (<see cref="ApiRentedOutput"/>) that is returned to the pool when the response has been written (see <see cref="HttpRequestData"/>).
+        /// Cleared when used, an api invoked from code (<see cref="ApiHttpEntry.InvokeAsync"/>) never uses it.
+        /// </summary>
+        internal ApiHttpEntry ApiPooledEntry;
 
-        NameValueCollection IQP;
-        IReadOnlyDictionary<String, String> IqpL;
+        /// <summary>
+        /// The pooled buffer that the api result was serialized into (see <see cref="ApiPooledEntry"/>), taken (and owned) by the <see cref="HttpRequestData"/> of the response.
+        /// </summary>
+        internal Byte[] ApiRentedOutput;
+
+
+        /// <summary>
+        /// The state that few requests use, in a separate object (created on first use) so that every request object is smaller (ex: 48 bytes less per request)
+        /// </summary>
+        sealed class RequestExtras
+        {
+            public NameValueCollection Iqp;
+            public IReadOnlyDictionary<String, String> IqpL;
+            public String ProxyIp;
+            public String ClientKey;
+            public PeriodicCancellationTokenSource Ts;
+            public volatile ConcurrentDictionary<String, Object> CustomData;
+            public ConcurrentDictionary<String, Object> Data;
+        }
+
+        volatile RequestExtras Extras;
+
+        RequestExtras GetExtras()
+        {
+            var e = Extras;
+            if (e != null)
+                return e;
+            e = new RequestExtras();
+            return Interlocked.CompareExchange(ref Extras, e, null) ?? e;
+        }
 
         /// <summary>
         /// Parse (on first use) and return the query parameters (from <see cref="RawUrl"/>).
         /// URL encoded characters in the names and values are decoded.
         /// </summary>
-        public NameValueCollection QueryParameters => IQP ?? (IQP = GetQueryParameters());
+        public NameValueCollection QueryParameters => Extras?.Iqp ?? (GetExtras().Iqp = GetQueryParameters());
 
         NameValueCollection GetQueryParameters()
         {
@@ -384,7 +471,7 @@ namespace SysWeaver.Net
         /// Parse and return a query parameter dictionary (keys are all lowercase), if a key occurs multiple times the values are comma separated, if keys only differ in case the last one is used.
         /// URL encoded characters in the values are decoded.
         /// </summary>
-        public IReadOnlyDictionary<String, String> QueryParamsLowercase => IqpL ?? (IqpL = HttpServerTools.GetQueryParamsLowerKey(QueryParameters));
+        public IReadOnlyDictionary<String, String> QueryParamsLowercase => Extras?.IqpL ?? (GetExtras().IqpL = HttpServerTools.GetQueryParamsLowerKey(QueryParameters));
 
 
 
@@ -554,7 +641,7 @@ namespace SysWeaver.Net
             get
             {
                 ResolveClientIp();
-                return LazyProxyIp != null;
+                return Extras?.ProxyIp != null;
             }
         }
 
@@ -566,20 +653,17 @@ namespace SysWeaver.Net
             get
             {
                 ResolveClientIp();
-                return LazyProxyIp;
+                return Extras?.ProxyIp;
             }
         }
 
         String LazyClientIp;
-        String LazyProxyIp;
 
         /// <summary>
         /// The address key of the client (<see cref="HttpIpRateLimiters.GetKey(string)"/>: the address, or the /64 network of an IPv6 address),
         /// computed once per request (the rate limiters, the intrusion detection and the probe trap all use it)
         /// </summary>
-        public String ClientKey => LazyClientKey ??= HttpIpRateLimiters.GetKey(GetIpAddress());
-
-        String LazyClientKey;
+        public String ClientKey => Extras?.ClientKey ?? (GetExtras().ClientKey = HttpIpRateLimiters.GetKey(GetIpAddress()));
 
         /// <summary>
         /// True if the client used https: the connection is https, or the connection comes from a trusted proxy (<see cref="HttpServerBaseParams.TrustedProxies"/>)
@@ -591,9 +675,12 @@ namespace SysWeaver.Net
             {
                 if (Prefix?.StartsWith("https:", StringComparison.OrdinalIgnoreCase) ?? false)
                     return true;
-                var peer = GetIP();
+                //  Without trusted proxies the connection address isn't needed (reading it creates the connection info object of an ASP.NET Core request)
                 var server = Server;
-                if ((peer == null) || (server == null) || !server.IsTrustedProxy(peer))
+                if ((server == null) || !server.HaveTrustedProxies)
+                    return false;
+                var peer = GetIP();
+                if ((peer == null) || !server.IsTrustedProxy(peer))
                     return false;
                 var xfp = GetReqHeader("X-Forwarded-Proto");
                 if (String.IsNullOrWhiteSpace(xfp))
@@ -655,7 +742,7 @@ namespace SysWeaver.Net
                 LazyClientIp = IpText(peer);
                 return;
             }
-            LazyProxyIp = IpText(peer);
+            GetExtras().ProxyIp = IpText(peer);
             LazyClientIp = IpText(client);
         }
 
@@ -742,7 +829,9 @@ namespace SysWeaver.Net
         /// </summary>
         protected void OnDispose()
         {
-            Interlocked.Exchange(ref Ts, null)?.Dispose();
+            var e = Extras;
+            if (e != null)
+                Interlocked.Exchange(ref e.Ts, null)?.Dispose();
         }
 
         /// <summary>
@@ -752,25 +841,24 @@ namespace SysWeaver.Net
         /// <returns>The cancellation token</returns>
         public CancellationToken GetRequestCancellationToken()
         {
-            var ts = Ts;
+            var ts = Extras?.Ts;
             if (ts != null)
                 return ts.Token;
             lock (this)
             {
-                ts = Ts;
+                var e = GetExtras();
+                ts = e.Ts;
                 if (ts != null)
                     return ts.Token;
                 ts = new PeriodicCancellationTokenSource(IsDead, 250);
-                Ts = ts;
+                e.Ts = ts;
             }
             return ts.Token;
         }
 
-        PeriodicCancellationTokenSource Ts;
 
 
 
-        volatile ConcurrentDictionary<String, Object> InternalCustomData;
 
         /// <summary>
         /// A dictionary that can be used for storing request data (to pass between functions etc), thread safe, created on first use.
@@ -779,16 +867,17 @@ namespace SysWeaver.Net
         {
             get
             {
-                var t = InternalCustomData;
+                var t = Extras?.CustomData;
                 if (t != null)
                     return t;
                 lock (this)
                 {
-                    t = InternalCustomData;
+                    var e = GetExtras();
+                    t = e.CustomData;
                     if (t != null)
                         return t;
                     t = new ConcurrentDictionary<string, object>(StringComparer.Ordinal);
-                    InternalCustomData = t;
+                    e.CustomData = t;
                 }
                 return t;
             }
@@ -899,22 +988,22 @@ namespace SysWeaver.Net
         {
             get
             {
-                var d = InternalData;
-                if (d != null) 
-                    return d;    
+                var d = Extras?.Data;
+                if (d != null)
+                    return d;
                 lock (this)
                 {
-                    d = InternalData;
+                    var e = GetExtras();
+                    d = e.Data;
                     if (d != null)
                         return d;
                     d = new ConcurrentDictionary<string, object>(StringComparer.Ordinal);
-                    InternalData = d;
+                    e.Data = d;
                     return d;
                 }
             }
         }
 
-        ConcurrentDictionary<String, Object> InternalData;
 
         #region Data References
 

@@ -549,7 +549,7 @@ namespace SysWeaver.Net
                     continue;
                 var a = e.Auth;
                 r.Found = true;
-                r.Auth = a == null ? null : String.Join(", ", a);
+                r.Auth = e.AuthText;
                 r.Allowed = (a == null) || ((session != null) && session.IsValid(a));
             }
             return res;

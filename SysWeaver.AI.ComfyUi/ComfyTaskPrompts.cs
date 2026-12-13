@@ -376,6 +376,7 @@ namespace SysWeaver.AI
             ComfyTaskTypes.TextToMusic => "creates music from a text prompt (the style) and lyrics (supplied separately)",
             ComfyTaskTypes.TextToSpeech => "creates speech from a text (the text to speak)",
             ComfyTaskTypes.TextToSound => "creates a sound (effect) from a text prompt",
+            ComfyTaskTypes.ImagesTo3D => "creates a 3D model (a textured mesh) from one or more reference images of an object",
             _ => "creates media",
         };
 
@@ -425,6 +426,10 @@ namespace SysWeaver.AI
                 Use the duration (if known) to describe how much happens.
                 No music or speech unless asked for. Keep it short and concrete.
                 """,
+            ComfyTaskTypes.ImagesTo3D => """
+                The reference image defines the object, so the output prompt only describes the object briefly (what it is, its material and colors) and any wanted changes to its shape or surface.
+                Describe a single object, not a scene: no background, lighting, camera or composition.
+                """,
             _ => "",
         };
 
@@ -438,6 +443,7 @@ namespace SysWeaver.AI
                 ComfyTaskTypes.TextToVideo or ComfyTaskTypes.ImagesToVideo => "video",
                 ComfyTaskTypes.TextToMusic => "music",
                 ComfyTaskTypes.TextToSpeech => "speech",
+                ComfyTaskTypes.ImagesTo3D => "3D model",
                 _ => "sound",
             };
             var sb = new StringBuilder();

@@ -69,6 +69,14 @@ namespace SysWeaver.AI
         public Task<ComfyResult> TextToSound(TextToSoundParams p, CancellationToken cancel = default) => RunTask(p, cancel);
 
         /// <summary>
+        /// Create a 3D model (ex: a textured glb mesh) from one or more reference images (ex: a picture of the object)
+        /// </summary>
+        /// <param name="p">The parameters, at least one file is required</param>
+        /// <param name="cancel">Optional cancellation token</param>
+        /// <returns>The 3D model (ex: model/gltf-binary), or an error (Error is set)</returns>
+        public Task<ComfyResult> ImagesTo3D(ImagesTo3DParams p, CancellationToken cancel = default) => RunTask(p, cancel);
+
+        /// <summary>
         /// Run a task using the workflow named in the parameters, or the default workflow for the task.
         /// Errors are returned as a result with Error set, cancellation throws an OperationCanceledException.
         /// </summary>
@@ -160,7 +168,7 @@ namespace SysWeaver.AI
                 if (p is IReferenceComfyParams r)
                 {
                     var files = r.Files?.Where(x => x != null).ToArray() ?? [];
-                    if ((files.Length == 0) && ((type == ComfyTaskTypes.ImagesToImage) || (type == ComfyTaskTypes.ImagesToVideo)))
+                    if ((files.Length == 0) && ((type == ComfyTaskTypes.ImagesToImage) || (type == ComfyTaskTypes.ImagesToVideo) || (type == ComfyTaskTypes.ImagesTo3D)))
                         return new ComfyResult($"At least one file is required for {type}!", wfName, seed);
                     if (tw.Targets.TryGetValue(ComfyTaskWorkflow.PFiles, out var fl))
                     {
@@ -183,8 +191,27 @@ namespace SysWeaver.AI
                     Set(ComfyTaskWorkflow.PLyrics, _ => m.Lyrics);
                 if ((p is TextToSpeechParams s) && (s.Voice != null))
                     Set(ComfyTaskWorkflow.PVoice, _ => s.Voice);
+                if (p is ImagesTo3DParams m3)
+                {
+                    if (m3.TextureSize > 0)
+                        Set(ComfyTaskWorkflow.PTextureSize, _ => (long)m3.TextureSize);
+                    if (m3.FaceCount > 0)
+                        Set(ComfyTaskWorkflow.PFaceCount, _ => (long)m3.FaceCount);
+                    Set(ComfyTaskWorkflow.PRemoveBackground, _ => m3.RemoveBackground);
+                }
+                //  A unique file name prefix (to find the file in the ComfyUI history), ex: "3d/sw_0f1e2d.."
+                String outputPrefix = null;
+                var pt = tw.OutputPrefixTarget;
+                if (pt != null)
+                {
+                    outputPrefix = String.Concat(tw.OutputPrefixFolder, "sw_", Guid.NewGuid().ToString("N"));
+                    values.Add((pt.Tag, pt.Input, outputPrefix));
+                }
                 Msg?.AddMessage(MessageLevels.Debug, $"{MsgPrefix}{type} using workflow {wfName.ToQuoted()} ({wf.Name.ToQuoted()} on the server): {p}");
                 var data = await ExecuteCore(cancel, wf, values, WriteTaskValues, x => ComfyUiJson.ReadBytes(x, tw.OutputTag), true).ConfigureAwait(false);
+                //  ComfyUI-Connect only returns some kinds of files (ex: not 3D models), get the file that the run saved from the ComfyUI history
+                if (((data == null) || (data.Length == 0)) && (outputPrefix != null))
+                    data = await GetSavedOutput(outputPrefix, cancel).ConfigureAwait(false);
                 if ((data == null) || (data.Length == 0))
                 {
                     var error = await GetNoOutputError(wfName, wf, cancel).ConfigureAwait(false);
@@ -497,6 +524,11 @@ namespace SysWeaver.AI
         public IReadOnlyList<String> TextToSoundWorkflows => GetWorkflows(ComfyTaskTypes.TextToSound);
 
         /// <summary>
+        /// The names of the images to 3D workflows (alphabetical order)
+        /// </summary>
+        public IReadOnlyList<String> ImagesTo3DWorkflows => GetWorkflows(ComfyTaskTypes.ImagesTo3D);
+
+        /// <summary>
         /// The default text to image workflow (used when <see cref="ComfyParams.Workflow"/> is null).
         /// Defaults to the first in alphabetical order, set to null to restore that.
         /// </summary>
@@ -537,6 +569,12 @@ namespace SysWeaver.AI
         /// Defaults to the first in alphabetical order, set to null to restore that.
         /// </summary>
         public String DefaultTextToSound { get => GetDefaultWorkflow(ComfyTaskTypes.TextToSound); set => SetDefaultWorkflow(ComfyTaskTypes.TextToSound, value); }
+
+        /// <summary>
+        /// The default images to 3D workflow (used when <see cref="ComfyParams.Workflow"/> is null).
+        /// Defaults to the first in alphabetical order, set to null to restore that.
+        /// </summary>
+        public String DefaultImagesTo3D { get => GetDefaultWorkflow(ComfyTaskTypes.ImagesTo3D); set => SetDefaultWorkflow(ComfyTaskTypes.ImagesTo3D, value); }
 
         #endregion//Task workflows
     }

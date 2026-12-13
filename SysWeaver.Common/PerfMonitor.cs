@@ -4,6 +4,8 @@ using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Threading;
 
 namespace SysWeaver
@@ -35,6 +37,14 @@ namespace SysWeaver
         /// Globally enable/disable all performance monitors (process wide), when false no measurements are made and enumerating returns nothing
         /// </summary>
         public static bool EnableAny = true;
+
+        /// <summary>
+        /// On by default (process wide, set it at start up: an entry keeps the mode it was created with): count the measurements in progress per processor slot instead of in one counter shared by all threads.
+        /// A shared counter is written twice by every measurement on every core (a contended cache line: 16 threads in the api pipeline benchmark, 7.5M req/s shared, 10.2M striped, 13.0M without monitoring).
+        /// <see cref="IPerfEntry.InProgress"/> is exact in both modes, but when striped <see cref="IPerfEntry.MaxConcurrency"/> is the highest value seen when the statistics were read (a sample, not the exact peak).
+        /// Set to false before the entries are created to get the exact peak.
+        /// </summary>
+        public static bool StripedConcurrency = true;
 
 
         /// <summary>
@@ -423,8 +433,16 @@ namespace SysWeaver
         internal PerfMesurement(PerfTrackerEntry e)
         {
             E = e;
-            int inp = Interlocked.Increment(ref e.InProgress);
-            InterlockedEx.Max(ref e.MaxConcurrency, inp);
+            if (e.Striped)
+            {
+                Interlocked.Increment(ref e.GetSlot().InProgress);
+            }
+            else
+            {
+                var c = e.Concurrency;
+                int inp = Interlocked.Increment(ref c.InProgress);
+                InterlockedEx.Max(ref c.MaxConcurrency, inp);
+            }
             Tc = Stopwatch.GetTimestamp();
         }
 
@@ -449,14 +467,28 @@ namespace SysWeaver
                 return;
             var tc = Stopwatch.GetTimestamp();
             var took = tc - Tc;
-            Interlocked.Decrement(ref e.InProgress);
-            Interlocked.Add(ref e.Total, took);
-            Interlocked.Increment(ref e.Count);
+            //  The statistics are kept per processor (summed when read), so that concurrent requests on different cores don't write the same cache line
+            ref var s = ref e.GetSlot(out var owned);
+            if (e.Striped)
+                Interlocked.Decrement(ref s.InProgress);
+            else
+                Interlocked.Decrement(ref e.Concurrency.InProgress);
+            if (owned)
+            {
+                //  Only this thread writes the sums of this slot: no locked instruction (readers sum the slots)
+                Volatile.Write(ref s.Total, s.Total + took);
+                Volatile.Write(ref s.Count, s.Count + 1);
+            }
+            else
+            {
+                Interlocked.Add(ref s.Total, took);
+                Interlocked.Increment(ref s.Count);
+            }
             //  The stopwatch time stamp, converted to a DateTime when read (no DateTime.UtcNow per measurement)
-            Interlocked.Exchange(ref e.Last, tc);
-            Interlocked.Exchange(ref e.LastDuration, took);
-            InterlockedEx.Max(ref e.Max, took);
-            InterlockedEx.Min(ref e.Min, took);
+            Volatile.Write(ref s.Last, tc);
+            Volatile.Write(ref s.LastDuration, took);
+            InterlockedEx.Max(ref s.Max, took);
+            InterlockedEx.Min(ref s.Min, took);
         }
         readonly long Tc;
         readonly PerfTrackerEntry E;
@@ -550,17 +582,117 @@ namespace SysWeaver
             IntName = name;
         }
 
-        internal long Count;
-        internal long Total;
-        internal long LastDuration;
         /// <summary>
-        /// The <see cref="Stopwatch"/> time stamp of the end of the last measurement, 0 if there is none (converted to <see cref="LastExecution"/> by <see cref="Update"/>)
+        /// The statistics of the measurements that ended on one processor (padded to 128 bytes: a slot never shares a cache line with another slot)
         /// </summary>
-        internal long Last;
-        internal int MaxConcurrency;
-        internal int InProgress;
-        internal long Min = long.MaxValue;
-        internal long Max;
+        [StructLayout(LayoutKind.Explicit, Size = 128)]
+        internal struct Slot
+        {
+            [FieldOffset(0)] public long Count;
+            [FieldOffset(8)] public long Total;
+            /// <summary>
+            /// The stopwatch time stamp of the end of the last measurement of the slot, 0 if none
+            /// </summary>
+            [FieldOffset(16)] public long Last;
+            [FieldOffset(24)] public long LastDuration;
+            [FieldOffset(32)] public long Min;
+            [FieldOffset(40)] public long Max;
+            /// <summary>
+            /// The measurements started (minus the ones that ended) on this slot when <see cref="Striped"/> (a measurement may end on another slot, only the sum is meaningful)
+            /// </summary>
+            [FieldOffset(48)] public int InProgress;
+        }
+
+        /// <summary>
+        /// The number of measurements in progress and the max of it, in an object of their own (not on the cache line of the other fields that every measurement reads)
+        /// </summary>
+        [StructLayout(LayoutKind.Explicit, Size = 128)]
+        internal sealed class ConcurrencyCounter
+        {
+            [FieldOffset(64)] public int InProgress;
+            [FieldOffset(68)] public int MaxConcurrency;
+        }
+
+        internal readonly ConcurrencyCounter Concurrency = new ConcurrencyCounter();
+
+        /// <summary>
+        /// True if the measurements in progress are counted per slot (see <see cref="PerfMonitor.StripedConcurrency"/>, read when the entry is created)
+        /// </summary>
+        internal readonly bool Striped = PerfMonitor.StripedConcurrency;
+
+        /// <summary>
+        /// <see cref="SlotCount"/> owned slots, each written by one thread only (<see cref="ThreadStripe.Owned"/>, no locked instruction for the sums),
+        /// then <see cref="SlotCount"/> shared slots (picked per thread with <see cref="ThreadStripe.Get"/>, updated with locked instructions) for the threads without an owned slot.
+        /// </summary>
+        readonly Slot[] Slots = NewSlots();
+
+        static readonly int SlotCount = (int)Math.Min(256, global::System.Numerics.BitOperations.RoundUpToPowerOf2((uint)Math.Max(1, Environment.ProcessorCount)));
+
+        static Slot[] NewSlots()
+        {
+            var s = new Slot[SlotCount * 2];
+            for (int i = 0; i < s.Length; ++i)
+                s[i].Min = long.MaxValue;
+            return s;
+        }
+
+        /// <summary>
+        /// True if a thread may update its owned slot without locked instructions (a 64 bit process: a long is read and written in one go)
+        /// </summary>
+        static readonly bool UseOwnedSlots = IntPtr.Size == 8;
+
+        /// <summary>
+        /// The slot of the current thread (see <see cref="ThreadStripe"/>: threads that run at the same time use different slots, the sums are the same)
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal ref Slot GetSlot() => ref GetSlot(out _);
+
+        /// <summary>
+        /// The slot of the current thread (see <see cref="ThreadStripe"/>: threads that run at the same time use different slots, the sums are the same)
+        /// </summary>
+        /// <param name="owned">True if only the current thread writes the Count, Total, Last, LastDuration, Min and Max of the slot (InProgress is always updated with locked instructions: a measurement may end on another thread)</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal ref Slot GetSlot(out bool owned)
+        {
+            var s = Slots;
+            var n = SlotCount;
+            var o = ThreadStripe.Owned;
+            if (UseOwnedSlots && ((uint)o < (uint)n))
+            {
+                owned = true;
+                return ref s[o];
+            }
+            owned = false;
+            return ref s[n + (ThreadStripe.Get() & (n - 1))];
+        }
+
+        /// <summary>
+        /// The sums of all slots
+        /// </summary>
+        void ReadSlots(out long count, out long total, out long last, out long lastDuration, out long min, out long max)
+        {
+            count = 0;
+            total = 0;
+            last = 0;
+            lastDuration = 0;
+            min = long.MaxValue;
+            max = 0;
+            var s = Slots;
+            for (int i = 0; i < s.Length; ++i)
+            {
+                ref var x = ref s[i];
+                count += Interlocked.Read(ref x.Count);
+                total += Interlocked.Read(ref x.Total);
+                var l = Volatile.Read(ref x.Last);
+                if (l > last)
+                {
+                    last = l;
+                    lastDuration = Volatile.Read(ref x.LastDuration);
+                }
+                min = Math.Min(min, Interlocked.Read(ref x.Min));
+                max = Math.Max(max, Interlocked.Read(ref x.Max));
+            }
+        }
 
 
         public string System => IntSystem;
@@ -603,14 +735,22 @@ namespace SysWeaver
         /// <param name="runningFor">Number of stopwatch ticks since the monitor was created or reset</param>
         internal void Update(long runningFor)
         {
-            var count = Interlocked.Read(ref Count);
-            var total = Interlocked.Read(ref Total);
-            var last = Interlocked.Read(ref Last);
-            var min = Interlocked.Read(ref Min);
-            var max = Interlocked.Read(ref Max);
-            var lastDuration = Interlocked.Read(ref LastDuration);
-            IntInProgress = InProgress;
-            IntMaxConcurrency = MaxConcurrency;
+            ReadSlots(out var count, out var total, out var last, out var lastDuration, out var min, out var max);
+            if (Striped)
+            {
+                //  The sum of the slots, the max is the highest sum read (at least 1 once a measurement was made: it was in progress at some point)
+                int inp = 0;
+                var sl = Slots;
+                for (int i = 0; i < sl.Length; ++i)
+                    inp += Volatile.Read(ref sl[i].InProgress);
+                IntInProgress = inp;
+                InterlockedEx.Max(ref Concurrency.MaxConcurrency, ((inp == 0) && (count > 0)) ? 1 : inp);
+            }
+            else
+            {
+                IntInProgress = Volatile.Read(ref Concurrency.InProgress);
+            }
+            IntMaxConcurrency = Volatile.Read(ref Concurrency.MaxConcurrency);
             IntCount = count;
             var getTicks = PerfMonitor.ToTicks;
             var d = getTicks(total);

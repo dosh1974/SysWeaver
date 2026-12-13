@@ -189,25 +189,36 @@ namespace SysWeaver.Net
         {
             ignore = ignore ?? DefaultIgnoreHeaders;
             var to = Res;
-            var ss = ResHeaderSetters;
-            foreach (var h in headers)
+            //  The cached responses (HttpCacheEntry) use an array: no boxed enumerator per cache hit
+            if (headers is KeyValuePair<String, IReadOnlyList<String>>[] a)
             {
-                var k = h.Key;
-                if (ignore.Contains(k))
-                    continue;
-                var vals = h.Value;
-                var vc = vals.Count;
-                if (vc <= 0)
-                    continue;
-                if (ss.TryGetValue(k, out var set))
-                {
-                    set(to, vals);
-                    continue;
-                }
-                //  A single value doesn't need an array
-                to.Headers[k] = vc == 1 ? new StringValues(vals[0]) : new StringValues(vals.ToArray());
+                foreach (var h in a)
+                    SetResHeader(to, ignore, h);
+            }
+            else
+            {
+                foreach (var h in headers)
+                    SetResHeader(to, ignore, h);
             }
             to.StatusCode = status;
+        }
+
+        static void SetResHeader(HttpResponse to, IReadOnlySet<String> ignore, in KeyValuePair<String, IReadOnlyList<String>> h)
+        {
+            var k = h.Key;
+            if (ignore.Contains(k))
+                return;
+            var vals = h.Value;
+            var vc = vals.Count;
+            if (vc <= 0)
+                return;
+            if (ResHeaderSetters.TryGetValue(k, out var set))
+            {
+                set(to, vals);
+                return;
+            }
+            //  A single value doesn't need an array
+            to.Headers[k] = vc == 1 ? new StringValues(vals[0]) : new StringValues(vals.ToArray());
         }
 
         /// <inheritdoc/>

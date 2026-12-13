@@ -547,14 +547,20 @@ namespace SysWeaver.Net
             if ((owners == null) || (owners.Count <= 0))
                 return [];
             List<Job> removed = null;
-            Job[] mine;
+            List<Job> mine = null;
             lock (Jobs)
             {
                 PruneLocked(DateTime.UtcNow, ref removed);
-                mine = Jobs.Values.Where(x => owners.Contains(x.Owner)).OrderByDescending(x => x.Started).ToArray();
+                //  (a loop: no iterators or closure when the caller has no jobs, the usual case)
+                foreach (var x in Jobs.Values)
+                    if (owners.Contains(x.Owner))
+                        (mine ??= new List<Job>()).Add(x);
             }
             NotifyRemoved(removed);
-            return mine.Select(x => x.Info(false)).ToArray();
+            if (mine == null)
+                return [];
+            //  (OrderByDescending: a stable sort, the same order as before)
+            return mine.OrderByDescending(x => x.Started).Select(x => x.Info(false)).ToArray();
         }
 
         /// <summary>

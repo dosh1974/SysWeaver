@@ -255,6 +255,84 @@ namespace SysWeaver.AI
 
         Uri GetWorkflowUri(String name) => new Uri(EndPoint, "api/connect/workflows/" + Uri.EscapeDataString(name));
 
+        /// <summary>
+        /// Get a file saved by a run from the ComfyUI server (used for outputs that ComfyUI-Connect doesn't return, ex: 3D models).
+        /// The recent history ("/history") is searched for an output file whose name (with the sub folder) starts with the prefix, the file is downloaded using "/view".
+        /// </summary>
+        /// <param name="prefix">The unique file name prefix that the run used, ex: "3d/sw_0f1e2d.."</param>
+        /// <param name="cancel">Cancellation token</param>
+        /// <returns>The file data, null if not found</returns>
+        internal async Task<byte[]> GetSavedOutput(String prefix, CancellationToken cancel)
+        {
+            //  The run just completed, so it's among the latest items (more are searched if other runs completed in between)
+            foreach (var max in (int[])[16, 256])
+            {
+                using var req = new HttpRequestMessage(HttpMethod.Get, new Uri(EndPoint, "history?max_items=" + max.ToString()));
+                if (Auth != null)
+                    req.Headers.Authorization = Auth;
+                using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancel).ConfigureAwait(false);
+                var json = await resp.Content.ReadAsByteArrayAsync(cancel).ConfigureAwait(false);
+                if (!resp.IsSuccessStatusCode)
+                    throw new Exception(String.Concat(MsgPrefix, "Getting the history failed with status ", ((int)resp.StatusCode).ToString(), " (", resp.ReasonPhrase, "): ", Encoding.UTF8.GetString(json, 0, Math.Min(json.Length, 2048))));
+                var f = FindSavedFile(json, prefix);
+                if (f == null)
+                    continue;
+                var (fileName, subFolder, type) = f.Value;
+                var url = String.Concat("view?filename=", Uri.EscapeDataString(fileName), "&subfolder=", Uri.EscapeDataString(subFolder), "&type=", Uri.EscapeDataString(type));
+                using var vreq = new HttpRequestMessage(HttpMethod.Get, new Uri(EndPoint, url));
+                if (Auth != null)
+                    vreq.Headers.Authorization = Auth;
+                using var vresp = await Http.SendAsync(vreq, HttpCompletionOption.ResponseHeadersRead, cancel).ConfigureAwait(false);
+                var data = await vresp.Content.ReadAsByteArrayAsync(cancel).ConfigureAwait(false);
+                if (!vresp.IsSuccessStatusCode)
+                    throw new Exception(String.Concat(MsgPrefix, "Downloading ", fileName.ToQuoted(), " failed with status ", ((int)vresp.StatusCode).ToString(), " (", vresp.ReasonPhrase, ")"));
+                Msg?.AddMessage(MessageLevels.Debug, $"{MsgPrefix}Got {fileName.ToQuoted()} ({data.Length} bytes) from the ComfyUI history");
+                return data;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Find an output file in a ComfyUI history response, ex: { "[prompt id]": { "outputs": { "[node id]": { "3d": [ { "filename": "sw_0f1e_00001.glb", "subfolder": "3d", "type": "output" } ] } } } }
+        /// </summary>
+        /// <param name="history">The history json</param>
+        /// <param name="prefix">The file name prefix (with the sub folder, using '/'), ex: "3d/sw_0f1e"</param>
+        /// <returns>The file name, sub folder and type (to use with "/view"), null if not found</returns>
+        internal static (String FileName, String SubFolder, String Type)? FindSavedFile(byte[] history, String prefix)
+        {
+            using var doc = JsonDocument.Parse(history);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                return null;
+            foreach (var item in doc.RootElement.EnumerateObject())
+            {
+                if ((item.Value.ValueKind != JsonValueKind.Object) || !item.Value.TryGetProperty("outputs", out var outputs) || (outputs.ValueKind != JsonValueKind.Object))
+                    continue;
+                foreach (var node in outputs.EnumerateObject())
+                {
+                    if (node.Value.ValueKind != JsonValueKind.Object)
+                        continue;
+                    foreach (var kind in node.Value.EnumerateObject())
+                    {
+                        if (kind.Value.ValueKind != JsonValueKind.Array)
+                            continue;
+                        foreach (var f in kind.Value.EnumerateArray())
+                        {
+                            if ((f.ValueKind != JsonValueKind.Object) || !f.TryGetProperty("filename", out var fn) || (fn.ValueKind != JsonValueKind.String))
+                                continue;
+                            var fileName = fn.GetString();
+                            var sub = f.TryGetProperty("subfolder", out var sf) && (sf.ValueKind == JsonValueKind.String) ? sf.GetString() : "";
+                            var full = sub.Length > 0 ? String.Concat(sub.Replace('\\', '/').TrimEnd('/'), "/", fileName) : fileName;
+                            if (!full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                                continue;
+                            var type = f.TryGetProperty("type", out var tp) && (tp.ValueKind == JsonValueKind.String) ? tp.GetString() : "output";
+                            return (fileName, sub, type);
+                        }
+                    }
+                }
+            }
+            return null;
+        }
+
         #endregion//Run
 
         #region Workflows

@@ -57,12 +57,14 @@ namespace SysWeaver.Net
         /// <param name="res">The request whose response headers and status code are captured</param>
         /// <param name="data">The response body, must not be modified or released after this call</param>
         /// <param name="localUrl">The local url of the request</param>
-        public HttpCacheEntry(long lastUsed, long expires, String etag, HttpServerRequest res, ReadOnlyMemory<byte> data, String localUrl)
+        /// <param name="headers">The headers to replay on a hit, null for all response headers of <paramref name="res"/> (see HttpServerBase.GetCacheHeaders)</param>
+        public HttpCacheEntry(long lastUsed, long expires, String etag, HttpServerRequest res, KeyValuePair<String, IReadOnlyList<String>>[] headers, ReadOnlyMemory<byte> data, String localUrl)
         {
             LastUsed = lastUsed;
             Expires = expires;
             ETag = etag;
-            Headers = res.AllResHeaders.ToList();
+            //  An array: SetResHeaders loops over it without an enumerator (a List seen as an IEnumerable boxes its enumerator on every cache hit)
+            Headers = headers ?? res.AllResHeaders.ToArray();
             Data = data;
             LocalUrl = localUrl;
             Status = res.GetResStatusCode();

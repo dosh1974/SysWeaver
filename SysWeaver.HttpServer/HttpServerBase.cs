@@ -81,8 +81,8 @@ namespace SysWeaver.Net
         /// </summary>
         protected bool ExternalRootUriFromRequest;
 
-        long CacheHit;
-        long CacheTotal;
+        readonly StripedCounter CacheHit = new StripedCounter();       //  (every cached request changes these: per processor cells)
+        readonly StripedCounter CacheTotal = new StripedCounter();
 
         /// <inheritdoc/>
         public override string ToString() => BaseParams.ToString();
@@ -753,6 +753,36 @@ namespace SysWeaver.Net
         readonly LowAllocConcurrentDictionary<String, UserData> UserSessions = new LowAllocConcurrentDictionary<string, UserData>();
 
 
+
+        /// <summary>
+        /// Remove expired entries from a session cache (at most 100 per call)
+        /// </summary>
+        static void PrunceCache(ConcurrentDictionary<String, HttpCacheEntry> c)
+        {
+            const int maxWork = 100;
+            List<String> remove = null;
+            var nowT = DateTime.UtcNow.Ticks;
+            foreach (var x in c)
+            {
+                if (nowT > x.Value.Expires)
+                {
+                    remove ??= new List<string>();
+                    remove.Add(x.Key);
+                    if (remove.Count >= maxWork)
+                        break;
+                }
+            }
+            if (remove == null)
+                return;
+            foreach (var x in remove)
+            {
+                if (!c.TryRemove(x, out var data))
+                    continue;
+                if (nowT > data.Expires)
+                    continue;
+                c.TryAdd(x, data);
+            }
+        }
 
         static void PrunceCache(LowAllocConcurrentDictionary<String, HttpCacheEntry> c)
         {
@@ -2011,7 +2041,7 @@ namespace SysWeaver.Net
 #endif//DEBUG
 
 
-        readonly MovingAverage RequestStats = new MovingAverage(TimeSpan.FromSeconds(15));
+        readonly StripedMovingAverage RequestStats = new StripedMovingAverage(TimeSpan.FromSeconds(15));     //  (one per processor: every request adds to it)
 
         async Task<bool> HandleLimit(HttpServerRequest data, HttpRateLimiter rateLimiter)
         {
@@ -2139,6 +2169,72 @@ namespace SysWeaver.Net
         }
 
         /// <summary>
+        /// A request cache to look up a key (as chars) in: the global cache or a session cache.
+        /// The lookups are generic over the (struct) implementations, so they are compiled per cache type (no interface calls).
+        /// </summary>
+        interface ICacheMap
+        {
+            /// <summary>
+            /// Get the cache entry of a key
+            /// </summary>
+            /// <param name="key">The cache key</param>
+            /// <param name="ce">The entry if found</param>
+            /// <returns>True if found</returns>
+            bool TryGetValue(ReadOnlySpan<Char> key, out HttpCacheEntry ce);
+        }
+
+        /// <summary>
+        /// The global request cache (<see cref="Cache"/>)
+        /// </summary>
+        readonly struct GlobalCacheMap : ICacheMap
+        {
+            public GlobalCacheMap(LowAllocConcurrentDictionary<String, HttpCacheEntry> cache)
+            {
+                Cache = cache;
+            }
+            readonly LowAllocConcurrentDictionary<String, HttpCacheEntry> Cache;
+
+            /// <inheritdoc/>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public bool TryGetValue(ReadOnlySpan<Char> key, out HttpCacheEntry ce)
+            {
+                var c = Cache;
+                //  (ordinal string keys always have a span lookup)
+                return c.TryGetAlternateLookup<ReadOnlySpan<Char>>(out var lookup)
+                    ? lookup.TryGetValue(key, out ce)
+                    : c.TryGetValue(new String(key), out ce);
+            }
+        }
+
+        /// <summary>
+        /// The cache of a session (<see cref="HttpSession.Cache"/>), null if the session has no cache yet (nothing is found, nothing is created by a lookup)
+        /// </summary>
+        readonly struct SessionCacheMap : ICacheMap
+        {
+            public SessionCacheMap(ConcurrentDictionary<String, HttpCacheEntry> cache)
+            {
+                Cache = cache;
+            }
+            readonly ConcurrentDictionary<String, HttpCacheEntry> Cache;
+
+            /// <inheritdoc/>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public bool TryGetValue(ReadOnlySpan<Char> key, out HttpCacheEntry ce)
+            {
+                var c = Cache;
+                if (c == null)
+                {
+                    ce = null;
+                    return false;
+                }
+                //  (ordinal string keys always have a span lookup)
+                return c.TryGetAlternateLookup<ReadOnlySpan<Char>>(out var lookup)
+                    ? lookup.TryGetValue(key, out ce)
+                    : c.TryGetValue(new String(key), out ce);
+            }
+        }
+
+        /// <summary>
         /// Cache keys up to this length are built on the stack for a lookup
         /// </summary>
         const int MaxStackCacheKey = 1024;
@@ -2147,10 +2243,8 @@ namespace SysWeaver.Net
         /// The same as cache.TryGetValue(MakeCacheKey(key, requestType, accept, method, lang), out ce), with the key built on the stack (or in a pooled buffer)
         /// </summary>
         [SkipLocalsInit]
-        static bool TryGetCached(LowAllocConcurrentDictionary<String, HttpCacheEntry> cache, String key, String requestType, String accept, String method, String lang, out HttpCacheEntry ce)
+        static bool TryGetCached<TCache>(TCache cache, String key, String requestType, String accept, String method, String lang, out HttpCacheEntry ce) where TCache : struct, ICacheMap
         {
-            if (!cache.TryGetAlternateLookup<ReadOnlySpan<Char>>(out var lookup))
-                return cache.TryGetValue(MakeCacheKey(key, requestType, accept, method, lang), out ce);
             accept ??= String.Empty;
             method ??= String.Empty;
             var len = GetCacheKeyLength(key, requestType, accept, method, lang);
@@ -2158,13 +2252,13 @@ namespace SysWeaver.Net
             {
                 Span<Char> b = stackalloc Char[MaxStackCacheKey];
                 WriteCacheKey(b, key, requestType, accept, method, lang);
-                return lookup.TryGetValue(b.Slice(0, len), out ce);
+                return cache.TryGetValue(b.Slice(0, len), out ce);
             }
             var rented = ArrayPool<Char>.Shared.Rent(len);
             try
             {
                 WriteCacheKey(rented, key, requestType, accept, method, lang);
-                return lookup.TryGetValue(rented.AsSpan(0, len), out ce);
+                return cache.TryGetValue(rented.AsSpan(0, len), out ce);
             }
             finally
             {
@@ -2204,24 +2298,18 @@ namespace SysWeaver.Net
         /// a POST key contains the body that is released when the request is invoked, so it can't be written later when the response is saved), else null (see <see cref="MakeApiGetCacheKey"/>).
         /// </summary>
         [SkipLocalsInit]
-        static bool TryGetCachedApi(LowAllocConcurrentDictionary<String, HttpCacheEntry> cache, ApiHttpEntry api, HttpServerRequest request, int keyLen, String requestType, String accept, String method, String lang, long nowT, String etag, out HttpCacheEntry ce, out String cacheKey)
+        static bool TryGetCachedApi<TCache>(TCache cache, ApiHttpEntry api, HttpServerRequest request, int keyLen, String requestType, String accept, String method, String lang, long nowT, String etag, out HttpCacheEntry ce, out String cacheKey) where TCache : struct, ICacheMap
         {
             accept ??= String.Empty;
             method ??= String.Empty;
             var len = keyLen + GetCacheKeyLength(String.Empty, requestType, accept, method, lang);
-            if (!cache.TryGetAlternateLookup<ReadOnlySpan<Char>>(out var lookup))
-            {
-                cacheKey = String.Create(len, (api, request, keyLen, requestType, accept, method, lang), static (span, s) =>
-                    WriteApiCacheKey(span, s.api, s.request, s.keyLen, s.requestType, s.accept, s.method, s.lang));
-                return cache.TryGetValue(cacheKey, out ce) && (nowT < ce.Expires) && ce.ETag.FastEquals(etag);
-            }
             cacheKey = null;
             if (len <= MaxStackCacheKey)
             {
                 Span<Char> b = stackalloc Char[MaxStackCacheKey];
                 b = b.Slice(0, len);
                 WriteApiCacheKey(b, api, request, keyLen, requestType, accept, method, lang);
-                if (lookup.TryGetValue(b, out ce) && (nowT < ce.Expires) && ce.ETag.FastEquals(etag))
+                if (cache.TryGetValue(b, out ce) && (nowT < ce.Expires) && ce.ETag.FastEquals(etag))
                     return true;
                 if (!api.IsGetCacheKey(request))
                     cacheKey = new String(b);
@@ -2232,7 +2320,7 @@ namespace SysWeaver.Net
             {
                 var r = rented.AsSpan(0, len);
                 WriteApiCacheKey(r, api, request, keyLen, requestType, accept, method, lang);
-                if (lookup.TryGetValue(r, out ce) && (nowT < ce.Expires) && ce.ETag.FastEquals(etag))
+                if (cache.TryGetValue(r, out ce) && (nowT < ce.Expires) && ce.ETag.FastEquals(etag))
                     return true;
                 if (!api.IsGetCacheKey(request))
                     cacheKey = new String(r);
@@ -2287,6 +2375,20 @@ namespace SysWeaver.Net
                 await TrackIntrusion(data).ConfigureAwait(false);
         }
 
+        /// <summary>
+        /// Create the text template of a file: only server defined variables (and the generated translation variables) are replaced,
+        /// other "${...}" tokens (ex: javascript template literals) are kept as is.
+        /// </summary>
+        /// <remarks>
+        /// A separate method: as a lambda inside <see cref="HandleCore"/> its closure (this + the variable names) was allocated for every request,
+        /// not only when a template is created.
+        /// </remarks>
+        TextTemplate CreateTextTemplate(String text, LanguageTemplate langTemplate)
+        {
+            var langVarNames = langTemplate == null ? null : ReadOnlyData.Set(StringComparer.Ordinal, langTemplate.Vars.Select(x => x.VarName));
+            return new TextTemplate(text, "${", "}", name => IsTemplateVariable(name) || (langVarNames?.Contains(name) ?? false));
+        }
+
         async Task HandleCore(HttpServerRequest data)
         {
             RequestStats.Add(data.ReqContentLength);
@@ -2318,7 +2420,7 @@ namespace SysWeaver.Net
             }
             //  A sign in older than MaxSignInHours ends (the request goes on as an anonymous one)
             if (MaxSignInTicks > 0)
-                ExpireSignIn(session, DateTime.UtcNow.Ticks);
+                ExpireSignIn(session, CoarseClock.UtcNowTicks);
             rateLimiter = session.RateLimiter;
             if ((rateLimiter != null) && (await HandleLimit(data, rateLimiter).ConfigureAwait(false)))
                 return;
@@ -2529,15 +2631,16 @@ namespace SysWeaver.Net
                 String cacheKeyFull = null;
                 String cacheKeyApiAccept = null;
                 bool cacheKeyApiGet = false;
-                LowAllocConcurrentDictionary<String, HttpCacheEntry> cache = null;
+                //  True if the response is cached in the session (else in the global cache). The session cache is only created when something is saved.
+                bool sessionCache = false;
                 //  The time is only used by the request cache (rcd is never changed from 0 to non zero below)
                 DateTime now = default;
                 long nowT = 0;
                 if (rcd != 0)
                 {
-                    now = DateTime.UtcNow;
+                    now = CoarseClock.UtcNow;     //  (expiry and last use of cache entries: a coarse clock is enough)
                     nowT = now.Ticks;
-                    cache = ((rcd < 0) || isDynamicTemplate) ? session.SaveCache : Cache;
+                    sessionCache = (rcd < 0) || isDynamicTemplate;
                     if (rcd < 0)
                         rcd = -rcd;
                     bool haveKey;
@@ -2551,13 +2654,15 @@ namespace SysWeaver.Net
                         haveKey = apiKeyLen > 0;
                         if (haveKey)
                         {
-                            Interlocked.Increment(ref CacheTotal);
+                            CacheTotal.Increment();
                             cacheKeyType = data.GetType().Name;
                             cacheKeyAccept = data.AcceptEncoding;
                             cacheKeyMethod = data.Method;
                             cacheKeyLang = (useLanguageCache && haveTranslator) ? lang : null;
                             //  The cache key doesn't include the etag, so an entry created from an older version of the source must not be served (it's replaced below)
-                            useCached = TryGetCachedApi(cache, apiEntry, data, apiKeyLen, cacheKeyType, cacheKeyAccept, cacheKeyMethod, cacheKeyLang, nowT, etag, out ce, out cacheKeyFull);
+                            useCached = sessionCache
+                                ? TryGetCachedApi(new SessionCacheMap(session.Cache), apiEntry, data, apiKeyLen, cacheKeyType, cacheKeyAccept, cacheKeyMethod, cacheKeyLang, nowT, etag, out ce, out cacheKeyFull)
+                                : TryGetCachedApi(new GlobalCacheMap(Cache), apiEntry, data, apiKeyLen, cacheKeyType, cacheKeyAccept, cacheKeyMethod, cacheKeyLang, nowT, etag, out ce, out cacheKeyFull);
                             if (!useCached && (cacheKeyFull == null))
                             {
                                 //  A GET key (url \r accept) is written again when the response is saved
@@ -2574,22 +2679,28 @@ namespace SysWeaver.Net
                         haveKey = key.Length > 0;
                         if (haveKey)
                         {
-                            Interlocked.Increment(ref CacheTotal);
+                            CacheTotal.Increment();
                             cacheKeyPart = key;
                             cacheKeyType = data.GetType().Name;
                             cacheKeyAccept = data.AcceptEncoding;
                             cacheKeyMethod = data.Method;
                             cacheKeyLang = (useLanguageCache && haveTranslator) ? lang : null;
                             //  The cache key doesn't include the etag, so an entry created from an older version of the source must not be served (it's replaced below)
-                            useCached = TryGetCached(cache, key, cacheKeyType, cacheKeyAccept, cacheKeyMethod, cacheKeyLang, out ce) && (nowT < ce.Expires) && ce.ETag.FastEquals(etag);
+                            useCached = (sessionCache
+                                    ? TryGetCached(new SessionCacheMap(session.Cache), key, cacheKeyType, cacheKeyAccept, cacheKeyMethod, cacheKeyLang, out ce)
+                                    : TryGetCached(new GlobalCacheMap(Cache), key, cacheKeyType, cacheKeyAccept, cacheKeyMethod, cacheKeyLang, out ce))
+                                && (nowT < ce.Expires) && ce.ETag.FastEquals(etag);
                         }
                     }
                     if (useCached)
                     {
-                        Volatile.Write(ref ce.LastUsed, nowT);     //  (a time stamp for the eviction: no locked exchange needed)
+                        //  A time stamp for the eviction (no locked exchange needed). The coarse clock changes every ~16 ms: only a changed time is written,
+                        //  so parallel hits of an entry don't take the cache line that they all read (status, headers, data)
+                        if (Volatile.Read(ref ce.LastUsed) != nowT)
+                            Volatile.Write(ref ce.LastUsed, nowT);
                         using (TrackSendCached.Track())
                             await ce.SendCached(data, isHead).ConfigureAwait(false);
-                        Interlocked.Increment(ref CacheHit);
+                        CacheHit.Increment();
                         return;
                     }
                     if (!haveKey)
@@ -2610,7 +2721,7 @@ namespace SysWeaver.Net
                 if (langTemplate != null)
                 {
                     if (haveTemplate)
-                        vars = GetVars(true, data);
+                        vars = GetRequestVars(true, data);
                     //  The translations are cached per language, the variables inside of them are substituted per request
                     langVars = SubstituteTranslationVars(await langTemplate.LangVars.GetOrUpdateAsync(lang, TranslationVarsFunc, langTemplate).ConfigureAwait(false), vars);
                 }
@@ -2660,12 +2771,26 @@ namespace SysWeaver.Net
                 if ((mime != null) && (!mime.FastEquals(orgMime)))
                     data.SetResMime(mime);
 
+                //  An api response that isn't stored in the request cache may be serialized into a pooled buffer (returned when i is disposed, after the response was written).
+                //  rcd is never changed from 0 to non zero below.
+                if ((rcd == 0) && (t is ApiHttpEntry))
+                    data.ApiPooledEntry = (ApiHttpEntry)t;
                 using var i = useAsync ? await t.GetAsync(data).ConfigureAwait(false) : t.Get(data);
                 { 
                     if (haveTemplate)
                     {
                         dec = null;
-                        i.ChangeMem(ApplyTemplate(cachedTemplate, vars ?? GetVars(isDynamicTemplate || isLanguageTemplate, data), langVars));
+                        var tvars = vars ?? GetRequestVars(isDynamicTemplate || isLanguageTemplate, data);
+                        //  A response that isn't stored in the request cache is rendered into a pooled buffer (returned when i is disposed, after the response was written)
+                        if ((rcd == 0) && i.CanTakeRented)
+                        {
+                            var mem = ApplyTemplateRented(cachedTemplate, tvars, langVars, out var rented);
+                            i.ChangeMemRented(mem, rented);
+                        }
+                        else
+                        {
+                            i.ChangeMem(ApplyTemplate(cachedTemplate, tvars, langVars));
+                        }
                     }
 
                     //  Get data (stream or memory)
@@ -2678,7 +2803,7 @@ namespace SysWeaver.Net
                             (await t.GetStreamAsync(data).ConfigureAwait(false))
                             :
                             (haveTemplate 
-                            ? ApplyTemplate(cachedTemplate, vars ?? GetVars(isDynamicTemplate || isLanguageTemplate, data), langVars) : t.GetStream(data))
+                            ? ApplyTemplate(cachedTemplate, vars ?? GetRequestVars(isDynamicTemplate || isLanguageTemplate, data), langVars) : t.GetStream(data))
                             )
                         :
                         new Input(
@@ -2713,14 +2838,12 @@ namespace SysWeaver.Net
                                     langTemplate = langTemplateBuilder(text, haveTranslator, false); // TODO: Build 2 templates ans use different depending on allowing browser translation
                                     text = langTemplate.Text;
                                 }
-                                //  Only server defined variables (and the generated translation variables) are replaced, other "${...}" tokens (ex: javascript template literals) are kept as is
-                                var langVarNames = langTemplate == null ? null : ReadOnlyData.Set(StringComparer.Ordinal, langTemplate.Vars.Select(x => x.VarName));
-                                cachedTemplate = new TextTemplate(text, "${", "}", name => IsTemplateVariable(name) || (langVarNames?.Contains(name) ?? false));
+                                cachedTemplate = CreateTextTemplate(text, langTemplate);
                                 if (cachedTemplate.HaveVars)
                                 {
                                     //  Translated texts may contain dynamic variables (ex: "Welcome ${#Session.NickName}" inserted as "${#Vr1}"), the output of such a template depends on the request too
                                     isDynamicTemplate = IsDynamic(cachedTemplate) || HaveDynamicTranslationVars(langTemplate);
-                                    vars = vars ?? GetVars(isDynamicTemplate || isLanguageTemplate, data);
+                                    vars = vars ?? GetRequestVars(isDynamicTemplate || isLanguageTemplate, data);
                                     langVars = langVars ?? (langTemplate == null ? null : SubstituteTranslationVars(await langTemplate.LangVars.GetOrUpdateAsync(lang, TranslationVarsFunc, langTemplate).ConfigureAwait(false), vars));
                                     dec = null;
                                     textTemplate.Set(cachedTemplate, isDynamicTemplate, etag, langTemplate, lang);
@@ -2739,7 +2862,7 @@ namespace SysWeaver.Net
                         {
                             if (cachedTemplate.HaveVars)
                             {
-                                vars = vars ?? GetVars(isDynamicTemplate || isLanguageTemplate, data);
+                                vars = vars ?? GetRequestVars(isDynamicTemplate || isLanguageTemplate, data);
                                 langVars = langVars ?? (langTemplate == null ? null : SubstituteTranslationVars(await langTemplate.LangVars.GetOrUpdateAsync(lang, TranslationVarsFunc, langTemplate).ConfigureAwait(false), vars));
                                 dec = null;
                                 textTemplate.SetLangLm(etag, lang);
@@ -2874,14 +2997,14 @@ namespace SysWeaver.Net
                             var encoder = comp.Item1;
                             data.SetResHeader("Content-Encoding", encoder.HttpCode);
                             using (TrackCompress.Track())
-                                await Compress(encoder, comp.Item2, i, data.OutputStream).ConfigureAwait(false);
+                                await CompressToOutput(encoder, comp.Item2, i, data, session.Uid).ConfigureAwait(false);
                             return;
                         }
                     }
 
-                    //  Cache
-                    if (rcd > 0)
-                        await SaveToCache(cache,
+                    //  Cache (mapped / shared memory is never stored, see SaveToCache: no key and no save for it)
+                    if ((rcd > 0) && ((i.Stream != null) || !i.IsMapped))
+                        await SaveToCache(sessionCache ? session.SaveCache : null,
                             cacheKeyFull ?? (cacheKeyApiGet
                                 ? MakeApiGetCacheKey(cacheKeyPart, cacheKeyApiAccept, cacheKeyType, cacheKeyAccept, cacheKeyMethod, cacheKeyLang)
                                 : MakeCacheKey(cacheKeyPart, cacheKeyType, cacheKeyAccept, cacheKeyMethod, cacheKeyLang)),
@@ -3326,6 +3449,11 @@ namespace SysWeaver.Net
         /// </summary>
         readonly System.Net.IPNetwork[] TrustedProxyNets;
 
+        /// <summary>
+        /// True if any trusted proxy is configured (<see cref="IsTrustedProxy(System.Net.IPAddress)"/> is false for every address otherwise)
+        /// </summary>
+        internal bool HaveTrustedProxies => (TrustedProxyNets?.Length ?? 0) != 0;
+
         static readonly String[] DefaultTrustedProxies = ["loopback"];
 
         int UntrustedForwardWarned;
@@ -3398,6 +3526,8 @@ namespace SysWeaver.Net
         /// <returns>True if trusted</returns>
         public bool IsTrustedProxy(System.Net.IPAddress ip)
         {
+            if (!HaveTrustedProxies)
+                return false;
             if (ip == null)
                 return false;
             if (ip.IsIPv4MappedToIPv6)
@@ -4013,7 +4143,7 @@ namespace SysWeaver.Net
             {
                 if (Sessions.TryGetValue(sessionTokenMemory, out var session))
                 {
-                    session.Touch(DateTime.UtcNow.Ticks, req);
+                    session.Touch(CoarseClock.UtcNowTicks, req);     //  (an expiry time: a coarse clock is enough)
                     return ValueTask.FromResult(session);
                 }
                 //  A recently rotated token, don't set a session cookie (it could overwrite the new session cookie of the client)
@@ -4339,8 +4469,8 @@ namespace SysWeaver.Net
                 yield return e;
             foreach (var e in RequestStats.GetStats(sys, "", "Requests per second", "Input bytes per request", "Bytes per second"))
                 yield return e;
-            var total = Interlocked.Read(ref CacheTotal);
-            var hit = Interlocked.Read(ref CacheHit);
+            var total = CacheTotal.Value;
+            var hit = CacheHit.Value;
             var ratio = (double)((Decimal)hit * 100M / (Decimal)(total <= 0 ? 1 : total));
             yield return new Stats(sys, "Cache.Ratio", ratio, "Cache hit ratio, how many time a cached resource was returned", TableDataNumberAttribute.Percentage);
             yield return new Stats(sys, "Cache.Request", total, "Total number of request that could have hit the cache");
@@ -4477,6 +4607,79 @@ namespace SysWeaver.Net
         }
 
 
+        /// <summary>
+        /// The max size of data in memory that <see cref="CompressToOutput"/> compresses to a pooled buffer (sent with a Content-Length)
+        /// </summary>
+        const int MaxBufferedCompressSize = 256 << 10;
+
+        /// <summary>
+        /// The compressed bytes of recent uncached responses (per session), see <see cref="CompressToOutput"/>
+        /// </summary>
+        readonly CompressedOutputCache CompressedOutputs = new();
+
+        /// <summary>
+        /// Compress the data of a response that isn't cached to the output.
+        /// Data in memory (up to <see cref="MaxBufferedCompressSize"/>) is compressed to a pooled buffer first, so the response gets a Content-Length
+        /// (not a chunked response: no chunk framing, and HttpListener doesn't send a last chunk in a call of its own) and is written at once.
+        /// </summary>
+        async Task CompressToOutput(ICompEncoder encoder, CompEncoderLevels level, HttpRequestData i, HttpServerRequest data, long session)
+        {
+            var output = data.OutputStream;
+            if (i.Stream == null)
+            {
+                var mem = i.Mem;
+                var len = mem.Length;
+                if (len <= MaxBufferedCompressSize)
+                {
+                    //  The same data as a recent response to this session: send the same compressed bytes
+                    ulong key = 0;
+                    var cacheable = len <= CompressedOutputCache.MaxLength;
+                    if (cacheable)
+                    {
+                        key = CompressedOutputCache.GetKey(mem.Span, session, encoder, level);
+                        var cached = CompressedOutputs.TryGet(key, mem.Span, session, encoder, level);
+                        if (cached != null)
+                        {
+                            data.SetResContentLength(cached.Length);
+                            if (cached.Length > 0)
+                                await output.WriteAsync(cached).ConfigureAwait(false);
+                            return;
+                        }
+                    }
+                    //  Room for incompressible data (the encoders add less than this to the input)
+                    var max = len + (len >> 3) + 1024;
+                    var buf = ArrayPoolStream.Rent(max);
+                    try
+                    {
+                        int n;
+                        try
+                        {
+                            n = encoder.Compress(mem.Span, buf.AsSpan(0, max), level);
+                        }
+                        catch (ArgumentException)
+                        {
+                            //  Didn't fit: streamed below
+                            n = -1;
+                        }
+                        if (n >= 0)
+                        {
+                            if (cacheable)
+                                CompressedOutputs.Add(key, mem.Span, buf.AsSpan(0, n), session, encoder, level);
+                            data.SetResContentLength(n);
+                            if (n > 0)
+                                await output.WriteAsync(buf.AsMemory(0, n)).ConfigureAwait(false);
+                            return;
+                        }
+                    }
+                    finally
+                    {
+                        ArrayPoolStream.Return(buf);
+                    }
+                }
+            }
+            await Compress(encoder, level, i, output).ConfigureAwait(false);
+        }
+
         Task Compress(ICompEncoder encoder, CompEncoderLevels level, HttpRequestData i, Stream output)
         {
             var s = i.Stream;
@@ -4506,6 +4709,17 @@ namespace SysWeaver.Net
         /// </summary>
         readonly LowAllocConcurrentDictionary<String, HttpCacheEntry> Cache = new(StringComparer.Ordinal);
 
+        /// <summary>
+        /// Set an entry in a session cache, or in the global cache if sessionCache is null
+        /// </summary>
+        void SetCached(ConcurrentDictionary<String, HttpCacheEntry> sessionCache, String cacheKey, HttpCacheEntry entry)
+        {
+            if (sessionCache != null)
+                sessionCache[cacheKey] = entry;
+            else
+                Cache[cacheKey] = entry;
+        }
+
         static ReadOnlyMemory<Byte> CloneMemory(ReadOnlyMemory<Byte> mem)
         {
             var t = GC.AllocateUninitializedArray<Byte>(mem.Length);
@@ -4513,7 +4727,18 @@ namespace SysWeaver.Net
             return t;
         }
 
-        async Task SaveToCache(LowAllocConcurrentDictionary<String, HttpCacheEntry> cache, String cacheKey, DateTime expires, long nowT, String etag, HttpRequestData i, HttpServerRequest req, String localUrl)
+        /// <summary>
+        /// Save a response in the request cache
+        /// </summary>
+        /// <param name="sessionCache">The cache of the session to save in, null to save in the global cache (<see cref="Cache"/>)</param>
+        /// <param name="cacheKey">The cache key</param>
+        /// <param name="expires">When the entry expires</param>
+        /// <param name="nowT">The time now (ticks)</param>
+        /// <param name="etag">The etag of the source</param>
+        /// <param name="i">The response data</param>
+        /// <param name="req">The request (the response headers to cache)</param>
+        /// <param name="localUrl">The local url (used by the invalidation)</param>
+        async Task SaveToCache(ConcurrentDictionary<String, HttpCacheEntry> sessionCache, String cacheKey, DateTime expires, long nowT, String etag, HttpRequestData i, HttpServerRequest req, String localUrl)
         {
             using (PerfMon.Track(nameof(SaveToCache)))
             {
@@ -4523,13 +4748,13 @@ namespace SysWeaver.Net
                 {
                     var nd = await s.ReadAllMemoryAsync().ConfigureAwait(false);
                     i.ChangeMem(nd);
-                    cache[cacheKey] = new HttpCacheEntry(nowT, exp, etag, req, nd, localUrl);
+                    SetCached(sessionCache, cacheKey, new HttpCacheEntry(nowT, exp, etag, req, GetCacheHeaders(req), nd, localUrl));
                     return;
                 }
                 var mem = i.Mem;
                 if (!i.IsMapped)
                 {
-                    cache[cacheKey] = new HttpCacheEntry(nowT, exp, etag, req, i.Mem, localUrl);
+                    SetCached(sessionCache, cacheKey, new HttpCacheEntry(nowT, exp, etag, req, GetCacheHeaders(req), i.Mem, localUrl));
                     return;
                 }
                 //  Really save?

@@ -9,6 +9,7 @@ using System.IO.Enumeration;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace SysWeaver.Net
@@ -384,7 +385,8 @@ namespace SysWeaver.Net
         {
             //  QueryStringStart is 0 when there is no query string
             var qs = context.QueryStringStart;
-            if ((qs > 0) && FileTransformersLookup.TryGetValue(context.Url.AsSpan(qs), out ftKey, out var ft))
+            //  A query longer than every transformer key can't select one (ex: the json value of an api GET): no hash of it, nothing to do without transformers
+            if ((qs > 0) && ((context.Url.Length - qs) <= Volatile.Read(ref MaxFtKeyLength)) && FileTransformersLookup.TryGetValue(context.Url.AsSpan(qs), out ftKey, out var ft))
                 return ft;
             ftKey = null;
             return null;
@@ -413,6 +415,10 @@ namespace SysWeaver.Net
                 if (((ValidMethods >> (int)context.HttpMethod) & 1) == 0)
                     return NullHandlerTask;
                 var url = context.LocalUrl;
+                //  A url that isn't inside any web folder maps to no file (FindFileInfo only looks in the folders it starts with): no cache key or look up
+                //  (ex: every api call when the files are served from sub folders, or a module without folders)
+                if ((url != null) && !InAnyFolder(url))
+                    return NullHandlerTask;
                 //  The handler depends on the file transformer (selected by the query string), so include the query in the key when it selects one (the local url never contains a '?')
                 var fileTransformer = GetFileTransformer(out var ftKey, context);
                 //  The pre-compressed file to serve is selected using the encodings accepted by the client
@@ -430,6 +436,20 @@ namespace SysWeaver.Net
             {
                 return ValueTask.FromException<IHttpRequestHandler>(ex);
             }
+        }
+
+        /// <summary>
+        /// True if the local url starts with any web folder (the same test as <see cref="FindFileInfo"/>)
+        /// </summary>
+        bool InAnyFolder(String url)
+        {
+            var f = OrderedFolders;
+            if (f == null)
+                return false;
+            foreach (var x in f)
+                if (url.FastStartsWith(x.Key))
+                    return true;
+            return false;
         }
 
         static ValueTask<IHttpRequestHandler> GetHandler(CachedFile cf, FtDel fileTransformer, String ftKey)
@@ -581,8 +601,19 @@ namespace SysWeaver.Net
 #if DEBUG
             ArgumentNullException.ThrowIfNull(t);
 #endif//DEBUG
+            //  (the bound is raised before the transformer can be found, and never lowered: a removed key only costs a lookup)
+            var len = suffix?.Length ?? 0;
+            int cur;
+            while (len > (cur = Volatile.Read(ref MaxFtKeyLength)))
+                if (Interlocked.CompareExchange(ref MaxFtKeyLength, len, cur) == cur)
+                    break;
             return FileTransformers.TryAdd(suffix, t.Modify);
         }
+
+        /// <summary>
+        /// The length of the longest key added with <see cref="AddFileTransformer"/> (an upper bound, see <see cref="GetFileTransformer"/>)
+        /// </summary>
+        int MaxFtKeyLength;
 
         /// <summary>
         /// Remove a file transformer.

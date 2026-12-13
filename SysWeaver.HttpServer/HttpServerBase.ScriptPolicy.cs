@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -78,23 +79,93 @@ namespace SysWeaver.Net
         /// <param name="frameAncestors">The frame-ancestors policy (also sent when there is no script policy), null for none</param>
         void SetPolicyHeaders(HttpServerRequest data, String frameAncestors)
         {
+            GetPolicyHeaders(data.Prefix, frameAncestors, out var csp, out var cspReportOnly);
+            if (csp != null)
+                data.SetResHeader("Content-Security-Policy", csp);
+            if (cspReportOnly != null)
+                data.SetResHeader("Content-Security-Policy-Report-Only", cspReportOnly);
+        }
+
+        /// <summary>
+        /// The policy headers that <see cref="SetPolicyHeaders(HttpServerRequest, string)"/> sets for a prefix
+        /// </summary>
+        /// <param name="prefix">The prefix of the request</param>
+        /// <param name="frameAncestors">The frame ancestors policy, null if none</param>
+        /// <param name="csp">The Content-Security-Policy value, null if not set</param>
+        /// <param name="cspReportOnly">The Content-Security-Policy-Report-Only value, null if not set</param>
+        void GetPolicyHeaders(String prefix, String frameAncestors, out String csp, out String cspReportOnly)
+        {
+            cspReportOnly = null;
             var sp = ScriptPolicy;
             if (sp == null)
             {
-                if (frameAncestors != null)
-                    data.SetResHeader("Content-Security-Policy", frameAncestors);
+                csp = frameAncestors;
                 return;
             }
-            var v = GetScriptPolicy(data.Prefix);
+            var v = GetScriptPolicy(prefix);
             if (ScriptPolicyEnforced)
             {
-                data.SetResHeader("Content-Security-Policy", v);
+                csp = v;
                 return;
             }
-            if (frameAncestors != null)
-                data.SetResHeader("Content-Security-Policy", frameAncestors);
-            data.SetResHeader("Content-Security-Policy-Report-Only", v);
+            csp = frameAncestors;
+            cspReportOnly = v;
         }
+
+        /// <summary>
+        /// The response headers to store in a request cache entry: without the security / policy headers that the pipeline sets with the same value
+        /// on every request before a cached response is sent (HandleCore sets them before the cache lookup, so a hit set them twice).
+        /// A header with another value (ex: a handler's own policy) or more than one value is kept, so a hit gives the same headers as before.
+        /// </summary>
+        /// <param name="req">The request that produced the response</param>
+        /// <returns>The headers to replay on a hit</returns>
+        KeyValuePair<String, IReadOnlyList<String>>[] GetCacheHeaders(HttpServerRequest req)
+        {
+            var all = req.AllResHeaders.ToArray();
+            //  The same values as set by HandleCore for this request
+            var fa = FrameAncestorsCsp;
+            var prefix = req.Prefix;
+            GetPolicyHeaders(prefix, fa, out var csp, out var cspReportOnly);
+            var xfo = fa != null ? FrameOptions : null;
+            var hsts = Hsts;
+            if ((hsts != null) && !(req.IsHttps && IsHstsHost(prefix)))
+                hsts = null;
+            var sh = SecurityHeaders;
+            int keep = 0;
+            for (int i = 0; i < all.Length; ++i)
+            {
+                var h = all[i];
+                if (!IsPipelineHeader(h, csp, cspReportOnly, xfo, hsts, sh))
+                    all[keep++] = h;
+            }
+            if (keep < all.Length)
+                Array.Resize(ref all, keep);
+            return all;
+        }
+
+        /// <summary>
+        /// True if a response header is one that the pipeline sets on every request (before a cache hit), with exactly that value
+        /// </summary>
+        static bool IsPipelineHeader(in KeyValuePair<String, IReadOnlyList<String>> h, String csp, String cspReportOnly, String xfo, String hsts, KeyValuePair<String, String>[] securityHeaders)
+        {
+            var vals = h.Value;
+            if ((vals == null) || (vals.Count != 1))
+                return false;
+            var k = h.Key;
+            var v = vals[0];
+            if (SameHeader(k, v, "Content-Security-Policy", csp)
+                || SameHeader(k, v, "Content-Security-Policy-Report-Only", cspReportOnly)
+                || SameHeader(k, v, "X-Frame-Options", xfo)
+                || SameHeader(k, v, "Strict-Transport-Security", hsts))
+                return true;
+            foreach (var s in securityHeaders)
+                if (SameHeader(k, v, s.Key, s.Value))
+                    return true;
+            return false;
+        }
+
+        static bool SameHeader(String key, String value, String name, String expected)
+            => (expected != null) && String.Equals(key, name, StringComparison.OrdinalIgnoreCase) && String.Equals(value, expected, StringComparison.Ordinal);
 
         long ScriptPolicyReports;
 

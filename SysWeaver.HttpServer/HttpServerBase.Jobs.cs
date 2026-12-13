@@ -115,7 +115,7 @@ namespace SysWeaver.Net
         /// <param name="context">Automatically populated by the request handler, don't use</param>
         /// <returns>The jobs</returns>
         [WebApi("jobs/{0}")]
-        public BackgroundJobInfo[] GetJobs(HttpServerRequest context) => Jobs.List(JobOwners(context));
+        public BackgroundJobInfo[] GetJobs(HttpServerRequest context) => Jobs.Count <= 0 ? [] : Jobs.List(JobOwners(context));     //  (no owner keys when there are no jobs, the usual case)
 
         /// <summary>
         /// Get one of my background jobs (poll its state and progress).

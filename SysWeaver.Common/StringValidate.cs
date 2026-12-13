@@ -91,11 +91,12 @@ namespace SysWeaver
                 case '.':
                     throw new Exception("A DNS name may not end with a '" + last + "'");
             }
-            var t = name.Split('.');
-            var tl = t.Length;
-            for (int i = 0; i < tl; ++i)
+            //  The parts in order (the same checks as name.Split('.'), without the strings: validated on every key typed in some forms)
+            var s = name.AsSpan();
+            for (; ; )
             {
-                var p = t[i];
+                var e = s.IndexOf('.');
+                var p = e < 0 ? s : s.Slice(0, e);
                 if (p.Length == 0)
                     throw new Exception("A DNS name part may not be empty");
                 foreach (var c in p)
@@ -106,6 +107,9 @@ namespace SysWeaver
                         throw new Exception("A DNS name may not contain a '" + c + "'");
 
                 }
+                if (e < 0)
+                    break;
+                s = s.Slice(e + 1);
             }
         }
 

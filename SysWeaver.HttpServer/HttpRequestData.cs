@@ -78,6 +78,25 @@ namespace SysWeaver.Net
         }
 
         /// <summary>
+        /// Create data from memory in a buffer rented with <see cref="ArrayPoolStream.Rent(int)"/>: the buffer is owned by this instance,
+        /// returned to the pool when it's disposed and never stored in the request cache (the same as mapped memory).
+        /// </summary>
+        /// <param name="mem">The response data (a part of the rented buffer)</param>
+        /// <param name="rented">The rented buffer</param>
+        internal HttpRequestData(ReadOnlyMemory<Byte> mem, Byte[] rented)
+        {
+            Stream = null;
+            Mem = mem;
+            IsMapped = true;
+            Rented = rented;
+        }
+
+        /// <summary>
+        /// A buffer rented with <see cref="ArrayPoolStream.Rent(int)"/> that is returned to the pool when this instance is disposed (null if none).
+        /// </summary>
+        Byte[] Rented;
+
+        /// <summary>
         /// Create data from unmanaged memory, the memory is disposed together with this instance and is never stored in the request cache.
         /// </summary>
         /// <param name="mem">The response data</param>
@@ -163,10 +182,37 @@ namespace SysWeaver.Net
         }
 
         /// <summary>
+        /// True if a rented buffer can be given with <see cref="ChangeMemRented(ReadOnlyMemory{byte}, byte[])"/> (this instance doesn't own one already)
+        /// </summary>
+        internal bool CanTakeRented => Rented == null;
+
+        /// <summary>
+        /// Change the data to memory in a buffer rented with <see cref="ArrayPoolStream.Rent(int)"/>: the buffer is owned by this instance (returned when disposed)
+        /// and the data is never stored in the request cache. Only call it if <see cref="CanTakeRented"/> is true.
+        /// </summary>
+        /// <param name="mem">The data (in <paramref name="rented"/>)</param>
+        /// <param name="rented">The rented buffer</param>
+        internal void ChangeMemRented(ReadOnlyMemory<Byte> mem, Byte[] rented)
+        {
+            Mem = mem;
+            Stream = null;
+            IsMapped = true;
+            Rented = rented;
+        }
+
+        /// <summary>
         /// Dispose all owned objects (streams and disposables), in reverse order of addition.
         /// </summary>
         public void Dispose()
         {
+            var rented = Rented;
+            if (rented != null)
+            {
+                //  The data is no longer used (the response has been written)
+                Rented = null;
+                Mem = null;
+                ArrayPoolStream.Return(rented);
+            }
             //  Same order and exception behaviour as a single stack: an object is removed before it's disposed, an exception stops the disposing (a new call continues)
             if (!HaveDisp0)
                 return;

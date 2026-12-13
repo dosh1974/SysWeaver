@@ -1084,6 +1084,7 @@ namespace SysWeaver.AI
             { "audio/x-wav", ".wav" },
             { "audio/ogg", ".ogg" },
             { "audio/opus", ".opus" },
+            { "model/gltf-binary", ".glb" },
         };
 
         /// <summary>

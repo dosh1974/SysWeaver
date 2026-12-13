@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using SysWeaver.Data;
 using SysWeaver.MicroService;
@@ -124,26 +125,201 @@ namespace SysWeaver.Net
         /// "Server.UTC" is formatted as "yyyy-MM-dd HH:mm:ss" (24 hour clock, invariant culture).</remarks>
         public static Dictionary<String, String> GetVars(bool isDynamic, HttpServerRequest request)
         {
-            Dictionary<String, String> vars = new Dictionary<string, string>(StringComparer.Ordinal);
-            if (isDynamic)
+            if (!isDynamic)
+                return new Dictionary<string, string>(StringComparer.Ordinal);
+            var s = request.Session;
+            var a = s.Auth;
+            //  Created with room for all variables (no resize while adding them)
+            var vars = new Dictionary<string, string>(a != null ? 9 : 4, StringComparer.Ordinal);
+            vars["Server.UTC"] = GetUtcText();
+            vars["Request.Prefix"] = request.Prefix;
+            vars["Request.IP"] = request.GetIpAddress();
+            vars["Session.Lang"] = s.Language ?? s.ClientLanguage ?? "en";
+            if (a != null)
             {
-                vars["Server.UTC"] = DateTime.UtcNow.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
-                vars["Request.Prefix"] = request.Prefix;
-                vars["Request.IP"] = request.GetIpAddress();
-                var s = request.Session;
-                vars["Session.Lang"] = s.Language ?? s.ClientLanguage ?? "en";
-                var a = s.Auth;
-                if (a != null)
-                {
-                    var un = a.Username;
-                    vars["Session.User"] = un;
-                    vars["Session.UserName"] = un;
-                    vars["Session.Email"] = a.Email;
-                    vars["Session.Domain"] = a.Domain;
-                    vars["Session.NickName"] = a.NickName;
-                }
+                var un = a.Username;
+                vars["Session.User"] = un;
+                vars["Session.UserName"] = un;
+                vars["Session.Email"] = a.Email;
+                vars["Session.Domain"] = a.Domain;
+                vars["Session.NickName"] = a.NickName;
             }
             return vars;
+        }
+
+        /// <summary>
+        /// The same variables as <see cref="GetVars"/> (same names, values and order) in one small read only object instead of a new dictionary (used per request by the server)
+        /// </summary>
+        /// <param name="isDynamic">True to get the dynamic (request dependent) variables, else there are none</param>
+        /// <param name="request">The request</param>
+        /// <returns>The variables (read only)</returns>
+        internal static IReadOnlyDictionary<String, String> GetRequestVars(bool isDynamic, HttpServerRequest request)
+        {
+            if (!isDynamic)
+                return RequestVars.Empty;
+            var s = request.Session;
+            return new RequestVars(GetUtcText(), request.Prefix, request.GetIpAddress(), s.Language ?? s.ClientLanguage ?? "en", s.Auth);
+        }
+
+        /// <summary>
+        /// The variables of <see cref="GetVars"/> as fields (see <see cref="GetRequestVars"/>)
+        /// </summary>
+        sealed class RequestVars : IReadOnlyDictionary<String, String>
+        {
+            public static readonly RequestVars Empty = new RequestVars();
+
+            RequestVars()
+            {
+            }
+
+            public RequestVars(String utc, String prefix, String ip, String lang, SysWeaver.Auth.Authorization a)
+            {
+                Utc = utc;
+                Prefix = prefix;
+                Ip = ip;
+                Lang = lang;
+                if (a != null)
+                {
+                    User = a.Username;
+                    Email = a.Email;
+                    Domain = a.Domain;
+                    NickName = a.NickName;
+                    Count = 9;
+                }
+                else
+                {
+                    Count = 4;
+                }
+            }
+
+            readonly String Utc;
+            readonly String Prefix;
+            readonly String Ip;
+            readonly String Lang;
+            readonly String User;
+            readonly String Email;
+            readonly String Domain;
+            readonly String NickName;
+
+            public int Count { get; }
+
+            /// <summary>
+            /// The index of a name (the order of <see cref="GetVars"/>), -1 if not present
+            /// </summary>
+            int IndexOf(String key)
+            {
+                ArgumentNullException.ThrowIfNull(key);
+                var i = key switch
+                {
+                    "Server.UTC" => 0,
+                    "Request.Prefix" => 1,
+                    "Request.IP" => 2,
+                    "Session.Lang" => 3,
+                    "Session.User" => 4,
+                    "Session.UserName" => 5,
+                    "Session.Email" => 6,
+                    "Session.Domain" => 7,
+                    "Session.NickName" => 8,
+                    _ => -1,
+                };
+                return i < Count ? i : -1;
+            }
+
+            static readonly String[] Names = ["Server.UTC", "Request.Prefix", "Request.IP", "Session.Lang", "Session.User", "Session.UserName", "Session.Email", "Session.Domain", "Session.NickName"];
+
+            String Get(int i) => i switch
+            {
+                0 => Utc,
+                1 => Prefix,
+                2 => Ip,
+                3 => Lang,
+                4 => User,
+                5 => User,
+                6 => Email,
+                7 => Domain,
+                _ => NickName,
+            };
+
+            public bool TryGetValue(String key, out String value)
+            {
+                var i = IndexOf(key);
+                if (i < 0)
+                {
+                    value = null;
+                    return false;
+                }
+                value = Get(i);
+                return true;
+            }
+
+            public bool ContainsKey(String key) => IndexOf(key) >= 0;
+
+            public String this[String key]
+            {
+                get
+                {
+                    var i = IndexOf(key);
+                    if (i < 0)
+                        throw new KeyNotFoundException(key);
+                    return Get(i);
+                }
+            }
+
+            public IEnumerable<String> Keys
+            {
+                get
+                {
+                    for (int i = 0; i < Count; ++i)
+                        yield return Names[i];
+                }
+            }
+
+            public IEnumerable<String> Values
+            {
+                get
+                {
+                    for (int i = 0; i < Count; ++i)
+                        yield return Get(i);
+                }
+            }
+
+            public IEnumerator<KeyValuePair<String, String>> GetEnumerator()
+            {
+                for (int i = 0; i < Count; ++i)
+                    yield return new KeyValuePair<String, String>(Names[i], Get(i));
+            }
+
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+        }
+
+        /// <summary>
+        /// The "Server.UTC" text of a second
+        /// </summary>
+        sealed class UtcText
+        {
+            public UtcText(long second, String text)
+            {
+                Second = second;
+                Text = text;
+            }
+            public readonly long Second;
+            public readonly String Text;
+        }
+
+        static UtcText LastUtcText;
+
+        /// <summary>
+        /// DateTime.UtcNow as "yyyy-MM-dd HH:mm:ss" (invariant culture): the text has a resolution of a second, so it's formatted once per second (not per request)
+        /// </summary>
+        static String GetUtcText()
+        {
+            var sec = DateTime.UtcNow.Ticks / TimeSpan.TicksPerSecond;
+            var l = Volatile.Read(ref LastUtcText);
+            if ((l != null) && (l.Second == sec))
+                return l.Text;
+            var text = new DateTime(sec * TimeSpan.TicksPerSecond, DateTimeKind.Utc).ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+            Volatile.Write(ref LastUtcText, new UtcText(sec, text));
+            return text;
         }
 
 
@@ -161,24 +337,87 @@ namespace SysWeaver.Net
         {
             using (TrackApplyTemplate.Track())
             {
-                String getVar(String key)
-                {
-                    if (vars.TryGetValue(key, out var v))
-                        return v;
-                    if (extra?.TryGetValue(key, out v) ?? false)
-                        return v;
-                    if (TempVars.TryGetValue(key, out v))
-                        return v;
-                    var i = key.IndexOf('.');
-                    if (i < 0)
-                        return null;
-                    if (!TempVarGroups.TryGetValue(key.Substring(0, i), out var fn))
-                        return null;
-                    return fn.GetTemplateVariableValue(key.Substring(i + 1));
-                }
-                var text = template.Get(getVar);
-                return Encoding.UTF8.GetBytes(text);
+                //  UTF-8 written from the template (no text string), a state instead of a closure
+                return template.GetUtf8(new TemplateVarState(this, vars, extra), static (s, key) => s.Server.GetTemplateVar(s.Vars, s.Extra, key));
             }
+        }
+
+        /// <summary>
+        /// <see cref="ApplyTemplate"/> into a buffer rented with <see cref="ArrayPoolStream.Rent(int)"/> (no new array per request), the same bytes.
+        /// </summary>
+        /// <param name="template">The template</param>
+        /// <param name="vars">The per request variables (see <see cref="GetVars"/>)</param>
+        /// <param name="extra">Optional extra variables (translations), may be null</param>
+        /// <param name="rented">The rented buffer, the caller returns it with <see cref="ArrayPoolStream.Return(byte[])"/> when the result is no longer used</param>
+        /// <returns>The UTF-8 encoded result (in <paramref name="rented"/>)</returns>
+        internal ReadOnlyMemory<Byte> ApplyTemplateRented(TextTemplate template, IReadOnlyDictionary<String, String> vars, IReadOnlyDictionary<String, String> extra, out Byte[] rented)
+        {
+            using (TrackApplyTemplate.Track())
+            {
+                rented = template.GetUtf8Rented(new TemplateVarState(this, vars, extra), static (s, key) => s.Server.GetTemplateVar(s.Vars, s.Extra, key), out var length);
+                return new ReadOnlyMemory<Byte>(rented, 0, length);
+            }
+        }
+
+        readonly struct TemplateVarState
+        {
+            public TemplateVarState(HttpServerBase server, IReadOnlyDictionary<String, String> vars, IReadOnlyDictionary<String, String> extra)
+            {
+                Server = server;
+                Vars = vars;
+                Extra = extra;
+            }
+            public readonly HttpServerBase Server;
+            public readonly IReadOnlyDictionary<String, String> Vars;
+            public readonly IReadOnlyDictionary<String, String> Extra;
+        }
+
+        /// <summary>
+        /// The value of a template variable (see <see cref="ApplyTemplate"/>), null if unknown
+        /// </summary>
+        String GetTemplateVar(IReadOnlyDictionary<String, String> vars, IReadOnlyDictionary<String, String> extra, String key)
+        {
+            if (vars.TryGetValue(key, out var v))
+                return v;
+            if (extra?.TryGetValue(key, out v) ?? false)
+                return v;
+            if (TempVars.TryGetValue(key, out v))
+                return v;
+            var i = key.IndexOf('.');
+            if (i < 0)
+                return null;
+            if (!TempVarGroups.GetAlternateLookup<ReadOnlySpan<Char>>().TryGetValue(key.AsSpan(0, i), out var fn))
+                return null;
+            return fn.GetTemplateVariableValue(GetGroupVarName(key, i));
+        }
+
+        /// <summary>
+        /// The member part of group variable names (ex: "EnvInfo.AppVersion" -> "AppVersion"): templates are applied per request and use the same names every time,
+        /// so the part is kept instead of a new string per variable per request
+        /// </summary>
+        readonly ConcurrentDictionary<String, String> GroupVarNames = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// The max number of kept names in <see cref="GroupVarNames"/> (cleared when full, the names come from the templates so the number is small)
+        /// </summary>
+        const int MaxGroupVarNames = 4096;
+
+        /// <summary>
+        /// The member part of a group variable name
+        /// </summary>
+        /// <param name="key">The variable name</param>
+        /// <param name="dot">The index of the first '.' in the name</param>
+        /// <returns>The text after the dot</returns>
+        String GetGroupVarName(String key, int dot)
+        {
+            var c = GroupVarNames;
+            if (c.TryGetValue(key, out var name))
+                return name;
+            name = key.Substring(dot + 1);
+            if (c.Count >= MaxGroupVarNames)
+                c.Clear();
+            c.TryAdd(key, name);
+            return name;
         }
 
         IEnumerable<TemplateVariableValue> GetTemplateVars(HttpServerRequest request)

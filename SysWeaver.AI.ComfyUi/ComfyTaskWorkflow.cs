@@ -13,10 +13,10 @@ namespace SysWeaver.AI
     /// <summary>
     /// A ComfyUI workflow (API format) that has been analyzed for use with the task methods (TextToImage etc) of the <see cref="ComfyUiService"/>.
     /// The analysis works on the node graph, so the workflow doesn't need any annotations:
-    ///   The output is the save / preview node (image, video or audio) that the workflow produces, nodes annotated with "#tag" are preferred.
-    ///   The task type is determined from the output and the load nodes (images to image / video), audio is classified as speech, music or sound using the names of the file, nodes, titles and inputs.
+    ///   The output is the save / preview node (image, video, audio or 3D model) that the workflow produces, nodes annotated with "#tag" are preferred.
+    ///   The task type is determined from the output and the load nodes (images to image / video / 3D), audio is classified as speech, music or sound using the names of the file, nodes, titles and inputs.
     ///   Each parameter is mapped to the node inputs that holds the value (following links through primitive, constant, math, switch and reroute nodes), ex: the prompt is the text that ends up in the positive conditioning.
-    /// Parameters can be mapped explicitly by annotating a node with a parameter name, ex: "$Prompt", "$Seed", "$Width", "$Height", "$Duration", "$Lyrics", "$Voice", "$EnhancePrompt" or "$Transparent".
+    /// Parameters can be mapped explicitly by annotating a node with a parameter name, ex: "$Prompt", "$Seed", "$Width", "$Height", "$Duration", "$Lyrics", "$Voice", "$EnhancePrompt", "$Transparent", "$TextureSize", "$FaceCount" or "$RemoveBackground".
     /// When a node is annotated, the heuristics are not used for that parameter.
     /// The workflow is uploaded to ComfyUI-Connect with annotations added for the mapped inputs (as "sw_[name]", and "sw_[name]_sized" if changing the size requires replacing links).
     /// </summary>
@@ -43,7 +43,7 @@ namespace SysWeaver.AI
         public readonly ComfyTaskTypes Type;
 
         /// <summary>
-        /// The parameters that this workflow supports (respects), ex: "Prompt", "Seed", "Width", "Height", "Duration", "EnhancePrompt", "Transparent", "Lyrics", "Voice" and "Files".
+        /// The parameters that this workflow supports (respects), ex: "Prompt", "Seed", "Width", "Height", "Duration", "EnhancePrompt", "Transparent", "Lyrics", "Voice", "TextureSize", "FaceCount", "RemoveBackground" and "Files".
         /// Parameters not in this list are ignored.
         /// </summary>
         public readonly IReadOnlyList<String> Parameters;
@@ -261,6 +261,21 @@ namespace SysWeaver.AI
         /// </summary>
         internal readonly ComfyUiWorkflow SizedWorkflow;
 
+        /// <summary>
+        /// True if the output is a 3D model (ComfyUI-Connect doesn't return those, the file is fetched from the history of the ComfyUI server)
+        /// </summary>
+        internal readonly bool Is3DOutput;
+
+        /// <summary>
+        /// The "filename_prefix" input of the output node, set to a unique name per run to find the saved file in the ComfyUI history, null if not used
+        /// </summary>
+        internal readonly Target OutputPrefixTarget;
+
+        /// <summary>
+        /// The folder part of the original file name prefix of the output node (ex: "3d/"), empty if none
+        /// </summary>
+        internal readonly String OutputPrefixFolder;
+
         #endregion//Internal
 
         #region Load
@@ -297,8 +312,11 @@ namespace SysWeaver.AI
         /// </summary>
         sealed record ModelInfo(IReadOnlyList<String> ModelFiles, IReadOnlyList<String> Loras, IReadOnlyList<String> NodeClasses, String DefaultPrompt, String DefaultNegativePrompt);
 
-        ComfyTaskWorkflow(String name, String fileName, ComfyTaskTypes type, String outputNode, String outputTag, Dictionary<String, IReadOnlyList<Target>> targets, ComfyUiWorkflow wf, ComfyUiWorkflow sized, List<String> mappings, ModelInfo info)
+        ComfyTaskWorkflow(String name, String fileName, ComfyTaskTypes type, String outputNode, String outputTag, Dictionary<String, IReadOnlyList<Target>> targets, ComfyUiWorkflow wf, ComfyUiWorkflow sized, List<String> mappings, ModelInfo info, bool is3D, Target outputPrefix, String outputPrefixFolder)
         {
+            Is3DOutput = is3D;
+            OutputPrefixTarget = outputPrefix;
+            OutputPrefixFolder = outputPrefixFolder;
             ModelFiles = info.ModelFiles;
             Loras = info.Loras;
             NodeClasses = info.NodeClasses;
@@ -344,12 +362,15 @@ namespace SysWeaver.AI
         internal const String PVoice = "Voice";
         internal const String PFiles = "Files";
         internal const String PSteps = "Steps";
+        internal const String PTextureSize = "TextureSize";
+        internal const String PFaceCount = "FaceCount";
+        internal const String PRemoveBackground = "RemoveBackground";
         /// <summary>
         /// The start / end steps of split samplers (scaled with the steps, not a parameter of its own)
         /// </summary>
         internal const String PStepsSplit = "StepsSplit";
 
-        static readonly String[] ParamOrder = [PPrompt, PNegative, PFiles, PWidth, PHeight, PDuration, PLyrics, PVoice, PSeed, PSteps, PStepsSplit, PEnhance, PTransparent];
+        static readonly String[] ParamOrder = [PPrompt, PNegative, PFiles, PWidth, PHeight, PDuration, PLyrics, PVoice, PTextureSize, PFaceCount, PSeed, PSteps, PStepsSplit, PEnhance, PTransparent, PRemoveBackground];
 
         /// <summary>
         /// Normalized tag names (lower case, letters and digits only) that explicitly maps a node to a parameter, ex: "$Prompt" or "$Positive_Prompt"
@@ -367,6 +388,9 @@ namespace SysWeaver.AI
             [PTransparent] = ["transparent", "transparency"],
             [PLyrics] = ["lyrics"],
             [PVoice] = ["voice", "voiceinstruct", "voicedescription"],
+            [PTextureSize] = ["texturesize", "textureresolution", "texturesizepx"],
+            [PFaceCount] = ["facecount", "targetfacecount", "maxfaces", "faces", "polycount"],
+            [PRemoveBackground] = ["removebackground", "removebg", "backgroundremoval"],
         };
 
         static readonly String[] MusicPromptTags = ["style", "musicstyle", "tags", "genre"];
@@ -384,6 +408,10 @@ namespace SysWeaver.AI
         static readonly String[] FrameSinks = ["length", "frames_number", "num_frames", "frame_count", "video_length", "video_frames", "frames"];
         static readonly String[] FpsSinks = ["fps", "frame_rate", "framerate"];
         static readonly String[] SizeMultipleInputs = ["multiple", "divisible_by", "round_to", "multiple_of"];
+        static readonly String[] TextureSizeSinks = ["texture_size", "texture_resolution", "texture_res"];
+        static readonly String[] FaceCountSinks = ["target_face_count", "face_count", "max_faces", "target_faces", "max_face_count", "num_faces"];
+        //  Normalized words of titles / inputs of a background removal option (ex: a switch titled "Remove background")
+        static readonly String[] RemoveBackgroundWords = ["removebackground", "removebg", "backgroundremoval", "rembg"];
 
         //  Keywords used to classify audio workflows (matched against the file name, node classes, titles and input names)
         static readonly String[] SpeechWords = ["speech", "tts", "voice", "speak", "talk", "narrat", "kokoro", "vibevoice", "chatterbox", "f5"];
@@ -569,12 +597,19 @@ namespace SysWeaver.AI
             return g;
         }
 
+        /// <summary>
+        /// The kind of output, the value is the priority when choosing the output node (lower first)
+        /// </summary>
         enum Media
         {
-            Video = 0,
-            Audio = 1,
-            Image = 2,
-            None = 3,
+            /// <summary>
+            /// A 3D model (ex: a glb file), before the images since a 3D workflow usually also previews images (textures, renders)
+            /// </summary>
+            Model3D = 0,
+            Video = 1,
+            Audio = 2,
+            Image = 3,
+            None = 4,
         }
 
         static Media GetOutputMedia(GNode n)
@@ -583,6 +618,9 @@ namespace SysWeaver.AI
             var isOutput = c.StartsWith("Save", StringComparison.Ordinal) || c.StartsWith("Preview", StringComparison.Ordinal) || c.Contains("VideoCombine", StringComparison.Ordinal);
             if (!isOutput && (n.OutTags.Count == 0))
                 return Media.None;
+            //  Ex: "Save3D", "Save3DAdvanced", "Preview3D", "Preview3DAdvanced" and "SaveGLB"
+            if (c.Contains("3D", StringComparison.Ordinal) || c.Contains("GLB", StringComparison.OrdinalIgnoreCase))
+                return Media.Model3D;
             if (c.Contains("Video", StringComparison.OrdinalIgnoreCase) || c.Contains("WEBM", StringComparison.OrdinalIgnoreCase) || c.Contains("Animated", StringComparison.Ordinal) || c.Contains("Gif", StringComparison.Ordinal))
                 return Media.Video;
             if (c.Contains("Audio", StringComparison.OrdinalIgnoreCase) || c.Contains("Mp3", StringComparison.OrdinalIgnoreCase) || c.Contains("Opus", StringComparison.OrdinalIgnoreCase) || c.Contains("Flac", StringComparison.OrdinalIgnoreCase))
@@ -857,7 +895,7 @@ namespace SysWeaver.AI
                 .ThenBy(x => x.Node.Id, IdComparer)
                 .ToList();
             if (outputs.Count == 0)
-                throw new Exception("Workflow " + source.ToQuoted() + " has no image, video or audio output node!");
+                throw new Exception("Workflow " + source.ToQuoted() + " has no image, video, audio or 3D output node!");
             var output = outputs[0].Node;
             var media = outputs[0].Media;
             g.Output = output.Id;
@@ -882,6 +920,11 @@ namespace SysWeaver.AI
                     case Media.Video:
                         type = imageLoads.Count > 0 ? ComfyTaskTypes.ImagesToVideo : ComfyTaskTypes.TextToVideo;
                         break;
+                    case Media.Model3D:
+                        if (imageLoads.Count == 0)
+                            throw new Exception("Workflow " + source.ToQuoted() + " creates a 3D model without a \"Load Image\" node, only image to 3D workflows are supported!");
+                        type = ComfyTaskTypes.ImagesTo3D;
+                        break;
                     default:
                         type = ClassifyAudio(g, name);
                         break;
@@ -889,6 +932,8 @@ namespace SysWeaver.AI
             }
             var isVisual = (type <= ComfyTaskTypes.ImagesToVideo);
             var isVideo = (type == ComfyTaskTypes.TextToVideo) || (type == ComfyTaskTypes.ImagesToVideo);
+            //  Video, music, speech and sound have a duration
+            var hasDuration = (type >= ComfyTaskTypes.TextToVideo) && (type <= ComfyTaskTypes.TextToSound);
 
             #endregion//Type
 
@@ -984,7 +1029,7 @@ namespace SysWeaver.AI
             }
             //  Duration
             var fps = new Dictionary<String, double>(StringComparer.Ordinal);
-            if (type >= ComfyTaskTypes.TextToVideo)
+            if (hasDuration)
             {
                 var f = Explicit(g, ParamTags[PDuration], Kind.Number, SecondsSinks);
                 if (f == null)
@@ -1029,10 +1074,39 @@ namespace SysWeaver.AI
                 var f = Explicit(g, ParamTags[PVoice], Kind.String, VoiceSinks) ?? TraceAll(g, Sinks(g, VoiceSinks), Kind.String);
                 Add(PVoice, f.Where(x => !x.Cut));
             }
+            //  3D: texture size, face count and background removal
+            if (type == ComfyTaskTypes.ImagesTo3D)
+            {
+                var f = Explicit(g, ParamTags[PTextureSize], Kind.Number, TextureSizeSinks) ?? TraceAll(g, Sinks(g, TextureSizeSinks), Kind.Number);
+                Add(PTextureSize, f.Where(x => !x.Cut && (GetNumber(g.Nodes[x.NodeId].Inputs[x.Input]) >= 1)));
+                f = Explicit(g, ParamTags[PFaceCount], Kind.Number, FaceCountSinks) ?? TraceAll(g, Sinks(g, FaceCountSinks), Kind.Number);
+                Add(PFaceCount, f.Where(x => !x.Cut && (GetNumber(g.Nodes[x.NodeId].Inputs[x.Input]) >= 1)));
+                f = Explicit(g, ParamTags[PRemoveBackground], Kind.Bool, ["switch", "value", "boolean"]);
+                if (f == null)
+                {
+                    //  A boolean input named as a background removal option, or a node (ex: a switch) titled "Remove background" with a boolean
+                    bool IsRemoveBg(String s)
+                    {
+                        var t = Norm(s);
+                        return RemoveBackgroundWords.Any(x => t.Contains(x, StringComparison.Ordinal));
+                    }
+                    var sinks = new List<(String Node, String Input)>();
+                    foreach (var id in g.Ancestors.Order(IdComparer))
+                    {
+                        var n = g.Nodes[id];
+                        var titled = IsRemoveBg(n.Title);
+                        foreach (var i in n.Inputs)
+                            if ((titled && ((i.Key == "switch") || !IsSwitch(n))) || IsRemoveBg(i.Key))
+                                sinks.Add((id, i.Key));
+                    }
+                    f = TraceAll(g, sinks, Kind.Bool);
+                }
+                Add(PRemoveBackground, f.Where(x => !x.Cut));
+            }
             //  Files
             var loads = type switch
             {
-                ComfyTaskTypes.ImagesToImage or ComfyTaskTypes.ImagesToVideo => imageLoads,
+                ComfyTaskTypes.ImagesToImage or ComfyTaskTypes.ImagesToVideo or ComfyTaskTypes.ImagesTo3D => imageLoads,
                 ComfyTaskTypes.TextToSpeech => audioLoads,
                 _ => [],
             };
@@ -1094,7 +1168,7 @@ namespace SysWeaver.AI
                         Tag = NewTag(String.Concat("sw", p, index.ToString())),
                         Cut = x.Cut,
                         //  ComfyUI converts a float to an int for INT inputs (truncating), so only round when the node is known to take an int
-                        IsInt = (p == PWidth) || (p == PHeight) || (p == PSeed) || (p == PSteps) || (p == PStepsSplit) || ((p == PDuration) && n.Class.Contains("Int", StringComparison.OrdinalIgnoreCase)),
+                        IsInt = (p == PWidth) || (p == PHeight) || (p == PSeed) || (p == PSteps) || (p == PStepsSplit) || (p == PTextureSize) || (p == PFaceCount) || ((p == PDuration) && n.Class.Contains("Int", StringComparison.OrdinalIgnoreCase)),
                     };
                     var desc = String.Concat(p, (l.Count > 1) && (p == PFiles) ? ("[" + (index - 1) + "]") : "", " => ", x.Input.ToQuoted(), " of node ", n.ToString());
                     if ((p == PSteps) || (p == PStepsSplit))
@@ -1176,6 +1250,25 @@ namespace SysWeaver.AI
                 }
             }
 
+            //  ComfyUI-Connect doesn't return 3D files, so the file is fetched from the history of the ComfyUI server:
+            //  the "filename_prefix" of the output node is set to a unique name per run, to find the file that the run saved
+            Target prefixTarget = null;
+            String prefixFolder = null;
+            if ((media == Media.Model3D) && output.Inputs.TryGetPropertyValue(OutputPrefixInput, out var fpv) && IsKind(fpv, Kind.String))
+            {
+                var orig = fpv.GetValue<String>().Replace('\\', '/');
+                var slash = orig.LastIndexOf('/');
+                prefixFolder = slash < 0 ? "" : orig.Substring(0, slash + 1);
+                prefixTarget = new Target
+                {
+                    NodeId = output.Id,
+                    Input = OutputPrefixInput,
+                    Tag = NewTag("swOutputPrefix"),
+                };
+                prefixTarget.Description = String.Concat("Output file => ", OutputPrefixInput.ToQuoted(), " of node ", output.ToString(), " is set to ", (prefixFolder + "sw_[unique]").ToQuoted(), " to fetch the file from the ComfyUI history");
+                mappings.Add(prefixTarget.Description);
+            }
+
             #endregion//Targets
 
             #region Annotate
@@ -1204,6 +1297,8 @@ namespace SysWeaver.AI
                     }
                     Title(t.NodeId, String.Concat("$", t.Tag, "(", t.Input, ")"));
                 }
+                if (prefixTarget != null)
+                    Title(prefixTarget.NodeId, String.Concat("$", prefixTarget.Tag, "(", prefixTarget.Input, ")"));
                 if (sized)
                     foreach (var f in flips)
                         ((JsonObject)r[f.NodeId]["inputs"])[f.Input] = JsonValue.Create(f.Value);
@@ -1218,8 +1313,13 @@ namespace SysWeaver.AI
 
             #endregion//Annotate
 
-            return new ComfyTaskWorkflow(name, fileName, type, output.Id, outputTag, targets, wf, sizedWf, mappings, GetModelInfo(g, targets));
+            return new ComfyTaskWorkflow(name, fileName, type, output.Id, outputTag, targets, wf, sizedWf, mappings, GetModelInfo(g, targets), media == Media.Model3D, prefixTarget, prefixFolder);
         }
+
+        /// <summary>
+        /// The input of a save node with the file name prefix
+        /// </summary>
+        const String OutputPrefixInput = "filename_prefix";
 
         [GeneratedRegex(@"(^|_)name\d*$|^ckpt|^model$|^model_path$|^repo_id$|^model_id$|^checkpoint$")]
         private static partial Regex ModelInputRegex();

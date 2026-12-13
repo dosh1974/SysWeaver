@@ -1,6 +1,8 @@
 ﻿using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SysWeaver.Auth;
@@ -370,14 +372,40 @@ namespace SysWeaver.Net
         /// </summary>
         /// <param name="contextFeatures">The features of the request.</param>
         /// <returns>A new context.</returns>
-        public HttpContext CreateContext(IFeatureCollection contextFeatures) => Factory.Create(contextFeatures);
+        /// <remarks>
+        /// Kestrel keeps a context per connection (<see cref="Microsoft.AspNetCore.Hosting.Server.Abstractions.IHostContextContainer{TContext}"/>, as the ASP.NET Core hosting uses it):
+        /// the context of the previous request of the connection is initialized again (no new DefaultHttpContext, request and response objects per request).
+        /// The features are the connection's (Kestrel reuses them per connection anyway).
+        /// </remarks>
+        public HttpContext CreateContext(IFeatureCollection contextFeatures)
+        {
+            if (contextFeatures is Microsoft.AspNetCore.Hosting.Server.Abstractions.IHostContextContainer<HttpContext> container)
+            {
+                if (container.HostContext is DefaultHttpContext reused)
+                {
+                    reused.Initialize(contextFeatures);
+                    return reused;
+                }
+                var c = Factory.Create(contextFeatures);
+                if (c is DefaultHttpContext)
+                    container.HostContext = c;
+                return c;
+            }
+            return Factory.Create(contextFeatures);
+        }
 
         /// <summary>
         /// Part of <see cref="IHttpApplication{TContext}"/>, disposes the http context of a request.
         /// </summary>
         /// <param name="context">The context to dispose.</param>
         /// <param name="exception">The exception that terminated the request (ignored).</param>
-        public void DisposeContext(HttpContext context, Exception exception) => Factory.Dispose(context);
+        public void DisposeContext(HttpContext context, Exception exception)
+        {
+            Factory.Dispose(context);
+            //  The features are released (as DefaultHttpContextFactory does for the ASP.NET Core hosting), the context may be initialized again for the next request (see CreateContext)
+            if (context is DefaultHttpContext d)
+                d.Uninitialize();
+        }
 
 
         readonly IFirewallHandler FirewallHandler;
@@ -480,7 +508,7 @@ namespace SysWeaver.Net
                 //  Give pending request a change to complete (around 3 seconds at most)
                 for (int i = 0; i < 30; ++i)
                 {
-                    if (Interlocked.Read(ref ReqCounter) == 0)
+                    if (ReqCounter.Value == 0)
                         break;
                     //  Sleep a bit if there are any ongoing requests
                     Thread.Sleep(100);
@@ -537,7 +565,7 @@ namespace SysWeaver.Net
             return res.WriteAsync(text);
         }
 
-        long ReqCounter;
+        readonly StripedCounter ReqCounter = new StripedCounter();     //  (every request changes it: per processor cells)
 
         async Task HandlePause(HttpRequest req, HttpResponse res)
         {
@@ -582,14 +610,74 @@ namespace SysWeaver.Net
         }
 
         /// <summary>
+        /// The display urls (scheme://host/path?query) of the requests: most requests are for a limited set of urls, so that the same url doesn't allocate a new string for every request.
+        /// Bounded (4096 urls of at most 256 chars, the urls are controlled by the clients), a url is cached the second time it's seen.
+        /// </summary>
+        static readonly SpanStringCacheTable DisplayUrlCache = new SpanStringCacheTable(4096, MaxStackUrl);
+
+        /// <summary>
+        /// Urls up to this length are built on the stack
+        /// </summary>
+        const int MaxStackUrl = 256;
+
+        /// <summary>
+        /// The longer display urls (257 to 4096 chars, ex: GET api calls with a json value in the query string): fewer slots, so the memory stays bounded (at most 2 MB).
+        /// A url is cached the second time it's seen.
+        /// </summary>
+        static readonly SpanStringCacheTable LongDisplayUrlCache = new SpanStringCacheTable(256, 4096);
+
+        /// <summary>
+        /// The same text as <see cref="GetDisplayUrl(HttpRequest, string, string)"/> with an empty path base, from the cache if the url was seen before
+        /// </summary>
+        static String GetDisplayUrl(HttpRequest req, ReadOnlySpan<Char> path)
+        {
+            var scheme = req.Scheme ?? String.Empty;
+            var host = req.Host.Value ?? String.Empty;
+            var query = req.QueryString.Value ?? String.Empty;
+            var len = scheme.Length + 3 + host.Length + path.Length + query.Length;
+            if (len > DisplayUrlCache.MaxLength)
+            {
+                //  A long url (a new string above LongDisplayUrlCache.MaxLength)
+                var rented = ArrayPool<Char>.Shared.Rent(len);
+                try
+                {
+                    WriteDisplayUrl(rented, scheme, host, path, query);
+                    return LongDisplayUrlCache.Get(rented.AsSpan(0, len));
+                }
+                finally
+                {
+                    ArrayPool<Char>.Shared.Return(rented);
+                }
+            }
+            Span<Char> b = stackalloc Char[MaxStackUrl];
+            WriteDisplayUrl(b, scheme, host, path, query);
+            return DisplayUrlCache.Get(b.Slice(0, len));
+        }
+
+        static void WriteDisplayUrl(Span<Char> span, String scheme, String host, ReadOnlySpan<Char> path, String query)
+        {
+            scheme.CopyTo(span);
+            var p = scheme.Length;
+            "://".CopyTo(span.Slice(p));
+            p += 3;
+            host.CopyTo(span.Slice(p));
+            p += host.Length;
+            path.CopyTo(span.Slice(p));
+            p += path.Length;
+            query.CopyTo(span.Slice(p));
+        }
+
+        PerfTracker TrackProcessRequest;
+
+        /// <summary>
         /// Handles a single incoming request
         /// </summary>
         /// <param name="c"></param>
         /// <returns></returns>
         public async Task ProcessRequestAsync(HttpContext c)
         {
-            using var _ = PerfMon.Track(nameof(ProcessRequestAsync));
-            Interlocked.Increment(ref ReqCounter);
+            using var _ = (TrackProcessRequest ??= PerfMon.GetTracker(nameof(ProcessRequestAsync))).Track();     //  (a cached tracker: no name look up per request)
+            ReqCounter.Increment();
             try
             {
                 var res = c.Response;
@@ -605,7 +693,14 @@ namespace SysWeaver.Net
                 //  The raw url keeps the escapes, so that encoded '?', '#', '%', space etc stay encoded.
                 String url;
                 String rawUrl;
-                if (HttpServerTools.TryGetRawPath(c.Features.Get<IHttpRequestFeature>()?.RawTarget, out var rawPath))
+                var rawTarget = c.Features.Get<IHttpRequestFeature>()?.RawTarget;
+                if (HttpServerTools.TryGetRawPathSpan(rawTarget, out var rawPathSpan))
+                {
+                    //  The usual path (no dot segments): no path string, and a url that was seen before is a cached string
+                    url = GetDisplayUrl(req, rawPathSpan);
+                    rawUrl = url;
+                }
+                else if (HttpServerTools.TryGetRawPath(rawTarget, out var rawPath))
                 {
                     url = GetDisplayUrl(req, String.Empty, rawPath);
                     rawUrl = url;
@@ -656,7 +751,7 @@ namespace SysWeaver.Net
             }
             finally
             {
-                Interlocked.Decrement(ref ReqCounter);
+                ReqCounter.Decrement();
             }
         }
 

@@ -100,7 +100,9 @@ namespace SysWeaver.Net
                     }
                 }
             }
-            Volatile.Write(ref e.LastUsed, now);
+            //  The ms clock changes every ~16 ms: only a changed time is written (parallel requests of a client don't take the cache line of the entry)
+            if (Volatile.Read(ref e.LastUsed) != now)
+                Volatile.Write(ref e.LastUsed, now);
             if (now >= Volatile.Read(ref NextPrune))
             {
                 Interlocked.Exchange(ref NextPrune, now + IdleMs);

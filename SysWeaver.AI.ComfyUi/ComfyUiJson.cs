@@ -118,6 +118,11 @@ namespace SysWeaver.AI
                 return ".ogg";
             if (d.StartsWith("ID3"u8))
                 return ".mp3";
+            //  3D models: binary glTF and binary FBX
+            if (d.StartsWith("glTF"u8))
+                return ".glb";
+            if (d.StartsWith("Kaydara FBX Binary"u8))
+                return ".fbx";
             return ".bin";
         }
 

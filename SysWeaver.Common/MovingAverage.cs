@@ -219,11 +219,19 @@ namespace SysWeaver
         /// <returns>The stats</returns>
         public IEnumerable<Stats> GetStats(String system, String prefix = null, String countName = null, String avgName = null, String volumeName = null, String countDesc = null, String valueDesc = null, String volumeDesc = null)
         {
+            GetData(out var sum, out var count, out var dt);
+            return GetStats(sum, count, dt, system, prefix, countName, avgName, volumeName, countDesc, valueDesc, volumeDesc);
+        }
+
+        /// <summary>
+        /// The stats of <see cref="GetStats(string, string, string, string, string, string, string, string)"/> for some data (see <see cref="GetData"/>), used by <see cref="StripedMovingAverage"/> for the sum of its parts
+        /// </summary>
+        internal IEnumerable<Stats> GetStats(decimal sum, int count, long dt, String system, String prefix, String countName, String avgName, String volumeName, String countDesc, String valueDesc, String volumeDesc)
+        {
             //  The texts are usually the same for every call (from the same call site), so reuse them
             var t = Texts;
             if ((t == null) || !t.IsSame(prefix, countName, avgName, volumeName, countDesc, valueDesc, volumeDesc))
                 Texts = t = new StatsTexts(Duration, prefix, countName, avgName, volumeName, countDesc, valueDesc, volumeDesc);
-            GetData(out var sum, out var count, out var dt);
             var c = t.CountName == null ? null : new Stats(system, t.CountName, Box(dt <= 0 ? 0 : ((decimal)count * TimeSpan.TicksPerSecond / dt)), t.CountDesc, DecimalTypeName);
             var a = t.AvgName == null ? null : new Stats(system, t.AvgName, Box(count <= 0 ? 0 : (sum / count)), t.AvgDesc, DecimalTypeName);
             var v = t.VolumeName == null ? null : new Stats(system, t.VolumeName, Box(dt <= 0 ? 0 : (sum * TimeSpan.TicksPerSecond / dt)), t.VolumeDesc, DecimalTypeName);

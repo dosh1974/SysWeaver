@@ -134,6 +134,13 @@ namespace SysWeaver.Net
         public readonly String DeviceId;
 
         /// <summary>
+        /// A process wide unique number of the session (used to keep cached data per session without holding a reference to the session, see CompressedOutputCache)
+        /// </summary>
+        internal readonly long Uid = Interlocked.Increment(ref NextUid);
+
+        static long NextUid;
+
+        /// <summary>
         /// UTC ticks when the session was created.
         /// </summary>
         public readonly long Start;
@@ -388,7 +395,7 @@ namespace SysWeaver.Net
         /// </summary>
         public long KeepAliveDurationTicks
         {
-            get => Interlocked.Read(ref InternalKeepAliveDurationTicks);
+            get => AtomicRead(ref InternalKeepAliveDurationTicks);
             set
             {
                 if (value <= 0)
@@ -430,6 +437,26 @@ namespace SysWeaver.Net
         }
 
         long Exp;
+
+        /// <summary>
+        /// Read a 64 bit field atomically, without a locked instruction in a 64 bit process (<c>Interlocked.Read</c> is a compare exchange: a write that takes the cache line, contended by parallel requests of a session).
+        /// </summary>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        static long AtomicRead(ref long v) => IntPtr.Size == 8 ? Volatile.Read(ref v) : Interlocked.Read(ref v);
+
+        /// <summary>
+        /// Set the expiration to the keep alive duration from now.
+        /// The coarse clock changes every ~16 ms so most requests of a session compute the same time: the write is skipped then (the result is the same, without taking the cache line).
+        /// </summary>
+        /// <param name="utcNowTicks">The current UTC time in ticks</param>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        void Extend(long utcNowTicks)
+        {
+            var e = utcNowTicks + AtomicRead(ref InternalKeepAliveDurationTicks);
+            if (AtomicRead(ref Exp) != e)
+                Interlocked.Exchange(ref Exp, e);
+        }
+
 
         /// <summary>
         /// When the current user signed in (UTC ticks, set by <see cref="HttpServerBase.RunOnLogin(HttpSession)"/>), 0 if no user signed in interactively
@@ -486,7 +513,7 @@ namespace SysWeaver.Net
         /// <param name="req">The request</param>
         public void Touch(long utcNowTicks, HttpServerRequest req)
         {
-            Interlocked.Exchange(ref Exp, utcNowTicks + KeepAliveDurationTicks);
+            Extend(utcNowTicks);
             if (Interlocked.Increment(ref Count) < 100)
                 HttpProtocol = req.ProtocolVersion;
         }
@@ -531,7 +558,7 @@ namespace SysWeaver.Net
         /// </summary>
         public void Dispose()
         {
-            Interlocked.Exchange(ref Exp, DateTime.UtcNow.Ticks + KeepAliveDurationTicks);
+            Extend(CoarseClock.UtcNowTicks);     //  (an expiry time: a coarse clock is enough)
             Interlocked.Decrement(ref InProgress);
         }
 
@@ -740,20 +767,34 @@ namespace SysWeaver.Net
         /// <summary>
         /// The per session response cache, this can be null, if you want to store something use the SaveCache property instead.
         /// </summary>
-        internal LowAllocConcurrentDictionary<String, HttpCacheEntry> Cache;
+        /// <remarks>
+        /// A small <see cref="ConcurrentDictionary{TKey, TValue}"/>: a session caches a few responses, and every session has one (a client without cookies
+        /// gets a new session for every request). A <see cref="LowAllocConcurrentDictionary{TKey, TValue}"/> is ~32 KB even when empty (64 padded segments with their tables),
+        /// this is a few hundred bytes. Writes are rare (one client), so one lock is enough, reads take no lock.
+        /// </remarks>
+        internal ConcurrentDictionary<String, HttpCacheEntry> Cache;
 
+        /// <summary>
+        /// The concurrency level of a session cache (the number of write locks)
+        /// </summary>
+        const int SessionCacheConcurrency = 1;
+
+        /// <summary>
+        /// The initial capacity of a session cache (it grows when needed)
+        /// </summary>
+        const int SessionCacheCapacity = 7;
 
         /// <summary>
         /// Return Cache or create a new Cache
         /// </summary>
-        internal LowAllocConcurrentDictionary<String, HttpCacheEntry> SaveCache
+        internal ConcurrentDictionary<String, HttpCacheEntry> SaveCache
         {
             get
             {
                 var l = Cache;
                 if (l != null)
                     return l;
-                l = new(StringComparer.Ordinal);
+                l = new(SessionCacheConcurrency, SessionCacheCapacity, StringComparer.Ordinal);
                 return Interlocked.CompareExchange(ref Cache, l, null) ?? l;
             }
         }

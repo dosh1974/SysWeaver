@@ -658,6 +658,33 @@ namespace SysWeaver.Net
         }
 
         /// <summary>
+        /// The same as <see cref="TryGetRawPath(string, out string)"/> without a string for the usual path: the path of a raw request target that has no dot segment
+        /// (the same chars as the path string of <see cref="TryGetRawPath(string, out string)"/>).
+        /// </summary>
+        /// <param name="rawTarget">The raw request target</param>
+        /// <param name="path">The path (a part of rawTarget, or "/"), only valid if true is returned</param>
+        /// <returns>True if the path is returned, false if <see cref="TryGetRawPath(string, out string)"/> must be used (it returns false, or the path has dot segments to remove)</returns>
+        public static bool TryGetRawPathSpan(String rawTarget, out ReadOnlySpan<Char> path)
+        {
+            path = default;
+            if (String.IsNullOrEmpty(rawTarget))
+                return false;
+            var t = rawTarget.AsSpan();
+            if (t[0] != '/')
+                return false;
+            var q = t.IndexOfAny('?', '#');
+            if (q >= 0)
+                t = t.Slice(0, q);
+            if (t.IsEmpty)
+                t = "/".AsSpan();
+            //  The test of RemoveDotSegments
+            if ((t.IndexOf("/.".AsSpan(), StringComparison.Ordinal) >= 0) || (t.IndexOf("/%2".AsSpan(), StringComparison.Ordinal) >= 0))
+                return false;
+            path = t;
+            return true;
+        }
+
+        /// <summary>
         /// True if a raw path segment is "." (also "%2E")
         /// </summary>
         static bool IsDot(ReadOnlySpan<Char> s)

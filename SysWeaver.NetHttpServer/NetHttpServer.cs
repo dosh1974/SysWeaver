@@ -454,7 +454,9 @@ namespace SysWeaver.Net
                 {
                     var c = await l.GetContextAsync().ConfigureAwait(false);
                     Interlocked.Increment(ref ReqCounter);
-                    TaskExt.StartNewAsyncChain(() => HandleRequest(c).ConfigureAwait(false));
+                    //  On the thread pool (the execution context flows, as with Task.Run), one small work item instead of a closure, a delegate and a task per request.
+                    //  HandleRequest is async: its exceptions stay in its task (never thrown on the pool thread).
+                    ThreadPool.QueueUserWorkItem(StartHandleRequest, (this, c), false);
                     continue;
                 }
                 catch (Exception ex)
@@ -507,6 +509,10 @@ namespace SysWeaver.Net
         }
 
 
+        static readonly Action<(NetHttpServer Server, HttpListenerContext Context)> StartHandleRequest = static s => _ = s.Server.HandleRequest(s.Context);
+
+        PerfTracker TrackHandleRequest;
+
         /// <summary>
         /// Handles a single incoming request
         /// </summary>
@@ -514,7 +520,7 @@ namespace SysWeaver.Net
         /// <returns></returns>
         async Task HandleRequest(HttpListenerContext c)
         {
-            using var _ = PerfMon.Track(nameof(HandleRequest));
+            using var _ = (TrackHandleRequest ??= PerfMon.GetTracker(nameof(HandleRequest))).Track();     //  (a cached tracker: no name look up per request)
             String url = "";
             HttpListenerResponse res = null;
             try
@@ -526,7 +532,7 @@ namespace SysWeaver.Net
                     await HandlePaused(req, res).ConfigureAwait(false);
                     return;
                 }
-                var rawUrl = req.Url.AbsoluteUri;
+                var rawUrl = ListenerUrl.Get(req);     //  (the same text as req.Url.AbsoluteUri, without the Uri for the usual request)
                 url = rawUrl;
                 var host = GetHost(out var prefix, out var queryStart, out var didIndex, ref url);
                 if (prefix == null)

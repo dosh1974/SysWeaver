@@ -53,11 +53,34 @@ namespace SysWeaver.Net
             }
             var ser = io.GetSerializer(accept);
             if (!api.NeedTranslation)
-                return new ValueTask<ReadOnlyMemory<Byte>>(ser.Serialize(value));
+                return new ValueTask<ReadOnlyMemory<Byte>>(Serialize(api, request, ser, value));
             var t = request.Translator;
             if (t == null)
-                return new ValueTask<ReadOnlyMemory<Byte>>(ser.Serialize(value));
+                return new ValueTask<ReadOnlyMemory<Byte>>(Serialize(api, request, ser, value));
             return EncodeTranslatedResult(api, request, value, ser, t);
+        }
+
+        /// <summary>
+        /// Serialize a result: into a pooled buffer when the server allows it (the response isn't cached, see <see cref="HttpServerRequest.ApiPooledEntry"/>),
+        /// the buffer is then owned by the request (<see cref="HttpServerRequest.ApiRentedOutput"/>) until the response data takes it.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static ReadOnlyMemory<Byte> Serialize<T>(ApiHttpEntry api, HttpServerRequest request, ISerializer ser, T value)
+        {
+            if (!ReferenceEquals(request.ApiPooledEntry, api) || !ApiPooledOutput.CanUse(ser))
+                return ser.Serialize(value);
+            return SerializePooled(api, request, ser, value);
+        }
+
+        static ReadOnlyMemory<Byte> SerializePooled<T>(ApiHttpEntry api, HttpServerRequest request, ISerializer ser, T value)
+        {
+            //  Used once (one result per request)
+            request.ApiPooledEntry = null;
+            var mem = ApiPooledOutput.Serialize(out var rented, ser, value, api.OutputSizeHint);
+            //  The next buffer of this api is rented with this size (the pool rounds up to a power of two), a race only gives a worse hint
+            api.OutputSizeHint = mem.Length;
+            request.ApiRentedOutput = rented;
+            return mem;
         }
 
         /// <summary>

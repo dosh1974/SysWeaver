@@ -10,8 +10,8 @@ using SysWeaver.Net;
 namespace SysWeaver.AI
 {
     /// <summary>
-    /// Exposes the media creation methods of the <see cref="ComfyUiService"/> as web API's (text to image, images to image, text to video, images to video, text to music, text to speech and text to sound).
-    /// Each API returns the created file as the response body, with the mime type of the file (ex: image/png, video/mp4 or audio/flac).
+    /// Exposes the media creation methods of the <see cref="ComfyUiService"/> as web API's (text to image, images to image, text to video, images to video, text to music, text to speech, text to sound and images to 3D).
+    /// Each API returns the created file as the response body, with the mime type of the file (ex: image/png, video/mp4, audio/flac or model/gltf-binary).
     /// A failure (no workflow, a bad parameter, a workflow error etc) is returned as an error response.
     /// The auth of all API's is <see cref="ComfyUiApiParams.Auth"/>.
     /// Note: a request doesn't return until the workflow has completed, which can take minutes (ex: video), so clients must use a long time out.
@@ -51,6 +51,7 @@ namespace SysWeaver.AI
             nameof(TextToMusic),
             nameof(TextToSpeech),
             nameof(TextToSound),
+            nameof(ImagesTo3D),
             nameof(WorkflowTable),
             nameof(GetWorkflow),
             nameof(GetDefaultWorkflow),
@@ -423,5 +424,19 @@ namespace SysWeaver.AI
         [WebApiRaw]
         public Task<MemoryFile> TextToSound(TextToSoundParams p, HttpServerRequest request)
             => Get(Comfy.TextToSound(p), p, request);
+
+        /// <summary>
+        /// Create a 3D model from one or more reference images (ex: a picture of the object, preferably on a plain background).
+        /// The workflow is the one named in the parameters, or the default images to 3D workflow.
+        /// At least one file is required, in the order of the load image nodes of the workflow.
+        /// TextureSize, FaceCount (0 = the workflow default) and RemoveBackground are only respected if the workflow supports them.
+        /// </summary>
+        /// <param name="p">The parameters, ex: { "Files": [ { "Name": "chair.png", "Mime": "image/png", "Data": "[base64]" } ], "TextureSize": 2048, "FaceCount": 200000 }</param>
+        /// <param name="request">The request</param>
+        /// <returns>The 3D model (ex: model/gltf-binary, a glb file with the mesh and its textures)</returns>
+        [WebApi]
+        [WebApiRaw]
+        public Task<MemoryFile> ImagesTo3D(ImagesTo3DParams p, HttpServerRequest request)
+            => Get(Comfy.ImagesTo3D(p), p, request);
     }
 }

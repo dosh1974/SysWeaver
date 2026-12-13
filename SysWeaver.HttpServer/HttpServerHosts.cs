@@ -57,6 +57,23 @@ namespace SysWeaver.Net
         /// </summary>
         HostEntry[] HostArray = [];
 
+        /// <summary>
+        /// The decoded urls (urls with an escaped char, ex: a query string with json values): the same url doesn't allocate a new decoded string for every request.
+        /// Bounded (4096 urls of at most 256 chars, the urls are controlled by the clients), a url is cached the second time it's seen.
+        /// </summary>
+        static readonly SpanStringCacheTable DecodedUrls = new SpanStringCacheTable(4096, 256);
+
+        /// <summary>
+        /// The longer decoded urls (257 to 4096 chars, ex: GET api calls with a json value in the query string): fewer slots, so the memory stays bounded (at most 2 MB).
+        /// A url is cached the second time it's seen.
+        /// </summary>
+        static readonly SpanStringCacheTable LongDecodedUrls = new SpanStringCacheTable(256, 4096);
+
+        /// <summary>
+        /// The string of a decoded url, from the cache if it was seen before
+        /// </summary>
+        static String GetDecodedUrl(ReadOnlySpan<char> u) => u.Length <= DecodedUrls.MaxLength ? DecodedUrls.Get(u) : LongDecodedUrls.Get(u);
+
         sealed class HostEntry
         {
             public HostEntry(String key, HttpServerHostInfo host)
@@ -258,7 +275,7 @@ namespace SysWeaver.Net
             if (host == null)
             {
                 // Slow path (new host or many hosts)
-                urlString ??= new String(u);
+                urlString ??= GetDecodedUrl(u);
                 var hostName = urlString.FastStartToLower(end);
                 if (!Hosts.TryGetValue(hostName, out host))
                     host = CreateHost(hostName, urlString);
@@ -294,7 +311,7 @@ namespace SysWeaver.Net
             else
             {
                 // The decoded url (null if the url is unchanged)
-                newUrl = decoded ? (urlString ?? new String(u)) : null;
+                newUrl = decoded ? (urlString ?? GetDecodedUrl(u)) : null;
             }
             return host;
         }

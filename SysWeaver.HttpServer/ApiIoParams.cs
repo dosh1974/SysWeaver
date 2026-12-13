@@ -423,6 +423,16 @@ namespace SysWeaver.Net
         /// </summary>
         const int MaxInitialCapacity = 64 * 1024;
 
+        /// <summary>
+        /// Compressed request data up to this size is first decompressed in one call (see <see cref="GetDecompressed"/>)
+        /// </summary>
+        const int OneShotMaxInput = 16 << 10;
+
+        /// <summary>
+        /// The max size of the buffer for a one call decompression (16 times the compressed size, at least 4 KB)
+        /// </summary>
+        const int OneShotMaxOutput = 256 << 10;
+
         static void ThrowTooLarge(long max)
             => throw new HttpResponseException(413, String.Concat("The data sent is too large: the limit is ", max, " bytes"));
 
@@ -483,6 +493,92 @@ namespace SysWeaver.Net
                 throw;
             }
             return PooledMemory.Create(buf, total);
+        }
+
+        /// <summary>
+        /// A request body in a pooled buffer (see <see cref="ReadBodyRentedAsync(HttpServerRequest)"/>).
+        /// </summary>
+        internal readonly struct RentedBody
+        {
+            /// <param name="buffer">A buffer rented using <see cref="ArrayPoolStream.Rent(int)"/>, null for an empty body.</param>
+            /// <param name="length">The number of bytes in the buffer.</param>
+            public RentedBody(Byte[] buffer, int length)
+            {
+                Buffer = buffer;
+                Length = length;
+            }
+
+            /// <summary>
+            /// The pooled buffer (null for an empty body), the owner returns it using <see cref="Return"/>.
+            /// </summary>
+            public readonly Byte[] Buffer;
+
+            /// <summary>
+            /// The number of bytes in <see cref="Buffer"/>.
+            /// </summary>
+            public readonly int Length;
+
+            /// <summary>
+            /// The body.
+            /// </summary>
+            public ReadOnlyMemory<Byte> Memory => Buffer == null ? default : new ReadOnlyMemory<Byte>(Buffer, 0, Length);
+
+            /// <summary>
+            /// Return the buffer to the pool (once, the memory must not be used after this).
+            /// </summary>
+            public void Return()
+            {
+                var b = Buffer;
+                if (b != null)
+                    ArrayPoolStream.Return(b);
+            }
+        }
+
+        /// <summary>
+        /// The same as <see cref="ReadBodyAsync(HttpServerRequest)"/>, but the body is returned as a pooled buffer (a struct) instead of a disposable object (one allocation less per request).
+        /// </summary>
+        /// <param name="request">The request to read the body of.</param>
+        /// <returns>The body (not decompressed), the caller must return it using <see cref="RentedBody.Return"/>. Await once.</returns>
+        /// <exception cref="HttpResponseException">A 413 response if the Content-Length or the actual body exceeds <see cref="MaxRequestSize"/>.</exception>
+        /// <remarks>The same code as <see cref="ReadBodyAsync(HttpServerRequest)"/> (not a wrapper: no extra async frame when a read is pending).</remarks>
+        [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
+        internal async ValueTask<RentedBody> ReadBodyRentedAsync(HttpServerRequest request)
+        {
+            var max = MaxRequestSize;
+            var len = request.ReqContentLength;
+            if ((max > 0) && (len > max))
+                ThrowTooLarge(max);
+            var input = request.InputStream;
+            if (input == null)
+                return default;
+            //  Room for the Content-Length + 1 (the end is detected without growing), the client supplied length is capped (the buffer grows as data arrives)
+            var buf = ArrayPoolStream.Rent(len > 0 ? (int)Math.Min(len + 1, MaxInitialCapacity) : UnknownLengthReadSize);
+            int total = 0;
+            try
+            {
+                for (; ; )
+                {
+                    if (total == buf.Length)
+                        buf = Grow(buf, total);
+                    var r = await input.ReadAsync(buf.AsMemory(total)).ConfigureAwait(false);
+                    if (r <= 0)
+                        break;
+                    total += r;
+                    if ((max > 0) && (total > max))
+                        ThrowTooLarge(max);
+                }
+            }
+            catch
+            {
+                ArrayPoolStream.Return(buf);
+                throw;
+            }
+            if (total <= 0)
+            {
+                ArrayPoolStream.Return(buf);
+                return default;
+            }
+            return new RentedBody(buf, total);
         }
 
         /// <summary>
@@ -550,7 +646,75 @@ namespace SysWeaver.Net
         /// <exception cref="HttpResponseException">A 413 response if the decompressed data exceeds <see cref="MaxDecompressedSize"/>.</exception>
         public IUnmanagedReadOnlyMemory<Byte> GetDecompressed(ICompDecoder decoder, ReadOnlySpan<Byte> data)
         {
-            var s = new LimitedWriteStream(ArrayPoolStream.Rent((int)Math.Clamp((long)data.Length << 2, 4096, MaxInitialCapacity)), MaxDecompressedSize);
+            //  Small data in one call (see TryDecompressOneShot), else as a stream (that also enforces MaxDecompressedSize)
+            var max = MaxDecompressedSize;
+            if (TryDecompressOneShot(decoder, data, max, out var buf, out var written))
+            {
+                if (written <= 0)
+                {
+                    ArrayPoolStream.Return(buf);
+                    return UnmanagedMemory.Empty<Byte>();
+                }
+                return new LimitedWriteStream(buf, max).SetWritten(written);
+            }
+            return DecompressAsStream(decoder, data, max).GetMemory();
+        }
+
+        /// <summary>
+        /// The same as <see cref="GetDecompressed(ICompDecoder, ReadOnlySpan{byte})"/>, but the data is returned as a pooled buffer (a struct) instead of a disposable object (one allocation less per request).
+        /// </summary>
+        /// <returns>The decompressed data (Buffer is null for empty data), the caller must return it using <see cref="RentedBody.Return"/>.</returns>
+        /// <exception cref="HttpResponseException">A 413 response if the data decompresses to more than <see cref="MaxDecompressedSize"/>.</exception>
+        internal RentedBody GetDecompressedRented(ICompDecoder decoder, ReadOnlySpan<Byte> data)
+        {
+            var max = MaxDecompressedSize;
+            if (!TryDecompressOneShot(decoder, data, max, out var buf, out var written))
+                return DecompressAsStream(decoder, data, max).Detach();
+            if (written > 0)
+                return new RentedBody(buf, written);
+            ArrayPoolStream.Return(buf);
+            return default;
+        }
+
+        /// <summary>
+        /// Decompress small data with one call into a pooled buffer.
+        /// </summary>
+        /// <returns>False if the data is too large for one call or didn't fit (decompress as a stream, that also enforces <paramref name="max"/>),
+        /// true if decompressed: <paramref name="buffer"/> is a pooled buffer (the caller owns it) with <paramref name="written"/> bytes.</returns>
+        static bool TryDecompressOneShot(ICompDecoder decoder, ReadOnlySpan<Byte> data, long max, out Byte[] buffer, out int written)
+        {
+            //  Small data is decompressed with one call into a pooled buffer: the one shot decoders create no decoder state
+            //  (brotli's streaming decoder took twice the time and didn't scale over cores: 16 threads were slower than one).
+            buffer = null;
+            written = 0;
+            if (data.Length > OneShotMaxInput)
+                return false;
+            long size = Math.Clamp((long)data.Length << 4, 4096, OneShotMaxOutput);
+            if (max > 0)
+                size = Math.Min(size, max);
+            var b = ArrayPoolStream.Rent((int)size);
+            try
+            {
+                //  Throws an ArgumentException if the data doesn't fit (every ICompDecoder checks with a probe byte)
+                written = decoder.Decompress(data, new Span<Byte>(b, 0, (int)size));
+            }
+            catch (ArgumentException)
+            {
+                ArrayPoolStream.Return(b);
+                return false;
+            }
+            catch
+            {
+                ArrayPoolStream.Return(b);
+                throw;
+            }
+            buffer = b;
+            return true;
+        }
+
+        LimitedWriteStream DecompressAsStream(ICompDecoder decoder, ReadOnlySpan<Byte> data, long max)
+        {
+            var s = new LimitedWriteStream(ArrayPoolStream.Rent((int)Math.Clamp((long)data.Length << 2, 4096, MaxInitialCapacity)), max);
             try
             {
                 decoder.Decompress(data, s);
@@ -560,7 +724,7 @@ namespace SysWeaver.Net
                 s.Release();
                 throw;
             }
-            return s.GetMemory();
+            return s;
         }
 
         /// <summary>
@@ -588,6 +752,30 @@ namespace SysWeaver.Net
             /// <summary>
             /// Get the written data (this instance), the shared empty instance if nothing is written (the buffer is then returned).
             /// </summary>
+            /// <summary>
+            /// Take the buffer (the stream doesn't own it after this)
+            /// </summary>
+            public RentedBody Detach()
+            {
+                var b = Interlocked.Exchange(ref Buffer, null);
+                var w = Written;
+                if ((b != null) && (w <= 0))
+                {
+                    ArrayPoolStream.Return(b);
+                    b = null;
+                }
+                return b == null ? default : new RentedBody(b, w);
+            }
+
+            /// <summary>
+            /// Set the number of bytes written to the buffer (filled by the caller) and get the memory (the same as <see cref="GetMemory"/>)
+            /// </summary>
+            public IUnmanagedReadOnlyMemory<Byte> SetWritten(int written)
+            {
+                Written = written;
+                return GetMemory();
+            }
+
             public IUnmanagedReadOnlyMemory<Byte> GetMemory()
             {
                 var w = Written;

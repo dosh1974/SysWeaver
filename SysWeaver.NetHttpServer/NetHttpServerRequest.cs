@@ -78,7 +78,14 @@ namespace SysWeaver.Net
         /// <inheritdoc/>
         public override Stream InputStream => Req.InputStream;
         /// <inheritdoc/>
+#if NET11_0_OR_GREATER
+        /// <remarks>.NET 11+: async writes up to 64 KB are made synchronously (see <see cref="SmallSyncWriteStream"/>, the same rule as <see cref="SetResBodyAsync(ReadOnlyMemory{byte})"/>)</remarks>
+        public override Stream OutputStream => LazyOutput ??= new SmallSyncWriteStream(Res.OutputStream);
+
+        SmallSyncWriteStream LazyOutput;
+#else
         public override Stream OutputStream => Res.OutputStream;
+#endif//NET11_0_OR_GREATER
         
         /// <inheritdoc/>
         public override long ReqContentLength => Req.ContentLength64;
@@ -239,27 +246,38 @@ namespace SysWeaver.Net
         public override void SetResHeaders(int status, IEnumerable<KeyValuePair<String, IReadOnlyList<String>>> headers, IReadOnlySet<String> ignore)
         {
             ignore = ignore ?? DefaultIgnoreHeaders;
-            var ss = ResHeaderSetters;
             var to = Res;
-            foreach (var h in headers)
+            //  The cached responses (HttpCacheEntry) use an array: no boxed enumerator per cache hit
+            if (headers is KeyValuePair<String, IReadOnlyList<String>>[] a)
             {
-                var k = h.Key;
-                if (ignore.Contains(k))
-                    continue;
-                var vals = h.Value;
-                var vc = vals.Count;
-                if (vc <= 0)
-                    continue;
-                if (ss.TryGetValue(k, out var set))
-                {
-                    set(to, vals);
-                    continue;
-                }
-                to.Headers[k] = vals[0];
-                for (int i = 1; i < vc; ++i)
-                    to.AppendHeader(k, vals[i]);
+                foreach (var h in a)
+                    SetResHeader(to, ignore, h);
+            }
+            else
+            {
+                foreach (var h in headers)
+                    SetResHeader(to, ignore, h);
             }
             to.StatusCode = status;
+        }
+
+        static void SetResHeader(HttpListenerResponse to, IReadOnlySet<String> ignore, in KeyValuePair<String, IReadOnlyList<String>> h)
+        {
+            var k = h.Key;
+            if (ignore.Contains(k))
+                return;
+            var vals = h.Value;
+            var vc = vals.Count;
+            if (vc <= 0)
+                return;
+            if (ResHeaderSetters.TryGetValue(k, out var set))
+            {
+                set(to, vals);
+                return;
+            }
+            to.Headers[k] = vals[0];
+            for (int i = 1; i < vc; ++i)
+                to.AppendHeader(k, vals[i]);
         }
 
         /// <inheritdoc/>

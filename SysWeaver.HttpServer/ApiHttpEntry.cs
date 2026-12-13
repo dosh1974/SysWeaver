@@ -5,6 +5,7 @@ using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 
 
@@ -1094,6 +1095,9 @@ namespace SysWeaver.Net
         public ValueTask<ReadOnlyMemory<Byte>> InvokeAsync(HttpServerRequest request, ReadOnlyMemory<Byte> data)
         {
             request.Custom = UnmanagedMemory.Create(data);
+            //  The caller owns the result: never serialized into a pooled buffer (if the server is invoking this api with the same request, its response isn't pooled either)
+            if (ReferenceEquals(request.ApiPooledEntry, this))
+                request.ApiPooledEntry = null;
             return PostAsync.Run(this, request);
         }
 
@@ -1122,6 +1126,11 @@ namespace SysWeaver.Net
         public int RequestCacheDuration { get; init; }
 
         /// <summary>
+        /// The size of the last result that was serialized into a pooled buffer (the size of the next buffer to rent), see <see cref="HttpServerRequest.ApiPooledEntry"/>.
+        /// </summary>
+        internal int OutputSizeHint = 256;
+
+        /// <summary>
         /// The supported response encoders in priority order, null if compression is disabled.
         /// </summary>
         public HttpCompressionPriority Compression { get; init; }
@@ -1135,6 +1144,22 @@ namespace SysWeaver.Net
         /// The required auth tokens as returned by <see cref="Authorization.GetRequiredTokens(String)"/>, null if no authorization is required.
         /// </summary>
         public IReadOnlyList<string> Auth { get; init; }
+
+        /// <summary>
+        /// The required auth tokens joined with ", " (null if no authorization is required), as returned by "CanCall": created once instead of per call
+        /// </summary>
+        internal String AuthText
+        {
+            get
+            {
+                var a = Auth;
+                if (a == null)
+                    return null;
+                return LazyAuthText ??= String.Join(", ", a);
+            }
+        }
+
+        String LazyAuthText;
 
 
         /// <inheritdoc/>
@@ -1301,7 +1326,7 @@ namespace SysWeaver.Net
         }
 
         /// <summary>
-        /// Keep the Content-Encoding and Content-Type headers read by the cache key for the deserialization of the body (see <see cref="Input_POST_Deserialize{T}"/>).
+        /// Keep the Content-Encoding and Content-Type headers read by the cache key for the deserialization of the body (see <see cref="Input_POST_Deserialize{T}(ApiHttpEntry, HttpServerRequest, ReadOnlyMemory{byte})"/>).
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         static void SetApiContent(HttpServerRequest request, String contentEncoding, String contentType)
@@ -1332,7 +1357,7 @@ namespace SysWeaver.Net
             request.ApiAcceptRead = true;
             if (!IsPostCacheKey(request))
                 return new ValueTask<int>(GetGetCacheKeyLength(request.Url, accept));
-            var read = Input_POST_Read(this, request);
+            var read = Input_POST_ReadRented(this, request);
             if (!read.IsCompletedSuccessfully)
                 return PreparePostCacheKeyAwait(request, accept, read);
             return new ValueTask<int>(PreparePostCacheKey(request, accept, read.Result));
@@ -1342,16 +1367,17 @@ namespace SysWeaver.Net
         /// The pending part of <see cref="PrepareCacheKey(HttpServerRequest)"/>.
         /// </summary>
         [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
-        static async ValueTask<int> PreparePostCacheKeyAwait(HttpServerRequest request, String accept, ValueTask<IUnmanagedReadOnlyMemory<Byte>> read)
+        static async ValueTask<int> PreparePostCacheKeyAwait(HttpServerRequest request, String accept, ValueTask<ApiIoParams.RentedBody> read)
             => PreparePostCacheKey(request, accept, await read.ConfigureAwait(false));
 
         /// <summary>
         /// The POST part of <see cref="PrepareCacheKey(HttpServerRequest)"/> after the body was read (the same as <see cref="GetPostCacheKey(HttpServerRequest, string)"/>).
+        /// The body is kept in the request for the invoker (a pooled buffer, no object: see <see cref="HttpServerRequest.ApiBody"/>).
         /// </summary>
-        static int PreparePostCacheKey(HttpServerRequest request, String accept, IUnmanagedReadOnlyMemory<Byte> memP)
+        static int PreparePostCacheKey(HttpServerRequest request, String accept, ApiIoParams.RentedBody body)
         {
-            var mem = memP.Memory;
-            request.Custom = memP;
+            var mem = body.Memory;
+            request.SetApiBody(body);
             if (mem.Length > 4096)
                 return 0;
             var ce = request.GetReqHeader("Content-Encoding");
@@ -1373,7 +1399,7 @@ namespace SysWeaver.Net
                 WriteGetCacheKey(dst, request.Url, request.ApiAccept);
                 return;
             }
-            WritePostCacheKey(dst, ((IUnmanagedReadOnlyMemory<Byte>)request.Custom).Memory.Span, request.LocalUrl, request.ApiContentEncoding, request.ApiContentType, request.ApiAccept);
+            WritePostCacheKey(dst, new ReadOnlySpan<Byte>(request.ApiBody, 0, request.ApiBodyLength), request.LocalUrl, request.ApiContentEncoding, request.ApiContentType, request.ApiAccept);
         }
 
         /// <summary>
@@ -1427,6 +1453,24 @@ namespace SysWeaver.Net
         }
 
         /// <summary>
+        /// The response data of an invoker result: if the result was serialized into a pooled buffer (<see cref="HttpServerRequest.ApiRentedOutput"/>)
+        /// the data owns the buffer (returned to the pool when the response has been written, never cached).
+        /// </summary>
+        static HttpRequestData ToData(ReadOnlyMemory<Byte> res, HttpServerRequest request)
+        {
+            request.ApiPooledEntry = null;
+            var rented = request.ApiRentedOutput;
+            if (rented == null)
+                return new HttpRequestData(res);
+            request.ApiRentedOutput = null;
+            if (MemoryMarshal.TryGetArray(res, out var seg) && ReferenceEquals(seg.Array, rented))
+                return new HttpRequestData(res, rented);
+            //  Not the data of the buffer (can't happen with the current invokers): the buffer isn't used
+            ArrayPoolStream.Return(rented);
+            return new HttpRequestData(res);
+        }
+
+        /// <summary>
         /// Run the GET invoker for GET requests, otherwise the POST invoker, tracking the call in the perf monitor.
         /// </summary>
         /// <param name="request">The request.</param>
@@ -1444,10 +1488,10 @@ namespace SysWeaver.Net
             if (request.HttpMethod == HttpServerMethods.GET)
             {
                 using (GetTracker.Track())
-                    return new HttpRequestData(await GetAsync.Run(this, request).ConfigureAwait(false));
+                    return ToData(await GetAsync.Run(this, request).ConfigureAwait(false), request);
             }
             using (PostTracker.Track())
-                return new HttpRequestData(await PostAsync.Run(this, request).ConfigureAwait(false));
+                return ToData(await PostAsync.Run(this, request).ConfigureAwait(false), request);
         }
 #else
         ValueTask<HttpRequestData> IHttpRequestHandler.GetAsync(HttpServerRequest request)
@@ -1465,10 +1509,10 @@ namespace SysWeaver.Net
                 return GetAsyncThrow(m, ExceptionDispatchInfo.Capture(ex));
             }
             if (!t.IsCompletedSuccessfully)
-                return GetAsyncAwait(m, t);
+                return GetAsyncAwait(m, t, request);
             var res = t.Result;
             m.Dispose();
-            return new ValueTask<HttpRequestData>(new HttpRequestData(res));
+            return new ValueTask<HttpRequestData>(ToData(res, request));
         }
 
         /// <summary>
@@ -1476,10 +1520,10 @@ namespace SysWeaver.Net
         /// </summary>
         /// <remarks>A pooled box instead of a task (the server awaits the value task once).</remarks>
         [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
-        static async ValueTask<HttpRequestData> GetAsyncAwait(PerfMesurement m, ValueTask<ReadOnlyMemory<Byte>> t)
+        static async ValueTask<HttpRequestData> GetAsyncAwait(PerfMesurement m, ValueTask<ReadOnlyMemory<Byte>> t, HttpServerRequest request)
         {
             using (m)
-                return new HttpRequestData(await t.ConfigureAwait(false));
+                return ToData(await t.ConfigureAwait(false), request);
         }
 
         /// <summary>
@@ -1623,6 +1667,14 @@ namespace SysWeaver.Net
             => api.IoParams.ReadBodyAsync(request);
 
         /// <summary>
+        /// Read the entire request body into a pooled buffer (the caller must return it, see <see cref="ApiIoParams.RentedBody.Return"/>).
+        /// </summary>
+        /// <exception cref="HttpResponseException">A 413 response if the body exceeds <see cref="ApiIoParams.MaxRequestSize"/>.</exception>
+        /// <remarks>The value task (a pooled box when the read is pending) must be consumed exactly once.</remarks>
+        static ValueTask<ApiIoParams.RentedBody> Input_POST_ReadRented(ApiHttpEntry api, HttpServerRequest request)
+            => api.IoParams.ReadBodyRentedAsync(request);
+
+        /// <summary>
         /// Deserialize the input from the request body (or from a body previously stored in <see cref="HttpServerRequest.Custom"/>).
         /// The body is decompressed according to Content-Encoding and deserialized using the serializer registered for the Content-Type (or <see cref="ApiIoParams.DefaultInput"/> if no Content-Type).
         /// Returns default for an empty body.
@@ -1639,18 +1691,16 @@ namespace SysWeaver.Net
         {
             try
             {
-                IUnmanagedReadOnlyMemory<Byte> dataMem;
+                //  The body read by the server's cache key look up (a pooled buffer)
+                if (request.ApiBodyRead)
+                    return Input_POST_Deserialize<T>(api, request, request.TakeApiBody());
                 var c = request.Custom;
                 if (c != null)
                 {
-                    dataMem = (IUnmanagedReadOnlyMemory<Byte>)c;
                     request.Custom = null;
+                    return Input_POST_Deserialize<T>(api, request, (IUnmanagedReadOnlyMemory<Byte>)c);
                 }
-                else
-                {
-                    dataMem = await Input_POST_Read(api, request).ConfigureAwait(false);
-                }
-                return Input_POST_Deserialize<T>(api, request, dataMem);
+                return Input_POST_Deserialize<T>(api, request, await Input_POST_ReadRented(api, request).ConfigureAwait(false));
             }
             catch (Exception ex)
             {
@@ -1666,21 +1716,19 @@ namespace SysWeaver.Net
         {
             try
             {
-                IUnmanagedReadOnlyMemory<Byte> dataMem;
+                //  The body read by the server's cache key look up (a pooled buffer)
+                if (request.ApiBodyRead)
+                    return new ValueTask<T>(Input_POST_Deserialize<T>(api, request, request.TakeApiBody()));
                 var c = request.Custom;
                 if (c != null)
                 {
-                    dataMem = (IUnmanagedReadOnlyMemory<Byte>)c;
                     request.Custom = null;
+                    return new ValueTask<T>(Input_POST_Deserialize<T>(api, request, (IUnmanagedReadOnlyMemory<Byte>)c));
                 }
-                else
-                {
-                    var read = Input_POST_Read(api, request);
-                    if (!read.IsCompletedSuccessfully)
-                        return Input_POST_Await<T>(api, request, read);
-                    dataMem = read.Result;
-                }
-                return new ValueTask<T>(Input_POST_Deserialize<T>(api, request, dataMem));
+                var read = Input_POST_ReadRented(api, request);
+                if (!read.IsCompletedSuccessfully)
+                    return Input_POST_Await<T>(api, request, read);
+                return new ValueTask<T>(Input_POST_Deserialize<T>(api, request, read.Result));
             }
             catch (Exception ex)
             {
@@ -1696,7 +1744,7 @@ namespace SysWeaver.Net
         /// The pending part of <see cref="Input_POST{T}(ApiHttpEntry, HttpServerRequest)"/>: await the body read, then deserialize it.
         /// </summary>
         [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
-        static async ValueTask<T> Input_POST_Await<T>(ApiHttpEntry api, HttpServerRequest request, ValueTask<IUnmanagedReadOnlyMemory<Byte>> read)
+        static async ValueTask<T> Input_POST_Await<T>(ApiHttpEntry api, HttpServerRequest request, ValueTask<ApiIoParams.RentedBody> read)
         {
             try
             {
@@ -1719,8 +1767,30 @@ namespace SysWeaver.Net
         static T Input_POST_Deserialize<T>(ApiHttpEntry api, HttpServerRequest request, IUnmanagedReadOnlyMemory<Byte> dataMem)
         {
             using (dataMem)
+                return Input_POST_Deserialize<T>(api, request, dataMem.Memory);
+        }
+
+        /// <summary>
+        /// Decompress and deserialize a request body in a pooled buffer (returned).
+        /// </summary>
+        static T Input_POST_Deserialize<T>(ApiHttpEntry api, HttpServerRequest request, ApiIoParams.RentedBody body)
+        {
+            try
             {
-                var data = dataMem.Memory;
+                return Input_POST_Deserialize<T>(api, request, body.Memory);
+            }
+            finally
+            {
+                body.Return();
+            }
+        }
+
+        /// <summary>
+        /// Decompress and deserialize a request body (the caller owns the memory: it isn't used after this returns).
+        /// </summary>
+        static T Input_POST_Deserialize<T>(ApiHttpEntry api, HttpServerRequest request, ReadOnlyMemory<Byte> data)
+        {
+            {
                 //  The content headers read by the cache key (if any) are used once
                 String ce = null;
                 String ct = null;
@@ -1738,14 +1808,15 @@ namespace SysWeaver.Net
                 //  Decompress data
                 if (!contentRead)
                     ce = request.GetReqHeader("Content-Encoding");
-                IUnmanagedReadOnlyMemory<Byte> compMem = null;
+                //  The decompressed data is a pooled buffer (a struct, no object per request), returned when deserialized
+                ApiIoParams.RentedBody decompressed = default;
                 if (!String.IsNullOrEmpty(ce))
                 {
                     var comp = CompManager.GetFromHttp(ce) ?? ThrowDecompress(ce);
-                    compMem = api.IoParams.GetDecompressed(comp, data.Span);
-                    data = compMem.Memory;
+                    decompressed = api.IoParams.GetDecompressedRented(comp, data.Span);
+                    data = decompressed.Memory;
                 }
-                using (compMem)
+                try
                 {
                     //  Find serializer
                     var iop = api.IoParams;
@@ -1770,6 +1841,10 @@ namespace SysWeaver.Net
                     }*/
                     var v = deser.Create<T>(data);
                     return v;
+                }
+                finally
+                {
+                    decompressed.Return();
                 }
             }
         }

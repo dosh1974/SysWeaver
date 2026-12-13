@@ -245,6 +245,29 @@ namespace SysWeaver
         static readonly HashSet<Char> Vowels = new HashSet<char>("AEIOUYÅÄÖaeiouyåäö");
 
         /// <summary>
+        /// The names of some prefixes, ex: "Sweden" or "Canada or United States"
+        /// </summary>
+        static String PrefixNames(IReadOnlyList<PhonePrefix> pcs)
+        {
+            var c = pcs.Count;
+            if (c == 1)
+                return pcs[0].Name;     //  (the same as JoinWithSpecialLast of one name)
+            var names = new String[c];
+            for (int i = 0; i < c; ++i)
+                names[i] = pcs[i].Name;
+            return StringTools.JoinWithSpecialLast(", ", " or ", names);
+        }
+
+        /// <summary>
+        /// The names of some prefixes with "A " or "An " before, ex: "A Sweden"
+        /// </summary>
+        static String PrefixArticleNames(IReadOnlyList<PhonePrefix> pcs)
+        {
+            var name = PrefixNames(pcs);
+            return (Vowels.Contains(name[0]) ? "An " : "A ") + name;
+        }
+
+        /// <summary>
         /// Validate a complete international telephone number and split it into a prefix and a local number.
         /// </summary>
         /// <param name="prefix">The prefix digits with a + at the start, with a space between the country code and any region prefix, ex: "+46" or "+1 684"</param>
@@ -265,41 +288,41 @@ namespace SysWeaver
             prefix = GetNumbers(internationalNumber, 0, prefixEnd);
             var preLen = prefix.Length;
             localNumber = GetNumbers(internationalNumber, prefixEnd, internationalNumber.Length);
-            var name = StringTools.JoinWithSpecialLast(", ", " or ", pcs.Select(x => x.Name));
-            var pre = (Vowels.Contains(name[0]) ? "An " : "A ") + name;
             var ll = localNumber.Length;
-            List<PhonePrefix> validPcs = new List<PhonePrefix>(pcsl);
+            //  The error texts are only made when one is thrown (a valid number allocates no text, no closure)
+            List<PhonePrefix> validPcs = null;
             --pcsl;
             for (int pci = 0; pci <= pcsl; ++pci)
             {
-                void Throw(String s)
-                {
-                    if ((pci == pcsl) && (validPcs.Count <= 0))
-                        throw new FormatException(s);
-                }
+                //  Only the last prefix may throw, and only if no prefix was valid
+                var mayThrow = (pci == pcsl) && (validPcs == null);
                 var pc = pcs[pci];
                 var valid = pc.LocalCounts;
                 if (valid == null)
                 {
-                    Throw(name + " is a reserved and unsupported phone number");
+                    if (mayThrow)
+                        throw new FormatException(PrefixNames(pcs) + " is a reserved and unsupported phone number");
                     continue;
                 }
                 var vc = valid.Count;
                 if (vc == 0)
                 {
-                    Throw(name + " is a reserved and unsupported phone number");
+                    if (mayThrow)
+                        throw new FormatException(PrefixNames(pcs) + " is a reserved and unsupported phone number");
                     continue;
                 }
                 var min = valid[0];
                 if (ll < min)
-                { 
-                    Throw(pre + " phone number must contain at least " + (preLen + min) + " digits");
+                {
+                    if (mayThrow)
+                        throw new FormatException(PrefixArticleNames(pcs) + " phone number must contain at least " + (preLen + min) + " digits");
                     continue;
                 }
                 var max = valid[vc - 1];
                 if (ll > max)
-                { 
-                    Throw(pre + " phone number must contain at most " + (preLen + max) + " digits");
+                {
+                    if (mayThrow)
+                        throw new FormatException(PrefixArticleNames(pcs) + " phone number must contain at most " + (preLen + max) + " digits");
                     continue;
                 }
                 bool isValid = false;
@@ -310,16 +333,17 @@ namespace SysWeaver
                         break;
                 }
                 if (!isValid)
-                { 
-                    Throw(pre + " phone numbers must contain " + StringTools.JoinWithSpecialLast(", ", " or ", valid.Select(x => preLen + x)) + " digits");
+                {
+                    if (mayThrow)
+                        throw new FormatException(PrefixArticleNames(pcs) + " phone numbers must contain " + StringTools.JoinWithSpecialLast(", ", " or ", valid.Select(x => preLen + x)) + " digits");
                     continue;
                 }
-                validPcs.Add(pc);
+                (validPcs ??= new List<PhonePrefix>(pcsl + 1)).Add(pc);
             }
             var l = validPcs[0].CountryCode.Length;
             var pl = prefix.Length;
             if (l != pl)
-                prefix = String.Concat("+", prefix.Substring(0, l), " ", prefix.Substring(l));
+                prefix = String.Concat("+".AsSpan(), prefix.AsSpan(0, l), " ".AsSpan(), prefix.AsSpan(l));
             else
                 prefix = "+" + prefix;
             return validPcs.ToArray();
@@ -340,12 +364,16 @@ namespace SysWeaver
         /// <exception cref="FormatException">If the number isn't valid (see <see cref="GetValidatedPhoneNumber(out string, out string, string)"/>) or the prefix doesn't belong to a country.</exception>
         public static IReadOnlyList<PhonePrefix> GetValidatedPhoneNumber(out String name, out String isoCountry, out String prefix, out String localNumber, String internationalNumber)
         {
-            var pcs = GetValidatedPhoneNumber(out prefix, out localNumber, internationalNumber);
-            pcs = pcs.Where(x => x.IsoCountry != null).ToList();
+            var all = GetValidatedPhoneNumber(out prefix, out localNumber, internationalNumber);
+            //  (a loop instead of Where + ToList + Select: the usual result is one country)
+            var pcs = new List<PhonePrefix>(all.Count);
+            foreach (var x in all)
+                if (x.IsoCountry != null)
+                    pcs.Add(x);
             if (pcs.Count <= 0)
                 throw new FormatException("The prefix " + prefix + " is not for a country");
-            isoCountry = pcs.First().IsoCountry;
-            name = StringTools.JoinWithSpecialLast(", ", " or ", pcs.Select(x => x.Name));
+            isoCountry = pcs[0].IsoCountry;
+            name = PrefixNames(pcs);
             return pcs;
         }
 
