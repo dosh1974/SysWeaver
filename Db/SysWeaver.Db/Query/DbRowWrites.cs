@@ -418,7 +418,11 @@ namespace SysWeaver.Db
                 if (db.Statements.Get(d.Id, key, version, sk, w.Hash, w.Span, default, false) is DbStatement cached)
                     return cached;
                 var st = Build(t, kind, sk, explicitId, columns, ub, rows, version, noReturning);
-                if (version >= 0)
+                // A multi row statement (a bulk chunk: a new shape per row count and table) gets no slot unless the provider prepares multi row
+                // statements: slots are never reused (an evicted statement is rebuilt with a new one) and every pooled session would keep its
+                // command (the text and rows x columns parameter objects with their last values) in its slot arrays for the Database's lifetime.
+                // Slot 0: a command per execution, disposed after it (bulk chunks in a window of their own run through NonQueryAsync).
+                if (version >= 0 && (rows <= 1 || db.TheProvider.PreparesMultiRow))
                     st.SlotId = db.AllocSlot();
                 return (DbStatement)db.Statements.Add(new DbStatementKey(d.Id, key, version, sk, w.Hash, w.Tokens.ToArray()), st);
             }

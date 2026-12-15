@@ -92,6 +92,7 @@ namespace SysWeaver.Data
             :
             base(TableDataFormats.Actions, Parse(null, buttons))
         {
+            Texts = ActionTexts(buttons, StringsPerButton);
         }
 
         /// <summary>
@@ -106,6 +107,7 @@ namespace SysWeaver.Data
             :
             base(TableDataFormats.Actions, Parse(flags, buttons))
         {
+            Texts = ActionTexts(buttons, StringsPerButton);
         }
 
     }

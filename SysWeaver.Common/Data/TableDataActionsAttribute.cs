@@ -72,6 +72,7 @@ namespace SysWeaver.Data
             :
             base(TableDataFormats.Actions, Parse(text, title, url, icon, moreButtons))
         {
+            Texts = ActionTexts([text, title, url, icon, .. (moreButtons ?? [])], 4);
         }
 
         /// <summary>
@@ -83,6 +84,7 @@ namespace SysWeaver.Data
             :
             base(TableDataFormats.Actions, Parse(buttons))
         {
+            Texts = ActionTexts(buttons, 4);
         }
 
     }

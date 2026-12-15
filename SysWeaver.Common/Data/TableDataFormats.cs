@@ -117,6 +117,9 @@ namespace SysWeaver.Data
         /// {0} is the current value.
         /// {1} is the next value.
         /// Optionally {2} to {x} is populated from the value if it's a comma separated string.
+        /// Sixth argument (optional) is the question asked before switching off (empty: none).
+        /// Seventh argument (optional, opt in) is the reason of a disabled row: a value that starts with '!' ("!true", "!false") shows its state but
+        /// can't be switched, see <see cref="TableDataBooleanToggleAttribute"/>.
         /// </summary>
         Toggle,
 
@@ -194,6 +197,23 @@ namespace SysWeaver.Data
         /// color), before an optional text; see <see cref="TableDataHashColorAttribute"/>
         /// </summary>
         HashColor,
+
+        /// <summary>
+        /// A read only boolean with its own words and icons, see <see cref="TableDataBooleanAttribute"/>.
+        /// The first argument is the text when true, the second the text when false (empty: the default translated "True" / "False").
+        /// The third argument is the icon when true, the fourth the icon when false (a Sw icon name; empty: the default check box mark, "-": no icon).
+        /// The fifth argument is the title (tool tip) when true, the sixth the title when false (empty: none).
+        /// In the texts and titles: {0} = The value, {1} = Next value (must exist).
+        /// </summary>
+        Boolean,
+
+        /// <summary>
+        /// The time left until a date (a DateTime value), kept up to date, ex: "9 hours", "2 days", see <see cref="TableDataCountdownAttribute"/>.
+        /// The first argument is the text template ({0} = the time left, ex: "in {0}"; empty: "{0}").
+        /// The second argument is the text when the date has passed (empty: the default translated "Now").
+        /// The tool tip is the date (the time zone of the user).
+        /// </summary>
+        Countdown,
 
     }
 

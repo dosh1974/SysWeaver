@@ -420,17 +420,17 @@ a.sw-link.sw-link-ext.sw-link-image .sw-link-ext-icon {
 }
 
 @media (hover: hover) {
-    .sw-cell-toggle:hover:not(:disabled), .sw-cell-action:hover:not(:disabled) {
+    .sw-cell-toggle:hover:not(:disabled, [aria-disabled="true"]), .sw-cell-action:hover:not(:disabled, [aria-disabled="true"]) {
         background: var(--sw-bg-3);
         border-color: var(--sw-line-strong);
     }
 
-    .sw-cell-toggle:hover:not(:disabled) {
+    .sw-cell-toggle:hover:not(:disabled, [aria-disabled="true"]) {
         background: color-mix(in oklab, var(--sw-accent2) 70%, var(--sw-fg));
         border-color: transparent;
     }
 
-    .sw-cell-toggle[aria-checked="false"]:hover:not(:disabled) {
+    .sw-cell-toggle[aria-checked="false"]:hover:not(:disabled, [aria-disabled="true"]) {
         background: color-mix(in srgb, var(--sw-accent2) 26%, transparent);
         border-color: color-mix(in srgb, var(--sw-accent2) 60%, transparent);
     }
@@ -444,6 +444,13 @@ a.sw-link.sw-link-ext.sw-link-image .sw-link-ext-icon {
 .sw-cell-toggle:disabled, .sw-cell-action:disabled {
     opacity: 0.35;
     cursor: default;
+}
+
+/* A switch that can't be switched on its row (Toggle, opt in: Sw.Disabled, aria-disabled, focusable, a click says why): muted, but its state
+   stays readable */
+.sw-cell-toggle[aria-disabled="true"] {
+    opacity: 0.6;
+    cursor: not-allowed;
 }
 
 /* The confirmation of destructive actions (cells.js ConfirmDanger, dialog class sw-cell-confirm-dialog): the item, an optional text,

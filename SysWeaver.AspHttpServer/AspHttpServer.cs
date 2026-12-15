@@ -174,6 +174,12 @@ namespace SysWeaver.Net
                     //def.SslProtocols = System.Security.Authentication.SslProtocols.Tls13;
                 });
 
+                //  This runs again on every (re)start: drop the subscriptions of the previous run (else they pile up on pause / continue)
+                var before = BeforeCertChanged;
+                while (before.TryPop(out var unsubscribe))
+                    unsubscribe();
+                //  One subscription per provider (a renewal restarts the whole server, once is enough)
+                var subscribed = new HashSet<ICertificateProvider>();
                 var prefixes = new List<HttpServerPrefix>();
                 bool haveFirewall = false;
                 var seen = new HashSet<string>();
@@ -256,10 +262,13 @@ namespace SysWeaver.Net
                             if (p.IgnoreBadPrefixes)
                             {
                                 msg?.AddMessage(MessageLevels.Warning, $"{Prefix}Can't listen on prefix \"{pre}\" failed to read certificate: {ex2.Message}", ex2);
+                                ScheduleFirstCertRetry(cp, pre);
                                 continue;
                             }
                             throw new Exception(Prefix + "Can't listen on prefix \"" + pre + "\" failed to read certificate: " + ex2.Message, ex2);
                         }
+                        //  Kestrel keeps using the certificate for every handshake, the provider disposes its own when a renewal is due
+                        cert = OwnCopy(cert, pre);
                     }
                     msg?.AddMessage(MessageLevels.Info, $"{Prefix}Listening on prefix \"{pre}\"");
                     Action<ListenOptions> onOptions = opt =>
@@ -299,13 +308,11 @@ namespace SysWeaver.Net
                     pc.Prefix = pre;
                     prefixes.Add(pc);
                     haveFirewall |= prefix.AddToFirewall;
-                    if (cert != null)
+                    if ((cert != null) && subscribed.Add(cp))
                     {
-                        void onChange(X509Certificate2 cert)
-                        {
-                            cp.OnChanged -= onChange;
-                            OnCertChanged(cp, pre);
-                        };
+                        //  Stays subscribed until the next (re)start: if the provider returns the same certificate (ex: a still valid cached one, when
+                        //  a new one couldn't be ordered) there is no restart, and the provider raises OnChanged again when it's time to retry
+                        void onChange(X509Certificate2 _) => OnCertChanged(cp, pre);
                         BeforeCertChanged.Push(() => cp.OnChanged -= onChange);
                         cp.OnChanged += onChange;
                     }
@@ -365,6 +372,68 @@ namespace SysWeaver.Net
         }
 
         readonly Stack<Action> BeforeCertChanged = new Stack<Action>();
+
+        /// <summary>
+        /// The certificate copies used by the running Kestrel server, disposed when it's stopped.
+        /// </summary>
+        readonly List<X509Certificate2> OwnedCerts = new List<X509Certificate2>();
+
+        /// <summary>
+        /// Get an own copy of a certificate (the provider owns its certificate and may dispose it while Kestrel still uses it, breaking every new handshake).
+        /// </summary>
+        /// <param name="cert">The certificate of the provider.</param>
+        /// <param name="pre">The prefix (for messages).</param>
+        /// <returns>The copy, or the certificate itself if it can't be copied (the private key isn't exportable).</returns>
+        X509Certificate2 OwnCopy(X509Certificate2 cert, String pre)
+        {
+            X509Certificate2 copy;
+            try
+            {
+                copy = X509CertificateLoader.LoadPkcs12(cert.Export(X509ContentType.Pfx), null, CertificateTools.InMemoryKeyStorageFlags);
+            }
+            catch (Exception ex)
+            {
+                Msg?.AddMessage(MessageLevels.Warning, $"{Prefix}Can't copy the certificate for prefix \"{pre}\", using the provider's (it must not be disposed while the server runs)", ex);
+                return cert;
+            }
+            lock (OwnedCerts)
+                OwnedCerts.Add(copy);
+            return copy;
+        }
+
+        void DisposeOwnedCerts()
+        {
+            X509Certificate2[] certs;
+            lock (OwnedCerts)
+            {
+                certs = OwnedCerts.ToArray();
+                OwnedCerts.Clear();
+            }
+            foreach (var c in certs)
+                c.Dispose();
+        }
+
+        readonly HashSet<String> PendingFirstCertRetries = new HashSet<string>(StringComparer.Ordinal);
+
+        /// <summary>
+        /// A certificate couldn't be read when (re)starting, so the prefix was skipped: try again later (a successful retry restarts the server, which then listens on the prefix).
+        /// </summary>
+        void ScheduleFirstCertRetry(ICertificateProvider cp, String pre)
+        {
+            lock (PendingFirstCertRetries)
+            {
+                if (!PendingFirstCertRetries.Add(pre))
+                    return;
+            }
+            var retry = DateTime.UtcNow.AddMinutes(FirstCertRetryMinutes);
+            Msg?.AddMessage(MessageLevels.Info, $"{Prefix}Will try to get the certificate for prefix \"{pre}\" at {retry.ToString("o")}");
+            Scheduler.AddTask(retry, () =>
+            {
+                lock (PendingFirstCertRetries)
+                    PendingFirstCertRetries.Remove(pre);
+                return SwitchCert(cp, pre);
+            }, "Retry first cert " + pre.ToQuoted());
+        }
 
             
         /// <summary>
@@ -438,8 +507,20 @@ namespace SysWeaver.Net
                 Msg?.AddMessage(MessageLevels.Debug, $"{Prefix}Starting");
                 var serviceProvider = ServiceList.BuildServiceProvider();
                 Prov = serviceProvider;
-                Factory = serviceProvider.GetRequiredService<IHttpContextFactory>();
-                Server = serviceProvider.GetRequiredService<IServer>() as KestrelServer;
+                try
+                {
+                    Factory = serviceProvider.GetRequiredService<IHttpContextFactory>();
+                    //  Creating the server runs the Kestrel options configuration (gets the certificates)
+                    Server = serviceProvider.GetRequiredService<IServer>() as KestrelServer;
+                }
+                catch
+                {
+                    Factory = null;
+                    Prov = null;
+                    serviceProvider.Dispose();
+                    DisposeOwnedCerts();
+                    throw;
+                }
                 TryStart().RunAsync();
                 IsRunning = true;
                 IsPaused = false;
@@ -454,6 +535,8 @@ namespace SysWeaver.Net
         {
             lock (Lock)
             {
+                if (IsDisposed)
+                    return TaskExt.FalseTask;
                 var c = BeforeCertChanged;
                 while (c.TryPop(out var cc))
                     cc();
@@ -518,6 +601,7 @@ namespace SysWeaver.Net
                 Server = null;
                 Factory = null;
                 (Interlocked.Exchange(ref Prov, null) as IDisposable)?.Dispose();
+                DisposeOwnedCerts();
                 IsRunning = false;
             }
             Msg?.AddMessage(MessageLevels.Debug, $"{Prefix}Stopped");
@@ -758,8 +842,20 @@ namespace SysWeaver.Net
         /// <inheritdoc/>
         protected override void OnDispose()
         {
+            lock (Lock)
+            {
+                IsDisposed = true;
+                var c = BeforeCertChanged;
+                while (c.TryPop(out var cc))
+                    cc();
+            }
             Stop();
         }
+
+        /// <summary>
+        /// Set when disposed: certificate changes (and scheduled certificate retries) must not restart the server.
+        /// </summary>
+        volatile bool IsDisposed;
 
 
     }

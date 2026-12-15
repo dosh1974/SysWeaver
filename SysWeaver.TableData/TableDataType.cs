@@ -716,6 +716,7 @@ namespace SysWeaver.Data
                 Desc = desc,
                 Type = mt.FullName,
                 Format = format,
+                Texts = fa?.Texts,
                 Props = props
                     | sortFilter
                     | (sortRev ? TableDataColumnProps.SortedDesc : 0)

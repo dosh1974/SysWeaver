@@ -725,12 +725,53 @@
     const KnownTitles = [];
 
     /**
+     * Put the translated texts of a column into its format (C# TableDataColumn.Texts, ex: the words of a TableDataBoolean or of a
+     * TableDataBooleanToggle, the texts of action buttons): every format part (after the format name), or '|' part of a button, equal
+     * to a text's Source becomes its Text (the server translated
+     * Text to the language of the request; a ';' in it would split the format, so it becomes a ','). Changes the column in place and drops
+     * Texts (applied once).
+     * @param {object} c A TableData column.
+     */
+    function ApplyColumnTexts(c) {
+        const texts = c && Array.isArray(c.Texts) ? c.Texts : null;
+        if (!texts || !texts.length || !c.Format) {
+            if (c)
+                delete c.Texts;
+            return;
+        }
+        const map = new Map();
+        texts.forEach(x => {
+            if (x && x.Source && x.Text)
+                map.set(String(x.Source), String(x.Text).replace(/;/g, ","));
+        });
+        //  A part is a whole text (ex: a Boolean word) or, for action buttons, "text|title|url|icon|..." (a '|' in a translation would
+        //  split the button, so it becomes a '/')
+        const parts = String(c.Format).split(";");
+        for (let i = 1; i < parts.length; ++i) {
+            const t = map.get(parts[i]);
+            if (t !== undefined) {
+                parts[i] = t;
+                continue;
+            }
+            if (parts[i].indexOf("|") < 0)
+                continue;
+            parts[i] = parts[i].split("|").map(p => {
+                const s = map.get(p);
+                return s === undefined ? p : s.replace(/\|/g, "/");
+            }).join("|");
+        }
+        c.Format = parts.join(";");
+        delete c.Texts;
+    }
+
+    /**
      * Apply KnownTitles to the columns of a response (changes Title in place; the column Name stays, the server filters / sorts on it).
      * @param {Array<object>} cols TableData.Cols.
      */
     function ApplyKnownTitles(cols) {
         if (!Array.isArray(cols))
             return;
+        cols.forEach(ApplyColumnTexts);
         KnownTitles.forEach(k => {
             if (!k.When(cols))
                 return;
@@ -5826,10 +5867,17 @@
             /** @type {Date} The time of the last successful update (ShowOffline: "Not updated since"). */
             t.LastOk = new Date();
             t.FirstLoaded(data);
-            //  table.html: when the page has the keyboard focus (ex: opened with Enter from the app menu) start in the grid
+            //  table.html: when the page has the keyboard focus (ex: opened with Enter from the app menu) start in the search box of the
+            //  list (UX guide FOC-2: the search box of a list page; not the grid, whose ring framed the whole table on every page load),
+            //  else (no search box shown) in the grid; Escape in the empty search box goes to the grid
             const ae = document.activeElement;
-            if (first && t.O.Page && document.hasFocus() && (!ae || ae === document.body || ae === document.documentElement) && !Sw.Platform.IsTouch && (t.PHTitle || firstStop(t.E)))
-                t.FocusGrid();
+            if (first && t.O.Page && document.hasFocus() && (!ae || ae === document.body || ae === document.documentElement) && !Sw.Platform.IsTouch && (t.PHTitle || firstStop(t.E))) {
+                const si = t.Search && t.Search.Input;
+                if (si && si.isConnected && si.getClientRects().length && !si.disabled)
+                    si.focus({ preventScroll: true });
+                else
+                    t.FocusGrid();
+            }
             if (t.State.AutoRowCount && r.Row === 0)
                 requestAnimationFrame(() => t.Fit());
             else
@@ -8356,7 +8404,42 @@
          */
         CardActMenu(item) {
             const C = Sw.Cells;
-            for (const c of item.querySelectorAll(".sw-card-cell." + C.Classes.Actions)) {
+            //  A card with a head and a single action (in all its Actions cells): that action is a button in the head (its icon, top right, where
+            //  the kebab would be), no menu with one item (one click, no choice); the button stays in a hidden box and runs (its confirmation too)
+            const shown = b => !b.hidden && b.style.display !== "none";
+            const cells = Array.from(item.querySelectorAll(".sw-card-cell." + C.Classes.Actions));
+            const oneHead = item.querySelector(".sw-card-lead, .sw-card-head");
+            const all = cells.flatMap(c => Array.from(c.querySelectorAll(":scope > button.sw-cell-action")).filter(shown));
+            //  (the actions were rendered again: the head button of the old ones goes)
+            if (oneHead && all.length)
+                oneHead.querySelector(":scope > .sw-table-cardone")?.remove();
+            if (oneHead && all.length === 1 && !oneHead.querySelector(":scope > .sw-table-cardkebab")) {
+                const b = all[0];
+                const c = b.parentElement;
+                const name = item.dataset.swName || "";
+                const text = (b.textContent || b.getAttribute("aria-label") || "").trim();
+                c.replaceChildren(el("span.sw-table-cardactbox", { attrs: { hidden: "" } }, ...Array.from(c.childNodes)));
+                const foot = c.closest(".sw-card-foot");
+                if (foot && Array.from(foot.childNodes).every(n => n === c || (n.nodeType === Node.TEXT_NODE && !n.textContent.trim())
+                    || (n.nodeType === Node.ELEMENT_NODE && n.classList.contains(C.Classes.Actions) && !n.querySelector("button.sw-cell-action:not([hidden])"))))
+                    foot.classList.add("sw-table-cardfoot-empty");
+                const icon = b.querySelector(".sw-icon");
+                const ob = el("button.sw-table-cardacts.sw-table-cardkebab.sw-table-cardone", {
+                    type: "button", title: b.title || text,
+                    attrs: { "aria-label": name ? _T("{0}: {1}", text, name, "Accessible name of the only action of a card of a data table, a button in the card head: {0} is the action (ex: Edit), {1} names the card's item") : text },
+                    onclick: ev => {
+                        ev.stopPropagation();
+                        if (!Sw.IsPureEvent(ev))
+                            return;
+                        b.click();
+                    },
+                }, icon ? icon.cloneNode(true) : lineIcon("kebab"));
+                if (b.getAttribute("aria-disabled") === "true")
+                    ob.setAttribute("aria-disabled", "true");
+                oneHead.append(ob);
+                return;
+            }
+            for (const c of cells) {
                 const bs = Array.from(c.querySelectorAll(":scope > button.sw-cell-action")).filter(b => !b.hidden && b.style.display !== "none");
                 const head = item.querySelector(".sw-card-lead, .sw-card-head");
                 //  (with a head even a single action goes to the kebab: no row of its own; without one a single action stays a button)

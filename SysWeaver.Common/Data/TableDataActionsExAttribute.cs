@@ -56,6 +56,7 @@ namespace SysWeaver.Data
             :
             base(TableDataFormats.Actions, Parse(buttons))
         {
+            Texts = ActionTexts(buttons, 6);
         }
 
     }

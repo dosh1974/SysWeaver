@@ -4,11 +4,14 @@ using Certes.Acme.Resource;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using SysWeaver.MicroService;
@@ -27,6 +30,8 @@ namespace SysWeaver.Security
     /// and serves the challenges either as files in the challenge folder or using this module (a temporary HTTP server on port 80 is started if no challenge folder is configured).
     /// Terms of service changes are accepted automatically.
     /// When the certificate is about to expire, it's dropped and <see cref="OnChanged"/> is raised (the next <see cref="GetCert"/> orders a new certificate).
+    /// After a failed order it backs off (see <see cref="AcmeCertificateParams.RetryMinMinutes"/>, and the retry time of a CA rate limit), calls made before
+    /// <see cref="NextAttempt"/> throw an <see cref="AcmeBackOffException"/> without contacting the CA.
     /// </remarks>
     public sealed class AcmeCertificateProvider : ICertificateProvider, IHttpServerModule, IHaveDefaultInstanceName, IDisposable
     {
@@ -140,6 +145,8 @@ namespace SysWeaver.Security
             //  A loaded certificate that is due for renewal must be replaced, else the renewal is re-scheduled in the past (immediately, in a loop) (security-cov-2)
             MinValidHours = Math.Max(MinValidHours, -RenewBeforeExpirationHours);
             ImportCertFiles = p.ImportCertFiles;
+            RetryMinMinutes = Math.Max(p.RetryMinMinutes, 1);
+            RetryMaxMinutes = Math.Max(p.RetryMaxMinutes, RetryMinMinutes);
 
             //  Setup challenge folder
             var challengeFolder = EnvInfo.MakeAbsoulte(PathTemplate.Resolve(p.ChallengeFolder, extra));
@@ -535,6 +542,76 @@ namespace SysWeaver.Security
 
         readonly SemaphoreSlim Lock = new SemaphoreSlim(1, 1);
 
+        readonly int RetryMinMinutes;
+        readonly int RetryMaxMinutes;
+
+        /// <summary>
+        /// A cached certificate is only used as a fallback (when a new one can't be ordered) if it's valid for at least this many minutes.
+        /// </summary>
+        const int FallbackMinMinutes = 10;
+
+        /// <summary>
+        /// The number of failed attempts to get a new certificate in a row (reset on success).
+        /// </summary>
+        public int FailedAttempts { get; private set; }
+
+        /// <summary>
+        /// No new certificate is ordered before this time (UTC), <see cref="GetCert"/> throws an <see cref="AcmeBackOffException"/> until then.
+        /// <see cref="DateTime.MinValue"/> if the last attempt succeeded (or there have been none).
+        /// </summary>
+        public DateTime NextAttempt { get; private set; } = DateTime.MinValue;
+
+        String LastFailure;
+
+        static readonly Regex RetryAfterRegex = new Regex(@"retry after (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) UTC", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        /// <summary>
+        /// Find the ACME rate limit error (if any) in an exception (or its inner exceptions).
+        /// </summary>
+        /// <param name="ex">The exception.</param>
+        /// <param name="retryAfter">The time (UTC) the CA says it's ok to retry at, null if it's not stated.</param>
+        /// <returns>True if the exception is (or contains) an ACME rate limit error.</returns>
+        public static bool IsRateLimited(Exception ex, out DateTime? retryAfter)
+        {
+            retryAfter = null;
+            for (var depth = 0; (ex != null) && (depth < 16); ++depth)
+            {
+                if (ex is AggregateException ae && (ae.InnerExceptions.Count == 1))
+                {
+                    ex = ae.InnerExceptions[0];
+                    continue;
+                }
+                var err = (ex as AcmeRequestException)?.Error;
+                if ((err != null) && (err.Type?.EndsWith(":rateLimited", StringComparison.OrdinalIgnoreCase) ?? false))
+                {
+                    var m = RetryAfterRegex.Match(err.Detail ?? "");
+                    if (m.Success && DateTime.TryParseExact(m.Groups[1].Value, "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var t))
+                        retryAfter = t;
+                    return true;
+                }
+                ex = ex.InnerException;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Called after a failed attempt (under the lock): exponential back off, and when rate limited, never before the time stated by the CA (or at least an hour).
+        /// </summary>
+        DateTime GetNextAttempt(Exception ex, DateTime now)
+        {
+            var n = ++FailedAttempts;
+            var minutes = Math.Min(RetryMinMinutes * Math.Pow(2, Math.Min(n - 1, 20)), RetryMaxMinutes);
+            var next = now.AddMinutes(minutes);
+            if (IsRateLimited(ex, out var retryAfter))
+            {
+                //  Add a minute of margin to the time given by the CA
+                var rl = retryAfter.HasValue ? retryAfter.Value.AddMinutes(1) : now.AddHours(1);
+                if (rl > next)
+                    next = rl;
+            }
+            return next;
+        }
+
         IDisposable ExpireAction;
 
         void InvokeExpireSoon()
@@ -566,6 +643,9 @@ namespace SysWeaver.Security
                 var f = Filename;
                 var pw = Password;
                 var haveFile = !String.IsNullOrEmpty(f);
+                //  A cached certificate that is due for renewal but still valid: served if a new one can't be ordered
+                X509Certificate2 fallback = null;
+                DateTime fallbackExpires = default;
                 if (haveFile && File.Exists(f))
                 {
                     try
@@ -581,17 +661,65 @@ namespace SysWeaver.Security
                             msg?.AddMessage(MessageLevels.Info, $"{Prefix}Loaded certificate, expires at {expiresX.ToString("o")}, renewal is scheduled at {renewAtX.ToString("o")}");
                             return c;
                         }
-                        c.Dispose();
-                        msg?.AddMessage(Prefix + "Loaded certificate has expired, will request a new certificate");
+                        if (expiresX.ToUniversalTime() > DateTime.UtcNow.AddMinutes(FallbackMinMinutes))
+                        {
+                            fallback = c;
+                            fallbackExpires = expiresX;
+                            msg?.AddMessage(Prefix + $"Loaded certificate expires at {expiresX.ToString("o")}, will request a new certificate");
+                        }
+                        else
+                        {
+                            c.Dispose();
+                            msg?.AddMessage(Prefix + "Loaded certificate has expired, will request a new certificate");
+                        }
                     }
                     catch (Exception ex)
                     {
                         msg?.AddMessage(MessageLevels.Warning, $"{Prefix}Failed to load certificate from {f.ToFilename()}, will request a new certificate", ex);
                     }
                 }
+            //  Back off after failures (don't hammer the CA, it rate limits us even harder)
+                var now = DateTime.UtcNow;
+                var nextAttempt = NextAttempt;
+                ExceptionDispatchInfo failure = null;
+                if (now < nextAttempt)
+                {
+                    failure = ExceptionDispatchInfo.Capture(new AcmeBackOffException(Names[0], nextAttempt, LastFailure));
+                }
+                else
+                {
             //  Create a new certificate
-                var contexts = await GetContext().ConfigureAwait(false);
-                c = await RequestNewCertificate(contexts.Item1, contexts.Item2).ConfigureAwait(false);
+                    try
+                    {
+                        var contexts = await GetContext().ConfigureAwait(false);
+                        c = await RequestNewCertificate(contexts.Item1, contexts.Item2).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        nextAttempt = GetNextAttempt(ex, now);
+                        NextAttempt = nextAttempt;
+                        LastFailure = ex.Message;
+                        msg?.AddMessage(MessageLevels.Warning, $"{Prefix}Failed to get a new certificate for {Names[0].ToQuoted()} ({FailedAttempts} failed attempt(s) in a row), the next attempt is at {nextAttempt.ToString("o")}");
+                        failure = ExceptionDispatchInfo.Capture(ex);
+                    }
+                }
+                if (failure != null)
+                {
+                    if (fallback == null)
+                        failure.Throw();
+                    //  Serve the cached certificate (still valid) until the next attempt (or until it's about to expire), then OnChanged is raised again
+                    var fallbackUntil = fallbackExpires.ToUniversalTime().AddMinutes(-FallbackMinMinutes);
+                    if (nextAttempt < fallbackUntil)
+                        fallbackUntil = nextAttempt;
+                    Interlocked.Exchange(ref C, fallback)?.Dispose();
+                    ExpireAction = Scheduler.Add(fallbackUntil, InvokeExpireSoon, "ACME cert retry");
+                    msg?.AddMessage(MessageLevels.Warning, $"{Prefix}Using the cached certificate for {Names[0].ToQuoted()} that expires at {fallbackExpires.ToString("o")}, a new certificate will be requested at {fallbackUntil.ToString("o")}");
+                    return fallback;
+                }
+                fallback?.Dispose();
+                FailedAttempts = 0;
+                NextAttempt = DateTime.MinValue;
+                LastFailure = null;
 
                 if (haveFile)
                 {

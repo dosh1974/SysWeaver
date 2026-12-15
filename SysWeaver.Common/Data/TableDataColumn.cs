@@ -81,7 +81,7 @@ namespace SysWeaver.Data
         [AiOptional]
         [EditAllowNull]
         [AutoTranslate(false)]
-        [AutoTranslateContext("This is the title text (header) of a column in a table")]
+        [AutoTranslateContext("This is the title text (header) of a column in a table. Keep the casing of the source: sentence case, only the first word (and names) start with a capital letter, never capitalize every word")]
         [AutoTranslateContext("The tool tip description for the title is: \"{0}\"", nameof(Desc))]
         public String Title;
         
@@ -90,6 +90,15 @@ namespace SysWeaver.Data
         /// </summary>
         [AiIgnore]
         public TableDataColumnProps Props;
+
+        /// <summary>
+        /// The translatable texts of the <see cref="Format"/> (null: none): the web client replaces every format part equal to a
+        /// <see cref="TableDataColumnText.Source"/> with its (translated) <see cref="TableDataColumnText.Text"/>.
+        /// Set from <see cref="TableDataRawFormatAttribute.Texts"/>.
+        /// </summary>
+        [AiIgnore]
+        [EditAllowNull]
+        public TableDataColumnText[] Texts;
 
         /// <summary>
         /// Copy all values from another column.
@@ -101,6 +110,7 @@ namespace SysWeaver.Data
             Format = from.Format;
             Title = from.Title;
             Props = from.Props;
+            Texts = from.Texts;
         }
 
         /// <summary>

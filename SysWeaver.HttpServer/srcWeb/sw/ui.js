@@ -12548,9 +12548,12 @@ window.Sw.Sources["ui/overlay.js"] = "sw/ui.js";
             /**
              * Show the dialog menu.
              * @param {HTMLElement} anchor The menu button.
+             * @param {Array<object|string>} [extra] The dialog's own items (Sw.Dialog Menu option), shown first.
              */
-            Menu(anchor) {
+            Menu(anchor, extra) {
                 const items = [];
+                if (extra && extra.length)
+                    items.push(...extra, "-");
                 if (!isPhoneLayout()) {
                     items.push({ Text: _TF("Move", "Dialog menu item: move the dialog with arrow keys or step buttons"), Icon: "drag", Title: _TF("Move the dialog with the arrow keys or step buttons; dragging the title bar works too", "Tool tip of the Move item of the dialog menu"), OnClick: () => startMode("move", anchor) });
                     items.push({ Text: _TF("Size", "Dialog menu item: resize the dialog with arrow keys or step buttons"), Icon: "columns", Title: _TF("Resize the dialog with the arrow keys or step buttons; dragging an edge works too", "Tool tip of the Size item of the dialog menu"), OnClick: () => startMode("size", anchor) });
@@ -12921,7 +12924,7 @@ window.Sw.Sources["ui/overlay.js"] = "sw/ui.js";
         Title: "string|element", Icon: "any", Content: "any", Buttons: "array", Id: "string", NoMove: "boolean", Wide: "any", Full: "boolean",
         Close: "boolean", Modal: "boolean", NoEscape: "boolean", EnterValue: "any", Focus: "element|string|boolean", AutoDirty: "boolean", BusyButtons: "any",
         Above: "boolean", Class: "string", AriaLabel: "string", Role: "string", Describe: "boolean|string|element", OnShow: "function", OnClose: "function",
-        Reserve: "boolean", TouchFocus: "boolean", Owner: "any", EditWhileBusy: "boolean",
+        Reserve: "boolean", TouchFocus: "boolean", Owner: "any", EditWhileBusy: "boolean", Menu: "array|function",
     };
     /** A footer button of a dialog (Button is set by the dialog: its Sw.Button). */
     const DialogButtonSchema = {
@@ -13228,7 +13231,9 @@ window.Sw.Sources["ui/overlay.js"] = "sw/ui.js";
          * "alertdialog" for confirmations: no dirty tracking unless AutoDirty: true), Describe (the accessible description, aria-describedby: an element
          * or a selector inside the body, false for none; default: the whole body of an "alertdialog", else the first ".sw-dialog-text" of the
          * body), Owner (the dialog / pop-up this one belongs to: it closes with it, ex: a question about the dialog's state), OnShow(close, box, body),
-         * OnClose(value) }. Button keys: Text, Kind, Icon, Title, Label (accessible name), Value, Close, Dismiss, OnClick(close, value, { Signal, Dialog }),
+         * OnClose(value), Menu (items of the dialog's ⋮ menu, shown above Move / Size / Reset position: an array of Sw.Menu items, or a function
+         * (handle) returning one or a promise of one, called each time the menu opens so the items reflect the dialog's state at that time; with
+         * NoMove the ⋮ button shows these items only) }. Button keys: Text, Kind, Icon, Title, Label (accessible name), Value, Close, Dismiss, OnClick(close, value, { Signal, Dialog }),
          * Class, Disabled (true, or the reason as a text: disabled with that reason), WhileBusy (acts while the dialog is busy), Leave (its work is lost with the page:
          * true, or the kind "upload" / "export" / "download" / "save" / "local"; leaving the page while it runs asks; default: never, a server
          * request finishes anyway), Cancellable (true: the
@@ -13435,12 +13440,30 @@ window.Sw.Sources["ui/overlay.js"] = "sw/ui.js";
                 tools);
             const movable = !o.NoMove;
             let menuBtn = null;
-            if (movable) {
+            if (movable || o.Menu) {
                 menuBtn = new Sw.Button({
                     Icon: "moreV", Kind: "ghost", Class: "sw-dialog-menu", Label: _TF("Dialog options", "Accessible name of the button that opens the menu of a dialog (move, size, maximize, reset position)"),
-                    Title: _TF("Move, resize or maximize this dialog", "Tool tip of the button that opens the menu of a dialog"),
-                    OnClick: () => {
-                        geo && geo.Menu(menuBtn.E);
+                    Title: o.Menu
+                        ? _TF("More options", "Tool tip of the button that opens the menu of a dialog that has its own items (besides move, resize and maximize)")
+                        : _TF("Move, resize or maximize this dialog", "Tool tip of the button that opens the menu of a dialog"),
+                    OnClick: async () => {
+                        //  the dialog's own items are made now (they reflect the state at this time: the fields, the clipboard)
+                        let extra = [];
+                        if (o.Menu) {
+                            try {
+                                extra = (typeof o.Menu === "function" ? await o.Menu(handle) : o.Menu) || [];
+                            }
+                            catch (x) {
+                                console.error(x);
+                                extra = [];
+                            }
+                        }
+                        if (entry.Closed)
+                            return;
+                        if (geo)
+                            geo.Menu(menuBtn.E, extra);
+                        else if (extra.length)
+                            Menu.Show(menuBtn.E, extra, { Align: "end", Label: _TF("Dialog options", "Accessible name of the menu of a dialog (move, size, maximize, reset position)") });
                     },
                 });
                 menuBtn.E.setAttribute("aria-haspopup", "menu");
@@ -20115,7 +20138,7 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
  *
  * Sw.Cells.Update(el, type, value, flash, format, nextValue, onRefresh) renders a typed value into an element (a table cell, a property view...)
  * using the server defined TableDataColumn.Format "<FormatName>;arg1;arg2;..." (contract 1.5): Default, Number, Url, Tags, PerRowFormat,
- * ByteSize, ByteSpeed, Toggle, Actions, Img, Duration, Json, Text, MD, Uptime, WebColor, HashColor; without a format the C# type picks the renderer
+ * ByteSize, ByteSpeed, Toggle, Actions, Img, Duration, Json, Text, MD, Uptime, Countdown, WebColor, HashColor, Boolean; without a format the C# type picks the renderer
  * (numbers, DateTime, DateTimeOffset, DateOnly, TimeSpan, Boolean, Type; the .NET min / max dates and TimeSpans, give or take a day, show a dimmed "-" / "∞"), else Default. The semantics (placeholders, defaults, copy on click, url target prefixes,
  * Actions url prefixes) are the same as the old renderers; the texts come from Sw.Format (core/format.js).
  * Renderers have the old signature (el, value, formats, nextValue, flash, type, onRefresh) and are exposed as Sw.Cells.<Name>.
@@ -20839,8 +20862,14 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
                             return text;
                         if (Sw.Url && Sw.Url.IsAbsolute && !Sw.Url.IsAbsolute(href) && Sw.Url.AppendTheme)
                             href = Sw.Url.AppendTheme(href);
+                        const cls = text.startsWith("<img") ? ' class="Image sw-link-image"' : "";
+                        //  A page of this site opens in the same frame (like a link of a template), another site in a new tab
+                        if (Sw.Url && Sw.Url.IsAbsolute && ((!Sw.Url.IsAbsolute(href)) || (Sw.Url.IsSameOrigin && Sw.Url.IsSameOrigin(href)))) {
+                            const own = l.title || _T('Open "{0}"', href, "Tool tip that informs the user that a page of this site can be opened by clicking on the element. {0} is the url, ex: ../manage/info-games.html");
+                            return '<a title="' + H(own) + '" href="' + H(href) + '"' + cls + ">" + text + "</a>";
+                        }
                         const title = l.title || _T('Open "{0}" in a new tab', href, "Tool tip that informs the user that an URL can be opened by clicking on the element. {0} is the url, ex: https://example.com/docs");
-                        return '<a target="_blank" rel="noopener" title="' + H(title) + '" href="' + H(href) + '"' + (text.startsWith("<img") ? ' class="Image sw-link-image"' : "") + ">" + text + "</a>";
+                        return '<a target="_blank" rel="noopener" title="' + H(title) + '" href="' + H(href) + '"' + cls + ">" + text + "</a>";
                     },
                     image(l) {
                         if (inLink)
@@ -21657,6 +21686,21 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
     }
 
     /**
+     * Renderer "Countdown" (C# TableDataCountdownAttribute; classes Mono, Right): the time left until the value, kept up to date
+     * ("9 hours", "2 days"), in the template formats[1] (default "{0}", ex: "in {0}"); a date that has passed shows formats[2] (default
+     * "Now"). The tool tip is the date. As DateTimeLive (the minimum date is "-", the maximum "∞").
+     * @param {HTMLElement} e The cell. @param {*} value The value. @param {string[]} formats The format ("Countdown;template;pastText").
+     * @param {*} nextValue The next value. @param {string|false} flash Flash class. @param {string} type The C# type.
+     * @param {function} onRefresh Refresh callback.
+     * @returns {HTMLElement} The cell.
+     */
+    function Countdown(e, value, formats, nextValue, flash, type, onRefresh) {
+        const tmpl = (formats && formats[1]) || "{0}";
+        const past = (formats && formats[2]) || _TF("Now", "Text of a table cell showing the time left until a date, when the date has passed");
+        return DateTimeLive(e, value, ["Countdown", "", tmpl], nextValue, flash, type, onRefresh, false, past, true);
+    }
+
+    /**
      * Renderer "DateTime" (classes sw-fmt-dt, Mono, Right): the time stamp (formats[0] = "utc" / "local" selects the conversion).
      * The minimum date (DateTime, DateTimeOffset or DateOnly MinValue, give or take a day: Sw.Format.DateLimit) shows a dimmed "-" (not
      * set), the maximum "∞" (never); a falsy value shows the current time, updated every second (a DateTimeOffset or DateOnly: "-").
@@ -21870,14 +21914,36 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
     function BooleanCell(e, value, formats, nextValue, flash, type, onRefresh) {
         if (Reset(e, "Boolean"))
             e.classList.add("sw-cell-bool");
-        const on = !!value;
-        const text = on
-            ? _TF('☑ True', 'A boolean true indicator, displayed when something is true')
-            : _TF('☐ False', 'A boolean false indicator, displayed when something is false');
-        const title = F().JoinNonEmpty("\n\n", value === null || value === undefined ? "" : String(value), copyClick(e, value));
-        SetText(e, text, title, flash);
+        const v0 = typeof value === "string" ? value.trim().toLowerCase() : value;
+        const on = v0 === "true" || v0 === "1" || v0 === true || (typeof v0 === "number" && v0 !== 0);
         e.classList.toggle(Classes.Text, on);
         e.classList.toggle(Classes.False, !on);
+        //  The format "Boolean;trueText;falseText;trueIcon;falseIcon;trueTitle;falseTitle" (C# TableDataBooleanAttribute; the server translated
+        //  the texts, see ApplyColumnTexts of explore/table.js): own words and / or icons
+        const own = formats && formats[0] === "Boolean" && formats.slice(1).some(x => x);
+        if (!own) {
+            const text = on
+                ? _TF('☑ True', 'A boolean true indicator, displayed when something is true')
+                : _TF('☐ False', 'A boolean false indicator, displayed when something is false');
+            const title = F().JoinNonEmpty("\n\n", value === null || value === undefined ? "" : String(value), copyClick(e, value));
+            SetText(e, text, title, flash);
+            return e;
+        }
+        const args = [value, nextValue];
+        const words = on
+            ? (formats[1] ? sfa(formats[1], args) : _TF("True", "The text of a table cell when a yes / no value is true (the default when the column sets no words)"))
+            : (formats[2] ? sfa(formats[2], args) : _TF("False", "The text of a table cell when a yes / no value is false (the default when the column sets no words)"));
+        const iconName = String((on ? formats[3] : formats[4]) || "").trim();
+        const title = F().JoinNonEmpty("\n\n", sfa((on ? formats[5] : formats[6]) || "", args), copyClick(e, value));
+        SetNodes(e, "b" + on + "\n" + words + "\n" + iconName, () => {
+            //  The icon only repeats the words (aria-hidden): "-" none, a Sw icon name, else the default check box mark
+            const mark = iconName === "-" ? null
+                : iconName ? Icon(iconName, "sw-cell-bool-icon")
+                : el("span.sw-cell-bool-mark", { text: on ? "☑" : "☐" });
+            if (mark)
+                mark.setAttribute("aria-hidden", "true");
+            return [el("span.sw-cell-bool-v", null, mark, el("span", { text: words }))];
+        }, title, flash);
         return e;
     }
 
@@ -22265,8 +22331,11 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
     /**
      * Renderer "Toggle" (class Actions): value "bool[,arg2,...]" ("true" / "1" = checked); template args [bool, nextValue, ...rest].
      * Shows a check box (span.sw-cell-check, the original's ☑ / ☐) in a pill (filled when checked) and formats[1] (default "True") or formats[2] (default "False"),
-     * tooltip formats[3] / formats[4]; clicking sends a GET of formats[5] (formatted with the args) and then calls onRefresh(). The request
+     * tooltip formats[3] / formats[4]; clicking sends a GET of formats[5] (formatted with the args) and then calls onRefresh(). A formats[5] that starts
+     * with "!" is a client action of the page ("!name:arg", Sw.Cells.ClientActions, see RunClientAction) instead of a request. The request
      * is kept in data-sw-toggle-api: an Actions cell of the same row leaves out an action with the same request (one control per setting).
+     * Disabled rows (opt in, C# disabledReason, formats[7]): a value whose first part starts with "!" ("!true", "!false") shows that state
+     * but can't be switched (Sw.Disabled: aria-disabled, still focusable, the reason formats[7] is its tool tip and is shown when clicked).
      * @param {HTMLElement} e The cell. @param {*} value The value. @param {string[]} formats The format arguments. @param {*} nextValue The next value.
      * @param {string|false} flash Flash class. @param {string} type The C# type. @param {function} onRefresh Refresh callback.
      * @returns {HTMLElement} The cell.
@@ -22275,10 +22344,16 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
         if (Reset(e, "Toggle"))
             e.classList.add(Classes.Actions);
         const args = String(value).split(",");
-        const v0 = args[0].toLowerCase();
+        let v0 = args[0].toLowerCase();
+        //  (a disabled row: only when the column opted in with a reason)
+        const reasonFmt = formats[7] || "";
+        const locked = !!reasonFmt && v0[0] === "!";
+        if (locked)
+            v0 = v0.slice(1);
         const on = v0 === "true" || v0 === "1";
         args[0] = on;
         args.splice(1, 0, nextValue);
+        const reason = locked ? sfa(reasonFmt, args) : "";
         const text = on ? sfa(formats[1] ?? _TF("True", "Label of a check box in a table cell when it is checked (the default text of a toggle cell)"), args) : sfa(formats[2] ?? _TF("False", "Label of a check box in a table cell when it is not checked (the default text of a toggle cell)"), args);
         const title = on
             ? sfa(formats[3] ?? _TF("Uncheck", "Tool tip to indicate that something can be unchecked (unselected) by clicking on the element)"), args)
@@ -22289,14 +22364,16 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
             e.dataset.swToggleApi = api;
         else
             delete e.dataset.swToggleApi;
-        SetNodes(e, "g" + on + "\n" + text + "\n" + title + "\n" + api, () => {
+        SetNodes(e, "g" + on + "\n" + text + "\n" + title + "\n" + api + "\n" + reason, () => {
             //  The original's look (owner report 4 #8): a check box in a pill, filled when checked, so the state reads at a glance even
             //  when both texts are the same ("Enabled")
             const b = el("button.sw-cell-toggle", { type: "button", title, attrs: { role: "checkbox", "aria-checked": on ? "true" : "false" } },
                 el("span.sw-cell-check", { attrs: { "aria-hidden": "true" } }), el("span", { text }));
+            if (locked)
+                Sw.Disabled.Set(b, true, reason);
             let busy = false;
             b.addEventListener("click", async ev => {
-                if (Sw.BadClick(ev) || busy || !api)
+                if (Sw.BadClick(ev) || busy || !api || locked)
                     return;
                 busy = true;
                 try {
@@ -22305,7 +22382,11 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
                     const q = on && formats[6] ? sfa(formats[6], args) : "";
                     if (q && !await confirmOff(e, q, b))
                         return;
-                    await runAction(b, api, onRefresh);
+                    //  A client action of the page ("!name:arg", ex: "!myToggle:{0},{2}"): the page asks for what it needs and makes the request
+                    if (api[0] === "!")
+                        await RunClientAction(api, b, e, onRefresh);
+                    else
+                        await runAction(b, api, onRefresh);
                 }
                 finally {
                     busy = false;
@@ -23040,6 +23121,8 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
         ["Uptime", DateTimeLive],
         ["WebColor", WebColor],
         ["HashColor", HashColor],
+        ["Boolean", BooleanCell],
+        ["Countdown", Countdown],
     ]);
 
     /** @type {RegExp} The C# number types (Update: invalidZero). */
@@ -23141,6 +23224,7 @@ window.Sw.Sources["ui/cells.js"] = "sw/ui.js";
         Img,
         DateTimeLive,
         Uptime: DateTimeLive,
+        Countdown,
         DateTime,
         TimeSpan,
         Duration: TimeSpan,
