@@ -42,6 +42,66 @@ namespace SysWeaver.Data
         /// The format string, ex: "Number;2;{0};Raw: {2};True"
         /// </summary>
         public readonly String Value;
+
+        /// <summary>
+        /// The texts of the format that are translated to the language of the request (null: none), copied to <see cref="TableDataColumn.Texts"/>.
+        /// Set by the derived attributes that show words (ex: <see cref="TableDataBooleanAttribute"/>).
+        /// </summary>
+        public TableDataColumnText[] Texts { get; protected set; }
+
+        /// <summary>
+        /// The translatable texts of a format: the non empty texts that are not null, with their translator context.
+        /// </summary>
+        /// <param name="textAndContext">Pairs of a text and its context (what it is, for the translator)</param>
+        /// <returns>The texts, null if there are none</returns>
+        protected static TableDataColumnText[] MakeTexts(params String[] textAndContext)
+        {
+            var l = textAndContext?.Length ?? 0;
+            if (l < 2)
+                return null;
+            var res = new System.Collections.Generic.List<TableDataColumnText>(l >> 1);
+            for (int i = 0; i + 1 < l; i += 2)
+            {
+                var t = textAndContext[i];
+                if (String.IsNullOrWhiteSpace(t) || !t.Any(Char.IsLetter))
+                    continue;
+                res.Add(new TableDataColumnText(t, textAndContext[i + 1]));
+            }
+            return res.Count > 0 ? res.ToArray() : null;
+        }
+
+        /// <summary>
+        /// The translatable texts of action buttons (<see cref="TableDataFormats.Actions"/>): the text, the title (tool tip) and, when the
+        /// buttons have them, the confirmation question and the done text of every button.
+        /// </summary>
+        /// <param name="buttons">The button strings, <paramref name="stride"/> strings per button: "text", "title", "url", "icon" [, "confirm", "visible" [, "done"]]</param>
+        /// <param name="stride">The number of strings per button (4, 6 or 7)</param>
+        /// <returns>The texts, null if there are none</returns>
+        protected static TableDataColumnText[] ActionTexts(String[] buttons, int stride)
+        {
+            var l = buttons?.Length ?? 0;
+            if ((l <= 0) || (stride < 4))
+                return null;
+            var pairs = new System.Collections.Generic.List<String>();
+            for (int i = 0; i + stride <= l; i += stride)
+            {
+                pairs.Add(buttons[i]);
+                pairs.Add("The text of an action button in a row of a table");
+                pairs.Add(buttons[i + 1]);
+                pairs.Add("The tool tip of an action button in a row of a table: what a click does");
+                if (stride >= 5)
+                {
+                    pairs.Add(buttons[i + 4]);
+                    pairs.Add("The question asked before an action of a row of a table is done (a line break separates the question from its explanation)");
+                }
+                if (stride >= 7)
+                {
+                    pairs.Add(buttons[i + 6]);
+                    pairs.Add("The text shown after an action of a row of a table was done");
+                }
+            }
+            return MakeTexts(pairs.ToArray());
+        }
     }
 
 

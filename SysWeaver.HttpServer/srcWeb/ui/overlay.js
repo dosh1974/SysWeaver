@@ -2658,9 +2658,12 @@
             /**
              * Show the dialog menu.
              * @param {HTMLElement} anchor The menu button.
+             * @param {Array<object|string>} [extra] The dialog's own items (Sw.Dialog Menu option), shown first.
              */
-            Menu(anchor) {
+            Menu(anchor, extra) {
                 const items = [];
+                if (extra && extra.length)
+                    items.push(...extra, "-");
                 if (!isPhoneLayout()) {
                     items.push({ Text: _TF("Move", "Dialog menu item: move the dialog with arrow keys or step buttons"), Icon: "drag", Title: _TF("Move the dialog with the arrow keys or step buttons; dragging the title bar works too", "Tool tip of the Move item of the dialog menu"), OnClick: () => startMode("move", anchor) });
                     items.push({ Text: _TF("Size", "Dialog menu item: resize the dialog with arrow keys or step buttons"), Icon: "columns", Title: _TF("Resize the dialog with the arrow keys or step buttons; dragging an edge works too", "Tool tip of the Size item of the dialog menu"), OnClick: () => startMode("size", anchor) });
@@ -3031,7 +3034,7 @@
         Title: "string|element", Icon: "any", Content: "any", Buttons: "array", Id: "string", NoMove: "boolean", Wide: "any", Full: "boolean",
         Close: "boolean", Modal: "boolean", NoEscape: "boolean", EnterValue: "any", Focus: "element|string|boolean", AutoDirty: "boolean", BusyButtons: "any",
         Above: "boolean", Class: "string", AriaLabel: "string", Role: "string", Describe: "boolean|string|element", OnShow: "function", OnClose: "function",
-        Reserve: "boolean", TouchFocus: "boolean", Owner: "any", EditWhileBusy: "boolean",
+        Reserve: "boolean", TouchFocus: "boolean", Owner: "any", EditWhileBusy: "boolean", Menu: "array|function",
     };
     /** A footer button of a dialog (Button is set by the dialog: its Sw.Button). */
     const DialogButtonSchema = {
@@ -3338,7 +3341,9 @@
          * "alertdialog" for confirmations: no dirty tracking unless AutoDirty: true), Describe (the accessible description, aria-describedby: an element
          * or a selector inside the body, false for none; default: the whole body of an "alertdialog", else the first ".sw-dialog-text" of the
          * body), Owner (the dialog / pop-up this one belongs to: it closes with it, ex: a question about the dialog's state), OnShow(close, box, body),
-         * OnClose(value) }. Button keys: Text, Kind, Icon, Title, Label (accessible name), Value, Close, Dismiss, OnClick(close, value, { Signal, Dialog }),
+         * OnClose(value), Menu (items of the dialog's ⋮ menu, shown above Move / Size / Reset position: an array of Sw.Menu items, or a function
+         * (handle) returning one or a promise of one, called each time the menu opens so the items reflect the dialog's state at that time; with
+         * NoMove the ⋮ button shows these items only) }. Button keys: Text, Kind, Icon, Title, Label (accessible name), Value, Close, Dismiss, OnClick(close, value, { Signal, Dialog }),
          * Class, Disabled (true, or the reason as a text: disabled with that reason), WhileBusy (acts while the dialog is busy), Leave (its work is lost with the page:
          * true, or the kind "upload" / "export" / "download" / "save" / "local"; leaving the page while it runs asks; default: never, a server
          * request finishes anyway), Cancellable (true: the
@@ -3545,12 +3550,30 @@
                 tools);
             const movable = !o.NoMove;
             let menuBtn = null;
-            if (movable) {
+            if (movable || o.Menu) {
                 menuBtn = new Sw.Button({
                     Icon: "moreV", Kind: "ghost", Class: "sw-dialog-menu", Label: _TF("Dialog options", "Accessible name of the button that opens the menu of a dialog (move, size, maximize, reset position)"),
-                    Title: _TF("Move, resize or maximize this dialog", "Tool tip of the button that opens the menu of a dialog"),
-                    OnClick: () => {
-                        geo && geo.Menu(menuBtn.E);
+                    Title: o.Menu
+                        ? _TF("More options", "Tool tip of the button that opens the menu of a dialog that has its own items (besides move, resize and maximize)")
+                        : _TF("Move, resize or maximize this dialog", "Tool tip of the button that opens the menu of a dialog"),
+                    OnClick: async () => {
+                        //  the dialog's own items are made now (they reflect the state at this time: the fields, the clipboard)
+                        let extra = [];
+                        if (o.Menu) {
+                            try {
+                                extra = (typeof o.Menu === "function" ? await o.Menu(handle) : o.Menu) || [];
+                            }
+                            catch (x) {
+                                console.error(x);
+                                extra = [];
+                            }
+                        }
+                        if (entry.Closed)
+                            return;
+                        if (geo)
+                            geo.Menu(menuBtn.E, extra);
+                        else if (extra.length)
+                            Menu.Show(menuBtn.E, extra, { Align: "end", Label: _TF("Dialog options", "Accessible name of the menu of a dialog (move, size, maximize, reset position)") });
                     },
                 });
                 menuBtn.E.setAttribute("aria-haspopup", "menu");
