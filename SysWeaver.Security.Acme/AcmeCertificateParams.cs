@@ -125,5 +125,18 @@ namespace SysWeaver.Security
         /// The effective value is at least half of <see cref="MinValidHours"/>.
         /// </summary>
         public int RenewBeforeExpirationHours = 48;
+
+        /// <summary>
+        /// After a failed attempt to get a new certificate, no new attempt is made for this many minutes (doubled for every failure in a row, up to <see cref="RetryMaxMinutes"/>).
+        /// When the certificate authority reports a rate limit, the time it gives is used instead (or at least an hour if no time is given).
+        /// Values below 1 are clamped to 1.
+        /// </summary>
+        public int RetryMinMinutes = 5;
+
+        /// <summary>
+        /// The maximum number of minutes between attempts to get a new certificate after failures (not applied to a rate limit time given by the certificate authority).
+        /// The effective value is at least <see cref="RetryMinMinutes"/>.
+        /// </summary>
+        public int RetryMaxMinutes = 6 * 60;
     }
 }
