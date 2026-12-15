@@ -222,7 +222,8 @@ namespace SysWeaver.AI
                 case AiContentPartKinds.File:
                     if (x.Uri != null)
                         return new Part { FileData = new FileData { FileUri = x.Uri.ToString(), MimeType = x.MimeType } };
-                    return new Part { InlineData = new Blob { Data = x.Data.ToArray(), MimeType = x.MimeType, DisplayName = x.Filename } };
+                    //  No display name: the Gemini API (not Vertex AI) refuses it on inline data
+                    return new Part { InlineData = new Blob { Data = x.Data.ToArray(), MimeType = x.MimeType } };
             }
             throw new NotSupportedException("Content of kind " + x.Kind + " is not supported!");
         }

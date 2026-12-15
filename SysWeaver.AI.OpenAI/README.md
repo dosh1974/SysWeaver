@@ -22,7 +22,7 @@ The OpenAI provider for [SysWeaver.AI](../SysWeaver.AI/README.md), built on the 
 - Chat sessions using the Responses API (default) or the Chat Completions API (`DefaultChatApi`, selectable per session), and query sessions
 - Model, reasoning effort and service tier selectable per session (`OpenAiSessionParams`)
 - Tool calling of annotated service methods, plus the default tools of [SysWeaver.AI](../SysWeaver.AI/README.md)
-- Native stateless completion (`Complete`) with caller defined tools and image / file parts, using the API selected by `DefaultChatApi` (Responses: `instructions` + input items, function call / output items, nothing stored; Chat Completions: system, user, assistant tool calls and tool messages), with streaming (`onText`), tool choice, max tokens, temperature and reasoning (when the model supports them)
+- Native stateless completion (`Complete`) with caller defined tools and image / file / audio parts, using the API selected by `DefaultChatApi` (Responses: `instructions` + input items, function call / output items, nothing stored; Chat Completions: system, user, assistant tool calls and tool messages), with streaming (`onText`), tool choice, max tokens, temperature and reasoning (when the model supports them)
 - Image generation and editing tools (available to users with the `Debug` or `Content` role)
 - `IAiImageGenService` and `IAiImageEditService`: the size closest to the requested size that the model supports (any size on gpt-image-2 and later), transparency on models that support it (a transparency capable model is selected if needed), the negative prompt is appended to the prompt
 - Token encoding/decoding with TiktokenSharp (token files are cached on disc)
@@ -54,6 +54,7 @@ Set `EndPoint` (e.g. `"http://localhost:1234/v1"`) to use another OpenAI compati
 
 - Requires an API key (`ApiKey` or `CredFile`) and incurs usage costs; tool calls can multiply requests
 - Exposing methods as tools lets the model call them on behalf of the user — only expose methods that are safe for the requesting user
+- Audio parts (`audio/*`) are audio input: Responses `input_audio` with a data url (`audio/wav`, `audio/mpeg`, `audio/mp4`, `audio/webm`, `audio/ogg`), Chat Completions `input_audio` (`audio/wav` or `audio/mpeg` only, other formats are refused); the model must take audio input on that API
 - Stateless completions send tool result attachments (images) as a user message right after the tool results (both APIs only accept text tool results); reasoning items are not round tripped (function calls are sent without their reasoning), and the Chat Completions API disables reasoning when tools are used (on models that can)
 - Compatible endpoints of other vendors often implement only parts of the API (e.g. no Responses API, images or service tiers)
 

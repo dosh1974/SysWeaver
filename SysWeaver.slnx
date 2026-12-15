@@ -57,6 +57,7 @@
     <Project Path="Serialization/SysWeaver.Serialization.Utf8Json/SysWeaver.Serialization.Utf8Json.csproj" />
   </Folder>
   <Project Path="SysWeaver.AI.Anthropic/SysWeaver.AI.Anthropic.csproj" />
+  <Project Path="SysWeaver.AI.ChatMcp/SysWeaver.AI.ChatMcp.csproj" />
   <Project Path="SysWeaver.AI.ComfyUi/SysWeaver.AI.ComfyUi.csproj" />
   <Project Path="SysWeaver.AI.Google/SysWeaver.AI.Google.csproj" />
   <Project Path="SysWeaver.AI.HostService/SysWeaver.AI.HostService.csproj" />

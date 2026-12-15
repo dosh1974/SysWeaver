@@ -352,9 +352,10 @@ namespace SysWeaver.AI
         /// <param name="instance">Object instance (null for static methods)</param>
         /// <param name="method">The method</param>
         /// <param name="fn">Optional tool name, default is computed from the AiToolPrefixAttribute and AiToolNameAttribute (type name + method name)</param>
+        /// <param name="overrideAuth">Optional auth that replaces the auth of the method (null to keep the auth of the method)</param>
         /// <returns>True if the tool was added, false if a tool with the same name already exists</returns>
-        public bool AddTool(Object instance, MethodInfo method, String fn = null)
-            => TryAddTool(instance, method, fn, false, false, false, null, null) != null;
+        public bool AddTool(Object instance, MethodInfo method, String fn = null, IReadOnlyList<String> overrideAuth = null)
+            => TryAddTool(instance, method, fn, false, false, false, null, overrideAuth) != null;
 
         /// <summary>
         /// Register a method as a tool
@@ -1779,7 +1780,7 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
-        /// Image types that MCP clients can display (sent as image content), other files are sent as embedded resources
+        /// Image types that MCP clients can display (sent as image content); audio files are sent as audio content, other files as embedded resources
         /// </summary>
         static readonly HashSet<String> ImageMimes = new(StringComparer.OrdinalIgnoreCase) { "image/png", "image/jpeg", "image/gif", "image/webp" };
 
@@ -1799,6 +1800,9 @@ namespace SysWeaver.AI
             || mime.EndsWith("/json", StringComparison.OrdinalIgnoreCase)
             || mime.EndsWith("+json", StringComparison.OrdinalIgnoreCase);
 
+        static bool IsAudio(String mime)
+            => mime.StartsWith("audio/", StringComparison.OrdinalIgnoreCase);
+
         static void WriteFileContent(Utf8JsonWriter w, McpToolFile f)
         {
             var mime = f.Mime ?? "application/octet-stream";
@@ -1807,6 +1811,13 @@ namespace SysWeaver.AI
             if (ImageMimes.Contains(baseMime))
             {
                 w.WriteString("type", "image");
+                w.WriteBase64String("data", f.Data.Span);
+                w.WriteString("mimeType", mime);
+            }
+            else if (IsAudio(baseMime))
+            {
+                //  Audio content (every protocol version served has it)
+                w.WriteString("type", "audio");
                 w.WriteBase64String("data", f.Data.Span);
                 w.WriteString("mimeType", mime);
             }

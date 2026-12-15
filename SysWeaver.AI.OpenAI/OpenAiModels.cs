@@ -1,7 +1,10 @@
 ﻿using OpenAI.Chat;
 using OpenAI.Responses;
 using System;
+using System.Buffers;
+using System.ClientModel.Primitives;
 using System.Collections.Generic;
+using System.Text.Json;
 
 namespace SysWeaver.AI
 {
@@ -200,6 +203,31 @@ namespace SysWeaver.AI
         static ChatImageDetailLevel ToChatDetail(bool highDetail) => highDetail ? ChatImageDetailLevel.High : ChatImageDetailLevel.Auto;
 
         /// <summary>
+        /// True if the part is an audio file (mime type audio/*), these are sent as audio input
+        /// </summary>
+        internal static bool IsAudio(AiContentPart x)
+            => (x.Kind == AiContentPartKinds.File) && (x.MimeType?.StartsWith("audio/", StringComparison.OrdinalIgnoreCase) ?? false);
+
+        /// <summary>
+        /// The audio input format of an audio mime type, the API accepts wav and mp3
+        /// </summary>
+        static ChatInputAudioFormat GetAudioFormat(String mimeType)
+        {
+            switch (mimeType.ToLowerInvariant())
+            {
+                case "audio/wav":
+                case "audio/wave":
+                case "audio/x-wav":
+                case "audio/vnd.wave":
+                    return ChatInputAudioFormat.Wav;
+                case "audio/mpeg":
+                case "audio/mp3":
+                    return ChatInputAudioFormat.Mp3;
+            }
+            throw new NotSupportedException("Audio of type " + mimeType + " is not supported, use audio/wav or audio/mpeg!");
+        }
+
+        /// <summary>
         /// Convert an API agnostic content part to a chat completions content part
         /// </summary>
         internal static ChatMessageContentPart ToChatPart(AiContentPart x)
@@ -215,6 +243,8 @@ namespace SysWeaver.AI
                 case AiContentPartKinds.File:
                     if (x.Data == null)
                         throw new NotSupportedException("File uri's are not supported by the chat completions API!");
+                    if (IsAudio(x))
+                        return ChatMessageContentPart.CreateInputAudioPart(x.Data, GetAudioFormat(x.MimeType));
                     return ChatMessageContentPart.CreateFilePart(x.Data, x.MimeType, x.Filename);
             }
             throw new NotSupportedException("Content of kind " + x.Kind + " is not supported!");
@@ -267,11 +297,37 @@ namespace SysWeaver.AI
                         return ResponseContentPart.CreateInputImagePart(x.Uri, ToResponseDetail(x.HighDetail));
                     return ResponseContentPart.CreateInputImagePart(x.Data.WithMediaType(x.MimeType), ToResponseDetail(x.HighDetail));
                 case AiContentPartKinds.File:
+                    if (IsAudio(x))
+                        return CreateResponseAudioPart(x);
                     if (x.Uri != null)
                         return ResponseContentPart.CreateInputFilePart(x.Uri);
                     return ResponseContentPart.CreateInputFilePart(x.Data, x.MimeType, x.Filename);
             }
             throw new NotSupportedException("Content of kind " + x.Kind + " is not supported!");
+        }
+
+        /// <summary>
+        /// Create a responses audio input part: { "type": "input_audio", "audio_url": "data:audio/wav;base64,..." }.
+        /// The SDK has no factory method for it, so it is read from json, the fields of the SDK's older audio schema (data, format) are removed.
+        /// The API accepts audio/wav, audio/mpeg, audio/mp4, audio/webm and audio/ogg (on models that take audio).
+        /// </summary>
+        static ResponseContentPart CreateResponseAudioPart(AiContentPart x)
+        {
+            var url = x.Uri?.ToString() ?? String.Concat("data:", x.MimeType, ";base64,", Convert.ToBase64String(x.Data.ToMemory().Span));
+            var buffer = new ArrayBufferWriter<byte>(url.Length + 64);
+            using (var w = new Utf8JsonWriter(buffer))
+            {
+                w.WriteStartObject();
+                w.WriteString("type"u8, "input_audio"u8);
+                w.WriteString("audio_url"u8, url);
+                w.WriteEndObject();
+            }
+            var part = ModelReaderWriter.Read<ResponseContentPart>(new BinaryData(buffer.WrittenMemory));
+#pragma warning disable SCME0001
+            part.Patch.Remove("$.data"u8);
+            part.Patch.Remove("$.format"u8);
+#pragma warning restore SCME0001
+            return part;
         }
 
         #endregion//Responses
