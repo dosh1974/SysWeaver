@@ -153,6 +153,34 @@ namespace SysWeaver.MicroService
         async Task<DbUser> GetDbUser(DbSession c, long id)
             => Unprotect(await c.FirstOrDefaultAsync<DbUser>(x => x.Id == id).ConfigureAwait(false));
 
+        /// <summary>
+        /// The nick names of many users in one read (only the user rows: no email, phone or tokens, as TryGetUserInfo reads).
+        /// For lists that only show names, ex: leaderboards and top lists.
+        /// </summary>
+        /// <param name="userIds">The user ids</param>
+        /// <returns>The nick name (may be null) per user id, users that don't exist are missing</returns>
+        public async Task<IReadOnlyDictionary<long, String>> GetNickNames(IEnumerable<long> userIds)
+        {
+            ArgumentNullException.ThrowIfNull(userIds);
+            var ids = userIds.Distinct().ToList();
+            var res = new Dictionary<long, String>(ids.Count);
+            if (ids.Count == 0)
+                return res;
+            await using var c = await DbGetAsync().ConfigureAwait(false);
+            //  In chunks: keeps the IN list (parameters) of one statement bounded
+            const int chunk = 1000;
+            for (int i = 0; i < ids.Count; i += chunk)
+            {
+                var part = ids.GetRange(i, Math.Min(chunk, ids.Count - i));
+                foreach (var u in await c.SelectAsync<DbUser>(x => part.Contains(x.Id)).ConfigureAwait(false))
+                {
+                    var user = Unprotect(u);
+                    res[user.Id] = user.NickName;
+                }
+            }
+            return res;
+        }
+
         async Task<DbUser> FindDbUserByName(DbSession c, String userName)
         {
             if (String.IsNullOrEmpty(userName))

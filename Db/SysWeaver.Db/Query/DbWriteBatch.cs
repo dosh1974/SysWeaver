@@ -62,7 +62,12 @@ namespace SysWeaver.Db
         /// <summary>
         /// Insert many rows (one multi row statement / list parameters, identities written back like InsertManyAsync)
         /// </summary>
-        public DbWriteBatch InsertMany<T>(DbTable<T> table, IReadOnlyList<T> rows)
+        /// <param name="table">The table</param>
+        /// <param name="rows">The rows (all in ONE statement: keep rows * columns below the provider's parameter limit)</param>
+        /// <param name="returnIdentities">True (the default) to write the generated identities back to the rows (the same as
+        /// DbWriteOptions.ReturnIdentities). Without RETURNING and without contiguous ids (MySql innodb_autoinc_lock_mode 2) that needs one
+        /// INSERT per row; false always renders ONE multi row INSERT and leaves the identity members of the rows as they are.</param>
+        public DbWriteBatch InsertMany<T>(DbTable<T> table, IReadOnlyList<T> rows, bool returnIdentities = true)
         {
             ArgumentNullException.ThrowIfNull(table);
             ArgumentNullException.ThrowIfNull(rows);
@@ -71,7 +76,7 @@ namespace SysWeaver.Db
             var a = new T[rows.Count];
             for (var i = 0; i < a.Length; ++i)
                 a[i] = rows[i];
-            return Add(new DbManyItem<T>(table, a));
+            return Add(new DbManyItem<T>(table, a, returnIdentities));
         }
 
         /// <summary>
@@ -259,13 +264,18 @@ namespace SysWeaver.Db
     internal sealed class DbManyItem<T> : DbBatchItem
     {
         readonly T[] Rows;
+        /// <summary>
+        /// Write the generated identities back to the rows
+        /// </summary>
+        readonly bool ReturnIds;
         DbRowPlan<T> Plan;
         bool PerRow;
 
-        public DbManyItem(DbTable<T> table, T[] rows)
+        public DbManyItem(DbTable<T> table, T[] rows, bool returnIds = true)
         {
             Table = table;
             Rows = rows;
+            ReturnIds = returnIds;
         }
 
         public override DbStatement Build(DbParamValues v)
@@ -278,7 +288,7 @@ namespace SysWeaver.Db
                 p1.Validate(ref Rows[i], t.Db.LogValues);
             var n = Rows.Length;
             // identities without RETURNING / contiguous ids (MySql lock mode 2): one single row INSERT per row, the id of each (ExecuteAsync)
-            PerRow = n > 1 && p1.Identity != null && !caps.ListParameters && !caps.IdentityContiguous && t.Db.Dialect.IdentityStrategy == DbIdentityStrategy.LastInsertId;
+            PerRow = ReturnIds && n > 1 && p1.Identity != null && !caps.ListParameters && !caps.IdentityContiguous && t.Db.Dialect.IdentityStrategy == DbIdentityStrategy.LastInsertId;
             if (PerRow)
             {
                 Plan = p1;
@@ -299,7 +309,7 @@ namespace SysWeaver.Db
         public override void AddTo(DbBatchList l, DbStatement st, DbParamValues v)
         {
             // RETURNING (PostgreSql): the ids of all rows in order
-            l.Add(st, v, false, !PerRow && Plan?.Identity != null && ((DbTable<T>)Table).Db.Dialect.IdentityStrategy == DbIdentityStrategy.Returning ? new long[Rows.Length] : null);
+            l.Add(st, v, false, ReturnIds && !PerRow && Plan?.Identity != null && ((DbTable<T>)Table).Db.Dialect.IdentityStrategy == DbIdentityStrategy.Returning ? new long[Rows.Length] : null);
             if (!PerRow)
                 return;
             for (var i = 1; i < Rows.Length; ++i)
@@ -338,7 +348,7 @@ namespace SysWeaver.Db
 
         public override void Done(long affected, long lastInsertId)
         {
-            if (Plan?.Identity == null || lastInsertId == 0 || Rows.Length > 1 && !((DbTable<T>)Table).Db.Dialect.Caps.IdentityContiguous)
+            if (!ReturnIds || Plan?.Identity == null || lastInsertId == 0 || Rows.Length > 1 && !((DbTable<T>)Table).Db.Dialect.Caps.IdentityContiguous)
                 return;
             var set = DbMemberOps<T>.SetLong(Plan.Identity);
             for (var i = 0; i < Rows.Length; ++i)
