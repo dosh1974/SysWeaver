@@ -7,7 +7,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -30,8 +29,10 @@ namespace SysWeaver.Security
     /// and serves the challenges either as files in the challenge folder or using this module (a temporary HTTP server on port 80 is started if no challenge folder is configured).
     /// Terms of service changes are accepted automatically.
     /// When the certificate is about to expire, it's dropped and <see cref="OnChanged"/> is raised (the next <see cref="GetCert"/> orders a new certificate).
+    /// A cached certificate that is due for renewal but still valid is returned right away (so a service can start even if the CA can't be reached),
+    /// the new certificate is ordered in the background and retried using the back off policy; on success <see cref="OnChanged"/> is raised.
     /// After a failed order it backs off (see <see cref="AcmeCertificateParams.RetryMinMinutes"/>, and the retry time of a CA rate limit), calls made before
-    /// <see cref="NextAttempt"/> throw an <see cref="AcmeBackOffException"/> without contacting the CA.
+    /// <see cref="NextAttempt"/> throw an <see cref="AcmeBackOffException"/> without contacting the CA (when there is no usable cached certificate).
     /// </remarks>
     public sealed class AcmeCertificateProvider : ICertificateProvider, IHttpServerModule, IHaveDefaultInstanceName, IDisposable
     {
@@ -313,8 +314,11 @@ namespace SysWeaver.Security
                     var challangeContext = c.Item1;
                     try
                     {
+                        var giveUpAt = DateTime.UtcNow.AddMinutes(PollTimeoutMinutes);
                         for (bool first = true; ; first = false)
                         {
+                            if (DateTime.UtcNow > giveUpAt)
+                                throw new TimeoutException($"The challenge {c.Item2.ToQuoted()} wasn't validated within {PollTimeoutMinutes} minutes");
                             Challenge res;
                             try
                             {
@@ -369,8 +373,11 @@ namespace SysWeaver.Security
             }
             try
             {
+                var giveUpAt = DateTime.UtcNow.AddMinutes(PollTimeoutMinutes);
                 for (; ; )
                 {
+                    if (DateTime.UtcNow > giveUpAt)
+                        throw new TimeoutException($"The order wasn't finalized within {PollTimeoutMinutes} minutes");
                     await Task.Delay(1000).ConfigureAwait(false);
                     var res = await orderContext.Resource().ConfigureAwait(false);
                     if ((res.Status == OrderStatus.Pending) || (res.Status == OrderStatus.Processing))
@@ -551,6 +558,16 @@ namespace SysWeaver.Security
         const int FallbackMinMinutes = 10;
 
         /// <summary>
+        /// Give up waiting for a challenge validation or an order finalization after this many minutes (the attempt fails and is retried using the back off policy).
+        /// </summary>
+        const int PollTimeoutMinutes = 10;
+
+        /// <summary>
+        /// The delay before a background renewal is attempted, when a cached certificate that is due for renewal is loaded.
+        /// </summary>
+        const int BackgroundStartDelaySeconds = 30;
+
+        /// <summary>
         /// The number of failed attempts to get a new certificate in a row (reset on success).
         /// </summary>
         public int FailedAttempts { get; private set; }
@@ -638,14 +655,13 @@ namespace SysWeaver.Security
                 c = C;
                 if (c != null)
                     return c;
+                //  A pending background renewal is obsolete (it gives up waiting for the lock, so disposing it can't dead lock)
+                Interlocked.Increment(ref Generation);
                 Interlocked.Exchange(ref ExpireAction, null)?.Dispose();
             //  Use existing file if present and valid
                 var f = Filename;
                 var pw = Password;
                 var haveFile = !String.IsNullOrEmpty(f);
-                //  A cached certificate that is due for renewal but still valid: served if a new one can't be ordered
-                X509Certificate2 fallback = null;
-                DateTime fallbackExpires = default;
                 if (haveFile && File.Exists(f))
                 {
                     try
@@ -663,14 +679,22 @@ namespace SysWeaver.Security
                         }
                         if (expiresX.ToUniversalTime() > DateTime.UtcNow.AddMinutes(FallbackMinMinutes))
                         {
-                            fallback = c;
-                            fallbackExpires = expiresX;
-                            msg?.AddMessage(Prefix + $"Loaded certificate expires at {expiresX.ToString("o")}, will request a new certificate");
+                            //  Due for renewal but still valid: serve it right away (the service can start even if the CA can't be reached),
+                            //  the new certificate is ordered in the background (retried using the back off policy until it succeeds or the cached one is about to expire)
+                            Interlocked.Exchange(ref C, c)?.Dispose();
+                            FallbackExpires = expiresX.ToUniversalTime();
+                            //  Not right away: let the services start first (a http server that serves the challenges at port 80 may not be listening yet)
+                            var renewAt = DateTime.UtcNow.AddSeconds(BackgroundStartDelaySeconds);
+                            if (renewAt < NextAttempt)
+                                renewAt = NextAttempt;
+                            ScheduleRenewInBackground(renewAt);
+                            msg?.AddMessage(MessageLevels.Info, $"{Prefix}Loaded certificate expires at {expiresX.ToString("o")}, using it while a new certificate is requested in the background (at {renewAt.ToString("o")})");
+                            return c;
                         }
                         else
                         {
                             c.Dispose();
-                            msg?.AddMessage(Prefix + "Loaded certificate has expired, will request a new certificate");
+                            msg?.AddMessage(MessageLevels.Warning, $"{Prefix}Loaded certificate from {f.ToFilename()} expired at {expiresX.ToString("o")} (or expires within {FallbackMinMinutes} minutes), will request a new certificate");
                         }
                     }
                     catch (Exception ex)
@@ -681,81 +705,171 @@ namespace SysWeaver.Security
             //  Back off after failures (don't hammer the CA, it rate limits us even harder)
                 var now = DateTime.UtcNow;
                 var nextAttempt = NextAttempt;
-                ExceptionDispatchInfo failure = null;
                 if (now < nextAttempt)
+                    throw new AcmeBackOffException(Names[0], nextAttempt, LastFailure);
+            //  Create a new certificate (no usable cached certificate, so a failure is thrown)
+                try
                 {
-                    failure = ExceptionDispatchInfo.Capture(new AcmeBackOffException(Names[0], nextAttempt, LastFailure));
+                    c = await OrderNewCertificate().ConfigureAwait(false);
                 }
-                else
+                catch (Exception ex)
                 {
-            //  Create a new certificate
-                    try
-                    {
-                        var contexts = await GetContext().ConfigureAwait(false);
-                        c = await RequestNewCertificate(contexts.Item1, contexts.Item2).ConfigureAwait(false);
-                    }
-                    catch (Exception ex)
-                    {
-                        nextAttempt = GetNextAttempt(ex, now);
-                        NextAttempt = nextAttempt;
-                        LastFailure = ex.Message;
-                        msg?.AddMessage(MessageLevels.Warning, $"{Prefix}Failed to get a new certificate for {Names[0].ToQuoted()} ({FailedAttempts} failed attempt(s) in a row), the next attempt is at {nextAttempt.ToString("o")}");
-                        failure = ExceptionDispatchInfo.Capture(ex);
-                    }
+                    OnOrderFailed(ex, now);
+                    throw;
                 }
-                if (failure != null)
-                {
-                    if (fallback == null)
-                        failure.Throw();
-                    //  Serve the cached certificate (still valid) until the next attempt (or until it's about to expire), then OnChanged is raised again
-                    var fallbackUntil = fallbackExpires.ToUniversalTime().AddMinutes(-FallbackMinMinutes);
-                    if (nextAttempt < fallbackUntil)
-                        fallbackUntil = nextAttempt;
-                    Interlocked.Exchange(ref C, fallback)?.Dispose();
-                    ExpireAction = Scheduler.Add(fallbackUntil, InvokeExpireSoon, "ACME cert retry");
-                    msg?.AddMessage(MessageLevels.Warning, $"{Prefix}Using the cached certificate for {Names[0].ToQuoted()} that expires at {fallbackExpires.ToString("o")}, a new certificate will be requested at {fallbackUntil.ToString("o")}");
-                    return fallback;
-                }
-                fallback?.Dispose();
-                FailedAttempts = 0;
-                NextAttempt = DateTime.MinValue;
-                LastFailure = null;
-
-                if (haveFile)
-                {
-                    msg?.AddMessage(MessageLevels.Debug, $"{Prefix}Saving certificate file {f.ToFilename()}");
-                    var pex = PathExt.EnsureCanWriteFile(f);
-                    if (pex != null)
-                        msg?.AddMessage(MessageLevels.Warning, $"{Prefix}Failed to create folder required to save {f.ToFilename()}", pex);
-                    try
-                    {
-                        await Retry.OpAsync(() => File.WriteAllBytesAsync(f, c.Export(X509ContentType.Pfx, Password))).ConfigureAwait(false);
-                    }
-                    catch (Exception ex)
-                    {
-                        msg?.AddMessage(MessageLevels.Warning, $"{Prefix}Failed to save certificate file {f.ToFilename()}", ex);
-                    }
-                    var crtFile = Path.ChangeExtension(f, "crt");
-                    msg?.AddMessage(MessageLevels.Debug, $"{Prefix}Saving public certificate file {crtFile.ToFilename()}");
-                    try
-                    {
-                        await Retry.OpAsync(() => File.WriteAllTextAsync(crtFile, c.ExportCertificatePem())).ConfigureAwait(false);
-                    }
-                    catch (Exception ex)
-                    {
-                        msg?.AddMessage(MessageLevels.Warning, $"{Prefix}Failed to save public certificate file {crtFile.ToFilename()}", ex);
-                    }
-                }
-                Interlocked.Exchange(ref C, c)?.Dispose();
-                var expires = c.GetExpiration();
-                var renewAt = expires.AddHours(RenewBeforeExpirationHours);
-                ExpireAction = Scheduler.Add(renewAt, InvokeExpireSoon, "ACME cert renewal");
-                msg?.AddMessage(MessageLevels.Info, $"{Prefix}Created certificate, expires at {expires.ToString("o")}, renewal is scheduled at {renewAt.ToString("o")}");
+                await UseNewCertificate(c).ConfigureAwait(false);
                 return c;
             }
             finally
             {
                 l.Release();
+            }
+        }
+
+        /// <summary>
+        /// When the cached certificate that is served while a new one is ordered in the background expires (UTC).
+        /// </summary>
+        DateTime FallbackExpires;
+
+        volatile bool IsDisposed;
+
+        /// <summary>
+        /// Incremented when a scheduled background renewal becomes obsolete (a new <see cref="GetCert"/> run, or disposal).
+        /// </summary>
+        int Generation;
+
+        void ScheduleRenewInBackground(DateTime when)
+        {
+            var gen = Volatile.Read(ref Generation);
+            Interlocked.Exchange(ref ExpireAction, Scheduler.AddTask(when, () => RenewInBackground(gen), "ACME cert renewal (background)"))?.Dispose();
+        }
+
+        async Task<X509Certificate2> OrderNewCertificate()
+        {
+            var contexts = await GetContext().ConfigureAwait(false);
+            return await RequestNewCertificate(contexts.Item1, contexts.Item2).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Called (under the lock) when ordering a new certificate failed, updates the back off state.
+        /// </summary>
+        /// <returns>The time of the next attempt (UTC).</returns>
+        DateTime OnOrderFailed(Exception ex, DateTime now)
+        {
+            var nextAttempt = GetNextAttempt(ex, now);
+            NextAttempt = nextAttempt;
+            LastFailure = ex.Message;
+            Msg?.AddMessage(MessageLevels.Warning, $"{Prefix}Failed to get a new certificate for {Names[0].ToQuoted()} ({FailedAttempts} failed attempt(s) in a row), the next attempt is at {nextAttempt.ToString("o")}");
+            return nextAttempt;
+        }
+
+        /// <summary>
+        /// Called (under the lock) with a newly ordered certificate: resets the back off state, saves the certificate, makes it the current one and schedules its renewal.
+        /// </summary>
+        async Task UseNewCertificate(X509Certificate2 c)
+        {
+            var msg = Msg;
+            FailedAttempts = 0;
+            NextAttempt = DateTime.MinValue;
+            LastFailure = null;
+            var f = Filename;
+            if (!String.IsNullOrEmpty(f))
+            {
+                msg?.AddMessage(MessageLevels.Debug, $"{Prefix}Saving certificate file {f.ToFilename()}");
+                var pex = PathExt.EnsureCanWriteFile(f);
+                if (pex != null)
+                    msg?.AddMessage(MessageLevels.Warning, $"{Prefix}Failed to create folder required to save {f.ToFilename()}", pex);
+                try
+                {
+                    await Retry.OpAsync(() => File.WriteAllBytesAsync(f, c.Export(X509ContentType.Pfx, Password))).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    msg?.AddMessage(MessageLevels.Error, $"{Prefix}Failed to save certificate file {f.ToFilename()}, a new certificate will be ordered on every start (check the file permissions)!", ex);
+                }
+                var crtFile = Path.ChangeExtension(f, "crt");
+                msg?.AddMessage(MessageLevels.Debug, $"{Prefix}Saving public certificate file {crtFile.ToFilename()}");
+                try
+                {
+                    await Retry.OpAsync(() => File.WriteAllTextAsync(crtFile, c.ExportCertificatePem())).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    msg?.AddMessage(MessageLevels.Warning, $"{Prefix}Failed to save public certificate file {crtFile.ToFilename()}", ex);
+                }
+            }
+            Interlocked.Exchange(ref C, c)?.Dispose();
+            var expires = c.GetExpiration();
+            var renewAt = expires.AddHours(RenewBeforeExpirationHours);
+            Interlocked.Exchange(ref ExpireAction, Scheduler.Add(renewAt, InvokeExpireSoon, "ACME cert renewal"))?.Dispose();
+            msg?.AddMessage(MessageLevels.Info, $"{Prefix}Created certificate, expires at {expires.ToString("o")}, renewal is scheduled at {renewAt.ToString("o")}");
+        }
+
+        /// <summary>
+        /// Order a new certificate while a cached (still valid, but due for renewal) certificate is served.
+        /// On success the new certificate replaces the cached one and <see cref="OnChanged"/> is raised.
+        /// On failure a new attempt is scheduled using the back off policy, if the cached certificate is about to expire before that it's dropped
+        /// (<see cref="OnChanged"/> is raised, the next <see cref="GetCert"/> tries again and throws if it fails).
+        /// </summary>
+        async Task RenewInBackground(int gen)
+        {
+            var msg = Msg;
+            var l = Lock;
+            bool changed = false;
+            //  The lock holder may be waiting for this task to complete (disposing it), so stop waiting when it's obsolete
+            for (; ; )
+            {
+                if (IsDisposed || (gen != Volatile.Read(ref Generation)))
+                    return;
+                if (await l.WaitAsync(1000).ConfigureAwait(false))
+                    break;
+            }
+            try
+            {
+                //  Disposed, obsolete, or the certificate was dropped (the next GetCert handles it)
+                if (IsDisposed || (gen != Volatile.Read(ref Generation)) || (C == null))
+                    return;
+                var now = DateTime.UtcNow;
+                var fallbackUntil = FallbackExpires.AddMinutes(-FallbackMinMinutes);
+                var nextAttempt = NextAttempt;
+                if (now >= nextAttempt)
+                {
+                    try
+                    {
+                        var c = await OrderNewCertificate().ConfigureAwait(false);
+                        if (IsDisposed)
+                        {
+                            c.Dispose();
+                            return;
+                        }
+                        await UseNewCertificate(c).ConfigureAwait(false);
+                        changed = true;
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        nextAttempt = OnOrderFailed(ex, now);
+                    }
+                }
+                if (IsDisposed)
+                    return;
+                if (nextAttempt < fallbackUntil)
+                {
+                    ScheduleRenewInBackground(nextAttempt);
+                    msg?.AddMessage(MessageLevels.Warning, $"{Prefix}Using the cached certificate for {Names[0].ToQuoted()} that expires at {FallbackExpires.ToString("o")}, a new certificate will be requested at {nextAttempt.ToString("o")}");
+                }
+                else
+                {
+                    Interlocked.Exchange(ref ExpireAction, Scheduler.Add(fallbackUntil, InvokeExpireSoon, "ACME cert expires"))?.Dispose();
+                    msg?.AddMessage(MessageLevels.Warning, $"{Prefix}The cached certificate for {Names[0].ToQuoted()} expires at {FallbackExpires.ToString("o")} before the next attempt, it's dropped at {fallbackUntil.ToString("o")}");
+                }
+            }
+            finally
+            {
+                l.Release();
+                //  Outside of the lock: handlers call GetCert
+                if (changed)
+                    OnChanged?.Invoke(null);
             }
         }
 
@@ -805,6 +919,8 @@ namespace SysWeaver.Security
         /// </summary>
         public void Dispose()
         {
+            IsDisposed = true;
+            Interlocked.Increment(ref Generation);
             Interlocked.Exchange(ref ExpireAction, null)?.Dispose();
             Interlocked.Exchange(ref C, null)?.Dispose();
         }

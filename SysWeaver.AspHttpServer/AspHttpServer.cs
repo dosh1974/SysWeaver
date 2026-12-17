@@ -259,9 +259,9 @@ namespace SysWeaver.Net
                         }
                         catch (Exception ex2)
                         {
-                            if (p.IgnoreBadPrefixes)
+                            if (p.StartWithoutCert)
                             {
-                                msg?.AddMessage(MessageLevels.Warning, $"{Prefix}Can't listen on prefix \"{pre}\" failed to read certificate: {ex2.Message}", ex2);
+                                msg?.AddMessage(MessageLevels.Warning, $"{Prefix}Can't listen on prefix \"{pre}\" failed to read certificate (will retry): {ex2.Message}", ex2);
                                 ScheduleFirstCertRetry(cp, pre);
                                 continue;
                             }
