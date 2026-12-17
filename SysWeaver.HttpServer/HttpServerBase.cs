@@ -1088,13 +1088,13 @@ namespace SysWeaver.Net
                             ReadOnlyMemory<byte>.Empty,
                             null,
                             null,
-                            null
+                            n
                             );
                     return new Tuple<ReadOnlyMemory<Byte>, String, IHttpRequestHandler, HttpServerRequest>(
                         (s as ArrayPoolStream).GetBufferMemory(),
                         null,
                         null,
-                        null
+                        n
                         );
                 }
                 return await InternalRead(res, n, ifNotModifiedSince).ConfigureAwait(false);
