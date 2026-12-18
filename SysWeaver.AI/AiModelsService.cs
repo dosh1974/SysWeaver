@@ -1,0 +1,243 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using SysWeaver.Data;
+using SysWeaver.MicroService;
+using SysWeaver.Net;
+
+namespace SysWeaver.AI
+{
+    /// <summary>
+    /// The model pages of all AI services (one "LLM models" table, one "Image models" table and the model catalog) and the model catalog download.
+    /// There is one instance per service manager: the first <see cref="AiServiceBase"/> that is registered registers it, it is unregistered when the
+    /// last one is unregistered (reference counted). The api's are at "Api/aimodels/...".
+    /// </summary>
+    [WebApiUrl("aimodels")]
+    [WebMenuPath(null, "Data/AiModels", "AI models", "The models of the AI services, their features, costs and usage", "icons/brain.svg", 40)]
+    public sealed class AiModelsService
+    {
+        /// <inheritdoc />
+        public override string ToString() => String.Concat("The models of ", Services.Length, " AI services");
+
+        AiModelsService()
+        {
+        }
+
+        #region Instances
+
+        /// <summary>
+        /// The instance of every service manager that has AI services
+        /// </summary>
+        static readonly Dictionary<ServiceManager, AiModelsService> Instances = new Dictionary<ServiceManager, AiModelsService>();
+
+        /// <summary>
+        /// The AI services of this instance (copy on write)
+        /// </summary>
+        volatile AiServiceBase[] Services = [];
+
+        /// <summary>
+        /// Add an AI service, the instance is created and registered with the first one
+        /// </summary>
+        /// <param name="sm">The service manager that the AI service is registered in</param>
+        /// <param name="service">The AI service</param>
+        internal static void Add(ServiceManager sm, AiServiceBase service)
+        {
+            if ((sm == null) || (service == null))
+                return;
+            lock (Instances)
+            {
+                bool isNew = !Instances.TryGetValue(sm, out var i);
+                if (isNew)
+                {
+                    i = new AiModelsService();
+                    Instances.Add(sm, i);
+                }
+                var s = i.Services;
+                if (Array.IndexOf(s, service) >= 0)
+                    return;
+                i.Services = [.. s, service];
+                if (isNew)
+                    sm.Register(i, null, false);
+            }
+        }
+
+        /// <summary>
+        /// Remove an AI service, the instance is unregistered with the last one
+        /// </summary>
+        /// <param name="sm">The service manager that the AI service was registered in</param>
+        /// <param name="service">The AI service</param>
+        internal static void Remove(ServiceManager sm, AiServiceBase service)
+        {
+            if ((sm == null) || (service == null))
+                return;
+            lock (Instances)
+            {
+                if (!Instances.TryGetValue(sm, out var i))
+                    return;
+                var s = i.Services;
+                if (Array.IndexOf(s, service) < 0)
+                    return;
+                s = s.Where(x => x != service).ToArray();
+                i.Services = s;
+                if (s.Length > 0)
+                    return;
+                Instances.Remove(sm);
+                try
+                {
+                    sm.Unregister(i);
+                }
+                catch
+                {
+                    //  The service manager unregisters everything when it's disposed, it may have done so already
+                }
+            }
+        }
+
+        #endregion//Instances
+
+        #region Tables
+
+        /// <summary>
+        /// Get a table with the large language models of all AI services: their features, reasoning efforts, limits and costs (from the
+        /// <see cref="AiModelCatalog"/>) and their usage since the service started (<see cref="AiModelUsage"/>).
+        /// A model that has been used is marked.
+        /// </summary>
+        /// <param name="req">The table request</param>
+        /// <returns>The table</returns>
+        [WebApi]
+        [WebApiAuth(Roles.DevAdminOps)]
+        [WebMenuTable(null, "Data/AiModels/Llm", "LLM models", "The language models of all AI services: features, costs and usage", null, 1)]
+        public async Task<TypedTableData<AiLlmModelEntry>> GetLlmModelTable(TableDataRequest req)
+        {
+            var services = Services;
+            var lists = await Task.WhenAll(services.Select(async s =>
+            {
+                try
+                {
+                    return await s.GetAllLlmModels().ConfigureAwait(false);
+                }
+                catch
+                {
+                    //  A service that can't list its models (ex: no connection) shows the models it has used
+                    return [];
+                }
+            })).ConfigureAwait(false);
+            var rows = new List<AiLlmModelEntry>();
+            for (int i = 0; i < services.Length; ++i)
+            {
+                var service = services[i].Name;
+                var icon = services[i].IconUrl;
+                var seen = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
+                foreach (var m in lists[i])
+                {
+                    if (String.IsNullOrEmpty(m?.Id) || !seen.Add(m.Id))
+                        continue;
+                    rows.Add(AiLlmModelEntry.From(service, icon, m, !services[i].IsModelAllowed(m.Id), AiModelUsage.Get(service, m.Id)));
+                }
+                //  Models that were used but aren't listed (ex: a snapshot id, or the list couldn't be fetched)
+                foreach (var u in AiModelUsage.GetAll(service))
+                {
+                    if ((u.InputTokens + u.OutputTokens) <= 0 || !seen.Add(u.Model))
+                        continue;
+                    var m = new AiLlmModel { Id = u.Model };
+                    AiServiceBase.AddCatalogInfo([m]);
+                    rows.Add(AiLlmModelEntry.From(service, icon, m, !services[i].IsModelAllowed(m.Id), u));
+                }
+            }
+            return TableDataTools.GetTyped(req, rows, "LLM models");
+        }
+
+        /// <summary>
+        /// Get a table with the image models of all AI services and their usage since the service started (<see cref="AiModelUsage"/>).
+        /// A model that has been used is marked.
+        /// </summary>
+        /// <param name="req">The table request</param>
+        /// <returns>The table</returns>
+        [WebApi]
+        [WebApiAuth(Roles.DevAdminOps)]
+        [WebMenuTable(null, "Data/AiModels/Image", "Image models", "The image models of all AI services and their usage", null, 2)]
+        public async Task<TypedTableData<AiImageModelEntry>> GetImageModelTable(TableDataRequest req)
+        {
+            var services = Services;
+            var lists = await Task.WhenAll(services.Select(async s =>
+            {
+                try
+                {
+                    var models = await s.GetAllImageModels().ConfigureAwait(false);
+                    return (models, edit: new HashSet<String>(models.Where(x => s.CanEditImages(x?.Id)).Select(x => x.Id), StringComparer.OrdinalIgnoreCase));
+                }
+                catch
+                {
+                    return (models: Array.Empty<AiImageModel>(), edit: new HashSet<String>());
+                }
+            })).ConfigureAwait(false);
+            var rows = new List<AiImageModelEntry>();
+            for (int i = 0; i < services.Length; ++i)
+            {
+                var service = services[i].Name;
+                var icon = services[i].IconUrl;
+                var (models, edit) = lists[i];
+                var seen = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
+                foreach (var m in models)
+                {
+                    if (String.IsNullOrEmpty(m?.Id) || !seen.Add(m.Id))
+                        continue;
+                    rows.Add(AiImageModelEntry.From(service, icon, m, edit.Contains(m.Id), !services[i].IsImageModelAllowed(m.Id), AiModelUsage.Get(service, m.Id)));
+                }
+                foreach (var u in AiModelUsage.GetAll(service))
+                {
+                    if ((u.Images <= 0) || !seen.Add(u.Model))
+                        continue;
+                    rows.Add(AiImageModelEntry.From(service, icon, new AiImageModel { Id = u.Model }, edit.Contains(u.Model), !services[i].IsImageModelAllowed(u.Model), u));
+                }
+            }
+            return TableDataTools.GetTyped(req, rows, "Image models");
+        }
+
+        /// <summary>
+        /// Get a table with the AI model catalog: the features, reasoning efforts, limits and costs of the models of all providers
+        /// (the compiled list, updated in memory by the AI services). A model that an AI service of its provider doesn't allow is marked as blocked.
+        /// </summary>
+        /// <param name="req">The table request</param>
+        /// <returns>The table</returns>
+        [WebApi]
+        [WebApiAuth(Roles.Debug)]
+        [WebMenuTable(null, "Data/AiModels/Catalog", "Model catalog", "The features, limits and costs of the models of all AI providers (the AI model catalog)", null, 3)]
+        public TypedTableData<AiModelCatalogEntry> GetModelCatalogTable(TableDataRequest req)
+        {
+            var services = Services;
+            var rows = AiModelCatalog.GetAll().Select(x =>
+            {
+                var blockedBy = services
+                    .Where(s => String.Equals(s.ModelCatalogProvider, x.Provider, StringComparison.OrdinalIgnoreCase) && !s.IsModelAllowed(x.Id))
+                    .Select(s => s.Name)
+                    .ToArray();
+                return AiModelCatalogEntry.From(x, blockedBy.Length > 0 ? String.Join(", ", blockedBy) : null);
+            }).ToList();
+            return TableDataTools.GetTyped(req, rows, "AI model catalog");
+        }
+
+        #endregion//Tables
+
+        #region Catalog
+
+        /// <summary>
+        /// Download the compiled AI model catalog (the features and costs of the models of all providers) as json, made from the in memory catalog.
+        /// Replace SysWeaver.AI/srcData/AiModels.json with it when a warning says that the embedded list is out of date.
+        /// </summary>
+        /// <param name="update">True to update the catalog from all AI services (their API's and the documentation pages) first</param>
+        /// <returns>The json file</returns>
+        [WebApi]
+        [WebApiAuth(Roles.AdminOps)]
+        [WebApiRaw]
+        public async Task<MemoryFile> GetModelCatalogJson(bool update = false)
+        {
+            if (update)
+                await Task.WhenAll(Services.Select(x => x.UpdateModelCatalog())).ConfigureAwait(false);
+            return new MemoryFile(AiModelCatalog.FileName, HttpServerTools.JsonMime, AiModelCatalog.GetCompiledJson());
+        }
+
+        #endregion//Catalog
+    }
+}

@@ -13,8 +13,8 @@ namespace SysWeaver.AI
     /// Implements the chat provider, the tool cache, commands, default tools etc.
     /// Derived classes implements the creation of sessions (and other API specific functionality).
     /// Note: WebApi methods must be declared in the derived classes (the url is based on the declaring type).
+    /// The model pages of all AI services are served by <see cref="AiModelsService"/>, registered with the first AI service of a service manager.
     /// </summary>
-    [WebMenuPath(null, "Data/AiModels", "AI models", "The models available from the AI services", "icons/brain.svg", 40)]
     [AiToolPrefix("")]
     public abstract partial class AiServiceBase : IAiService, IDisposable
     {
@@ -55,6 +55,7 @@ namespace SysWeaver.AI
             SessionChatPrefix = n + ".ChatSession.";
             DefaultChatModel = m;
             DefaultReasoning = p.DefaultReasoning;
+            OptimizePrompt = p.OptimizePrompt;
 
             m = p.DefaultImageModel;
             if (String.IsNullOrEmpty(m))
@@ -73,6 +74,11 @@ namespace SysWeaver.AI
             ImageGenLock = p.MaxConcurrentImages > 0 ? new AsyncLock(p.MaxConcurrentImages) : null;
             ChatLock = p.MaxConcurrentChats > 0 ? new AsyncLock(p.MaxConcurrentChats) : null;
 
+            ModelFilter = new AiModelFilter(p.AllowedModels, p.BlockedModels);
+            ImageModelFilter = new AiModelFilter(p.AllowedImageModels, p.BlockedImageModels);
+            if (!ModelFilter.IsAllowed(DefaultChatModel))
+                Msg?.AddMessage(MessageLevels.Warning, $"{Name}: The default chat model {DefaultChatModel.ToQuoted()} isn't allowed (AllowedModels / BlockedModels), a model must be given for every session");
+
             Api = sm?.TryGet<ApiHttpServerModule>();
 
             AddCommand("help", CmdHelp, null, "Show all available commands");
@@ -90,6 +96,7 @@ namespace SysWeaver.AI
                 sm.OnServiceAdded += Sm_OnServiceAdded;
                 sm.OnServiceRemoved += Sm_OnServiceRemoved;
             }
+            StartCatalogUpdates(p);
         }
 
         /// <summary>
@@ -101,6 +108,11 @@ namespace SysWeaver.AI
         /// The reasoning effort used when not supplying a reasoning effort in a session (can be configured)
         /// </summary>
         public AiReasoning DefaultReasoning { get; }
+
+        /// <summary>
+        /// If true, the chat sessions minimize the users' messages by default (<see cref="AiServiceParams.OptimizePrompt"/>)
+        /// </summary>
+        public bool OptimizePrompt { get; }
 
         /// <summary>
         /// The model used for image generation (text to image) when supplying an empty model (can be configured)
@@ -160,22 +172,28 @@ namespace SysWeaver.AI
         /// </summary>
         public virtual void Dispose()
         {
+            StopCatalogUpdates();
             var sm = Manager;
             if (sm != null)
             {
                 sm.OnServiceRemoved -= Sm_OnServiceRemoved;
                 sm.OnServiceAdded -= Sm_OnServiceAdded;
+                AiModelsService.Remove(sm, this);
             }
         }
 
         void Sm_OnServiceAdded(object arg1, ServiceInfo arg2)
         {
             AddTools(arg1 as IHaveAiTools);
+            if (arg1 == this)
+                AiModelsService.Add(Manager, this);
         }
 
         void Sm_OnServiceRemoved(object arg1, ServiceInfo arg2)
         {
             RemoveTools(arg1 as IHaveAiTools);
+            if (arg1 == this)
+                AiModelsService.Remove(Manager, this);
         }
 
 
@@ -242,8 +260,9 @@ namespace SysWeaver.AI
         /// <param name="clearAuth">Auth required to clear the chat session</param>
         /// <param name="defaultTools">true to add some default tools for the AI to use (call AddDefaultTools)</param>
         /// <param name="memory">An optional memory implementation </param>
+        /// <param name="optimizePrompt">True to minimize the users' messages sent to the model, false not to, null for <see cref="OptimizePrompt"/></param>
         /// <returns>A new chat session</returns>
-        protected abstract IAiChatSession CreateAiChatSession(bool isPrivate, AiSessionParams p, String joinAuth, String clearAuth, bool defaultTools, IAiMemory memory);
+        protected abstract IAiChatSession CreateAiChatSession(bool isPrivate, AiSessionParams p, String joinAuth, String clearAuth, bool defaultTools, IAiMemory memory, bool? optimizePrompt);
 
         /// <summary>
         /// Create a query session (API specific).
@@ -252,14 +271,36 @@ namespace SysWeaver.AI
         /// <returns>A new query session</returns>
         protected abstract IAiQuerySession CreateAiQuerySession(AiSessionParams p);
 
-        IAiChatSession IAiService.CreateChatSession(bool isPrivate, AiSessionParams p, String joinAuth, String clearAuth, bool defaultTools, IAiMemory memory)
-            => CreateAiChatSession(isPrivate, p, joinAuth, clearAuth, defaultTools, memory);
+        IAiChatSession IAiService.CreateChatSession(bool isPrivate, AiSessionParams p, String joinAuth, String clearAuth, bool defaultTools, IAiMemory memory, bool? optimizePrompt)
+            => RecordUsage(CreateAiChatSession(isPrivate, p, joinAuth, clearAuth, defaultTools, memory, optimizePrompt));
 
         IAiQuerySession IAiService.CreateQuerySession(AiSessionParams p)
-            => CreateAiQuerySession(p);
+            => RecordUsage(CreateAiQuerySession(p));
 
         IAiQuerySession IAiService.CreateQuerySession(String model)
-            => CreateAiQuerySession(new AiSessionParams { Model = model });
+            => RecordUsage(CreateAiQuerySession(new AiSessionParams { Model = model }));
+
+        /// <summary>
+        /// Have the queries of a session recorded in the usage statistics of this service (<see cref="AiModelUsage"/>).
+        /// Every query session a service gives out is recorded: a provider's own CreateQuerySession methods return them through this.
+        /// </summary>
+        /// <param name="session">The session</param>
+        /// <returns>The session</returns>
+        protected T RecordUsage<T>(T session) where T : class, IAiQuerySession
+        {
+            if (session is AiQuerySessionBase b)
+                b.UsageService = Name;
+            return session;
+        }
+
+        /// <summary>
+        /// Record generated or edited images in the usage statistics of this service (<see cref="AiModelUsage"/>)
+        /// </summary>
+        /// <param name="model">The model id</param>
+        /// <param name="request">The request that the images were made for, null if none (the user of the current <see cref="AiUsageScope"/> is used)</param>
+        /// <param name="count">The number of images</param>
+        protected void RecordImageUse(String model, HttpServerRequest request = null, int count = 1)
+            => AiModelUsage.RecordImages(Name, model, count, request?.Session?.Auth?.Username);
 
         /// <summary>
         /// Add the default tools to a chat session, override to add API specific tools (call the base).
@@ -302,7 +343,7 @@ namespace SysWeaver.AI
             var key = Name + "DebugSession";
             if (!context.Session.TryGet<IAiChatSession>(key, out var s))
             {
-                s = CreateAiChatSession(true, null, "Debug", "Debug", true, null);
+                s = CreateAiChatSession(true, null, "Debug", "Debug", true, null, null);
                 s.ChatId = key;
                 context.Session.TryAdd(key, s);
             }

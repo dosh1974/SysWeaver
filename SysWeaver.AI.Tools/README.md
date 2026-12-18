@@ -25,7 +25,7 @@ flowchart LR
 
 ## Key features
 
-- Tools are created from a method or an API end point; the name comes from the type and method (`[AiToolPrefix]`, `[AiToolName]`), the description and the argument schema from the signature and XML documentation (attributes are defined in [SysWeaver.Common](../SysWeaver.Common/README.md))
+- Tools are created from a method or an API end point; the name comes from the type and method (`[AiToolPrefix]`, `[AiToolName]`), the description and the argument schema from the signature and XML documentation (attributes are defined in [SysWeaver.Common](../SysWeaver.Common/README.md)); a multi line summary loses the indentation its lines share in the source, and the summary and the return description are joined as sentences (one '.')
 - `AiTool.GetToolMethods` finds all methods marked `[AiTool]` / `[AiUse]` of a type, including private methods of base types
 - A tool is invoked using its API end point (`AiTool.Invoke`), with json in and out (`AiTool.IoParams`)
 - External tools (`AiTool.CreateExternal`) describe a function that the caller executes, they can't be invoked (`AiTool.IsExternal`)

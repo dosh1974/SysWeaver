@@ -105,33 +105,6 @@ namespace SysWeaver.AI
         readonly ApiKeyCredential ApiKey;
         readonly OpenAIClientOptions Options;
 
-        #region DEBUG
-
-        /// <summary>
-        /// Get a table with all available LLM models
-        /// </summary>
-        /// <param name="req"></param>
-        /// <returns></returns>
-        [WebApi]
-        [WebApiAuth(Roles.AdminOps)]
-        [WebMenuTable(null, "Data/AiModels/Llm" + ServiceName, ServiceName + " LLM models", "All available LLM models from this " + ServiceName + " service")]
-        public async Task<TypedTableData<AiLlmModel>> GetLlmModelTable(TableDataRequest req)
-            => TableDataTools.GetTyped(req, await GetLlmModels().ConfigureAwait(false), ServiceName + " LLM models");
-
-        /// <summary>
-        /// Get a table with all available image models
-        /// </summary>
-        /// <param name="req"></param>
-        /// <returns></returns>
-        [WebApi]
-        [WebApiAuth(Roles.AdminOps)]
-        [WebMenuTable(null, "Data/AiModels/Image" + ServiceName, ServiceName + " image models", "All available image models from this " + ServiceName + " service")]
-        public async Task<TypedTableData<AiImageModel>> GetImageModelTable(TableDataRequest req)
-            => TableDataTools.GetTyped(req, await GetImageModels().ConfigureAwait(false), ServiceName + " image models");
-
-        #endregion//DEBUG
-
     }
-
 
 }

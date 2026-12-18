@@ -38,6 +38,9 @@ namespace SysWeaver.AI
 
         internal const String ServiceName = "LlamaSharp";
 
+        /// <inheritdoc />
+        protected override String IconName => ServiceName + ".svg";
+
         LlamaSharpAiService(ServiceManager sm, LlamaSharpAiParams p, IMessageHost msg, int _)
             : base(sm, p, msg, ServiceName, p.Llms?.FirstOrDefault(x => !String.IsNullOrEmpty(x?.Name))?.Name ?? "", "")
         {
@@ -167,10 +170,10 @@ namespace SysWeaver.AI
         /// <param name="name">The name (model code) of the model, null or empty for the default model</param>
         /// <returns>The model</returns>
         /// <exception cref="Exception">Thrown if no model with that name is loaded</exception>
+        /// <exception cref="AiModelBlockedException">The model isn't allowed (AllowedModels / BlockedModels)</exception>
         public LlamaSharpModel GetModel(String name = null)
         {
-            if (String.IsNullOrEmpty(name))
-                name = DefaultChatModel;
+            name = ValidateModel(name);
             if (Models.TryGetValue(name ?? "", out var m))
                 return m;
             throw new Exception("No local LLM named " + name.ToQuoted() + " is loaded!");
@@ -200,7 +203,7 @@ namespace SysWeaver.AI
         /// <param name="request">The request</param>
         /// <param name="onText">Optional callback with the accumulated text response whenever it changes (streaming)</param>
         /// <returns>The result</returns>
-        public override Task<AiCompletionResult> Complete(AiCompletionRequest request, Func<String, Task> onText = null)
+        protected override Task<AiCompletionResult> CompleteCore(AiCompletionRequest request, Func<String, Task> onText)
             => GetModel(request.Model).Complete(request, ChatLock, PerfMon, onText);
 
         #endregion//Models
@@ -216,18 +219,19 @@ namespace SysWeaver.AI
         /// <param name="clearAuth">Auth required to clear the chat session</param>
         /// <param name="defaultTools">true to add some default tools for the AI to use</param>
         /// <param name="memory">An optional memory implementation </param>
+        /// <param name="optimizePrompt">True to minimize the users' messages sent to the model, false not to, null for the service's <see cref="AiServiceBase.OptimizePrompt"/></param>
         /// <returns>A new chat session</returns>
-        public LlamaSharpChatSession CreateChatSession(bool isPrivate, LlamaSharpSessionParams p = null, String joinAuth = "", String clearAuth = "Admin", bool defaultTools = true, IAiMemory memory = null)
+        public LlamaSharpChatSession CreateChatSession(bool isPrivate, LlamaSharpSessionParams p = null, String joinAuth = "", String clearAuth = "Admin", bool defaultTools = true, IAiMemory memory = null, bool? optimizePrompt = null)
         {
-            var s = new LlamaSharpChatSession(isPrivate, GetModel(p?.Model), this, joinAuth, clearAuth, PerfMon, ChatLock, memory);
+            var s = new LlamaSharpChatSession(isPrivate, GetModel(p?.Model), this, joinAuth, clearAuth, PerfMon, ChatLock, memory, optimizePrompt ?? OptimizePrompt);
             if (defaultTools)
                 AddDefaultTools(s);
             return s;
         }
 
         /// <inheritdoc />
-        protected override IAiChatSession CreateAiChatSession(bool isPrivate, AiSessionParams p, String joinAuth, String clearAuth, bool defaultTools, IAiMemory memory)
-            => CreateChatSession(isPrivate, LlamaSharpSessionParams.From(p), joinAuth, clearAuth, defaultTools, memory);
+        protected override IAiChatSession CreateAiChatSession(bool isPrivate, AiSessionParams p, String joinAuth, String clearAuth, bool defaultTools, IAiMemory memory, bool? optimizePrompt)
+            => CreateChatSession(isPrivate, LlamaSharpSessionParams.From(p), joinAuth, clearAuth, defaultTools, memory, optimizePrompt);
 
         /// <summary>
         /// Create a query session (supporting SystemPrompt, tools etc)
@@ -235,7 +239,7 @@ namespace SysWeaver.AI
         /// <param name="p">Optional parameters for this session, if null, the default will be used.</param>
         /// <returns>A new query session</returns>
         public LlamaSharpQuerySession CreateQuerySession(LlamaSharpSessionParams p = null)
-            => new LlamaSharpQuerySession(GetModel(p?.Model), this, PerfMon);
+            => RecordUsage(new LlamaSharpQuerySession(GetModel(p?.Model), this, PerfMon));
 
         /// <summary>
         /// Create a query session (supporting SystemPrompt, tools etc)
@@ -285,33 +289,6 @@ namespace SysWeaver.AI
             => GetModel().CountTokens(text);
 
         #endregion//Debug
-
-
-        #region DEBUG
-
-        /// <summary>
-        /// Get a table with all available LLM models
-        /// </summary>
-        /// <param name="req"></param>
-        /// <returns></returns>
-        [WebApi]
-        [WebApiAuth(Roles.AdminOps)]
-        [WebMenuTable(null, "Data/AiModels/Llm" + ServiceName, ServiceName + " LLM models", "All available LLM models from this " + ServiceName + " service")]
-        public async Task<TypedTableData<AiLlmModel>> GetLlmModelTable(TableDataRequest req)
-            => TableDataTools.GetTyped(req, await GetLlmModels().ConfigureAwait(false), ServiceName + " LLM models");
-
-        /// <summary>
-        /// Get a table with all available image models
-        /// </summary>
-        /// <param name="req"></param>
-        /// <returns></returns>
-        [WebApi]
-        [WebApiAuth(Roles.AdminOps)]
-        [WebMenuTable(null, "Data/AiModels/Image" + ServiceName, ServiceName + " image models", "All available image models from this " + ServiceName + " service")]
-        public async Task<TypedTableData<AiImageModel>> GetImageModelTable(TableDataRequest req)
-            => TableDataTools.GetTyped(req, await GetImageModels().ConfigureAwait(false), ServiceName + " image models");
-
-        #endregion//DEBUG
 
     }
 }

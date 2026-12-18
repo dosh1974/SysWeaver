@@ -116,6 +116,11 @@ namespace SysWeaver.AI
         event Action<IAiChatSession, String, HttpServerRequest> OnAiResponseCompleted;
 
         /// <summary>
+        /// Raised when the messages of the chat were cleared (session, request), after the clear
+        /// </summary>
+        event Action<IAiChatSession, HttpServerRequest> OnCleared;
+
+        /// <summary>
         /// The text of the temporary message shown while the AI is working on a response
         /// </summary>
         String ThinkMessage { get; set; }
@@ -284,7 +289,7 @@ namespace SysWeaver.AI
 
         /// <summary>
         /// The function used to format a user message.
-        /// Parameters are: session, user name, original message.
+        /// Parameters are: session, user name, the message (with the list of the attachments that aren't images after its text).
         /// </summary>
         Func<HttpSession, String, String, String> FormatUserMessage { get; set; }
 
@@ -299,6 +304,19 @@ namespace SysWeaver.AI
         bool AutoRemoveToolCalls { get; set; }
 
         /// <summary>
+        /// If true, the text of the user messages is minimized before it is sent to the model (<see cref="AiTools.MinimizePrompt(string)"/>), the chat shows what the user wrote.
+        /// Defaults to the service's <see cref="AiServiceParams.OptimizePrompt"/>, unless the session was created with another value.
+        /// </summary>
+        bool OptimizePrompt { get; set; }
+
+        /// <summary>
+        /// The text of a user message as it is sent to the model: minimized when <see cref="OptimizePrompt"/> is set
+        /// </summary>
+        /// <param name="text">The text the user wrote</param>
+        /// <returns>The text to send</returns>
+        String UserText(String text);
+
+        /// <summary>
         /// The auth required to join the chat
         /// </summary>
         IReadOnlyList<String> JoinAuth { get; }
@@ -307,6 +325,16 @@ namespace SysWeaver.AI
         /// The auth required to clear the chat
         /// </summary>
         IReadOnlyList<String> ClearAuth { get; }
+
+        /// <summary>
+        /// Stop the running turn (the answer to a user message), if any: it ends at its next round of tool calls or streamed text
+        /// </summary>
+        void CancelTurn();
+
+        /// <summary>
+        /// The cancellation of the running turn, <see cref="System.Threading.CancellationToken.None"/> when none runs
+        /// </summary>
+        System.Threading.CancellationToken TurnCancel { get; }
 
         /// <summary>
         /// The messages of the chat, in order
@@ -368,6 +396,10 @@ namespace SysWeaver.AI
         internal void InvokeOnUserMessageBegin(String body, HttpServerRequest request);
 
         internal void InvokeAiResponseCompleted(String body, HttpServerRequest request);
+
+        internal void InvokeCleared(HttpServerRequest request);
+
+        internal IDisposable BeginTurn();
 
         internal ConcurrentDictionary<String, AiCommand> Commands { get; }
 

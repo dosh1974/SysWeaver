@@ -60,8 +60,9 @@ namespace SysWeaver.AI
         /// <param name="clearAuth">Auth required to clear the chat session</param>
         /// <param name="defaultTools">true to add some default tools for the AI to use</param>
         /// <param name="memory">An optional memory implementation </param>
+        /// <param name="optimizePrompt">True to minimize the users' messages sent to the model, false not to, null for the service's <see cref="AiServiceParams.OptimizePrompt"/></param>
         /// <returns>A new chat session</returns>
-        IAiChatSession CreateChatSession(bool isPrivate, AiSessionParams p = null, String joinAuth = "", String clearAuth = "Admin", bool defaultTools = true, IAiMemory memory = null);
+        IAiChatSession CreateChatSession(bool isPrivate, AiSessionParams p = null, String joinAuth = "", String clearAuth = "Admin", bool defaultTools = true, IAiMemory memory = null, bool? optimizePrompt = null);
 
         /// <summary>
         /// Create a query session (supporting SystemPrompt, tools etc)
@@ -136,6 +137,11 @@ namespace SysWeaver.AI
         /// Callback with usage stats, args are: the request, model, number of input tokens, number of output tokens
         /// </summary>
         event Func<HttpServerRequest, String, long, long, Task> OnUse;
+
+        /// <summary>
+        /// Callback with the token use of a chat completion, with the cached part of the input (raised along with <see cref="OnUse"/>)
+        /// </summary>
+        event Func<HttpServerRequest, AiTokenUse, Task> OnTokenUse;
     }
 
 }

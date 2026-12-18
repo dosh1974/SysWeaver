@@ -24809,6 +24809,11 @@ window.Sw.Sources["ui/controls.js"] = "common/common.js";
                 //  Make sure a key press always moves (snapping could round back)
                 if (v === t.Value && t.Step > 0 && !t.Log)
                     v = clamp(t.Value + Math.sign(p - t.ToPos(t.Value)) * t.Step * big, t.Min, t.Max);
+                //  A log slider rounds to two significant digits: when that rounds back, move by one of its last digits
+                else if (v === t.Value && t.Log && t.Value > 0) {
+                    const m = Math.pow(10, Math.floor(Math.log10(t.Value)) - 1);
+                    v = clamp(parseFloat((t.Value + Math.sign(p - t.ToPos(t.Value)) * m).toPrecision(6)), t.Min, t.Max);
+                }
                 noteUser(e);
                 t.Set(v);
             });
@@ -35494,7 +35499,7 @@ window.Sw.Sources["ui/layout.js"] = "common/common.js";
      */
     const LayoutSchema = {
         Tabs: {
-            Class: Str, Closable: "boolean", OnSelect: "function", OnClose: "function", OnAdd: "function", AddTitle: Str, Small: "boolean",
+            Class: Str, Closable: "boolean", OnSelect: "function", OnLeave: "function", OnClose: "function", OnAdd: "function", AddTitle: Str, Small: "boolean",
             Label: Str, Fill: "boolean",
         },
         "Tabs tab": { Id: "any", Title: Str, Icon: "any", Tip: Str, Content: "any", Closable: "boolean", Data: "any", Select: "boolean", End: "boolean" },
@@ -35510,10 +35515,10 @@ window.Sw.Sources["ui/layout.js"] = "common/common.js";
             Items: "array", Value: "any", Key: Str, OneBranch: "boolean", Counts: "boolean", CurrentText: "string|boolean", Label: Str,
             MaxMatches: "number", OnSelect: "function", OnStatus: "function", Class: Str,
         },
-        "Tree item": { Text: Str, Value: "any", Icon: "any", Hint: Str, Title: Str, Keywords: Str, Children: "array", Data: "any" },
+        "Tree item": { Text: Str, Value: "any", Icon: "any", Hint: Str, Title: Str, Keywords: Str, Picture: Str, Children: "array", Data: "any" },
         "Tree.Pick": {
             Title: Str, Items: "array", Value: "any", Key: Str, Label: Str, Placeholder: Str, Groups: "boolean", OneBranch: "boolean",
-            Counts: "boolean", CurrentText: "string|boolean", MaxMatches: "number", Id: Str,
+            Counts: "boolean", CurrentText: "string|boolean", MaxMatches: "number", Id: Str, View: Str, Status: "function",
         },
         TreeSelect: {
             Items: "array", ChooseBranches: "boolean", DialogTitle: Str, Key: Str, Id: Str, SearchPlaceholder: Str, SearchLabel: Str, Groups: "boolean",
@@ -35529,12 +35534,14 @@ window.Sw.Sources["ui/layout.js"] = "common/common.js";
 
     /**
      * Tabs: a strip of tab headers and a body showing the content of the selected tab (the others are hidden, not removed, so they keep their state).
-     * Options: Class, Closable (default for the tabs), OnSelect(tab, previous), OnClose(tab) (return false / a promise of false to keep it),
+     * Options: Class, Closable (default for the tabs), OnSelect(tab, previous), OnLeave(tab, next) (asked before the user leaves the selected tab
+     *          for another: return false / a promise of false to stay, ex: after a "save, discard or cancel" question), OnClose(tab) (return false /
+     *          a promise of false to keep it),
      *          OnAdd() (shows a "+" button), AddTitle, Small (compact headers), Label (aria label of the tab list), Fill (tab contents fill the body:
      *          position absolute, default true; false = the body grows with the content).
      * Tab options (Add): { Id, Title, Icon, Tip (tooltip), Content (element), Closable, Data (anything), Select (false: don't select it even if it's the first) }.
      * Methods: Add(tab) (returns the tab: { Id, Head, Content, Data, SetTitle(text), SetTip(text), SetDirty(bool), SetBadge(text, kind) }),
-     *          Select(idOrTab), Close(idOrTab) (asks OnClose), Remove(idOrTab) (no questions), Get(id), All() (in order), Next(dir), Active,
+     *          Select(idOrTab) (at once, OnLeave is not asked), Request(idOrTab) (asks OnLeave first, as a click does), Close(idOrTab) (asks OnClose), Remove(idOrTab) (no questions), Get(id), All() (in order), Next(dir), Active,
      *          Tools (append buttons right of the headers).
      * Keyboard (tab headers, roving focus): Left / Right / Home / End move and select, Delete closes a closable tab. Middle click closes a tab.
      * Ctrl+Tab / Ctrl+Shift+Tab are left to the page (call Next(dir)).
@@ -35584,8 +35591,7 @@ window.Sw.Sources["ui/layout.js"] = "common/common.js";
                 }
                 e.preventDefault();
                 const tab = t.Items[n];
-                t.Select(tab);
-                tab.Head.focus();
+                t.Request(tab).then(r => r && r.Head.focus());
             });
         }
 
@@ -35665,7 +35671,7 @@ window.Sw.Sources["ui/layout.js"] = "common/common.js";
                 if (e.button === 1)
                     e.preventDefault();
             });
-            tab.Head.addEventListener("click", () => t.Select(tab));
+            tab.Head.addEventListener("click", () => t.Request(tab));
             tab.Head.addEventListener("auxclick", e => {
                 if (e.button === 1 && closable)
                     t.Close(tab);
@@ -35673,7 +35679,7 @@ window.Sw.Sources["ui/layout.js"] = "common/common.js";
             tab.Head.addEventListener("keydown", e => {
                 if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
-                    t.Select(tab);
+                    t.Request(tab);
                 }
             });
             tab.Content.classList.add("sw-tab-content");
@@ -35723,6 +35729,25 @@ window.Sw.Sources["ui/layout.js"] = "common/common.js";
             tab.Head.scrollIntoView({ block: "nearest", inline: "nearest" });
             t.O.OnSelect && t.O.OnSelect(tab, prev);
             return tab;
+        }
+
+        /**
+         * Select a tab as the user does: OnLeave is asked first (it may keep the selected tab).
+         * @param {string|object} x An id or a tab.
+         * @returns {Promise<object|null>} The selected tab afterwards (the old one when OnLeave said no).
+         */
+        async Request(x) {
+            const t = this;
+            const tab = t.Find(x);
+            if (!tab || tab === t.Active)
+                return t.Active;
+            const prev = t.Active;
+            if (prev && t.O.OnLeave && (await t.O.OnLeave(prev, tab)) === false)
+                return t.Active;
+            //  (the tab may have been removed or another selected while the question was open)
+            if (t.Active !== prev || !t.Items.includes(tab))
+                return t.Active;
+            return t.Select(tab);
         }
 
         /**
@@ -36559,6 +36584,7 @@ window.Sw.Sources["ui/layout.js"] = "common/common.js";
                 Icon: it.Icon || null,
                 Hint: it.Hint == null ? "" : String(it.Hint),
                 Title: it.Title || "",
+                Picture: it.Picture ? String(it.Picture) : "",
                 P: parent,
                 D: depth,
             };
@@ -36574,10 +36600,33 @@ window.Sw.Sources["ui/layout.js"] = "common/common.js";
     }
 
     /**
+     * The top level node (group) of a tree node.
+     * @param {object} n A node of a tree model.
+     * @returns {object} The root: n itself when it is a top level node.
+     */
+    function treeRoot(n) {
+        while (n.P)
+            n = n.P;
+        return n;
+    }
+
+    /** @returns {HTMLElement} The "nothing matches" element of a filtered tree or icon grid (hidden). */
+    function treeEmptyState() {
+        const e = el("div.sw-tree-empty", { attrs: { role: "status" } },
+            Icon("search", "sw-tree-empty-icon"),
+            el("div", null,
+                el("div.sw-tree-empty-title", { text: _TF("Nothing matches", "Title of the empty state of a filtered tree") }),
+                el("div.sw-tree-empty-text", { text: _TF("Try other words, or show all groups.", "Text of the empty state of a filtered tree") })));
+        e.hidden = true;
+        return e;
+    }
+
+    /**
      * A tree of items to browse, filter and choose from (an ARIA tree: div.sw-tree > ul[role=tree] > li[role=treeitem][aria-level]
      * [aria-expanded] > div.sw-tree-row + ul[role=group]). Branches (items with Children) fold, the leaves are chosen.
      * Options: Items ([{ Text, Value, Icon (a name, class or url), Hint (secondary text: a code, shown at the right end), Title (tool tip),
-     *          Keywords (more text the filter finds), Children, Data }]), Value (the current leaf: revealed and marked), Key (local storage
+     *          Keywords (more text the filter finds), Picture (the url of an image of a leaf: drawn by the Icons view of Sw.Tree.Pick),
+     *          Children, Data }]), Value (the current leaf: revealed and marked), Key (local storage
      *          key: the open branches and OneBranch are remembered), OneBranch (opening a branch closes its open siblings; default false or
      *          the remembered choice), Counts (branches show how many leaves they hold, default true), CurrentText (the badge of the
      *          current leaf, default "Current", false: none), Label (the accessible name), MaxMatches (filter: at most this many matching
@@ -36589,8 +36638,10 @@ window.Sw.Sources["ui/layout.js"] = "common/common.js";
      * Keys (one tab stop): Up / Down, Home / End, Right (open / first child), Left (close / parent), Enter / Space (choose a leaf, fold a
      * branch); a printable key calls OnType(key) when given (ex: move to a search box).
      * Methods: SetItems(items, value), Get() (the current value), SetFilter(text), SetScope(item | null), Groups() (the top level items with
-     * their Count), CollapseAll(), SetOneBranch(bool), Reveal(value), Focus(), Status() -> { Total, Shown, Matches, Capped, Filtered, Empty }.
-     * Sw.Tree.Pick(o) shows a tree in a dialog with a search box, group chips and the tool bar, and resolves to the chosen value.
+     * their Count), CollapseAll(), SetOneBranch(bool), Reveal(value), Focus(), Status() -> { Total, Shown, Matches, Capped, Filtered, Empty },
+     * Leaves() (the leaf nodes the filter and scope show: what an icon grid draws).
+     * Sw.Tree.Pick(o) shows a tree (or a grid of the pictures of its leaves) in a dialog with a search box, group chips and the tool bar, and
+     * resolves to the chosen value.
      */
     class Tree {
         /**
@@ -36615,12 +36666,7 @@ window.Sw.Sources["ui/layout.js"] = "common/common.js";
             /** @type {Map<string, HTMLElement>} The drawn items by key. */
             t.Items = new Map();
             t.List = el("ul.sw-tree-list", { attrs: { role: "tree", "aria-label": o.Label || _TF("Tree", "Accessible name of a tree of items without a name") } });
-            t.Empty = el("div.sw-tree-empty", { attrs: { role: "status" } },
-                Icon("search", "sw-tree-empty-icon"),
-                el("div", null,
-                    el("div.sw-tree-empty-title", { text: _TF("Nothing matches", "Title of the empty state of a filtered tree") }),
-                    el("div.sw-tree-empty-text", { text: _TF("Try other words, or show all groups.", "Text of the empty state of a filtered tree") })));
-            t.Empty.hidden = true;
+            t.Empty = treeEmptyState();
             t.E = el("div.sw-tree", { class: o.Class || null }, t.List, t.Empty);
             t.List.addEventListener("click", ev => t.OnClick(ev));
             t.List.addEventListener("keydown", ev => t.OnKey(ev));
@@ -36782,6 +36828,35 @@ window.Sw.Sources["ui/layout.js"] = "common/common.js";
 
         // ---- filter
 
+        /**
+         * Test if a node is in the scope and holds every filter word.
+         * @param {object} n A node of the model.
+         * @returns {boolean} True if the filter and the scope show it.
+         */
+        Hit(n) {
+            const t = this;
+            if (t.Scope && treeRoot(n) !== t.Scope)
+                return false;
+            return t.Words.every(w => n.Find.includes(w));
+        }
+
+        /**
+         * The leaves the filter and the scope show, in tree order (the filtered ones: at most Max()).
+         * @returns {Array<object>} The leaf nodes.
+         */
+        Leaves() {
+            const t = this;
+            const max = t.Words.length ? t.Max() : Infinity;
+            const leaves = [];
+            for (const n of t.Model.All)
+                if (n.Leaf && t.Hit(n)) {
+                    leaves.push(n);
+                    if (leaves.length >= max)
+                        break;
+                }
+            return leaves;
+        }
+
         /** Find the items that match the filter words (in the scope). */
         Search() {
             const t = this;
@@ -36794,11 +36869,8 @@ window.Sw.Sources["ui/layout.js"] = "common/common.js";
             const open = new Set();
             let count = 0;
             const max = t.Max();
-            const root = n => { while (n.P) n = n.P; return n; };
             for (const n of t.Model.All) {
-                if (t.Scope && root(n) !== t.Scope)
-                    continue;
-                if (!t.Words.every(w => n.Find.includes(w)))
+                if (!t.Hit(n))
                     continue;
                 if (n.Leaf) {
                     if (++count > max)
@@ -37039,12 +37111,210 @@ window.Sw.Sources["ui/layout.js"] = "common/common.js";
         }
     }
 
+    /** @type {number} Counter of the heading ids of the icon grids. */
+    let treeIconsSeq = 0;
+
+    /**
+     * The Icons view of Sw.Tree.Pick: a responsive grid of tiles (a square picture, the text under it) for the leaves a Tree shows, like the
+     * "large icons" view of a file explorer. It draws the leaves of Tree.Leaves() (so the filter and the scope of the tree apply), with a
+     * heading per top level group when the tree is not limited to one group and has several. A tile shows the Picture of its item; an item
+     * without one, or whose image fails to load, shows its Icon (else a generic icon) instead.
+     * The grid is one tab stop (role listbox, tiles role option, roving tabindex): Left / Right, Up / Down (a row: found by the tiles'
+     * positions), Home / End, Enter / Space (choose), Up from the first row calls OnTop(), a printable key calls OnType(key).
+     * The tree stays the model: a tile is chosen with tree.Choose(node), so the tree's OnSelect runs.
+     */
+    class TreeIcons {
+        /**
+         * @param {Tree} tree The tree (the filter, scope, current value and choice).
+         */
+        constructor(tree) {
+            const t = this;
+            t.Tree = tree;
+            /** @type {Array<HTMLElement>} The drawn tiles, in order. */
+            t.Tiles = [];
+            /** @type {Map<string, HTMLElement>} The drawn tiles by node key. */
+            t.ByKey = new Map();
+            /** @type {?HTMLElement} The tab stop (the tile that gets focus with Tab). */
+            t.Stop = null;
+            t.Body = el("div.sw-tree-icons-body", { attrs: { role: "listbox", "aria-label": tree.O.Label || _TF("Items", "Accessible name of the icon grid of a tree dialog without a name") } });
+            t.Empty = treeEmptyState();
+            t.E = el("div.sw-tree.sw-tree-icons", null, t.Body, t.Empty);
+            t.Body.addEventListener("click", ev => t.OnClick(ev));
+            t.Body.addEventListener("keydown", ev => t.OnKey(ev));
+        }
+
+        /** Draw the grid (keeps the focused tile when it is still there). */
+        Draw() {
+            const t = this;
+            const tree = t.Tree;
+            const act = document.activeElement;
+            const focusedKey = t.Body.contains(act) && act.SwNode ? act.SwNode.Key : null;
+            const leaves = tree.Leaves();
+            //  (headings: only when several groups are shown; top level leaves have none)
+            const headings = !tree.Scope && tree.Model.Roots.length > 1;
+            const sections = [];
+            let section = null;
+            for (const n of leaves) {
+                const root = treeRoot(n);
+                const group = headings && !root.Leaf ? root : null;
+                if (!section || section.Group !== group) {
+                    section = { Group: group, Nodes: [] };
+                    sections.push(section);
+                }
+                section.Nodes.push(n);
+            }
+            t.Tiles = [];
+            t.ByKey.clear();
+            t.Body.replaceChildren(...sections.map(s => t.Section(s)));
+            t.Stop = (focusedKey && t.ByKey.get(focusedKey)) || (tree.Current && t.ByKey.get(tree.Current.Key)) || t.Tiles[0] || null;
+            if (t.Stop)
+                t.Stop.tabIndex = 0;
+            if (focusedKey && t.Stop)
+                t.Stop.focus({ preventScroll: true });
+            t.Empty.hidden = !!leaves.length || !tree.Hits;
+        }
+
+        /** The section of a group (a heading and its tiles) or of the leaves without a group (only the tiles). */
+        Section(s) {
+            const t = this;
+            const grid = el("div.sw-tree-icons-grid", null, ...s.Nodes.map(n => t.Tile(n)));
+            if (!s.Group)
+                return el("div.sw-tree-icons-section", { attrs: { role: "presentation" } }, grid);
+            const id = "sw-tree-icons-" + (++treeIconsSeq);
+            return el("div.sw-tree-icons-section", { attrs: { role: "group", "aria-labelledby": id } },
+                el("div.sw-tree-icons-head", { attrs: { id } },
+                    s.Group.Icon ? Icon(s.Group.Icon, "sw-tree-icons-head-icon") : null,
+                    el("span.sw-tree-icons-head-text", { text: s.Group.Text }),
+                    el("span.sw-tree-icons-head-count", { text: Sw.Format.Number(s.Nodes.length) })),
+                grid);
+        }
+
+        /** The tile of a leaf. */
+        Tile(n) {
+            const t = this;
+            const tree = t.Tree;
+            const cur = n === tree.Current;
+            const frame = el("div.sw-tree-tile-frame");
+            const placeholder = () => Icon(n.Icon || "image", "sw-tree-tile-icon");
+            if (n.Picture) {
+                const img = el("img.sw-tree-tile-image", { attrs: { src: n.Picture, alt: "", loading: "lazy", decoding: "async", draggable: "false" } });
+                //  (a picture that fails to load: the placeholder)
+                img.addEventListener("error", () => img.replaceWith(placeholder()), { once: true });
+                frame.append(img);
+            }
+            else
+                frame.append(placeholder());
+            const tile = el("div.sw-tree-tile", { tabIndex: -1, title: n.Title || n.Hint || null, attrs: { role: "option", "aria-selected": cur ? "true" : "false" } },
+                frame,
+                el("span.sw-tree-tile-text", null, ...tree.Marked(n.Text)));
+            if (cur)
+                tile.classList.add("sw-tree-current");
+            tile.SwNode = n;
+            t.Tiles.push(tile);
+            t.ByKey.set(n.Key, tile);
+            return tile;
+        }
+
+        /** Scroll the current value's tile to the middle of the grid. */
+        ScrollToCurrent() {
+            const cur = this.Tree.Current;
+            const tile = cur && this.ByKey.get(cur.Key);
+            if (tile)
+                tile.scrollIntoView({ block: "center" });
+        }
+
+        /** Focus the tab stop of the grid (the current value's tile, else the first one). */
+        Focus() {
+            if (this.Stop)
+                this.FocusTile(this.Stop);
+        }
+
+        /** Make a tile the tab stop and focus it. */
+        FocusTile(tile) {
+            if (!tile)
+                return;
+            if (this.Stop && this.Stop !== tile)
+                this.Stop.tabIndex = -1;
+            this.Stop = tile;
+            tile.tabIndex = 0;
+            tile.focus({ preventScroll: true });
+            tile.scrollIntoView({ block: "nearest" });
+        }
+
+        /**
+         * The tile one row up or down: the tile of the nearest row above / below (by offsetTop) whose offsetLeft is closest to the tile's.
+         * @param {HTMLElement} tile The tile.
+         * @param {number} dir 1 down, -1 up.
+         * @returns {?HTMLElement} The tile, null when there is no such row.
+         */
+        TileInRow(tile, dir) {
+            let rowTop = null;
+            for (const x of this.Tiles) {
+                const top = x.offsetTop;
+                if (dir > 0 ? top > tile.offsetTop && (rowTop === null || top < rowTop) : top < tile.offsetTop && (rowTop === null || top > rowTop))
+                    rowTop = top;
+            }
+            if (rowTop === null)
+                return null;
+            let best = null;
+            for (const x of this.Tiles)
+                if (x.offsetTop === rowTop && (!best || Math.abs(x.offsetLeft - tile.offsetLeft) < Math.abs(best.offsetLeft - tile.offsetLeft)))
+                    best = x;
+            return best;
+        }
+
+        OnClick(ev) {
+            if (Sw.BadClick(ev))
+                return;
+            const tile = ev.target.closest(".sw-tree-tile");
+            if (!tile)
+                return;
+            this.FocusTile(tile);
+            this.Tree.Choose(tile.SwNode);
+        }
+
+        OnKey(ev) {
+            const t = this;
+            const tile = ev.target.closest(".sw-tree-tile");
+            if (!tile || !Sw.IsPureEvent(ev))
+                return;
+            const at = t.Tiles.indexOf(tile);
+            switch (ev.key) {
+                case "ArrowRight": t.FocusTile(t.Tiles[at + 1]); break;
+                case "ArrowLeft": t.FocusTile(t.Tiles[at - 1]); break;
+                case "ArrowDown": t.FocusTile(t.TileInRow(tile, 1)); break;
+                case "ArrowUp": {
+                    const up = t.TileInRow(tile, -1);
+                    if (up)
+                        t.FocusTile(up);
+                    else if (t.OnTop)
+                        t.OnTop();
+                    break;
+                }
+                case "Home": t.FocusTile(t.Tiles[0]); break;
+                case "End": t.FocusTile(t.Tiles[t.Tiles.length - 1]); break;
+                case "Enter":
+                case " ": t.Tree.Choose(tile.SwNode); break;
+                default:
+                    //  (a printable key: ex: to a search box)
+                    if (t.OnType && ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey)
+                        t.OnType(ev.key);
+                    return;
+            }
+            ev.preventDefault();
+        }
+    }
+
     /**
      * Show a tree in a dialog and let the user choose a leaf: a search box (filters as you type; Down moves into the tree, Enter with one
      * matching leaf chooses it), chips of the top level groups (Groups, default true), "One branch open" and "Collapse all", the tree and its
      * status. A click on a leaf (or Enter) chooses it and closes the dialog.
-     * Options: Title, Items, Value, Key (remembers the open branches and One branch open), Label, Placeholder, Groups, OneBranch (the
-     * default when nothing is remembered, default true), Counts, CurrentText, MaxMatches, Id (the dialog kind: its size is remembered),
+     * When any leaf has a Picture (an image url), the tool bar has a switch between the "List" (the tree) and the "Icons" view: a grid of
+     * large tiles (the picture, the text under it; headings per group) that replaces the tree, with the same search, group chips and status;
+     * "One branch open" and "Collapse all" are hidden there.
+     * Options: Title, Items, Value, Key (remembers the open branches, One branch open and the view: Key + ".View"), Label, Placeholder,
+     * Groups, OneBranch (the default when nothing is remembered, default true), Counts, CurrentText, MaxMatches, View ("list" or "icons":
+     * the view when nothing is remembered, default "list"), Id (the dialog kind: its size is remembered),
      * Status(status) -> text (the status line; default "{0} items", "{0} matching items" ...).
      * @param {object} o Options.
      * @returns {Promise<*>} The value of the chosen leaf, null when closed without one.
@@ -37059,14 +37329,29 @@ window.Sw.Sources["ui/layout.js"] = "common/common.js";
                 : s.Capped ? _T("{0} of {1} matches are shown; type more to narrow the search.", Sw.Format.Number(s.Shown), Sw.Format.Number(s.Matches), "Status of a tree dialog when the search finds too many items; {0} the shown number, {1} all matches")
                     : s.Filtered ? _T("{0} matches", Sw.Format.Number(s.Matches), "Status of a tree dialog: how many items match the search; {0} the number")
                         : _T("{0} items", Sw.Format.Number(s.Total), "Status of a tree dialog: how many items there are; {0} the number");
+        //  The icon grid (when a leaf has a Picture) is redrawn after every tree draw: a filter, scope or items change
+        let icons = null;
+        let view = "list";
         const tree = new Tree({
             Items: o.Items || [], Value: o.Value, Key: o.Key, Label: o.Label || o.Title,
             OneBranch: o.OneBranch !== false,
             Counts: o.Counts, CurrentText: o.CurrentText, MaxMatches: o.MaxMatches,
             OnSelect: it => close && close(it.Value),
-            OnStatus: s => { statusE.textContent = statusText(s); },
+            OnStatus: s => {
+                statusE.textContent = statusText(s);
+                if (icons && view === "icons")
+                    icons.Draw();
+            },
         });
         tree.E.classList.add("sw-tree-framed");
+        const hasPictures = tree.Model.All.some(n => n.Leaf && n.Picture);
+        if (hasPictures) {
+            icons = new TreeIcons(tree);
+            icons.E.classList.add("sw-tree-framed");
+            icons.E.hidden = true;
+            const remembered = tree.Load("View", null);
+            view = [remembered, o.View].find(v => v === "list" || v === "icons") || "list";
+        }
         const apply = Sw.Util.Debounce(v => tree.SetFilter(v), 120);
         const search = new Sw.TextBox({
             AriaLabel: o.Label ? _T("Search {0}", o.Label, "Accessible name of the search box of a tree dialog; {0} what the tree holds") : _TF("Search", "Accessible name of the search box of a tree dialog"),
@@ -37083,21 +37368,28 @@ window.Sw.Sources["ui/layout.js"] = "common/common.js";
                 ev.preventDefault();
                 apply.Cancel();
                 tree.SetFilter(search.Input.value);
-                tree.Focus();
+                if (view === "icons")
+                    icons.Focus();
+                else
+                    tree.Focus();
             }
             else if (ev.key === "Enter") {
-                //  (Enter with one matching leaf chooses it)
+                //  (Enter with one matching leaf chooses it, in either view)
                 apply.Cancel();
                 tree.SetFilter(search.Input.value);
-                const leaves = [...tree.List.querySelectorAll("li[role=treeitem]:not([aria-expanded])")];
+                const leaves = view === "icons" ? tree.Leaves() : [...tree.List.querySelectorAll("li[role=treeitem]:not([aria-expanded])")].map(li => li.SwNode);
                 if (tree.Words.length && leaves.length === 1) {
                     ev.preventDefault();
-                    tree.Choose(leaves[0].SwNode);
+                    tree.Choose(leaves[0]);
                 }
             }
         });
         tree.OnTop = () => search.Focus();
         tree.OnType = () => search.Focus();
+        if (icons) {
+            icons.OnTop = () => search.Focus();
+            icons.OnType = () => search.Focus();
+        }
 
         //  The chips: all groups, or one top level group
         let chips = null;
@@ -37131,11 +37423,36 @@ window.Sw.Sources["ui/layout.js"] = "common/common.js";
             Text: _TF("Collapse all", "Button of a tree dialog that closes every branch"), Icon: "collapseAll", Kind: "ghost", Small: true,
             OnClick: () => tree.CollapseAll(),
         });
+        //  The view switch (only with pictures): the tree or the icon grid; the grid has no branches to fold
+        const showView = (v, user) => {
+            view = v;
+            tree.E.hidden = v === "icons";
+            icons.E.hidden = v !== "icons";
+            one.E.hidden = v === "icons";
+            collapse.E.hidden = v === "icons";
+            if (v === "icons")
+                icons.Draw();
+            if (user)
+                tree.Save("View", v);
+        };
+        const viewSwitch = hasPictures ? new Sw.Segmented({
+            AriaLabel: _TF("View", "Accessible name of the view switch (list or icons) of a tree dialog"),
+            Small: true,
+            Value: view,
+            Items: [
+                { Value: "list", Icon: "list", Title: _TF("List", "Tool tip of the list view of a tree dialog: the items as a tree") },
+                { Value: "icons", Icon: "grid", Title: _TF("Icons", "Tool tip of the icons view of a tree dialog: large pictures of the items") },
+            ],
+            OnChange: v => showView(v, true),
+        }) : null;
         const content = el("div.sw-tree-pick", null,
-            el("div.sw-tree-bar", null, search.E, el("div.sw-tree-tools", null, one.E, collapse.E)),
+            el("div.sw-tree-bar", null, search.E, el("div.sw-tree-tools", null, viewSwitch, one.E, collapse.E)),
             chips,
             tree.E,
+            icons ? icons.E : null,
             statusE);
+        if (hasPictures)
+            showView(view, false);
         content.querySelectorAll("input").forEach(x => x.setAttribute("data-sw-nodirty", ""));
 
         const res = await Sw.Dialog.Show({
@@ -37152,6 +37469,8 @@ window.Sw.Sources["ui/layout.js"] = "common/common.js";
             OnShow: () => {
                 if (tree.Current)
                     tree.Reveal(tree.Current.Value);
+                if (view === "icons")
+                    icons.ScrollToCurrent();
                 search.Focus();
             },
             Buttons: [

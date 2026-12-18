@@ -60,7 +60,7 @@ namespace SysWeaver.AI
         /// <param name="extraData">optional attachements</param>
         /// <returns>The Ai response, typically MD encoded text</returns>
         /// <exception cref="Exception"></exception>
-        public override async Task<String> Query(String text, AiDebugMessage debug = null, Func<String, long, long, Task> onUsage = null, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData = null)
+        protected override async Task<String> QueryCore(String text, AiDebugMessage debug, Func<String, long, long, Task> onUsage, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData)
         {
             using var _a = Monitor?.Track(nameof(Query));
             var sp = SystemPrompt;

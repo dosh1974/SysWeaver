@@ -2580,6 +2580,103 @@ html.SwMobile .sw-number {
     font-size: var(--sw-text-sm);
 }
 
+/* Tree.Pick, Icons view: a responsive grid of tiles (a square picture, the text under it), scrolling like the tree */
+.sw-tree-icons-section + .sw-tree-icons-section {
+    margin-top: var(--sw-space-3);
+}
+
+.sw-tree-icons-head {
+    display: flex;
+    align-items: center;
+    gap: var(--sw-space-2);
+    padding: var(--sw-space-1) var(--sw-space-2);
+    color: var(--sw-text-2);
+    font-size: var(--sw-text-sm);
+    font-weight: var(--sw-weight-medium);
+}
+
+.sw-tree-icons-head-icon {
+    flex: none;
+    width: 1.1em;
+    height: 1.1em;
+}
+
+.sw-tree-icons-head-count {
+    padding: 0 var(--sw-space-2);
+    border-radius: var(--sw-radius-pill);
+    background: var(--sw-surface);
+    color: var(--sw-text-3);
+    font-size: var(--sw-text-xs);
+    font-variant-numeric: tabular-nums;
+}
+
+.sw-tree-icons-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+    gap: var(--sw-space-2);
+}
+
+.sw-tree-tile {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sw-space-1);
+    min-width: 0;
+    padding: var(--sw-space-2);
+    border-radius: var(--sw-radius-md);
+    outline: none;
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+@media (hover: hover) {
+    .sw-tree-tile:hover {
+        background: var(--sw-hover);
+    }
+}
+
+.sw-tree-tile:focus-visible {
+    box-shadow: inset var(--sw-focus-ring);
+}
+
+.sw-tree-tile.sw-tree-current {
+    background: var(--sw-selected);
+}
+
+.sw-tree-tile-frame {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    aspect-ratio: 1;
+    overflow: hidden;
+    border-radius: var(--sw-radius-sm);
+    background: var(--sw-surface);
+    color: var(--sw-text-3);
+}
+
+.sw-tree-tile-image {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
+.sw-tree-tile-icon {
+    width: 40%;
+    height: 40%;
+}
+
+.sw-tree-tile-text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    text-align: center;
+    font-size: var(--sw-text-sm);
+    line-height: 1.3;
+}
+
 @media (max-width: 600px) {
     .sw-tree-hint {
         display: none;

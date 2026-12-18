@@ -77,13 +77,14 @@ namespace SysWeaver.Net
 
         /// <inheritdoc/>
         public override Stream InputStream => Req.InputStream;
-        /// <inheritdoc/>
 #if NET11_0_OR_GREATER
+        /// <inheritdoc/>
         /// <remarks>.NET 11+: async writes up to 64 KB are made synchronously (see <see cref="SmallSyncWriteStream"/>, the same rule as <see cref="SetResBodyAsync(ReadOnlyMemory{byte})"/>)</remarks>
         public override Stream OutputStream => LazyOutput ??= new SmallSyncWriteStream(Res.OutputStream);
 
         SmallSyncWriteStream LazyOutput;
 #else
+        /// <inheritdoc/>
         public override Stream OutputStream => Res.OutputStream;
 #endif//NET11_0_OR_GREATER
         

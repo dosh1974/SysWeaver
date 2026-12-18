@@ -39,7 +39,7 @@ namespace SysWeaver.AI
         /// <param name="onUsage">An optional function to call when token in/out usage is changed</param>
         /// <param name="extraData">optional attachements (only text is supported)</param>
         /// <returns>The Ai response, typically MD encoded text</returns>
-        public override async Task<String> Query(String text, AiDebugMessage debug = null, Func<String, long, long, Task> onUsage = null, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData = null)
+        protected override async Task<String> QueryCore(String text, AiDebugMessage debug, Func<String, long, long, Task> onUsage, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData)
         {
             using var _a = Monitor?.Track(nameof(Query));
             var history = new List<LlamaSharpMessage> { LlamaSharpModel.CreateUserMessage(text, extraData, null) };

@@ -49,6 +49,7 @@ namespace SysWeaver.AI
                 var img = GetImage(r);
                 png = ToPng(img.Data, img.MimeType);
             }
+            RecordImageUse(model);
             return ToImageFile(png, model, aspect, size, prompt);
         }
 
@@ -82,6 +83,7 @@ namespace SysWeaver.AI
             };
             var r = await Client.Models.GenerateContentAsync(model, content, CreateImageConfig(model, w, h, out var aspect, out var size)).ConfigureAwait(false);
             var img = GetImage(r);
+            RecordImageUse(model);
             return ToImageFile(ToPng(img.Data, img.MimeType), model, aspect, size, prompt);
         }
 

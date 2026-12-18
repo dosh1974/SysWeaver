@@ -9,17 +9,46 @@ using SysWeaver.Net;
 namespace SysWeaver.AI
 {
     /// <summary>
-    /// An <see cref="IAiMemory"/> that stores the memories of each user in the application key value store
+    /// An <see cref="IAiMemory"/> that stores the memories of each user in the application key value store.
+    /// A named memory keeps its own entries (ex: one per page or agent of an application); the default one is named by nothing.
     /// </summary>
     public sealed partial class KeyValueStorageAiMemory : IAiMemory
     {
+        /// <summary>
+        /// The memory of each user (no name: the default memory)
+        /// </summary>
+        public KeyValueStorageAiMemory()
+            : this(null)
+        {
+        }
 
-        const String Key = "AiMemory";
+        /// <summary>
+        /// A named memory of each user: memories of different names don't see each other's entries
+        /// </summary>
+        /// <param name="name">The name (letters, digits, '.', '-' and '_'), null or empty: the default memory</param>
+        public KeyValueStorageAiMemory(String name)
+        {
+            name = name?.Trim();
+            if (String.IsNullOrEmpty(name))
+            {
+                Key = "AiMemory";
+                return;
+            }
+            foreach (var c in name)
+                if (!(Char.IsAsciiLetterOrDigit(c) || c == '.' || c == '-' || c == '_'))
+                    throw new ArgumentException("The memory name " + name.ToQuoted() + " may only hold letters, digits, '.', '-' and '_'", nameof(name));
+            Key = "AiMemory." + name;
+        }
+
+        /// <summary>
+        /// The key of the memory: of the user's cached entries (on the auth) and the start of the key value store key
+        /// </summary>
+        readonly String Key;
 
 
-        static String BuildKey(HttpSession session)
+        String BuildKey(HttpSession session)
            => String.Join('_', Key, session.Auth.Guid.ToHex());
-        
+
 
         async Task<Mem> GetMem(HttpSession session)
         {

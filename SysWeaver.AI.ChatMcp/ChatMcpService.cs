@@ -369,7 +369,6 @@ namespace SysWeaver.AI
         /// <returns></returns>
         [WebApi]
         [WebApiAuth(Roles.AdminOps)]
-        [WebMenuTable(null, "Data/AiModels/ChatMcpService", "Chat Mcp LLM models", "All available LLM models in the Chat MCP service")]
         public async Task<TypedTableData<ChatMcpLlmModel>> GetLlmModelTable(TableDataRequest req)
             => TableDataTools.GetTyped(req, await GetLlmModels().ConfigureAwait(false), "Chat Mcp LLM models");
 

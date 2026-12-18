@@ -1808,8 +1808,8 @@
 
         /**
          * Grade the value of an element, so a card can react to a number or a date without code:
-         * data-level="${Used}" data-warn="80" data-danger="92" (high is bad; low is bad when danger is below warn), or
-         * data-days="${To}" data-warn="30" data-danger="7" (a date: the days left until it).
+         * data-level="${Used}" data-warn="80" data-danger="92" (high is bad; low is bad when danger is below warn; a true / false value counts as 1 / 0,
+         * so data-level="${Blocked}" data-danger="1" grades a flag), or data-days="${To}" data-warn="30" data-danger="7" (a date: the days left until it).
          * A meter (.sw-meter) gets its is-warn / is-danger class; the element and its card get data-sw-level (ok, warn, danger; a card keeps
          * its worst), which shows the .sw-when-ok / -warn / -danger parts. A value that isn't a number or a date grades nothing.
          * @param {Element} e The element.
@@ -1817,7 +1817,8 @@
         static Level(e) {
             const d = e.dataset;
             const days = d.days !== undefined;
-            const v = days ? (Date.parse(d.days) - Date.now()) / 864e5 : parseFloat(d.level);
+            const flag = (d.level || "").toLowerCase();
+            const v = days ? (Date.parse(d.days) - Date.now()) / 864e5 : flag === "true" ? 1 : flag === "false" ? 0 : parseFloat(d.level);
             if (isNaN(v))
                 return;
             const warn = parseFloat(d.warn);

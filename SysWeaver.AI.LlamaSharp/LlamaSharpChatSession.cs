@@ -13,10 +13,11 @@ namespace SysWeaver.AI
     /// </summary>
     public sealed class LlamaSharpChatSession : AiChatSessionBase
     {
-        internal LlamaSharpChatSession(bool isPrivate, LlamaSharpModel model, IAiToolCache toolCache, String joinAuth, String clearAuth, PerfMonitor monitor, AsyncLock chatLock, IAiMemory memory)
-            : base(isPrivate, model.Name, true, model.Llm.SupportSystemRole, model.Llm.SupportTools ? true : null, toolCache, joinAuth, clearAuth, monitor, chatLock, memory, LlamaSharpAiService.ServiceName + ".svg")
+        internal LlamaSharpChatSession(bool isPrivate, LlamaSharpModel model, IAiToolCache toolCache, String joinAuth, String clearAuth, PerfMonitor monitor, AsyncLock chatLock, IAiMemory memory, bool optimizePrompt)
+            : base(isPrivate, model.Name, true, model.Llm.SupportSystemRole, model.Llm.SupportTools ? true : null, toolCache, joinAuth, clearAuth, monitor, chatLock, memory, LlamaSharpAiService.ServiceName + ".svg", optimizePrompt)
         {
             LlmModel = model;
+            Tracked = new AiConversationMessages<LlamaSharpMessage>(this, DescribeMessage, LabelMessage, HideMessage);
         }
 
         readonly LlamaSharpModel LlmModel;
@@ -28,6 +29,43 @@ namespace SysWeaver.AI
         /// The conversation history (excluding the system prompt), processed on every request.
         /// </summary>
         public readonly List<LlamaSharpMessage> ApiMessages = new List<LlamaSharpMessage>();
+
+        #region Conversation messages
+
+        readonly AiConversationMessages<LlamaSharpMessage> Tracked;
+
+        /// <inheritdoc />
+        protected override bool HideWithinTurn => true;
+
+        List<LlamaSharpMessage> MapConversation(List<LlamaSharpMessage> history, bool newTurn) => Tracked.Map(history, newTurn);
+
+        static AiMessageInfo? DescribeMessage(LlamaSharpMessage m)
+        {
+            if (m.IsToolResponse)
+                return new AiMessageInfo(AiMessageKind.ToolResult, null, m.Content);
+            if (m.IsToolCall)
+                return new AiMessageInfo(AiMessageKind.ToolCall, null, m.Content);
+            if (m.Role == LlamaSharpModel.RoleUser)
+                return new AiMessageInfo(AiMessageKind.User, null, m.Content);
+            return new AiMessageInfo(AiMessageKind.Answer, null, m.Content);
+        }
+
+        static LlamaSharpMessage LabelMessage(LlamaSharpMessage m, long id)
+        {
+            if (m.IsToolResponse || ((m.Role == LlamaSharpModel.RoleUser) && (!m.IsToolCall)))
+                return new LlamaSharpMessage(m.Role, String.Concat(AiConversationMessage.IdText(id), " ", m.Content), m.IsToolCall, m.IsToolResponse);
+            return m;
+        }
+
+        static LlamaSharpMessage HideMessage(LlamaSharpMessage m, long id, String text)
+        {
+            if (m.IsToolResponse || (m.Role == LlamaSharpModel.RoleUser))
+                return new LlamaSharpMessage(m.Role, String.Concat(AiConversationMessage.IdText(id), " ", text), false, m.IsToolResponse);
+            //  (a hidden tool call is a plain answer: its content is no longer a call)
+            return new LlamaSharpMessage(m.Role, text);
+        }
+
+        #endregion//Conversation messages
 
         /// <summary>
         /// Get a function that gets the system prompt for each request (updating the system prompt from the session)
@@ -45,7 +83,7 @@ namespace SysWeaver.AI
             };
 
         /// <inheritdoc />
-        public override async Task<String> Query(String text, AiDebugMessage debug = null, Func<String, long, long, Task> onUsage = null, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData = null)
+        protected override async Task<String> QueryCore(String text, AiDebugMessage debug, Func<String, long, long, Task> onUsage, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData)
         {
             using var _a = Monitor?.Track(nameof(Query));
             var history = new List<LlamaSharpMessage> { LlamaSharpModel.CreateUserMessage(text, extraData, null) };
@@ -62,11 +100,11 @@ namespace SysWeaver.AI
         {
             using var _a = Monitor?.Track(nameof(Complete));
             var messages = ApiMessages;
-            messages.Add(LlamaSharpModel.CreateUserMessage(text, null, from));
+            messages.Add(LlamaSharpModel.CreateUserMessage(UserText(text), null, from));
             var sb = new StringBuilder();
             var err = await LlmModel.Run(SystemPromptBuilder(request?.Session), messages, GetTools, Temperature,
                 calls => AiCalls(calls, request, debug, null),
-                ChatLock, Monitor, debug, onUsage, null, null, sb).ConfigureAwait(false);
+                ChatLock, Monitor, debug, onUsage, null, null, sb, MapConversation).ConfigureAwait(false);
             return err ?? sb.ToString();
         }
 
@@ -107,7 +145,7 @@ namespace SysWeaver.AI
                     }
                     onTools?.Invoke(null);
                 },
-                sb).ConfigureAwait(false);
+                sb, MapConversation).ConfigureAwait(false);
             //  Remove tool call messages
             if (AutoRemoveToolCalls)
             {
@@ -132,7 +170,11 @@ namespace SysWeaver.AI
         }
 
         /// <inheritdoc />
-        public override void ClearApiMessages() => ApiMessages.Clear();
+        public override void ClearApiMessages()
+        {
+            ApiMessages.Clear();
+            ClearConversation();
+        }
 
         /// <inheritdoc />
         protected override void WriteConversation(Utf8JsonWriter writer)

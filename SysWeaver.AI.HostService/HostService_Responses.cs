@@ -308,6 +308,8 @@ namespace SysWeaver.AI
         async Task<HttpRequestData> Responses(HttpServerRequest r)
         {
             using var _ = PerfMon.Track(nameof(Responses));
+            //  The caller is recorded as the last user of the model in the usage statistics
+            using var __ = AiUsageScope.Begin(r.Session?.Auth?.Username);
             ResponsesRequest rr;
             IAiService service;
             try

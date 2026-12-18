@@ -252,7 +252,7 @@ namespace SysWeaver.AI
                             throw new ArgumentException("No chat session named " + name.ToQuoted(), nameof(name));
                         if ((auth == null) || (!auth.IsValid(Authorization.RoleDebug)))
                             throw new Exception("Session is not authorized to acccess chat session " + name.ToQuoted());
-                        s = CreateAiChatSession(true, null, "Debug", "Debug", name != "Pure", null);
+                        s = CreateAiChatSession(true, null, "Debug", "Debug", name != "Pure", null, null);
                         s.ChatId = name;
                         c.TryAdd(name, s);
                     }
@@ -299,6 +299,8 @@ namespace SysWeaver.AI
             var auth = session.Auth;
             if ((auth == null) || (!auth.IsValid(s.ClearAuth)))
                 throw new Exception("Not authorized to clear this chat session");
+            //  (a running answer holds the lock until it ends: stop it)
+            s.CancelTurn();
             using (await s.ChatQueryLock.Lock().ConfigureAwait(false))
             {
                 lock (s.Messages)
@@ -312,6 +314,7 @@ namespace SysWeaver.AI
                     }
                 }
             }
+            s.InvokeCleared(request);
             return true;
         }
 
@@ -320,6 +323,8 @@ namespace SysWeaver.AI
         {
             var s = GetValidatedSession(out var c, out var scope, providerChatId, request);
             var session = request.Session;
+            //  (a running answer holds the lock until it ends: stop it)
+            s.CancelTurn();
             using (await s.ChatQueryLock.Lock().ConfigureAwait(false))
             {
                 lock (s.Messages)
@@ -333,6 +338,7 @@ namespace SysWeaver.AI
                     }
                 }
             }
+            s.InvokeCleared(request);
             return true;
         }
 
@@ -735,6 +741,11 @@ namespace SysWeaver.AI
         /// </summary>
         public event Func<HttpServerRequest, String, long, long, Task> OnUse;
 
+        /// <summary>
+        /// Callback with the token use of a chat completion, with the cached part of the input (raised along with <see cref="OnUse"/>)
+        /// </summary>
+        public event Func<HttpServerRequest, AiTokenUse, Task> OnTokenUse;
+
 
         static IReadOnlyDictionary<String, String> ImageExtensions = ReadOnlyData.Dictionary<String, String>(StringComparer.Ordinal,
                 new KeyValuePair<String, String>("png", MimeTypeMap.GetMimeType("png")?.Item1),
@@ -744,6 +755,27 @@ namespace SysWeaver.AI
                 new KeyValuePair<String, String>("gif", MimeTypeMap.GetMimeType("gif")?.Item1)
             );
 
+
+        /// <summary>
+        /// The attachments of a message that aren't sent to the model as content (every file that isn't an image), listed by url after the text,
+        /// so the model knows they are there (a tool can read them)
+        /// </summary>
+        /// <param name="text">The text of the message</param>
+        /// <param name="message">The message with its attachments (Data, separated by ';')</param>
+        /// <returns>The text, followed by the list of those attachments if there are any</returns>
+        static String AppendOtherAttachments(String text, ChatMessageBody message)
+        {
+            var d = message.Data;
+            if (String.IsNullOrEmpty(d))
+                return text;
+            var exts = ImageExtensions;
+            var others = d.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+                .Where(x => !exts.ContainsKey(x.Substring(x.LastIndexOf('.') + 1).FastToLower()))
+                .ToList();
+            if (others.Count <= 0)
+                return text;
+            return String.Concat(text, "\n\n\nThe user attached these files to the message (they are not shown to you, a tool may read them):\n * ", String.Join("\n * ", others.Select(x => StringTools.EscapeMD(x).ToQuoted())));
+        }
 
         async Task<IReadOnlyList<ValueTuple<AiContentPart, String>>> GetData(ChatMessageBody message, HttpServerRequest request)
         {
@@ -901,6 +933,8 @@ namespace SysWeaver.AI
             s.InvokeOnUserMessageBegin(body, request);
             using (await s.ChatQueryLock.Lock().ConfigureAwait(false))
             {
+                //  (Clear stops the answer: CancelTurn)
+                using var turn = s.BeginTurn();
                 AiDebugMessage debug = new AiDebugMessage();
                 m = new Chat.ChatMessage
                 {
@@ -943,6 +977,10 @@ namespace SysWeaver.AI
                     
                     c.PostMessage(providerChatId, m, session, scope);
 
+                    //  The text the user wrote is minimized (OptimizePrompt), the chat shows it as written
+                    body = s.UserText(body);
+                    //  The attachments are listed before FormatUserMessage, so the formatter sees them (and what it appends comes last)
+                    body = AppendOtherAttachments(body, message);
                     var f = s.FormatUserMessage;
                     if (f != null)
                         body = f(session, from, body);
@@ -971,8 +1009,13 @@ namespace SysWeaver.AI
                         return true;
                     }, 50))
                     {
+                        //  The providers add the cached input tokens of their responses to this scope, the usage is recorded here (not again by queries made in it)
+                        using var usageScope = AiUsageScope.BeginRecording(session?.Auth?.Username);
+                        long reportedCached = 0;
                         error = await s.CompleteUpdate(body, extraData, request, (text, link) =>
                         {
+                            //  (a stopped turn stops streaming its text)
+                            s.TurnCancel.ThrowIfCancellationRequested();
                             text = ReplaceSandbox(text);
                             link = ReplaceSandbox(link);
                             lock (m)
@@ -1025,7 +1068,14 @@ namespace SysWeaver.AI
 
                             },
                             debug, from,
-                            async (model, inputCount, outputCount) => await OnUse.RaiseEvents(request, model, inputCount, outputCount).ConfigureAwait(false)
+                            async (model, inputCount, outputCount) =>
+                            {
+                                var cached = usageScope.CachedTokens;
+                                AiModelUsage.RecordTokens(Name, s.Model ?? model, inputCount, cached - reportedCached, outputCount, usageScope.User);
+                                reportedCached = cached;
+                                await OnUse.RaiseEvents(request, model, inputCount, outputCount).ConfigureAwait(false);
+                                await OnTokenUse.RaiseEvents(request, new AiTokenUse(model, inputCount, usageScope.CachedTokens, outputCount)).ConfigureAwait(false);
+                            }
                         ).ConfigureAwait(false);
                         lock (m)
                         {
@@ -1040,6 +1090,12 @@ namespace SysWeaver.AI
                         if (m.Data == s.WorkingImageUrl)
                             m.Data = null;
                     }
+                }
+                catch (OperationCanceledException) when (s.TurnCancel.IsCancellationRequested)
+                {
+                    //  Stopped (the chat is cleared)
+                    if (m.Data == s.WorkingImageUrl)
+                        m.Data = null;
                 }
                 catch (Exception ex)
                 {

@@ -23,14 +23,15 @@ namespace SysWeaver.AI
         /// <inheritdoc />
         public OpenAiChatApi ChatApi => OpenAiChatApi.Responses;
 
-        internal OpenAiResponseChatSession(bool isPrivate, ResponsesClient c, OpenAiSessionParams p, IAiToolCache toolCache, String joinAuth, String clearAuth, PerfMonitor monitor, AsyncLock chatLock, IAiMemory memory)
-            : this(isPrivate, c, p, OpenAiModels.GetOptions(p.Model), toolCache, joinAuth, clearAuth, monitor, chatLock, memory)
+        internal OpenAiResponseChatSession(bool isPrivate, ResponsesClient c, OpenAiSessionParams p, IAiToolCache toolCache, String joinAuth, String clearAuth, PerfMonitor monitor, AsyncLock chatLock, IAiMemory memory, bool optimizePrompt)
+            : this(isPrivate, c, p, OpenAiModels.GetOptions(p.Model), toolCache, joinAuth, clearAuth, monitor, chatLock, memory, optimizePrompt)
         {
         }
 
-        OpenAiResponseChatSession(bool isPrivate, ResponsesClient c, OpenAiSessionParams p, OpenAiModels.Opt o, IAiToolCache toolCache, String joinAuth, String clearAuth, PerfMonitor monitor, AsyncLock chatLock, IAiMemory memory)
-            : base(isPrivate, p.Model, o.Temp, o.System, o.PTools, toolCache, joinAuth, clearAuth, monitor, chatLock, memory, OpenAiService.ServiceName + ".svg") 
+        OpenAiResponseChatSession(bool isPrivate, ResponsesClient c, OpenAiSessionParams p, OpenAiModels.Opt o, IAiToolCache toolCache, String joinAuth, String clearAuth, PerfMonitor monitor, AsyncLock chatLock, IAiMemory memory, bool optimizePrompt)
+            : base(isPrivate, p.Model, o.Temp, o.System, o.PTools, toolCache, joinAuth, clearAuth, monitor, chatLock, memory, OpenAiService.ServiceName + ".svg", optimizePrompt) 
         {
+            Tracked = new AiConversationMessages<ResponseItem>(this, DescribeItem, LabelItem, HideItem);
             CanReason = o.CanReason;
             if (CanReason)
                 ReasonigLevel = OpenAiModels.ResponseReasoningLevels[(int)o.GetReasoning(p.Reasoning ?? AiReasoning.Low)];
@@ -128,6 +129,67 @@ namespace SysWeaver.AI
         /// The conversation history (excluding the system prompt), sent as input items on every request.
         /// </summary>
         public readonly List<ResponseItem> ApiMessages = new List<ResponseItem>();
+
+        #region Conversation messages
+
+        readonly AiConversationMessages<ResponseItem> Tracked;
+
+        /// <inheritdoc />
+        protected override bool HideWithinTurn => true;
+
+        static String TextOf(MessageResponseItem m)
+            => String.Join("\n", m.Content.Where(x => (x.Kind == ResponseContentPartKind.InputText) || (x.Kind == ResponseContentPartKind.OutputText)).Select(x => x.Text));
+
+        static AiMessageInfo? DescribeItem(ResponseItem x)
+        {
+            switch (x)
+            {
+                case MessageResponseItem m:
+                    if (m.Role == MessageRole.User)
+                        return new AiMessageInfo(AiMessageKind.User, null, TextOf(m));
+                    if (m.Role == MessageRole.Assistant)
+                        return new AiMessageInfo(AiMessageKind.Answer, null, TextOf(m));
+                    return null;
+                case FunctionCallResponseItem f:
+                    return new AiMessageInfo(AiMessageKind.ToolCall, f.FunctionName, String.Concat(f.FunctionName, " ", f.FunctionArguments?.ToString()));
+                case FunctionCallOutputResponseItem o:
+                    return new AiMessageInfo(AiMessageKind.ToolResult, null, o.FunctionOutput);
+            }
+            //  (reasoning items have no id)
+            return null;
+        }
+
+        static ResponseItem LabelItem(ResponseItem x, long id)
+        {
+            switch (x)
+            {
+                case MessageResponseItem m when m.Role == MessageRole.User:
+                    var parts = new List<ResponseContentPart>(m.Content.Count + 1) { ResponseContentPart.CreateInputTextPart(AiConversationMessage.IdText(id)) };
+                    parts.AddRange(m.Content);
+                    return ResponseItem.CreateUserMessageItem(parts);
+                case FunctionCallOutputResponseItem o:
+                    return ResponseItem.CreateFunctionCallOutputItem(o.CallId, String.Concat(AiConversationMessage.IdText(id), " ", o.FunctionOutput));
+            }
+            return x;
+        }
+
+        static ResponseItem HideItem(ResponseItem x, long id, String text)
+        {
+            switch (x)
+            {
+                case MessageResponseItem m when m.Role == MessageRole.User:
+                    return ResponseItem.CreateUserMessageItem(String.Concat(AiConversationMessage.IdText(id), " ", text));
+                case MessageResponseItem:
+                    return ResponseItem.CreateAssistantMessageItem(text);
+                case FunctionCallResponseItem f:
+                    return ResponseItem.CreateFunctionCallItem(f.CallId, f.FunctionName, BinaryData.FromString(AiConversationMessage.HiddenArguments(text)));
+                case FunctionCallOutputResponseItem o:
+                    return ResponseItem.CreateFunctionCallOutputItem(o.CallId, String.Concat(AiConversationMessage.IdText(id), " ", text));
+            }
+            return x;
+        }
+
+        #endregion//Conversation messages
 
         async Task AiCalls(IReadOnlyList<FunctionCallResponseItem> tcs, HttpServerRequest request, AiDebugMessage debugMsg, Action<String> onToolCalls, List<ResponseItem> messages)
         {
@@ -229,7 +291,7 @@ namespace SysWeaver.AI
         /// <param name="extraData">optional attachements</param>
         /// <returns>The Ai response, typically MD encoded text</returns>
         /// <exception cref="Exception"></exception>
-        public override async Task<String> Query(String text, AiDebugMessage debug = null, Func<String, long, long, Task> onUsage = null, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData = null)
+        protected override async Task<String> QueryCore(String text, AiDebugMessage debug, Func<String, long, long, Task> onUsage, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData)
         {
             using var _a = Monitor?.Track(nameof(Query));
             List<ResponseItem> messages = new List<ResponseItem>(2);
@@ -249,11 +311,11 @@ namespace SysWeaver.AI
             long totalOut = 0;
             var model = Model;
             var session = request?.Session;
-            for (; ; )
+            for (bool first = true; ; first = false)
             {
                 IEnumerable<ResponseItem> mm = session != null
-                    ? EnumMessages(await BuildSystemPrompt(session).ConfigureAwait(false))
-                    : (input ?? EnumMessages(null));
+                    ? EnumMessages(await BuildSystemPrompt(session).ConfigureAwait(false), first)
+                    : (input ?? EnumMessages(null, first));
                 var options = CreateOptions(mm);
                 ClientResult<ResponseResult> r;
                 using (var _b = await ((useLock ? ChatLock : null)?.Lock() ?? AsyncLock.NoLock).ConfigureAwait(false))
@@ -265,6 +327,7 @@ namespace SysWeaver.AI
                 var usage = v.Usage;
                 if (usage != null)
                 {
+                    AiUsageScope.AddCached(usage.InputTokenDetails?.CachedTokenCount ?? 0);
                     totalIn += usage.InputTokenCount;
                     totalOut += usage.OutputTokenCount;
                     if (debug != null)
@@ -302,15 +365,31 @@ namespace SysWeaver.AI
         }
 
 
-        IEnumerable<ResponseItem> EnumMessages(String p)
+        /// <summary>
+        /// The input items of a request: the system prompt and the conversation as it is sent (ids inline, hidden messages replaced)
+        /// </summary>
+        /// <param name="p">The system prompt to set, null to keep the current one</param>
+        /// <param name="newTurn">True for the first request of a turn</param>
+        List<ResponseItem> EnumMessages(String p, bool newTurn)
         {
             if (p != null)
                 SystemPrompt = p;
+            var items = ApiMessages;
+            var hidden = new List<bool>(items.Count);
+            var mapped = Tracked.Map(items, newTurn, hidden);
+            var res = new List<ResponseItem>(mapped.Count + 1);
             var m = MsgSystemPrompt;
             if (m != null)
-                yield return m;
-            foreach (var x in ApiMessages)
-                yield return x;
+                res.Add(m);
+            var ml = mapped.Count;
+            for (int i = 0; i < ml; ++i)
+            {
+                //  A reasoning item must be followed by the item it was made for, a hidden item is a new item: leave its reasoning out
+                if ((items[i] is ReasoningResponseItem) && (i + 1 < ml) && hidden[i + 1])
+                    continue;
+                res.Add(mapped[i]);
+            }
+            return res;
         }
 
 
@@ -319,7 +398,7 @@ namespace SysWeaver.AI
         {
             using var _a = Monitor?.Track(nameof(Complete));
             var messages = ApiMessages;
-            messages.Add(CreateUserMessage(text, null, from));
+            messages.Add(CreateUserMessage(UserText(text), null, from));
             return await InternalComplete(null, messages, request, debug, onUsage, true).ConfigureAwait(false);
         }
 
@@ -353,19 +432,20 @@ namespace SysWeaver.AI
             var client = Client;
             var model = Model;
             String statusError = null;
-            for (; ; )
+            for (bool first = true; ; first = false)
             {
                 StringBuilder e = new StringBuilder();
                 SortedDictionary<int, ResponseItem> doneItems = new SortedDictionary<int, ResponseItem>();
                 ResponseResult final = null;
                 String failed = null;
                 var p = await BuildSystemPrompt(session).ConfigureAwait(false);
-                var options = CreateOptions(EnumMessages(p));
+                var options = CreateOptions(EnumMessages(p, first));
                 options.StreamingEnabled = true;
                 using (var _ = await (ChatLock?.Lock() ?? AsyncLock.NoLock).ConfigureAwait(false))
                 {
                     using var _b = Monitor?.Track(nameof(Client.CreateResponseStreamingAsync));
-                    await foreach (var sp in (await client.CreateResponseStreamingAsync(options).ConfigureAwait(false)).ConfigureAwait<StreamingResponseUpdate>(false))
+                    //  (Clear stops the turn: the response stops too, also while the model thinks)
+                    await foreach (var sp in (await client.CreateResponseStreamingAsync(options, TurnCancel).ConfigureAwait(false)).ConfigureAwait<StreamingResponseUpdate>(false))
                     {
                         switch (sp)
                         {
@@ -403,6 +483,7 @@ namespace SysWeaver.AI
                     var usage = final?.Usage;
                     if (usage != null)
                     {
+                        AiUsageScope.AddCached(usage.InputTokenDetails?.CachedTokenCount ?? 0);
                         totalIn += usage.InputTokenCount;
                         totalOut += usage.OutputTokenCount;
                         if (debug != null)
@@ -470,7 +551,11 @@ namespace SysWeaver.AI
         }
 
         /// <inheritdoc />
-        public override void ClearApiMessages() => ApiMessages.Clear();
+        public override void ClearApiMessages()
+        {
+            ApiMessages.Clear();
+            ClearConversation();
+        }
 
         /// <inheritdoc />
         protected override void WriteConversation(Utf8JsonWriter writer)

@@ -19,7 +19,7 @@ namespace SysWeaver.AI
         /// <param name="request">The request</param>
         /// <param name="onText">Optional callback with the accumulated text response whenever it changes</param>
         /// <returns>The result</returns>
-        public override async Task<AiCompletionResult> Complete(AiCompletionRequest request, Func<String, Task> onText = null)
+        protected override async Task<AiCompletionResult> CompleteCore(AiCompletionRequest request, Func<String, Task> onText)
         {
             using var _a = PerfMon.Track(nameof(Complete));
             var model = String.IsNullOrEmpty(request.Model) ? DefaultChatModel : request.Model;

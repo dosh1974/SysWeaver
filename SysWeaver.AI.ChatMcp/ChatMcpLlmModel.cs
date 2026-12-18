@@ -38,6 +38,12 @@ namespace SysWeaver.AI
                 InputTokenLimit = m.InputTokenLimit,
                 OutputTokenLimit = m.OutputTokenLimit,
                 CanReason = m.CanReason,
+                Features = m.Features,
+                ReasoningEfforts = m.ReasoningEfforts,
+                InputCost = m.InputCost,
+                OutputCost = m.OutputCost,
+                CachedInputCost = m.CachedInputCost,
+                ReferenceCost = m.ReferenceCost,
                 Provider = provider,
                 Instance = instance,
             };

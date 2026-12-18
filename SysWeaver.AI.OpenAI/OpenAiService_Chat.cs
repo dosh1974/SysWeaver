@@ -40,8 +40,7 @@ namespace SysWeaver.AI
         /// <returns></returns>
         public ChatClient CreateChatClient(String model = null)
         {
-            if (String.IsNullOrEmpty(model))
-                model = DefaultChatModel;
+            model = ValidateModel(model);
             return new ChatClient(model, ApiKey, Options);
         }
 
@@ -65,28 +64,28 @@ namespace SysWeaver.AI
         /// <param name="clearAuth">Auth required to clear the chat session</param>
         /// <param name="defaultTools">true to add some default tools for the AI to use</param>
         /// <param name="memory">An optional memory implementation </param>
+        /// <param name="optimizePrompt">True to minimize the users' messages sent to the model, false not to, null for the service's <see cref="AiServiceBase.OptimizePrompt"/></param>
         /// <returns></returns>
-        public IOpenAiChatSession CreateChatSession(bool isPrivate, OpenAiSessionParams p = null, String joinAuth = "", String clearAuth = "Admin", bool defaultTools = true, IAiMemory memory = null)
+        public IOpenAiChatSession CreateChatSession(bool isPrivate, OpenAiSessionParams p = null, String joinAuth = "", String clearAuth = "Admin", bool defaultTools = true, IAiMemory memory = null, bool? optimizePrompt = null)
         {
             p = p ?? new OpenAiSessionParams();
-            if (String.IsNullOrEmpty(p.Model))
-                p.Model = DefaultChatModel;
+            p.Model = ValidateModel(p.Model);
             p.Tier = p.Tier ?? DefaultTier;
             p.Reasoning = p.Reasoning ?? DefaultReasoning;
             p.ChatApi = p.ChatApi ?? DefaultChatApi;
 
             var mon = PerfMon;
             IOpenAiChatSession s = p.ChatApi == OpenAiChatApi.Responses
-                ? new OpenAiResponseChatSession(isPrivate, CreateResponsesClient(), p, this, joinAuth, clearAuth, mon, ChatLock, memory)
-                : new OpenAiCompletionsChatSession(isPrivate, new ChatClient(p.Model, ApiKey, Options), p, this, joinAuth, clearAuth, mon, ChatLock, memory);
+                ? new OpenAiResponseChatSession(isPrivate, CreateResponsesClient(), p, this, joinAuth, clearAuth, mon, ChatLock, memory, optimizePrompt ?? OptimizePrompt)
+                : new OpenAiCompletionsChatSession(isPrivate, new ChatClient(p.Model, ApiKey, Options), p, this, joinAuth, clearAuth, mon, ChatLock, memory, optimizePrompt ?? OptimizePrompt);
             if (defaultTools)
                 AddDefaultTools(s);
             return s;
         }
 
         /// <inheritdoc />
-        protected override IAiChatSession CreateAiChatSession(bool isPrivate, AiSessionParams p, String joinAuth, String clearAuth, bool defaultTools, IAiMemory memory)
-            => CreateChatSession(isPrivate, OpenAiSessionParams.From(p), joinAuth, clearAuth, defaultTools, memory);
+        protected override IAiChatSession CreateAiChatSession(bool isPrivate, AiSessionParams p, String joinAuth, String clearAuth, bool defaultTools, IAiMemory memory, bool? optimizePrompt)
+            => CreateChatSession(isPrivate, OpenAiSessionParams.From(p), joinAuth, clearAuth, defaultTools, memory, optimizePrompt);
 
 
         /// <summary>
@@ -97,13 +96,11 @@ namespace SysWeaver.AI
         public OpenAiQuerySession CreateQuerySession(OpenAiSessionParams p = null)
         {
             p = p ?? new OpenAiSessionParams();
-            if (String.IsNullOrEmpty(p.Model))
-                p.Model = DefaultChatModel;
+            p.Model = ValidateModel(p.Model);
             p.Tier = p.Tier ?? DefaultTier;
             p.Reasoning = p.Reasoning ?? DefaultReasoning;
             var mon = PerfMon;
-            var s = new OpenAiQuerySession(new ChatClient(p.Model, ApiKey, Options), p, this, mon);
-            return s;
+            return RecordUsage(new OpenAiQuerySession(new ChatClient(p.Model, ApiKey, Options), p, this, mon));
         }
 
         /// <summary>

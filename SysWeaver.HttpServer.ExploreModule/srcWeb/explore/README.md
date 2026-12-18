@@ -269,7 +269,7 @@ The server replaces its own template variables in `.html` files that match a tem
 | Write | What it does |
 |---|---|
 | `<i data-sw-icon="drive"></i>` | An icon of the framework's set (`Sw.Icons.List()`) |
-| `<div class="sw-meter" data-level="${Used}" data-warn="80" data-danger="92"><i style="--sw-card-value: ${Used}"></i></div>` | Grades a number: high is bad, or low is bad when `data-danger` is below `data-warn`. The element (a meter also gets `is-warn` / `is-danger`) and its `.sw-card` get `data-sw-level` (`ok`, `warn`, `danger`; the card keeps its worst), which sets the tone of a rich card and shows the `.sw-when-ok` / `-warn` / `-danger` parts of the card |
+| `<div class="sw-meter" data-level="${Used}" data-warn="80" data-danger="92"><i style="--sw-card-value: ${Used}"></i></div>` | Grades a number: high is bad, or low is bad when `data-danger` is below `data-warn`. A true / false value counts as 1 / 0, so `data-level="${Blocked}" data-danger="1"` grades a flag. The element (a meter also gets `is-warn` / `is-danger`) and its `.sw-card` get `data-sw-level` (`ok`, `warn`, `danger`; the card keeps its worst), which sets the tone of a rich card and shows the `.sw-when-ok` / `-warn` / `-danger` parts of the card |
 | `data-days="${To}" data-warn="30" data-danger="0"` | The same for a date: the days left until it, low is bad |
 | `<p class="sw-card-text sw-when-trouble">...</p>` | A part that shows only when the card is graded `warn` or `danger` (`data-sw-level`), ex: a row of badges that explain the problem |
 | `<span data-on="${Incoming}"><span class="sw-when-on">...</span><span class="sw-when-off">...</span></span>` | A flag: the child that fits a true or false value; neither without a value |
@@ -293,8 +293,9 @@ Tables with cards today:
 | | | `SmServiceBrief` (`ServicesTable`) | `+service@ServerManager/cards` |
 | `SysWeaver.HttpServer.ExploreModule` | `explore/cards.html` | `CompData` (`CompressionTable`) | `compression@explore/cards` |
 | | | `SerData` (`SerializerTable`) | `serializer@explore/cards` |
-| `SysWeaver.AI` | `ai/cards/models.html` | `AiLlmModel` (`GetLlmModelTable`) | `llm@ai/cards/models` |
-| | | `AiImageModel` (`GetImageModelTable`) | `image@ai/cards/models` |
+| `SysWeaver.AI` | `ai/cards/models.html` | `AiLlmModelEntry` (`GetLlmModelTable`) | `llm@ai/cards/models` |
+| | | `AiImageModelEntry` (`GetImageModelTable`) | `+image@ai/cards/models` |
+| | | `AiModelCatalogEntry` (`GetModelCatalogTable`) | `+info@ai/cards/models` |
 | `SysWeaver.HttpServer.IsoDataModule` | `iso_data/cards/iso.html` | `IsoCountry` (`IsoCountryTable`) | `+country@iso_data/cards/iso` |
 | `SysWeaver.Auth.Core` | `auth/cards.html` | `SimpleAuthorizer.Info` (`UsersTable`) | `+user@auth/cards` |
 | `SysWeaver.Email.Fake` | `fakeEmail/cards.html` | `AnyEmail` (`MessageTable`) | `+email@fakeEmail/cards` |

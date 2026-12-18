@@ -366,7 +366,8 @@ Media-View {
  * button is Pause and shows with the bars),
  * MediaAudioOnly (no picture: a speaker in the middle, the bars stay), MediaChromeFresh (the start of MediaView.html: nothing over
  * the picture, also while paused, until the first activity), MediaPointerOut (the mouse left the player or the window: nothing over
- * the picture, also while paused, until the mouse is back; touch and keys still show the bars).
+ * the picture, also while paused, until the mouse is back; touch and keys still show the bars), MediaChromeKeep (the bars always
+ * show: url keephud, CreateChrome option KeepHud).
  */
 Media-View.MediaChrome,
 .SwMobile Media-View.MediaChrome {
@@ -447,8 +448,8 @@ Media-View.MediaChrome,
         transform-origin: 50% 50%;
     }
 
-    /* Playing without activity: no mouse pointer over the media */
-    Media-View.MediaChrome:not(.MediaChromeOn):not(.MediaPaused):not(.MediaAudioOnly) {
+    /* Playing without activity: no mouse pointer over the media (unless the bars always show) */
+    Media-View.MediaChrome:not(.MediaChromeOn):not(.MediaPaused):not(.MediaAudioOnly):not(.MediaChromeKeep) {
         cursor: none;
     }
 
@@ -473,6 +474,7 @@ Media-View.MediaChrome,
     .MediaChromeOn .media-chrome-part,
     .MediaPaused:not(.MediaChromeFresh):not(.MediaPointerOut) .media-chrome-part,
     .MediaAudioOnly .media-chrome-part,
+    .MediaChromeKeep .media-chrome-part,
     .media-chrome-part:has(:focus-visible) {
         opacity: 1;
         pointer-events: auto;

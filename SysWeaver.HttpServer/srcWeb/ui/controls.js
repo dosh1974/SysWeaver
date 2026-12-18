@@ -2660,6 +2660,11 @@
                 //  Make sure a key press always moves (snapping could round back)
                 if (v === t.Value && t.Step > 0 && !t.Log)
                     v = clamp(t.Value + Math.sign(p - t.ToPos(t.Value)) * t.Step * big, t.Min, t.Max);
+                //  A log slider rounds to two significant digits: when that rounds back, move by one of its last digits
+                else if (v === t.Value && t.Log && t.Value > 0) {
+                    const m = Math.pow(10, Math.floor(Math.log10(t.Value)) - 1);
+                    v = clamp(parseFloat((t.Value + Math.sign(p - t.ToPos(t.Value)) * m).toPrecision(6)), t.Min, t.Max);
+                }
                 noteUser(e);
                 t.Set(v);
             });

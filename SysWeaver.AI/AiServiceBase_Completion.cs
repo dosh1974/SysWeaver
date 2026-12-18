@@ -8,19 +8,46 @@ namespace SysWeaver.AI
     {
         /// <summary>
         /// Complete a conversation (stateless, the whole conversation is in the request).
+        /// The usage is recorded in <see cref="AiModelUsage"/> (begin an <see cref="AiUsageScope"/> with the user name around the call to record the user).
+        /// </summary>
+        /// <param name="request">The request</param>
+        /// <param name="onText">Optional callback with the accumulated text response</param>
+        /// <returns>The result</returns>
+        public async Task<AiCompletionResult> Complete(AiCompletionRequest request, Func<String, Task> onText = null)
+        {
+            var requested = String.IsNullOrWhiteSpace(request.Model) ? DefaultChatModel : request.Model.Trim();
+            if (!IsModelAllowed(requested))
+                throw new AiCompletionException(new AiModelBlockedException(Name, requested, false).Message, "model_not_found", 404);
+            using var scope = AiUsageScope.BeginRecording();
+            var res = await CompleteCore(request, onText).ConfigureAwait(false);
+            if (res != null)
+            {
+                if (res.CachedTokens <= 0)
+                    res.CachedTokens = scope.CachedTokens;
+                var model = String.IsNullOrEmpty(request.Model) ? (res.Model ?? DefaultChatModel) : request.Model;
+                AiModelUsage.RecordTokens(Name, model, res.InputTokens, res.CachedTokens, res.OutputTokens, scope.User);
+            }
+            return res;
+        }
+
+        /// <summary>
+        /// Complete a conversation (stateless, the whole conversation is in the request), the API specific part of <see cref="Complete"/>.
         /// The default implementation uses a query session, the conversation is sent as a transcript and caller defined tools aren't supported (they are ignored).
         /// Override to use the API natively (multiple messages, tool calls, streaming).
         /// </summary>
         /// <param name="request">The request</param>
         /// <param name="onText">Optional callback with the accumulated text response (the default implementation calls it once, with the full response)</param>
         /// <returns>The result</returns>
-        public virtual async Task<AiCompletionResult> Complete(AiCompletionRequest request, Func<String, Task> onText = null)
+        protected virtual async Task<AiCompletionResult> CompleteCore(AiCompletionRequest request, Func<String, Task> onText)
         {
             var tools = request.Tools;
             if ((request.ToolChoice == AiCompletionToolChoices.Required) && ((tools?.Count ?? 0) > 0))
                 throw new AiCompletionException("Caller defined tools are not supported by this AI service", "tools_not_supported");
             var model = String.IsNullOrEmpty(request.Model) ? DefaultChatModel : request.Model;
             var q = CreateAiQuerySession(new AiSessionParams { Model = model, Reasoning = request.Reasoning });
+            //  Complete records the usage of the request: the session doesn't record it again
+            if (q is AiQuerySessionBase b)
+                b.UsageService = null;
             q.SystemPrompt = request.SystemPrompt;
             if (request.Temperature.HasValue && q.HaveTemperature)
                 q.Temperature = request.Temperature.Value;

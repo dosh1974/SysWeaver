@@ -1012,9 +1012,9 @@ added to that element instead of the body (`OverlayRoot()`; not for an element t
 so they show over it. A page whose full screen element handles clicks or keys itself skips events from them (ex: the media player).
 
 ### Tabs
-`new Sw.Tabs({ Closable, OnSelect(tab, previous), OnClose(tab), OnAdd(), AddTitle, Small, Label, Fill, Class })`
+`new Sw.Tabs({ Closable, OnSelect(tab, previous), OnLeave(tab, next), OnClose(tab), OnAdd(), AddTitle, Small, Label, Fill, Class })`
 `Add({ Id, Title, Icon, Tip, Content, Closable, Data, Select, End })` (`End`: the tab sits at the right end of the strip, ex: panels that are not about the current document) returns `{ Id, Head, Content, Data, SetTitle, SetTip, SetDirty, SetBadge(text, kind) }`.
-`Select`, `Close` (asks `OnClose`, false keeps the tab), `Remove`, `Next(dir)`, `Get`, `All`, `Active`, `Tools`.
+`Select` (at once), `Request` (as a click or a key does: asks `OnLeave` first, false or a promise of false keeps the selected tab, ex: unsaved changes and a save, discard or cancel question), `Close` (asks `OnClose`, false keeps the tab), `Remove`, `Next(dir)`, `Get`, `All`, `Active`, `Tools`.
 Keyboard: Left / Right / Home / End move and select, Delete closes. Middle click closes. `Fill: false` lets the body grow with the content.
 
 ### Split
@@ -1027,9 +1027,10 @@ never makes the page scroll sideways).
 ### Tree
 `new Sw.Tree({ Items, Value, Key, OneBranch, Counts, CurrentText, Label, MaxMatches, OnSelect(item, tree), OnStatus(status, tree), Class })`:
 an ARIA tree (`div.sw-tree > ul[role=tree] > li[role=treeitem]`) to browse, filter and choose from. Items are
-`{ Text, Value, Icon, Hint, Title, Keywords, Children, Data }`: items with `Children` are branches that fold, the others are leaves that are
-chosen (click, Enter, Space: `OnSelect`). `Icon` is an icon name, class or url; `Hint` is a secondary text at the right end (ex: a code);
-`Title` the tool tip; `Keywords` more text the filter finds.
+`{ Text, Value, Icon, Hint, Title, Keywords, Picture, Children, Data }`: items with `Children` are branches that fold, the others are leaves
+that are chosen (click, Enter, Space: `OnSelect`). `Icon` is an icon name, class or url; `Hint` is a secondary text at the right end (ex: a
+code); `Title` the tool tip; `Keywords` more text the filter finds; `Picture` the url of an image of a leaf (drawn by the Icons view of
+`Sw.Tree.Pick`).
 
 - Children are drawn when their branch opens, so trees with thousands of leaves stay fast. Branches show how many leaves they hold
   (`Counts: false` hides it).
@@ -1042,13 +1043,24 @@ chosen (click, Enter, Space: `OnSelect`). `Icon` is an icon name, class or url; 
   one top level item, `Groups()` lists them with their `Count`.
 - Keys (one tab stop): Up / Down, Home / End, Right (open / first child), Left (close / parent), Enter / Space.
 - Also `SetItems(items, value)`, `Get()`, `CollapseAll()`, `SetOneBranch(bool)`, `Reveal(value)`, `Focus()`,
-  `Status()` -> `{ Total, Shown, Matches, Capped, Filtered, Empty }`. The host gives the tree its height (`.sw-tree` scrolls).
+  `Status()` -> `{ Total, Shown, Matches, Capped, Filtered, Empty }`, `Leaves()` (the leaf nodes the filter and scope show, at most
+  `MaxMatches` while filtering). The host gives the tree its height (`.sw-tree` scrolls).
 
-`await Sw.Tree.Pick({ Title, Items, Value, Key, Label, Placeholder, Groups, OneBranch, Counts, CurrentText, MaxMatches, Id, Status })`
+`await Sw.Tree.Pick({ Title, Items, Value, Key, Label, Placeholder, Groups, OneBranch, Counts, CurrentText, MaxMatches, View, Id, Status })`
 shows a tree in a large dialog and resolves to the value of the chosen leaf (null when closed): a search box that filters as you type (Down
 moves into the tree, Up from the first item back; Enter with one matching leaf chooses it; typing in the tree goes to the search box), chips
 of the top level groups with their counts (`Groups: false` hides them), "One branch open" (default on, remembered with `Key`) and "Collapse
 all", the tree and a status line (`Status(status)` -> text replaces the default "1 234 items" / "12 matches"). A click on a leaf chooses it.
+
+When any leaf has a `Picture`, the tool bar has a List / Icons switch (a small segmented control with icons). The Icons view replaces the
+tree with a grid like the "large icons" view of a file explorer: square tiles (about 9 rem) with the picture (`object-fit: contain`, lazy
+loaded) and the item text under it (search words marked, 2 lines), the `Title` (else the `Hint`) as tool tip, the current value marked, and a
+heading with the group's text and count per top level group (not when a chip limits it to one group). A leaf without a picture, or whose
+image fails to load, shows its `Icon` (else a generic icon). The search box, the group chips and the status line work as in the list;
+"One branch open" and "Collapse all" are hidden. The grid is one tab stop (`role="listbox"` of `role="option"` tiles): Left / Right, Up /
+Down (a row), Home / End, Enter / Space choose, Up from the first row and typing go to the search box; Down in the search box enters the
+shown view and Enter with one match chooses it. `View` ("list" or "icons", default "list") is the view when nothing is remembered; the
+choice is remembered with `Key` (local storage `Key + ".View"`).
 
 ```js
 const v = await Sw.Tree.Pick({

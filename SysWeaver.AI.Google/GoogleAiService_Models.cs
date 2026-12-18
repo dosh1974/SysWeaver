@@ -51,6 +51,7 @@ namespace SysWeaver.AI
         {
             List<AiLlmModel> llms = new();
             List<AiImageModel> images = new();
+            List<AiModelInfo> infos = new();
             await foreach (var m in (await Client.Models.ListAsync().ConfigureAwait(false)).ConfigureAwait(false))
             {
                 //  Names are "models/gemini-2.5-flash" (Gemini API) or "publishers/google/models/gemini-2.5-flash" (Vertex AI)
@@ -59,6 +60,20 @@ namespace SysWeaver.AI
                     continue;
                 id = id.Substring(id.LastIndexOf('/') + 1);
                 var actions = m.SupportedActions;
+                if (Supports(actions, "generateContent") && (id.StartsWith("gemini", StringComparison.OrdinalIgnoreCase) || id.StartsWith("gemma", StringComparison.OrdinalIgnoreCase)))
+                {
+                    var tags = new List<String>();
+                    AiModelFeatures.Assert(tags, AiModelFeatures.Reasoning, m.Thinking);
+                    infos.Add(new AiModelInfo
+                    {
+                        Id = id,
+                        Provider = AiModelProviders.Google,
+                        Name = m.DisplayName,
+                        Features = AiModelFeatures.Join(tags),
+                        InputTokenLimit = m.InputTokenLimit,
+                        OutputTokenLimit = m.OutputTokenLimit,
+                    });
+                }
                 if (IsImageModel(id))
                 {
                     if (!(Supports(actions, "generateContent") || Supports(actions, "predict")))
@@ -89,7 +104,7 @@ namespace SysWeaver.AI
             }
             llms.Sort((a, b) => String.CompareOrdinal(a.Id, b.Id));
             images.Sort((a, b) => String.CompareOrdinal(a.Id, b.Id));
-            return new AiModels(llms.ToArray(), images.ToArray());
+            return new AiModels(llms.ToArray(), images.ToArray(), infos);
         }
     }
 }

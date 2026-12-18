@@ -2437,7 +2437,7 @@
 
     /**
      * Boot function of `MediaView.html`.
-     * URL params: `link`/`d` (required), `type`/`t`, `props` (JSON), `no_stats`, `no_controls`, `muted`, `loop` (start muted / looping instead of the stored preferences), `pos` (seconds to start at), `paused` (ready at `pos`, not started), `edit=false` (no "Edit" menu
+     * URL params: `link`/`d` (required), `type`/`t`, `props` (JSON), `no_stats`, `no_controls`, `muted`, `loop` (start muted / looping instead of the stored preferences), `pos` (seconds to start at), `paused` (ready at `pos`, not started), `endhud` / `keephud` (the controls show at the end / always), `edit=false` (no "Edit" menu
      * item / E key, which open the media in MediaEdit.html), `ctrl` (InterOp message prefix of a controlling editor). The media fills the `<Media-View>` grid (fill = false, automatic aspect, centered);
      * activating the media (click, Enter, Space) opens `MediaPreview.html?full&back&pos=...` in the same frame.
      * With `ctrl` the props are first requested from the editor and later `<ctrl>*` messages update the player:
@@ -2645,10 +2645,13 @@
                 return items;
             };
 
+            //  ?keephud (or keephud=true): the controls always show (ex: a small player in a page's pane, where they are the point)
+            const keepHud = U.Has("keephud") && !/^(false|0|no)$/i.test(U.Get("keephud") ?? "");
             if (controls)
                 CreateChrome(mview, () => player, {
                     Stats: stats,
-                    StartHidden: true,
+                    StartHidden: !keepHud,
+                    KeepHud: keepHud,
                     //  ?endhud (or endhud=true): show the controls when the media ends (default: nothing over the last picture)
                     EndHud: U.Has("endhud") && !/^(false|0|no)$/i.test(U.Get("endhud") ?? ""),
                     Transparent: () => !!(mediaProps && mediaProps.Transparent),
@@ -3171,6 +3174,8 @@
      *   shown when the media still doesn't play after 1.5 s; never for audio only media).
      * @param {boolean} [o.EndHud] True: the controls and the big Play button show when the media reaches its end (not looped). Default
      *   false: nothing over the last picture until a pointer move, a tap, a key or the focus (never for audio only media).
+     * @param {boolean} [o.KeepHud] True: the title bar and the control bar always show, also while the media plays without activity
+     *   (class MediaChromeKeep; the big Play / Pause button still hides with the activity). Default false: they hide (see above).
      * @param {{Get:function():string, Set:function(string):void}} [o.Background] The stage behind the media (Backgrounds values: the
      *   background button and menu of a media with a picture). Default: the viewer's preference (localStorage
      *   "SysWeaver.Media.Background"), shown by the view itself (`data-media-bg`, media.css). A host that draws its own background passes
@@ -3197,6 +3202,7 @@
         /** @returns {Array<object>} The items of the background menu. */
         const bgItems = () => Backgrounds.map(x => ({ Text: x.Label(), Radio: true, Checked: (bg.Get() || Prefs.DefaultBackground) === x.Value, OnClick: () => bg.Set(x.Value) }));
         view.classList.add("MediaChrome");
+        view.classList.toggle("MediaChromeKeep", !!o.KeepHud);
         view.tabIndex = 0;
         view.setAttribute("role", "region");
         view.setAttribute("aria-label", _TF("Media player", "Accessible name of the media player area of the media viewer"));

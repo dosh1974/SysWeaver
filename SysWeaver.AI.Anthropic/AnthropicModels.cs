@@ -94,6 +94,19 @@ namespace SysWeaver.AI
             return new Opt();
         }
 
+        /// <summary>
+        /// Get the effort levels that a model accepts (as known by <see cref="Opts"/>)
+        /// </summary>
+        /// <param name="model">The model id</param>
+        /// <returns>The comma separated effort levels, null if the model have no effort setting</returns>
+        internal static String GetReasoningEfforts(String model)
+            => GetOptions(model).Effort switch
+            {
+                EffortTypes.NoXHigh => "low,medium,high,max",
+                EffortTypes.All => "low,medium,high,xhigh,max",
+                _ => null,
+            };
+
         static readonly Opt[] Opts =
         [
             //  Order matters (prefix match), more specific names must come first
@@ -419,7 +432,8 @@ namespace SysWeaver.AI
         /// Removing all of them at the end of a turn allows the system prompt to change and turns to be removed between turns.
         /// </summary>
         /// <param name="history">The conversation</param>
-        internal static void StripThinking(List<MessageParam> history)
+        /// <param name="moved">Optional, called with every message that was replaced by a copy (old, new)</param>
+        internal static void StripThinking(List<MessageParam> history, Action<MessageParam, MessageParam> moved = null)
         {
             int output = 0;
             var hl = history.Count;
@@ -434,7 +448,9 @@ namespace SysWeaver.AI
                         var keep = blocks.Where(x => !IsThinking(x)).ToList();
                         if (keep.Count <= 0)
                             continue;
+                        var was = m;
                         m = new AssistantMessageParam { Content = keep };
+                        moved?.Invoke(was, m);
                     }
                 }
                 history[output] = m;
@@ -590,7 +606,8 @@ namespace SysWeaver.AI
                         using var _m = monitor?.Track(nameof(Send));
                         m = await Send(client, p, onDelta).ConfigureAwait(false);
                     }
-                    var (i, _c, o) = GetUsage(m);
+                    var (i, cached, o) = GetUsage(m);
+                    AiUsageScope.AddCached(cached);
                     totalIn += i;
                     totalOut += o;
                     if (debug != null)

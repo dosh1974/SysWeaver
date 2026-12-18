@@ -27,7 +27,7 @@ The local provider for [SysWeaver.AI](../SysWeaver.AI/README.md), built on the [
 - Thinking is removed from responses; the oldest messages are dropped when a conversation doesn't fit in the context
 - Models with multi token prediction layers that the bundled llama.cpp can't load are automatically loaded from a stripped copy
 - CPU and Vulkan (GPU) backends are included, Vulkan is used if available (`UseVulkan`); llama.cpp log messages can be forwarded to the log (`LogNative`)
-- Model tables (*Data / AI models* menu, for the `Admin` and `Ops` roles) and debug APIs (chat, token counting)
+- Debug APIs (chat, token counting); its models are listed with those of the other AI services on the model pages of `AiModelsService` (*Data / AI models*, see [SysWeaver.AI](../SysWeaver.AI/README.md))
 
 ## Key components
 

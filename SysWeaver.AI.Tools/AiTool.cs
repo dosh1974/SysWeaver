@@ -210,6 +210,8 @@ namespace SysWeaver.AI
         public static AiTool FromEndPoint(String fn, IApiHttpServerEndPoint a, bool exposeApi = true)
         {
             a.GetDesc(out var argType, out var retType, out var methodDesc, out var argDesc, out var retDesc, out var argName);
+            methodDesc = Dedent(methodDesc);
+            retDesc = Dedent(retDesc);
             BinaryData p = null;
             if (argType != null)
                 p = JsonSchemaCache.GetBinaryDataParam(argType, argName, false, argDesc);
@@ -227,14 +229,14 @@ namespace SysWeaver.AI
                     if (String.IsNullOrEmpty(retDesc))
                         retDesc = String.Concat(prefix, ' ', jtype.ToQuoted());
                     else
-                        retDesc = String.Concat(retDesc, ".\n", prefix, ' ', jtype.ToQuoted());
+                        retDesc = String.Concat(Sentence(retDesc), "\n", prefix, ' ', jtype.ToQuoted());
                 }
                 else
                 {
                     retDesc = String.Concat(prefix, isArray ? " objects" : "n object", " with JSON schema:  \n\n```json\n", JsonSchema.ToString(JsonSchema.Get(retType, true, retDesc), true), "\n```\n");
                 }
                 retDesc = String.Concat("## Tool returns  \n", retDesc);
-                methodDesc = String.IsNullOrEmpty(methodDesc) ? retDesc : String.Join(".\n", methodDesc, retDesc);
+                methodDesc = String.IsNullOrEmpty(methodDesc) ? retDesc : String.Concat(Sentence(methodDesc), "\n", retDesc);
             }
             if (exposeApi)
             {
@@ -247,6 +249,43 @@ namespace SysWeaver.AI
             }
             var ct = new AiToolFunction(fn, methodDesc.Trim().LimitLength(1024, ""), p, false);
             return Create(fn, a, ct, exposeApi);
+        }
+
+        /// <summary>
+        /// A text that ends a sentence (a '.' is added unless it ends with one, or with '!', '?' or ':')
+        /// </summary>
+        static String Sentence(String text)
+        {
+            text = text.TrimEnd();
+            if (text.Length <= 0)
+                return text;
+            var c = text[text.Length - 1];
+            return (c == '.') || (c == '!') || (c == '?') || (c == ':') ? text : text + ".";
+        }
+
+        /// <summary>
+        /// Remove the indentation that the lines after the first have in common (a documentation comment keeps the source's indentation)
+        /// </summary>
+        static String Dedent(String text)
+        {
+            if (String.IsNullOrEmpty(text) || (text.IndexOf('\n') < 0))
+                return text;
+            var lines = text.Replace("\r\n", "\n").Split('\n');
+            int indent = int.MaxValue;
+            for (int i = 1; i < lines.Length; ++i)
+            {
+                var l = lines[i];
+                var w = 0;
+                while ((w < l.Length) && ((l[w] == ' ') || (l[w] == '\t')))
+                    ++w;
+                if (w < l.Length)
+                    indent = Math.Min(indent, w);
+            }
+            if ((indent == int.MaxValue) || (indent <= 0))
+                return text;
+            for (int i = 1; i < lines.Length; ++i)
+                lines[i] = lines[i].Length >= indent ? lines[i].Substring(indent) : lines[i].TrimStart();
+            return String.Join("\n", lines);
         }
 
         /// <summary>

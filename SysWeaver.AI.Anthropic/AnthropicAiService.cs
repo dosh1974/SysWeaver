@@ -106,23 +106,23 @@ namespace SysWeaver.AI
         /// <param name="clearAuth">Auth required to clear the chat session</param>
         /// <param name="defaultTools">true to add some default tools for the AI to use</param>
         /// <param name="memory">An optional memory implementation </param>
+        /// <param name="optimizePrompt">True to minimize the users' messages sent to the model, false not to, null for the service's <see cref="AiServiceBase.OptimizePrompt"/></param>
         /// <returns>A new chat session</returns>
-        public AnthropicChatSession CreateChatSession(bool isPrivate, AnthropicSessionParams p = null, String joinAuth = "", String clearAuth = "Admin", bool defaultTools = true, IAiMemory memory = null)
+        public AnthropicChatSession CreateChatSession(bool isPrivate, AnthropicSessionParams p = null, String joinAuth = "", String clearAuth = "Admin", bool defaultTools = true, IAiMemory memory = null, bool? optimizePrompt = null)
         {
             p = p ?? new AnthropicSessionParams();
-            if (String.IsNullOrEmpty(p.Model))
-                p.Model = DefaultChatModel;
+            p.Model = ValidateModel(p.Model);
             p.MaxTokens = p.MaxTokens ?? DefaultMaxTokens;
             p.Reasoning = p.Reasoning ?? DefaultReasoning;
-            var s = new AnthropicChatSession(isPrivate, Client, p, PromptCaching, this, joinAuth, clearAuth, PerfMon, ChatLock, memory);
+            var s = new AnthropicChatSession(isPrivate, Client, p, PromptCaching, this, joinAuth, clearAuth, PerfMon, ChatLock, memory, optimizePrompt ?? OptimizePrompt);
             if (defaultTools)
                 AddDefaultTools(s);
             return s;
         }
 
         /// <inheritdoc />
-        protected override IAiChatSession CreateAiChatSession(bool isPrivate, AiSessionParams p, String joinAuth, String clearAuth, bool defaultTools, IAiMemory memory)
-            => CreateChatSession(isPrivate, AnthropicSessionParams.From(p), joinAuth, clearAuth, defaultTools, memory);
+        protected override IAiChatSession CreateAiChatSession(bool isPrivate, AiSessionParams p, String joinAuth, String clearAuth, bool defaultTools, IAiMemory memory, bool? optimizePrompt)
+            => CreateChatSession(isPrivate, AnthropicSessionParams.From(p), joinAuth, clearAuth, defaultTools, memory, optimizePrompt);
 
         /// <summary>
         /// Create a query session (supporting SystemPrompt, tools etc)
@@ -132,11 +132,10 @@ namespace SysWeaver.AI
         public AnthropicQuerySession CreateQuerySession(AnthropicSessionParams p = null)
         {
             p = p ?? new AnthropicSessionParams();
-            if (String.IsNullOrEmpty(p.Model))
-                p.Model = DefaultChatModel;
+            p.Model = ValidateModel(p.Model);
             p.MaxTokens = p.MaxTokens ?? DefaultMaxTokens;
             p.Reasoning = p.Reasoning ?? DefaultReasoning;
-            return new AnthropicQuerySession(Client, p, PromptCaching, this, PerfMon);
+            return RecordUsage(new AnthropicQuerySession(Client, p, PromptCaching, this, PerfMon));
         }
 
         /// <summary>
@@ -164,7 +163,7 @@ namespace SysWeaver.AI
         [WebApiAuth(Roles.Debug)]
         public async Task<String> ChatComplete(String prompt)
         {
-            var model = DefaultChatModel;
+            var model = ValidateModel(null);
             var s = AnthropicModels.GetSettings(AnthropicModels.GetOptions(model), DefaultReasoning, DefaultMaxTokens);
             var p = AnthropicModels.BuildParams(model, s, null, null, AiCompletionToolChoices.Auto, null, [AnthropicModels.CreateUserMessage(prompt, null, null)], false);
             Anthropic.Models.Messages.Message r;
@@ -198,7 +197,7 @@ namespace SysWeaver.AI
         {
             var r = await Client.Messages.CountTokens(new MessageCountTokensParams
             {
-                Model = DefaultChatModel,
+                Model = ValidateModel(null),
                 Messages = [AnthropicModels.CreateUserMessage(text, null, null)],
             }).ConfigureAwait(false);
             return r.InputTokens;
@@ -207,19 +206,5 @@ namespace SysWeaver.AI
 
         #endregion//Debug
 
-        #region DEBUG
-
-        /// <summary>
-        /// Get a table with all available LLM models
-        /// </summary>
-        /// <param name="req"></param>
-        /// <returns></returns>
-        [WebApi]
-        [WebApiAuth(Roles.AdminOps)]
-        [WebMenuTable(null, "Debug/AI/Models/LLM/" + ServiceName, ServiceName, "All available LLM models from this " + ServiceName + " service")]
-        public async Task<TypedTableData<AiLlmModel>> GetLlmModelTable(TableDataRequest req)
-            => TableDataTools.GetTyped(req, await GetLlmModels().ConfigureAwait(false), ServiceName + " LLM models");
-
-        #endregion//DEBUG
     }
 }

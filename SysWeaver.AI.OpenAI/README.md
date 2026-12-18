@@ -26,7 +26,8 @@ The OpenAI provider for [SysWeaver.AI](../SysWeaver.AI/README.md), built on the 
 - Image generation and editing tools (available to users with the `Debug` or `Content` role)
 - `IAiImageGenService` and `IAiImageEditService`: the size closest to the requested size that the model supports (any size on gpt-image-2 and later), transparency on models that support it (a transparency capable model is selected if needed), the negative prompt is appended to the prompt
 - Token encoding/decoding with TiktokenSharp (token files are cached on disc)
-- LLM and image model tables (*Data / AI models* menu, for the `Admin` and `Ops` roles) and debug APIs (chat, image generation and editing, token encode/decode)
+- Debug APIs (chat, image generation and editing, token encode/decode); its models are listed with those of the other AI services on the model pages of `AiModelsService` (*Data / AI models*, see [SysWeaver.AI](../SysWeaver.AI/README.md))
+- AI model catalog updates (only against OpenAI's own server): [`OpenAiModelDocs`](OpenAiModelDocs.cs) reads the features, limits, reasoning efforts and costs from the markdown documentation (`developers.openai.com/api/docs/models/all.md`, every model page, `pricing.md`, the master price list with the long context and cache write prices, and the reasoning guide `guides/reasoning.md`; the reasoning efforts of the models whose pages don't state them, such as the o-series, come from a table in the parser); the model pages and the compiled list download are those of `AiModelsService` (see [SysWeaver.AI](../SysWeaver.AI/README.md))
 - Configurable endpoint, organization and project, network timeout and concurrency limits for chats and image generation
 
 ## Key components

@@ -24,11 +24,12 @@ namespace SysWeaver.AI
         /// "dall-e-3"
         /// </param>
         /// <returns></returns>
+        /// <exception cref="AiModelBlockedException">The model isn't allowed (AllowedImageModels / BlockedImageModels)</exception>
         public ImageClient CreateImageClient(String model = null)
         {
             if (String.IsNullOrEmpty(model))
                 model = DefaultImageModel;
-            return new ImageClient(model, ApiKey, Options);
+            return new ImageClient(ValidateImageModel(model), ApiKey, Options);
         }
 
 #pragma warning disable OPENAI001
@@ -133,6 +134,7 @@ namespace SysWeaver.AI
             GeneratedImage image;
             image = await client.GenerateImageAsync(p.Prompt, options).ConfigureAwait(false);
 
+            RecordImageUse(model, request);
             return AiImageTools.AddPngInfo(image.ImageBytes.ToMemory(), String.Concat(model, ' ', options.Quality, ' ', options.Style), p.Prompt, p.Title, request?.Session?.Auth?.NickName);
         }
 
@@ -170,6 +172,7 @@ namespace SysWeaver.AI
                 image = await client.GenerateImageEditAsync(ms, file.Name, p.Prompt, options).ConfigureAwait(false);
             }
 
+            RecordImageUse(model, request);
             return AiImageTools.AddPngInfo(image.ImageBytes.ToMemory(), String.Concat(model, ' ', options.Quality), p.Prompt, p.Title, request?.Session?.Auth?.NickName);
         }
 

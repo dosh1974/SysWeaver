@@ -212,6 +212,8 @@ namespace SysWeaver.AI
         async Task<HttpRequestData> ChatCompletions(HttpServerRequest r)
         {
             using var _ = PerfMon.Track(nameof(ChatCompletions));
+            //  The caller is recorded as the last user of the model in the usage statistics
+            using var __ = AiUsageScope.Begin(r.Session?.Auth?.Username);
             ChatRequest cr;
             IAiService service;
             try

@@ -320,22 +320,25 @@ namespace SysWeaver.AI
         internal static async Task<String> Run(Client client, String model, Func<Task<GenerateContentConfig>> getConfig, Content prefix, List<Content> history,
             Func<IReadOnlyList<AiFunctionCall>, Task<String[]>> exec,
             AsyncLock chatLock, PerfMonitor monitor, AiDebugMessage debug, Func<String, long, long, Task> onUsage,
-            Func<String, Task> onText, Func<Task> afterTools, StringBuilder text)
+            Func<String, Task> onText, Func<Task> afterTools, StringBuilder text,
+            Func<List<Content>, bool, List<Content>> map = null)
         {
             long totalIn = 0;
             long totalOut = 0;
             try
             {
-                for (; ; )
+                for (bool first = true; ; first = false)
                 {
                     var config = await getConfig().ConfigureAwait(false);
+                    //  (a chat's conversation as it is sent: ids inline, hidden messages replaced)
+                    var sent = map == null ? history : map(history, first);
                     List<Content> input;
                     if (prefix == null)
-                        input = new List<Content>(history);
+                        input = new List<Content>(sent);
                     else
                     {
-                        input = new List<Content>(history.Count + 1) { prefix };
-                        input.AddRange(history);
+                        input = new List<Content>(sent.Count + 1) { prefix };
+                        input.AddRange(sent);
                     }
                     List<Part> parts = new List<Part>();
                     Candidate last = null;
@@ -390,6 +393,7 @@ namespace SysWeaver.AI
                     {
                         long i = (usage.PromptTokenCount ?? 0) + (usage.ToolUsePromptTokenCount ?? 0);
                         long o = (usage.CandidatesTokenCount ?? 0) + (usage.ThoughtsTokenCount ?? 0);
+                        AiUsageScope.AddCached(usage.CachedContentTokenCount ?? 0);
                         totalIn += i;
                         totalOut += o;
                         if (debug != null)

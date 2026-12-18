@@ -18,14 +18,15 @@ namespace SysWeaver.AI
     /// </summary>
     public sealed class AnthropicChatSession : AiChatSessionBase
     {
-        internal AnthropicChatSession(bool isPrivate, IAnthropicClient c, AnthropicSessionParams p, bool promptCaching, IAiToolCache toolCache, String joinAuth, String clearAuth, PerfMonitor monitor, AsyncLock chatLock, IAiMemory memory)
-            : this(isPrivate, c, p, promptCaching, AnthropicModels.GetSettings(AnthropicModels.GetOptions(p.Model), p.Reasoning ?? AiReasoning.Low, p.MaxTokens ?? 32000), toolCache, joinAuth, clearAuth, monitor, chatLock, memory)
+        internal AnthropicChatSession(bool isPrivate, IAnthropicClient c, AnthropicSessionParams p, bool promptCaching, IAiToolCache toolCache, String joinAuth, String clearAuth, PerfMonitor monitor, AsyncLock chatLock, IAiMemory memory, bool optimizePrompt)
+            : this(isPrivate, c, p, promptCaching, AnthropicModels.GetSettings(AnthropicModels.GetOptions(p.Model), p.Reasoning ?? AiReasoning.Low, p.MaxTokens ?? 32000), toolCache, joinAuth, clearAuth, monitor, chatLock, memory, optimizePrompt)
         {
         }
 
-        AnthropicChatSession(bool isPrivate, IAnthropicClient c, AnthropicSessionParams p, bool promptCaching, AnthropicModels.Settings s, IAiToolCache toolCache, String joinAuth, String clearAuth, PerfMonitor monitor, AsyncLock chatLock, IAiMemory memory)
-            : base(isPrivate, p.Model, s.Temp, true, true, toolCache, joinAuth, clearAuth, monitor, chatLock, memory, AnthropicAiService.ServiceName + ".svg")
+        AnthropicChatSession(bool isPrivate, IAnthropicClient c, AnthropicSessionParams p, bool promptCaching, AnthropicModels.Settings s, IAiToolCache toolCache, String joinAuth, String clearAuth, PerfMonitor monitor, AsyncLock chatLock, IAiMemory memory, bool optimizePrompt)
+            : base(isPrivate, p.Model, s.Temp, true, true, toolCache, joinAuth, clearAuth, monitor, chatLock, memory, AnthropicAiService.ServiceName + ".svg", optimizePrompt)
         {
+            Tracked = new AiConversationMessages<MessageParam>(this, DescribeMessage, LabelMessage, HideMessage);
             Settings = s;
             PromptCaching = promptCaching;
             Client = c;
@@ -43,17 +44,120 @@ namespace SysWeaver.AI
         /// </summary>
         public readonly List<MessageParam> ApiMessages = new List<MessageParam>();
 
+        #region Conversation messages
+
+        //  Hidden and shown messages change the conversation from the next turn on (HideWithinTurn is false): the thinking of a turn is signed against the conversation before it
+
+        readonly AiConversationMessages<MessageParam> Tracked;
+
+        static String TextOf(IEnumerable<ContentBlockParam> blocks)
+            => String.Join("\n", blocks.Select(x => x.TryPickText(out var t) ? t.Text : null).Where(x => x != null));
+
+        static String TextOf(ToolResultBlockParam r)
+        {
+            var c = r.Content;
+            if (c == null)
+                return "";
+            if (c.TryPickString(out var s))
+                return s ?? "";
+            if (c.TryPickBlocks(out var b))
+                return String.Join("\n", b.Select(x => x.TryPickTextBlockParam(out var t) ? t.Text : null).Where(x => x != null));
+            return "";
+        }
+
+        static List<ToolResultBlockParam> ResultsOf(IEnumerable<ContentBlockParam> blocks)
+            => blocks.Select(x => x.TryPickToolResult(out var r) ? r : null).Where(x => x != null).ToList();
+
+        static List<ToolUseBlockParam> CallsOf(IEnumerable<ContentBlockParam> blocks)
+            => blocks.Select(x => x.TryPickToolUse(out var r) ? r : null).Where(x => x != null).ToList();
+
+        static AiMessageInfo? DescribeMessage(MessageParam m)
+        {
+            var blocks = AnthropicModels.GetBlocks(m);
+            if (AnthropicModels.IsAssistant(m))
+            {
+                var calls = CallsOf(blocks);
+                var text = TextOf(blocks);
+                if (calls.Count <= 0)
+                    return new AiMessageInfo(AiMessageKind.Answer, null, text);
+                var callText = String.Join("\n", calls.Select(c => String.Concat(c.Name, " ", JsonSerializer.Serialize(c.Input))));
+                return new AiMessageInfo(text.Length > 0 ? AiMessageKind.Answer : AiMessageKind.ToolCall, String.Join(", ", calls.Select(c => c.Name)), text.Length > 0 ? String.Concat(text, "\n", callText) : callText);
+            }
+            var results = ResultsOf(blocks);
+            if (results.Count > 0)
+                return new AiMessageInfo(AiMessageKind.ToolResult, null, String.Join("\n", results.Select(TextOf)));
+            return new AiMessageInfo(AiMessageKind.User, null, TextOf(blocks));
+        }
+
+        /// <summary>
+        /// A tool result with a text before its content
+        /// </summary>
+        static ToolResultBlockParam Prefixed(ToolResultBlockParam r, String prefix)
+        {
+            var c = r.Content;
+            if ((c != null) && c.TryPickBlocks(out var b))
+            {
+                var nb = new List<Block>(b.Count + 1) { new TextBlockParam { Text = prefix } };
+                nb.AddRange(b);
+                return r with { Content = nb };
+            }
+            return r with { Content = String.Concat(prefix, " ", TextOf(r)) };
+        }
+
+        static MessageParam LabelMessage(MessageParam m, long id)
+        {
+            if (AnthropicModels.IsAssistant(m))
+                return m;
+            var blocks = AnthropicModels.GetBlocks(m);
+            var label = AiConversationMessage.IdText(id);
+            var results = ResultsOf(blocks);
+            if (results.Count > 0)
+                return new UserMessageParam { Content = blocks.Select(x => x.TryPickToolResult(out var r) ? (ContentBlockParam)Prefixed(r, label) : x).ToList() };
+            var nb = new List<ContentBlockParam>(blocks.Count + 1) { new TextBlockParam { Text = label } };
+            nb.AddRange(blocks);
+            return new UserMessageParam { Content = nb };
+        }
+
+        static MessageParam HideMessage(MessageParam m, long id, String text)
+        {
+            var blocks = AnthropicModels.GetBlocks(m);
+            if (AnthropicModels.IsAssistant(m))
+            {
+                //  (the calls keep their ids, so that their results still pair)
+                var input = new Dictionary<String, JsonElement> { { "hidden", JsonSerializer.SerializeToElement(text) } };
+                var nb = new List<ContentBlockParam> { new TextBlockParam { Text = text } };
+                nb.AddRange(CallsOf(blocks).Select(c => (ContentBlockParam)new ToolUseBlockParam { ID = c.ID, Name = c.Name, Input = input }));
+                return new AssistantMessageParam { Content = nb };
+            }
+            var label = String.Concat(AiConversationMessage.IdText(id), " ", text);
+            var results = ResultsOf(blocks);
+            if (results.Count > 0)
+                return new UserMessageParam { Content = results.Select(r => (ContentBlockParam)new ToolResultBlockParam { ToolUseID = r.ToolUseID, Content = label }).ToList() };
+            return new UserMessageParam { Content = new List<ContentBlockParam> { new TextBlockParam { Text = label } } };
+        }
+
+        #endregion//Conversation messages
+
         /// <summary>
         /// Get a function that builds each request of a turn (the system prompt and tools must not change during a turn)
         /// </summary>
-        Func<List<MessageParam>, MessageCreateParams> RequestBuilder(String systemPrompt)
+        /// <param name="systemPrompt">The system prompt</param>
+        /// <param name="conversation">True for the chat's conversation (ids inline, hidden messages replaced), false for a query</param>
+        Func<List<MessageParam>, MessageCreateParams> RequestBuilder(String systemPrompt, bool conversation = true)
         {
             var tools = GetTools().Select(AnthropicModels.GetTool).ToArray();
             var s = Settings;
             var temp = HaveTemperature ? Temperature : (float?)null;
             var cache = PromptCaching;
             var model = Model;
-            return h => AnthropicModels.BuildParams(model, s, systemPrompt, tools, AiCompletionToolChoices.Auto, temp, h, cache);
+            //  (the conversation as it is sent: ids inline, hidden messages replaced, hide changes applied at the first request of the turn)
+            var first = true;
+            return h =>
+            {
+                var mapped = conversation ? Tracked.Map(h, first) : h;
+                first = false;
+                return AnthropicModels.BuildParams(model, s, systemPrompt, tools, AiCompletionToolChoices.Auto, temp, mapped, cache);
+            };
         }
 
         /// <summary>
@@ -71,12 +175,12 @@ namespace SysWeaver.AI
         }
 
         /// <inheritdoc />
-        public override async Task<String> Query(String text, AiDebugMessage debug = null, Func<String, long, long, Task> onUsage = null, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData = null)
+        protected override async Task<String> QueryCore(String text, AiDebugMessage debug, Func<String, long, long, Task> onUsage, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData)
         {
             using var _a = Monitor?.Track(nameof(Query));
             var history = new List<MessageParam> { AnthropicModels.CreateUserMessage(text, extraData, null) };
             var sb = new StringBuilder();
-            var err = await AnthropicModels.Run(Client, Model, RequestBuilder(SystemPrompt), history,
+            var err = await AnthropicModels.Run(Client, Model, RequestBuilder(SystemPrompt, false), history,
                 calls => AiCalls(calls, null, debug, null),
                 null, Monitor, debug, onUsage, null, null, sb).ConfigureAwait(false);
             return err ?? sb.ToString();
@@ -87,7 +191,7 @@ namespace SysWeaver.AI
         {
             using var _a = Monitor?.Track(nameof(Complete));
             var messages = ApiMessages;
-            messages.Add(AnthropicModels.CreateUserMessage(text, null, from));
+            messages.Add(AnthropicModels.CreateUserMessage(UserText(text), null, from));
             var sb = new StringBuilder();
             var build = RequestBuilder(await UpdateSystemPrompt(request?.Session).ConfigureAwait(false));
             String err;
@@ -99,7 +203,7 @@ namespace SysWeaver.AI
             }
             finally
             {
-                AnthropicModels.StripThinking(messages);
+                AnthropicModels.StripThinking(messages, Tracked.Moved);
             }
             return err ?? sb.ToString();
         }
@@ -167,7 +271,7 @@ namespace SysWeaver.AI
                     if (output < ml)
                         messages.RemoveRange(output, ml - output);
                 }
-                AnthropicModels.StripThinking(messages);
+                AnthropicModels.StripThinking(messages, Tracked.Moved);
             }
             if (err != null)
                 return err;
@@ -177,7 +281,11 @@ namespace SysWeaver.AI
         }
 
         /// <inheritdoc />
-        public override void ClearApiMessages() => ApiMessages.Clear();
+        public override void ClearApiMessages()
+        {
+            ApiMessages.Clear();
+            ClearConversation();
+        }
 
         /// <inheritdoc />
         protected override void WriteConversation(Utf8JsonWriter writer)

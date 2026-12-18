@@ -33,6 +33,12 @@ namespace SysWeaver.AI
             => OnAiResponseCompleted?.Invoke(this, body, request);
 
         /// <inheritdoc />
+        public event Action<IAiChatSession, HttpServerRequest> OnCleared;
+
+        internal void InvokeCleared(HttpServerRequest request)
+            => OnCleared?.Invoke(this, request);
+
+        /// <inheritdoc />
         public String ThinkMessage { get; set; } ="🤔 thinking..";
 
         /// <summary>
@@ -55,10 +61,12 @@ namespace SysWeaver.AI
         /// <param name="chatLock">Optional lock used to limit the number of concurrent requests to the API</param>
         /// <param name="memory">Optional memory implementation</param>
         /// <param name="agentIcon">The filename of the agent icon (in the icon root), ex: "openai.svg"</param>
-        protected AiChatSessionBase(bool isPrivate, String model, bool haveTemperature, bool supportSystemRole, bool? supportParallelToolCalls, IAiToolCache toolCache, String joinAuth, String clearAuth, PerfMonitor monitor, AsyncLock chatLock, IAiMemory memory, String agentIcon)
+        /// <param name="optimizePrompt">True to minimize the user messages sent to the model (see <see cref="OptimizePrompt"/>)</param>
+        protected AiChatSessionBase(bool isPrivate, String model, bool haveTemperature, bool supportSystemRole, bool? supportParallelToolCalls, IAiToolCache toolCache, String joinAuth, String clearAuth, PerfMonitor monitor, AsyncLock chatLock, IAiMemory memory, String agentIcon, bool optimizePrompt)
             : base(model, haveTemperature, supportSystemRole, supportParallelToolCalls, toolCache, monitor, memory)
         {
             IsPrivate = isPrivate;
+            OptimizePrompt = optimizePrompt;
             ChatLock = chatLock;
             AgentName = model;
             var iconRoot = AiTools.IconRoot;
@@ -78,6 +86,11 @@ namespace SysWeaver.AI
             //  Register tools:
             AddCommand("tools", ListTools, null, "List all tools available to the AI");
             AddCommand("tool", HelpTool, "<tool name>", "Get information about a tool");
+            //  The model hides and shows messages of its conversation
+            var mt = AiMessageTools.Instance;
+            AddTool(mt, AiMessageTools.Method_HideMessage, "HideMessage", Monitor, "");
+            AddTool(mt, AiMessageTools.Method_ShowMessage, "ShowMessage", Monitor, "");
+            AddTool(mt, AiMessageTools.Method_ListMessages, "ListMessages", Monitor, "");
         }
 
 
@@ -431,7 +444,7 @@ namespace SysWeaver.AI
 
         /// <summary>
         /// The function used to format a user message.
-        /// Parameters are: session, user name, original message.
+        /// Parameters are: session, user name, the message (with the list of the attachments that aren't images after its text).
         /// </summary>
         public Func<HttpSession, String, String, String> FormatUserMessage { get; set; }
 
@@ -496,6 +509,12 @@ namespace SysWeaver.AI
                                     """;
 
         /// <summary>
+        /// If true, instructions about rest API calling is in the system prompt
+        /// </summary>
+        public bool IncludeRestApi = true;
+
+
+        /// <summary>
         /// Build the complete system prompt (user supplied prompt, memory and REST API instructions)
         /// </summary>
         /// <param name="s">The http session</param>
@@ -539,7 +558,8 @@ namespace SysWeaver.AI
                     }
                 }
             }
-            p = String.Concat(p, "\n\n", RestAPI.Replace("[ROOT]", StringTools.EscapeMD(s.SiteRoot)));
+            if (IncludeRestApi)
+                p = String.Concat(p, "\n\n", RestAPI.Replace("[ROOT]", StringTools.EscapeMD(s.SiteRoot)));
             return p;
         }
 
@@ -618,6 +638,52 @@ namespace SysWeaver.AI
         public bool AutoRemoveToolCalls { get; set; }
 
         /// <inheritdoc />
+        public bool OptimizePrompt { get; set; }
+
+        /// <summary>
+        /// The text of a user message as it is sent to the model: minimized when <see cref="OptimizePrompt"/> is set (<see cref="AiTools.MinimizePrompt(string)"/>)
+        /// </summary>
+        /// <param name="text">The text the user wrote</param>
+        /// <returns>The text to send</returns>
+        public String UserText(String text) => OptimizePrompt ? AiTools.MinimizePrompt(text) : text;
+
+        #endregion//Chat
+
+        #region Conversation messages
+
+        long ConversationIdCounter;
+
+        /// <summary>
+        /// Allocate the id of a conversation message
+        /// </summary>
+        internal long NextConversationId() => Interlocked.Increment(ref ConversationIdCounter);
+
+        volatile AiConversationMessage[] Conversation = [];
+
+        /// <summary>
+        /// The messages of the conversation as the model last got them (its last request), in order.
+        /// The model hides and shows them with the HideMessage and ShowMessage tools.
+        /// </summary>
+        public IReadOnlyList<AiConversationMessage> ConversationMessages => Conversation;
+
+        internal void SetConversation(List<AiConversationMessage> messages) => Conversation = messages.ToArray();
+
+        /// <summary>
+        /// Forget the conversation messages (call when the API messages are cleared)
+        /// </summary>
+        protected void ClearConversation() => Conversation = [];
+
+        /// <summary>
+        /// True if a hidden or shown message changes the next request of the running turn, false if it changes the requests from the next user message on.
+        /// APIs that validate the model's thinking against the conversation so far (signed thinking) must not change it within a turn.
+        /// </summary>
+        protected internal virtual bool HideWithinTurn => false;
+
+        #endregion//Conversation messages
+
+        #region Chat messages
+
+        /// <inheritdoc />
         public IReadOnlyList<String> JoinAuth { get; }
 
         /// <inheritdoc />
@@ -640,7 +706,7 @@ namespace SysWeaver.AI
         /// <returns>The new message id</returns>
         public long NextMsgId() => Interlocked.Increment(ref InternalMsgId);
 
-        #endregion//Chat
+        #endregion//Chat messages
 
         #region Properties
 
@@ -677,6 +743,8 @@ namespace SysWeaver.AI
         String IAiChatSession.ChatId { get => ChatId; set => ChatId = value; }
         void IAiChatSession.InvokeOnUserMessageBegin(String body, HttpServerRequest request) => InvokeOnUserMessageBegin(body, request);
         void IAiChatSession.InvokeAiResponseCompleted(String body, HttpServerRequest request) => InvokeAiResponseCompleted(body, request);
+        void IAiChatSession.InvokeCleared(HttpServerRequest request) => InvokeCleared(request);
+        IDisposable IAiChatSession.BeginTurn() => BeginTurn();
         ConcurrentDictionary<String, AiCommand> IAiChatSession.Commands => Commands;
         Task<String> IAiChatSession.BuildSystemPrompt(HttpSession s) => BuildSystemPrompt(s);
         void IAiChatSession.WriteConversation(Utf8JsonWriter writer) => WriteConversation(writer);

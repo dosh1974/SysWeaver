@@ -155,6 +155,7 @@ namespace SysWeaver.AI
             w.WriteEndArray();
             if (m.CanReason.HasValue)
                 w.WriteBoolean("thinking", m.CanReason.Value);
+            WritePricing(w, m);
             w.WriteEndObject();
         }
 
@@ -590,6 +591,8 @@ namespace SysWeaver.AI
         async Task<HttpRequestData> GoogleGenerateContent(HttpServerRequest r, String model, bool stream)
         {
             using var _ = PerfMon.Track(nameof(GoogleGenerateContent));
+            //  The caller is recorded as the last user of the model in the usage statistics
+            using var __ = AiUsageScope.Begin(r.Session?.Auth?.Username);
             AiCompletionRequest req;
             IAiService service;
             try

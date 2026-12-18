@@ -22,7 +22,7 @@ namespace SysWeaver.AI
         /// <param name="request">The request</param>
         /// <param name="onText">Optional callback with the accumulated text response whenever it changes (streaming is used if supplied)</param>
         /// <returns>The result</returns>
-        public override Task<AiCompletionResult> Complete(AiCompletionRequest request, Func<String, Task> onText = null)
+        protected override Task<AiCompletionResult> CompleteCore(AiCompletionRequest request, Func<String, Task> onText)
         {
             var model = String.IsNullOrEmpty(request.Model) ? DefaultChatModel : request.Model;
             var o = OpenAiModels.GetOptions(model);

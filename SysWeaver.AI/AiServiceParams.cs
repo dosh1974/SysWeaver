@@ -78,9 +78,28 @@ namespace SysWeaver.AI
         public AiReasoning DefaultReasoning = AiReasoning.Low;
 
         /// <summary>
+        /// If true, the text of the users' chat messages is minimized before it is sent to the model (fewer tokens, the chat shows what the user wrote).
+        /// A chat session can be created with another value.
+        /// </summary>
+        public bool OptimizePrompt = true;
+
+        /// <summary>
         /// Maximum number of concurrent chat requests at the same time
         /// </summary>
         public int MaxConcurrentChats = 32;
+
+        /// <summary>
+        /// The language models (chat, query and completion) that may be used, model id patterns ('*' matches any text, '?' one character, case is ignored),
+        /// ex: ["gpt-5*", "o3"]. Null or empty: every model that isn't in <see cref="BlockedModels"/>.
+        /// The other models aren't listed and can't be used (only the model pages of the AI models menu show them, marked as blocked).
+        /// </summary>
+        public String[] AllowedModels;
+
+        /// <summary>
+        /// The language models that may not be used, model id patterns ('*' matches any text, '?' one character, case is ignored),
+        /// ex: ["*-preview", "gpt-4*"]. Ignored when <see cref="AllowedModels"/> has any pattern.
+        /// </summary>
+        public String[] BlockedModels;
 
         #endregion//Chat
 
@@ -116,7 +135,32 @@ namespace SysWeaver.AI
         /// </summary>
         public int MaxConcurrentImages = 4;
 
+        /// <summary>
+        /// The image models (generation and editing) that may be used, by the services that make images: model id patterns ('*' matches any text,
+        /// '?' one character, case is ignored), ex: ["gpt-image-*"]. Null or empty: every image model that isn't in <see cref="BlockedImageModels"/>.
+        /// The other models aren't listed and can't be used (only the model pages of the AI models menu show them, marked as blocked).
+        /// </summary>
+        public String[] AllowedImageModels;
+
+        /// <summary>
+        /// The image models that may not be used, model id patterns ('*' matches any text, '?' one character, case is ignored), ex: ["dall-e-*"].
+        /// Ignored when <see cref="AllowedImageModels"/> has any pattern.
+        /// </summary>
+        public String[] BlockedImageModels;
+
         #endregion//Image
+
+
+        #region Model catalog
+
+        /// <summary>
+        /// How often (in hours) the service updates the AI model catalog (features and costs of the models) from the provider API,
+        /// the official documentation pages and models.dev. 0 or less to never update it (the embedded list is used as is).
+        /// A warning is reported when the embedded list is found to be out of date.
+        /// </summary>
+        public double ModelCatalogUpdateHours = 24;
+
+        #endregion//Model catalog
 
     }
 

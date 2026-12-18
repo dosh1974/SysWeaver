@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using SysWeaver.Net;
 
@@ -23,6 +24,79 @@ namespace SysWeaver.AI
     /// </summary>
     public abstract class AiQuerySessionBase : IAiQuerySession
     {
+        /// <summary>
+        /// The stop of the running turn (a chat's answer to a user message), null when none runs
+        /// </summary>
+        CancellationTokenSource Turn;
+
+        /// <summary>
+        /// The cancellation of the running turn (<see cref="CancellationToken.None"/> when none runs): the turn stops before its next round of
+        /// tool calls and while its text streams
+        /// </summary>
+        public CancellationToken TurnCancel
+        {
+            get
+            {
+                var t = Volatile.Read(ref Turn);
+                if (t == null)
+                    return CancellationToken.None;
+                try
+                {
+                    return t.Token;
+                }
+                catch (ObjectDisposedException)
+                {
+                    return CancellationToken.None;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Stop the running turn, if any (ex: the chat is cleared): it ends with an <see cref="OperationCanceledException"/> at its next round of
+        /// tool calls or streamed text (a tool that runs finishes first)
+        /// </summary>
+        public void CancelTurn()
+        {
+            try
+            {
+                Volatile.Read(ref Turn)?.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
+        /// <summary>
+        /// Start a turn: <see cref="TurnCancel"/> is its cancellation until the returned object is disposed
+        /// </summary>
+        /// <returns>Dispose it when the turn ends</returns>
+        internal IDisposable BeginTurn()
+        {
+            var t = new CancellationTokenSource();
+            Interlocked.Exchange(ref Turn, t)?.Dispose();
+            return new TurnEnd(this, t);
+        }
+
+        sealed class TurnEnd : IDisposable
+        {
+            public TurnEnd(AiQuerySessionBase session, CancellationTokenSource turn)
+            {
+                Session = session;
+                Turn = turn;
+            }
+            readonly AiQuerySessionBase Session;
+            CancellationTokenSource Turn;
+
+            public void Dispose()
+            {
+                var t = Interlocked.Exchange(ref Turn, null);
+                if (t == null)
+                    return;
+                Interlocked.CompareExchange(ref Session.Turn, null, t);
+                t.Dispose();
+            }
+        }
+
         /// <summary>
         /// Create a session
         /// </summary>
@@ -264,6 +338,11 @@ namespace SysWeaver.AI
             var tcl = calls.Count;
             if (tcl <= 0)
                 return [];
+            //  (a stopped turn calls no more tools)
+            TurnCancel.ThrowIfCancellationRequested();
+            //  The chat tools find their session in the request (a turn that didn't stream its answer has no tool context yet)
+            if ((request != null) && (this is AiChatSessionBase cs) && (!request.Properties.ContainsKey(OpenAiToolExt.RequestAiToolContext)))
+                request.Properties[OpenAiToolExt.RequestAiToolContext] = new AiToolContext(cs, new StringBuilder(), null, null);
             debugMsg?.StartBatch();
             ConcurrentDictionary<String, int> icons = new (StringComparer.Ordinal);
             Task<AiCallInstance>[] tasks = new Task<AiCallInstance>[tcl];
@@ -297,6 +376,8 @@ namespace SysWeaver.AI
             }
             onToolCalls?.Invoke(sb.ToString());
             await Task.WhenAll(tasks).ConfigureAwait(false);
+            //  (a turn stopped while its tools ran doesn't send their results on)
+            TurnCancel.ThrowIfCancellationRequested();
             var ret = new String[tcl];
             for (int i = 0; i < tcl; ++i)
             {
@@ -320,7 +401,46 @@ namespace SysWeaver.AI
         /// <param name="onUsage">An optional function to call when token in/out usage is changed</param>
         /// <param name="extraData">optional attachements</param>
         /// <returns>The Ai response, typically MD encoded text</returns>
-        public abstract Task<String> Query(String text, AiDebugMessage debug = null, Func<String, long, long, Task> onUsage = null, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData = null);
+        public Task<String> Query(String text, AiDebugMessage debug = null, Func<String, long, long, Task> onUsage = null, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData = null)
+        {
+            var service = UsageService;
+            if (service == null)
+                return QueryCore(text, debug, onUsage, extraData);
+            return QueryRecorded(service, text, debug, onUsage, extraData);
+        }
+
+        /// <summary>
+        /// Perform a query and record its usage in <see cref="AiModelUsage"/>
+        /// </summary>
+        async Task<String> QueryRecorded(String service, String text, AiDebugMessage debug, Func<String, long, long, Task> onUsage, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData)
+        {
+            using var scope = AiUsageScope.BeginRecording();
+            long reportedCached = 0;
+            return await QueryCore(text, debug, async (model, inputCount, outputCount) =>
+            {
+                var cached = scope.CachedTokens;
+                AiModelUsage.RecordTokens(service, Model ?? model, inputCount, cached - reportedCached, outputCount, scope.User);
+                reportedCached = cached;
+                if (onUsage != null)
+                    await onUsage(model, inputCount, outputCount).ConfigureAwait(false);
+            }, extraData).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Perform a query (the query is not added to any conversation history), the API specific part of <see cref="Query"/>
+        /// </summary>
+        /// <param name="text">The query text</param>
+        /// <param name="debug">An optional obejct used to track tool calls etc</param>
+        /// <param name="onUsage">An optional function to call when token in/out usage is changed</param>
+        /// <param name="extraData">optional attachements</param>
+        /// <returns>The Ai response, typically MD encoded text</returns>
+        protected abstract Task<String> QueryCore(String text, AiDebugMessage debug, Func<String, long, long, Task> onUsage, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData);
+
+        /// <summary>
+        /// The name of the AI service whose usage statistics (<see cref="AiModelUsage"/>) the queries of this session are recorded in, null to not record them.
+        /// Set by <see cref="AiServiceBase"/> for every query session it gives out; null for a session used inside a call that records the usage itself.
+        /// </summary>
+        public String UsageService { get; internal set; }
 
     }
 

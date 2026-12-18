@@ -98,14 +98,73 @@
     }
 
     /**
+     * Json with comments made plain: line comments (//), block comments and the commas before a closing } or ] are removed (outside strings).
+     * @param {string} text - The json with comments.
+     * @returns {string} The plain json.
+     */
+    function StripJsonComments(text) {
+        let out = "";
+        const n = text.length;
+        for (let i = 0; i < n; ++i) {
+            const c = text[i];
+            if (c === "\"") {
+                //  A string: copied as it is (escapes included)
+                let j = i + 1;
+                while (j < n && text[j] !== "\"")
+                    j += text[j] === "\\" ? 2 : 1;
+                out += text.substring(i, j + 1);
+                i = j;
+            }
+            else if (c === "/" && text[i + 1] === "/") {
+                while (i < n && text[i] !== "\n")
+                    ++i;
+                out += "\n";
+            }
+            else if (c === "/" && text[i + 1] === "*") {
+                const end = text.indexOf("*/", i + 2);
+                i = end < 0 ? n : end + 1;
+                out += " ";
+            }
+            else if (c === "}" || c === "]") {
+                //  A comma before it (white space between) is a trailing comma: dropped
+                let k = out.length - 1;
+                while (k >= 0 && (out[k] === " " || out[k] === "\t" || out[k] === "\n" || out[k] === "\r"))
+                    --k;
+                if (k >= 0 && out[k] === ",")
+                    out = out.substring(0, k) + out.substring(k + 1);
+                out += c;
+            }
+            else
+                out += c;
+        }
+        return out;
+    }
+
+    /**
      * Parse a text into the root nodes of the tree.
      * @param {string} text - The text.
      * @param {string} kind - "json" or "xml".
      * @returns {object[]} The root nodes.
      */
     function Parse(text, kind) {
-        if (kind === "json")
-            return [FromJson(JSON.parse(text.charCodeAt(0) === 0xfeff ? text.substring(1) : text), null, null)];
+        if (kind === "json") {
+            if (text.charCodeAt(0) === 0xfeff)
+                text = text.substring(1);
+            let v;
+            try {
+                v = JSON.parse(text);
+            }
+            catch (e) {
+                //  Json with comments and trailing commas (ex: config files, .sound.json): read it without them, else the first error
+                try {
+                    v = JSON.parse(StripJsonComments(text));
+                }
+                catch {
+                    throw e;
+                }
+            }
+            return [FromJson(v, null, null)];
+        }
         const doc = new DOMParser().parseFromString(text, "application/xml");
         const err = doc.getElementsByTagName("parsererror")[0];
         if (err)

@@ -784,11 +784,13 @@ namespace SysWeaver.AI
         internal async Task<String> Run(Func<Task<String>> getSystemPrompt, List<LlamaSharpMessage> history, Func<AiTool[]> getTools, float temperature,
             Func<IReadOnlyList<AiFunctionCall>, Task<String[]>> exec,
             AsyncLock chatLock, PerfMonitor monitor, AiDebugMessage debug, Func<String, long, long, Task> onUsage,
-            Func<String, Task> onText, Func<Task> afterTools, StringBuilder text)
+            Func<String, Task> onText, Func<Task> afterTools, StringBuilder text,
+            Func<List<LlamaSharpMessage>, bool, List<LlamaSharpMessage>> map = null)
         {
             long totalIn = 0;
             long totalOut = 0;
             int toolRounds = 0;
+            bool first = true;
             String prevSig = null;
             int repeats = 0;
             var llm = Llm;
@@ -805,7 +807,10 @@ namespace SysWeaver.AI
                         text.Append(v);
                         return onText(text.ToString());
                     };
-                    var r = await Infer(systemPrompt, tools, history, temperature, llm.MaxTokens, chatLock, monitor, onVisible, default).ConfigureAwait(false);
+                    //  (a chat's conversation as it is processed: ids inline, hidden messages replaced)
+                    var sent = map == null ? history : map(history, first);
+                    first = false;
+                    var r = await Infer(systemPrompt, tools, sent, temperature, llm.MaxTokens, chatLock, monitor, onVisible, default).ConfigureAwait(false);
                     if (r.Error != null)
                         return r.Error;
                     totalIn += r.PromptTokens;

@@ -29,7 +29,8 @@ The Anthropic provider for [SysWeaver.AI](../SysWeaver.AI/README.md), built on t
   - tool choice (auto / none / any), streaming (`onText`), max tokens, temperature and reasoning
   - the thinking blocks of a response are returned in `AiCompletionToolCall.Signature` and replayed in the original order
 - Automatic prompt caching (`PromptCaching`, on by default), with cached input tokens reported in `AiCompletionResult.CachedTokens`
-- LLM model table (*Debug / AI / Models / LLM* menu, for the `Admin` and `Ops` roles; the other providers list theirs under *Data / AI models*) and debug APIs (chat, token counting)
+- Debug APIs (chat, token counting); its models are listed with those of the other AI services on the model pages of `AiModelsService` (*Data / AI models*, see [SysWeaver.AI](../SysWeaver.AI/README.md))
+- AI model catalog updates: the Models API capabilities (image and PDF input, thinking, effort levels, structured outputs, batch, server tools) and [`AnthropicModelDocs`](AnthropicModelDocs.cs), which reads the markdown documentation (`platform.claude.com/docs/en/about-claude/models/overview.md`, every model page and `pricing.md`, also the retired models and the prompt length tiers); the model pages and the compiled list download are those of `AiModelsService` (see [SysWeaver.AI](../SysWeaver.AI/README.md))
 - Configurable endpoint, network timeout, retries and concurrency limit for chats
 
 ## Key components

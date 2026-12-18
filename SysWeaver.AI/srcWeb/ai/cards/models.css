@@ -1,0 +1,12 @@
+/*
+ * ai/cards/models.css - styles of the card templates in models.html (loaded by Sw.Table with them, explore/README "Card templates").
+ */
+
+/* A blocked AI model: its card is graded danger by the Blocked flag (data-level="${Blocked}" data-danger="1"), so it gets a red frame
+   (over the accent outline of a used model) and a red tint, next to its "Blocked" badge and text */
+.sw-table-carditem > .ai-model-card[data-sw-level="danger"],
+.sw-table-carditem.sw-table-mark > .ai-model-card[data-sw-level="danger"] {
+    border-color: var(--sw-danger);
+    box-shadow: 0 0 0 2px var(--sw-danger);
+    background: color-mix(in oklab, var(--sw-danger) 7%, var(--sw-surface));
+}

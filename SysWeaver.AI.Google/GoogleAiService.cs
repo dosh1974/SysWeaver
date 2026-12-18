@@ -105,23 +105,23 @@ namespace SysWeaver.AI
         /// <param name="clearAuth">Auth required to clear the chat session</param>
         /// <param name="defaultTools">true to add some default tools for the AI to use</param>
         /// <param name="memory">An optional memory implementation </param>
+        /// <param name="optimizePrompt">True to minimize the users' messages sent to the model, false not to, null for the service's <see cref="AiServiceBase.OptimizePrompt"/></param>
         /// <returns>A new chat session</returns>
-        public GoogleChatSession CreateChatSession(bool isPrivate, GoogleSessionParams p = null, String joinAuth = "", String clearAuth = "Admin", bool defaultTools = true, IAiMemory memory = null)
+        public GoogleChatSession CreateChatSession(bool isPrivate, GoogleSessionParams p = null, String joinAuth = "", String clearAuth = "Admin", bool defaultTools = true, IAiMemory memory = null, bool? optimizePrompt = null)
         {
             p = p ?? new GoogleSessionParams();
-            if (String.IsNullOrEmpty(p.Model))
-                p.Model = DefaultChatModel;
+            p.Model = ValidateModel(p.Model);
             p.Tier = p.Tier ?? DefaultTier;
             p.Reasoning = p.Reasoning ?? DefaultReasoning;
-            var s = new GoogleChatSession(isPrivate, Client, p, this, joinAuth, clearAuth, PerfMon, ChatLock, memory);
+            var s = new GoogleChatSession(isPrivate, Client, p, this, joinAuth, clearAuth, PerfMon, ChatLock, memory, optimizePrompt ?? OptimizePrompt);
             if (defaultTools)
                 AddDefaultTools(s);
             return s;
         }
 
         /// <inheritdoc />
-        protected override IAiChatSession CreateAiChatSession(bool isPrivate, AiSessionParams p, String joinAuth, String clearAuth, bool defaultTools, IAiMemory memory)
-            => CreateChatSession(isPrivate, GoogleSessionParams.From(p), joinAuth, clearAuth, defaultTools, memory);
+        protected override IAiChatSession CreateAiChatSession(bool isPrivate, AiSessionParams p, String joinAuth, String clearAuth, bool defaultTools, IAiMemory memory, bool? optimizePrompt)
+            => CreateChatSession(isPrivate, GoogleSessionParams.From(p), joinAuth, clearAuth, defaultTools, memory, optimizePrompt);
 
         /// <summary>
         /// Create a query session (supporting SystemPrompt, tools etc)
@@ -131,11 +131,10 @@ namespace SysWeaver.AI
         public GoogleQuerySession CreateQuerySession(GoogleSessionParams p = null)
         {
             p = p ?? new GoogleSessionParams();
-            if (String.IsNullOrEmpty(p.Model))
-                p.Model = DefaultChatModel;
+            p.Model = ValidateModel(p.Model);
             p.Tier = p.Tier ?? DefaultTier;
             p.Reasoning = p.Reasoning ?? DefaultReasoning;
-            return new GoogleQuerySession(Client, p, this, PerfMon);
+            return RecordUsage(new GoogleQuerySession(Client, p, this, PerfMon));
         }
 
         /// <summary>
@@ -165,7 +164,7 @@ namespace SysWeaver.AI
         {
             GenerateContentResponse r;
             using (var _ = await (ChatLock?.Lock() ?? AsyncLock.NoLock).ConfigureAwait(false))
-                r = await Client.Models.GenerateContentAsync(DefaultChatModel, prompt).ConfigureAwait(false);
+                r = await Client.Models.GenerateContentAsync(ValidateModel(null), prompt).ConfigureAwait(false);
             var br = r.PromptFeedback?.BlockReason;
             if (br != null)
                 throw new Exception("Model refused to complete: " + br.Value);
@@ -192,37 +191,12 @@ namespace SysWeaver.AI
         [WebApiAuth(Roles.Debug)]
         public async Task<int> TokenCount(String text)
         {
-            var r = await Client.Models.CountTokensAsync(DefaultChatModel, text).ConfigureAwait(false);
+            var r = await Client.Models.CountTokensAsync(ValidateModel(null), text).ConfigureAwait(false);
             return r.TotalTokens ?? 0;
         }
 
 
         #endregion//Debug
 
-        #region DEBUG
-
-        /// <summary>
-        /// Get a table with all available LLM models
-        /// </summary>
-        /// <param name="req"></param>
-        /// <returns></returns>
-        [WebApi]
-        [WebApiAuth(Roles.AdminOps)]
-        [WebMenuTable(null, "Data/AiModels/Llm" + ServiceName, ServiceName + " LLM models", "All available LLM models from this " + ServiceName + " service")]
-        public async Task<TypedTableData<AiLlmModel>> GetLlmModelTable(TableDataRequest req)
-            => TableDataTools.GetTyped(req, await GetLlmModels().ConfigureAwait(false), ServiceName + " LLM models");
-
-        /// <summary>
-        /// Get a table with all available image models
-        /// </summary>
-        /// <param name="req"></param>
-        /// <returns></returns>
-        [WebApi]
-        [WebApiAuth(Roles.AdminOps)]
-        [WebMenuTable(null, "Data/AiModels/Image" + ServiceName, ServiceName + " image models", "All available image models from this " + ServiceName + " service")]
-        public async Task<TypedTableData<AiImageModel>> GetImageModelTable(TableDataRequest req)
-            => TableDataTools.GetTyped(req, await GetImageModels().ConfigureAwait(false), ServiceName + " image models");
-
-        #endregion//DEBUG
     }
 }

@@ -2,48 +2,111 @@
 <html lang="en" xmlns="http://www.w3.org/1999/xhtml">
 <head>
     <meta charset="utf-8" />
-    <meta name="sw-card-css" content="none" />
     <!-- SwWeb:no-framework (not a page: card templates for Sw.Table, explore/README "Card templates") -->
     <title data-translation_context="Browser tab title of a file that only holds the card templates of the AI model tables, never shown to a user">AI model cards</title>
 </head>
 <body>
-    <!-- AiLlmModel (GetLlmModelTable), cards by default -->
+    <!--
+        AiLlmModelEntry (AiModelsService.GetLlmModelTable), cards by default.
+        The tile shows the logo of the provider (Icon, a sparkle when the service has none).
+        A model that has been used (Used) gets the "Used" badge, the usage figures and facts (.sw-when-on), and the accent outline of a marked row.
+        A model that the service doesn't allow (Blocked) grades the card as danger (data-level="${Blocked}" data-danger="1"): a red frame and tint (models.css), a "Blocked" badge and a red line.
+    -->
     <template id="llm">
-        <article class="sw-card sw-card-rich sw-tone-4">
+        <article class="sw-card sw-card-rich sw-tone-4 ai-model-card" data-on="${Used}">
             <header class="sw-card-lead">
-                <span class="sw-card-tile"><i data-sw-icon="sparkle"></i></span>
+                <span class="sw-card-tile sw-card-pic" data-v="${Icon}" inert aria-hidden="true"><span class="sw-if-empty"><i data-sw-icon="sparkle"></i></span>${+Icon}</span>
                 <div class="sw-card-lead-text">
                     <h3>${Id}</h3>
-                    <div class="sw-card-sub">${Owner}</div>
+                    <div class="sw-card-sub">${Service}</div>
                 </div>
+                <span data-sw-match="${Used}"><span data-when="True,true" class="sw-badge sw-ok"><span data-translation_context="Badge on the card of an AI model: the model has been used since the server started">Used</span></span></span>
+                <span class="sw-badge sw-error sw-when-danger" data-level="${Blocked}" data-danger="1"><span data-translation_context="Badge on the card of an AI model: the AI service doesn't allow the model (its allowed / blocked model lists), so it can't be used">Blocked</span></span>
             </header>
+            <p class="sw-card-text sw-card-error sw-when-danger" data-translation_context="Text on the card of a blocked AI model: the AI service's allowed / blocked model lists don't allow it">Blocked by the model lists of the AI service: it isn't listed anywhere else and can't be used.</p>
             <div class="sw-card-text">${-Description}</div>
-            <dl class="sw-card-figures">
-                <div class="sw-card-figure"><dt data-translation_context="Label under a big number on the card of an AI language model: the most tokens it takes as input">Input tokens</dt><dd>${+InputTokenLimit}</dd></div>
-                <div class="sw-card-figure"><dt data-translation_context="Label under a big number on the card of an AI language model: the most tokens it can output">Output tokens</dt><dd>${+OutputTokenLimit}</dd></div>
+            <div class="sw-card-tags">${+Features}</div>
+            <dl class="sw-card-figures sw-when-on">
+                <div class="sw-card-figure"><dt data-translation_context="Label under a big number on the card of an AI language model: the estimated money spent on it in US dollars since the server started">Spend</dt><dd>${+Spend}</dd></div>
+                <div class="sw-card-figure"><dt data-translation_context="Label under a big number on the card of an AI language model: the number of requests made to it since the server started">Requests</dt><dd>${+Requests}</dd></div>
+                <div class="sw-card-figure"><dt data-translation_context="Label under a big number on the card of an AI language model: when it was last used">Last used</dt><dd>${+LastUsed}</dd></div>
             </dl>
-            <dl class="sw-facts">
+            <dl class="sw-facts sw-card-facts-wide" data-on="${Used}">
+                <div class="sw-when-on"><dt data-translation_context="Label on the card of an AI language model: the number of input tokens sent to it since the server started">Input tokens used</dt><dd>${+InputTokens}</dd></div>
+                <div class="sw-when-on"><dt data-translation_context="Label on the card of an AI language model: the number of input tokens that were read from the provider's prompt cache since the server started">Cached tokens used</dt><dd>${+CachedTokens}</dd></div>
+                <div class="sw-when-on"><dt data-translation_context="Label on the card of an AI language model: the number of output tokens it made since the server started">Output tokens used</dt><dd>${+OutputTokens}</dd></div>
+                <div class="sw-when-on"><dt data-translation_context="Label on the card of an AI language model: the name of the user that last used it">Last user</dt><dd>${LastUser}</dd></div>
                 <div><dt data-translation_context="Label on the card of an AI language model: its display name">Name</dt><dd>${Name}</dd></div>
-                <div><dt data-translation_context="Label on the card of an AI language model: if the model can reason (think in steps)">Can reason</dt><dd data-on="${CanReason}"><span class="sw-when-on" data-translation_context="Value on the card of an AI language model: it can reason">Yes</span><span class="sw-when-off" data-translation_context="Value on the card of an AI language model: it can not reason">No</span></dd></div>
-                <div><dt data-translation_context="Label on the card of an AI language model: when the model was created">Created</dt><dd>${+Created}</dd></div>
+                <div><dt data-translation_context="Label on the card of an AI language model: the reasoning effort levels it accepts, ex: low, medium, high">Reasoning efforts</dt><dd>${ReasoningEfforts}</dd></div>
+                <div><dt data-translation_context="Label on the card of an AI language model: the most tokens it takes as input">Input token limit</dt><dd>${+InputTokenLimit}</dd></div>
+                <div><dt data-translation_context="Label on the card of an AI language model: the most tokens it can output">Output token limit</dt><dd>${+OutputTokenLimit}</dd></div>
+                <div><dt data-translation_context="Label on the card of an AI language model: what one reference request (10,000 input, 100,000 cached input and 1,000 output tokens) costs in US dollars, a single number to compare models by">Reference cost</dt><dd>${+ReferenceCost}</dd></div>
+                <div><dt data-translation_context="Label on the card of an AI language model: the price in US dollars per million input tokens">Input cost / 1M tokens</dt><dd>${+InputCost}</dd></div>
+                <div><dt data-translation_context="Label on the card of an AI language model: the price in US dollars per million output tokens">Output cost / 1M tokens</dt><dd>${+OutputCost}</dd></div>
+                <div><dt data-translation_context="Label on the card of an AI language model: the price in US dollars per million cached input tokens">Cached cost / 1M tokens</dt><dd>${+CachedInputCost}</dd></div>
             </dl>
         </article>
     </template>
 
-    <!-- AiImageModel and AiImageEditModel (GetImageModelTable), table by default -->
-    <template id="image">
-        <article class="sw-card sw-card-rich sw-tone-5">
+    <!--
+        AiModelCatalogEntry (AiModelsService.GetModelCatalogTable, the AI model catalog), table by default.
+        A model that an AI service of its provider doesn't allow (Blocked) grades the card as danger: a red tone, a "Blocked" badge and a red line naming the services (BlockedBy).
+    -->
+    <template id="info">
+        <article class="sw-card sw-card-rich sw-tone-3 ai-model-card">
             <header class="sw-card-lead">
-                <span class="sw-card-tile"><i data-sw-icon="image"></i></span>
+                <span class="sw-card-tile"><i data-sw-icon="sparkle"></i></span>
                 <div class="sw-card-lead-text">
                     <h3>${Id}</h3>
-                    <div class="sw-card-sub">${Owner}</div>
+                    <div class="sw-card-sub">${Provider}</div>
                 </div>
+                <span class="sw-badge sw-error sw-when-danger" data-level="${Blocked}" data-danger="1"><span data-translation_context="Badge on the card of an AI model: the AI service doesn't allow the model (its allowed / blocked model lists), so it can't be used">Blocked</span></span>
             </header>
-            <div class="sw-card-text">${-Description}</div>
+            <p class="sw-card-text sw-card-error sw-when-danger"><span data-translation_context="Text on the card of an AI model in the model catalog, followed by the names of the AI services that don't allow the model">Blocked by:</span> ${BlockedBy}</p>
+            <div class="sw-card-tags">${+Features}</div>
+            <dl class="sw-card-figures">
+                <div class="sw-card-figure"><dt data-translation_context="Label under a big number on the card of an AI model: what one reference request (10,000 input, 100,000 cached input and 1,000 output tokens) costs in US dollars, a single number to compare models by">Reference cost</dt><dd>${+ReferenceCost}</dd></div>
+                <div class="sw-card-figure"><dt data-translation_context="Label under a big number on the card of an AI model: the price in US dollars per million input tokens">Input / 1M tokens</dt><dd>${+InputCost}</dd></div>
+                <div class="sw-card-figure"><dt data-translation_context="Label under a big number on the card of an AI model: the price in US dollars per million output tokens">Output / 1M tokens</dt><dd>${+OutputCost}</dd></div>
+            </dl>
             <dl class="sw-facts">
+                <div><dt data-translation_context="Label on the card of an AI model: its display name">Name</dt><dd>${Name}</dd></div>
+                <div><dt data-translation_context="Label on the card of an AI model: the reasoning effort levels it accepts, ex: low, medium, high">Reasoning efforts</dt><dd>${ReasoningEfforts}</dd></div>
+                <div><dt data-translation_context="Label on the card of an AI model: the most tokens it takes as input">Input token limit</dt><dd>${+InputTokenLimit}</dd></div>
+                <div><dt data-translation_context="Label on the card of an AI model: the most tokens it can output">Output token limit</dt><dd>${+OutputTokenLimit}</dd></div>
+                <div><dt data-translation_context="Label on the card of an AI model: the price in US dollars per million cached input tokens">Cached / 1M tokens</dt><dd>${+CachedInputCost}</dd></div>
+            </dl>
+        </article>
+    </template>
+
+    <!--
+        AiImageModelEntry (AiModelsService.GetImageModelTable), table by default.
+        The tile shows the logo of the provider (Icon, an image icon when the service has none).
+        A model that has been used (Used) gets the "Used" badge, the usage figures and last user (.sw-when-on), and the accent outline of a marked row.
+        A model that the service doesn't allow (Blocked) grades the card as danger: a red tone, a "Blocked" badge and a red line.
+    -->
+    <template id="image">
+        <article class="sw-card sw-card-rich sw-tone-5 ai-model-card" data-on="${Used}">
+            <header class="sw-card-lead">
+                <span class="sw-card-tile sw-card-pic" data-v="${Icon}" inert aria-hidden="true"><span class="sw-if-empty"><i data-sw-icon="image"></i></span>${+Icon}</span>
+                <div class="sw-card-lead-text">
+                    <h3>${Id}</h3>
+                    <div class="sw-card-sub">${Service}</div>
+                </div>
+                <span data-sw-match="${Used}"><span data-when="True,true" class="sw-badge sw-ok"><span data-translation_context="Badge on the card of an AI model: the model has been used since the server started">Used</span></span></span>
+                <span class="sw-badge sw-error sw-when-danger" data-level="${Blocked}" data-danger="1"><span data-translation_context="Badge on the card of an AI model: the AI service doesn't allow the model (its allowed / blocked model lists), so it can't be used">Blocked</span></span>
+            </header>
+            <p class="sw-card-text sw-card-error sw-when-danger" data-translation_context="Text on the card of a blocked AI model: the AI service's allowed / blocked model lists don't allow it">Blocked by the model lists of the AI service: it isn't listed anywhere else and can't be used.</p>
+            <div class="sw-card-text">${-Description}</div>
+            <dl class="sw-card-figures sw-when-on">
+                <div class="sw-card-figure"><dt data-translation_context="Label under a big number on the card of an AI image model: the number of images it made since the server started">Images</dt><dd>${+Images}</dd></div>
+                <div class="sw-card-figure"><dt data-translation_context="Label under a big number on the card of an AI image model: when it was last used">Last used</dt><dd>${+LastUsed}</dd></div>
+            </dl>
+            <dl class="sw-facts" data-on="${Used}">
                 <div><dt data-translation_context="Label on the card of an AI image model: its display name">Name</dt><dd>${Name}</dd></div>
-                <div><dt data-translation_context="Label on the card of an AI image model: when the model was created">Created</dt><dd>${+Created}</dd></div>
+                <div><dt data-translation_context="Label on the card of an AI image model: if it can edit an image (image to image)">Can edit</dt><dd data-on="${CanEdit}"><span class="sw-when-on" data-translation_context="Value on the card of an AI image model: it can edit images">Yes</span><span class="sw-when-off" data-translation_context="Value on the card of an AI image model: it can not edit images">No</span></dd></div>
+                <div><dt data-translation_context="Label on the card of an AI image model: the organization that owns it">Owner</dt><dd>${Owner}</dd></div>
+                <div class="sw-when-on"><dt data-translation_context="Label on the card of an AI image model: the name of the user that last used it">Last user</dt><dd>${LastUser}</dd></div>
             </dl>
         </article>
     </template>

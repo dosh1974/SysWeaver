@@ -1,0 +1,2223 @@
+{
+  "claude-fable-5": {
+    "Provider": "anthropic",
+    "Name": "Claude Fable 5",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,batch",
+    "ReasoningEfforts": "low,medium,high,xhigh,max",
+    "InputTokenLimit": 1000000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 10,
+      "Output": 50,
+      "CachedInput": 1,
+      "CacheWrite": 12.5,
+      "CacheWriteLong": 20
+    }
+  },
+  "claude-fable-5-1": {
+    "Provider": "anthropic",
+    "Name": "Claude Fable 5.1",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,batch",
+    "ReasoningEfforts": "low,medium,high,xhigh,max",
+    "InputTokenLimit": 1000000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 10,
+      "Output": 50,
+      "CachedInput": 0.25,
+      "CacheWrite": 12.5,
+      "CacheWriteLong": 20
+    }
+  },
+  "claude-fable-5-2": {
+    "Provider": "anthropic",
+    "Name": "Claude Fable 5.2",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,batch",
+    "ReasoningEfforts": "low,medium,high,xhigh,max",
+    "InputTokenLimit": 1000000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 8,
+      "Output": 40,
+      "CachedInput": 0.2,
+      "CacheWrite": 10,
+      "CacheWriteLong": 16
+    }
+  },
+  "claude-haiku-4-5": {
+    "Provider": "anthropic",
+    "Name": "Claude Haiku 4.5",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,batch",
+    "InputTokenLimit": 200000,
+    "OutputTokenLimit": 64000,
+    "Costs": {
+      "Input": 1,
+      "Output": 5,
+      "CachedInput": 0.1,
+      "CacheWrite": 1.25,
+      "CacheWriteLong": 2
+    }
+  },
+  "claude-haiku-4-5-20251001": {
+    "Provider": "anthropic",
+    "Name": "Claude Haiku 4.5",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,batch",
+    "InputTokenLimit": 200000,
+    "OutputTokenLimit": 64000,
+    "Costs": {
+      "Input": 1,
+      "Output": 5,
+      "CachedInput": 0.1,
+      "CacheWrite": 1.25,
+      "CacheWriteLong": 2
+    }
+  },
+  "claude-haiku-5-5": {
+    "Provider": "anthropic",
+    "Name": "Claude Haiku 5.5",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,batch",
+    "ReasoningEfforts": "low,medium,high,xhigh,max",
+    "InputTokenLimit": 1000000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 0.1,
+      "Output": 0.5,
+      "CachedInput": 0.01,
+      "CacheWrite": 0.125,
+      "CacheWriteLong": 0.2,
+      "LongContextAbove": 100000,
+      "LongInput": 0.5,
+      "LongOutput": 2.5,
+      "LongCachedInput": 0.05
+    }
+  },
+  "claude-mythos-5": {
+    "Provider": "anthropic",
+    "Name": "Claude Mythos 5",
+    "Features": "text,image,pdf,text-out,reasoning,tools,caching,batch",
+    "ReasoningEfforts": "low,medium,high,xhigh,max",
+    "InputTokenLimit": 1000000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 10,
+      "Output": 50,
+      "CachedInput": 1,
+      "CacheWrite": 12.5,
+      "CacheWriteLong": 20
+    }
+  },
+  "claude-mythos-5-1": {
+    "Provider": "anthropic",
+    "Name": "Claude Mythos 5.1",
+    "Features": "text,image,pdf,text-out,reasoning,tools,caching,batch",
+    "ReasoningEfforts": "low,medium,high,xhigh,max",
+    "InputTokenLimit": 1000000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 10,
+      "Output": 50,
+      "CachedInput": 0.25,
+      "CacheWrite": 12.5,
+      "CacheWriteLong": 20
+    }
+  },
+  "claude-mythos-5-2": {
+    "Provider": "anthropic",
+    "Name": "Claude Mythos 5.2",
+    "Features": "text,image,pdf,text-out,reasoning,tools,caching,batch",
+    "ReasoningEfforts": "low,medium,high,xhigh,max",
+    "InputTokenLimit": 1000000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 8,
+      "Output": 40,
+      "CachedInput": 0.2,
+      "CacheWrite": 10,
+      "CacheWriteLong": 16
+    }
+  },
+  "claude-opus-4": {
+    "Provider": "anthropic",
+    "Name": "Claude Opus 4",
+    "Features": "text,image,pdf,text-out,tools,caching,batch,deprecated",
+    "Costs": {
+      "Input": 15,
+      "Output": 75,
+      "CachedInput": 1.5,
+      "CacheWrite": 18.75,
+      "CacheWriteLong": 30
+    }
+  },
+  "claude-opus-4-1": {
+    "Provider": "anthropic",
+    "Name": "Claude Opus 4.1",
+    "Features": "text,image,pdf,text-out,tools,caching,batch,deprecated",
+    "Costs": {
+      "Input": 15,
+      "Output": 75,
+      "CachedInput": 1.5,
+      "CacheWrite": 18.75,
+      "CacheWriteLong": 30
+    }
+  },
+  "claude-opus-4-5": {
+    "Provider": "anthropic",
+    "Name": "Claude Opus 4.5",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,batch,deprecated",
+    "ReasoningEfforts": "low,medium,high",
+    "InputTokenLimit": 200000,
+    "OutputTokenLimit": 64000,
+    "Costs": {
+      "Input": 5,
+      "Output": 25,
+      "CachedInput": 0.5,
+      "CacheWrite": 6.25,
+      "CacheWriteLong": 10
+    }
+  },
+  "claude-opus-4-5-20251101": {
+    "Provider": "anthropic",
+    "Name": "Claude Opus 4.5",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,batch,deprecated",
+    "ReasoningEfforts": "low,medium,high",
+    "InputTokenLimit": 200000,
+    "OutputTokenLimit": 64000,
+    "Costs": {
+      "Input": 5,
+      "Output": 25,
+      "CachedInput": 0.5,
+      "CacheWrite": 6.25,
+      "CacheWriteLong": 10
+    }
+  },
+  "claude-opus-4-6": {
+    "Provider": "anthropic",
+    "Name": "Claude Opus 4.6",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,batch",
+    "ReasoningEfforts": "low,medium,high,max",
+    "InputTokenLimit": 1000000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 5,
+      "Output": 25,
+      "CachedInput": 0.5,
+      "CacheWrite": 6.25,
+      "CacheWriteLong": 10
+    }
+  },
+  "claude-opus-4-7": {
+    "Provider": "anthropic",
+    "Name": "Claude Opus 4.7",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,batch",
+    "ReasoningEfforts": "low,medium,high,xhigh,max",
+    "InputTokenLimit": 1000000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 5,
+      "Output": 25,
+      "CachedInput": 0.5,
+      "CacheWrite": 6.25,
+      "CacheWriteLong": 10
+    }
+  },
+  "claude-opus-4-8": {
+    "Provider": "anthropic",
+    "Name": "Claude Opus 4.8",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,batch",
+    "ReasoningEfforts": "low,medium,high,xhigh,max",
+    "InputTokenLimit": 1000000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 5,
+      "Output": 25,
+      "CachedInput": 0.5,
+      "CacheWrite": 6.25,
+      "CacheWriteLong": 10
+    }
+  },
+  "claude-opus-5": {
+    "Provider": "anthropic",
+    "Name": "Claude Opus 5",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,batch",
+    "ReasoningEfforts": "low,medium,high,xhigh,max",
+    "InputTokenLimit": 1000000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 5,
+      "Output": 25,
+      "CachedInput": 0.5,
+      "CacheWrite": 6.25,
+      "CacheWriteLong": 10
+    }
+  },
+  "claude-opus-5-5": {
+    "Provider": "anthropic",
+    "Name": "Claude Opus 5.5",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,batch",
+    "ReasoningEfforts": "low,medium,high,xhigh,max",
+    "InputTokenLimit": 1000000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 4,
+      "Output": 20,
+      "CachedInput": 0.2,
+      "CacheWrite": 5,
+      "CacheWriteLong": 8
+    }
+  },
+  "claude-sonnet-4": {
+    "Provider": "anthropic",
+    "Name": "Claude Sonnet 4",
+    "Features": "text,image,pdf,text-out,tools,caching,batch,deprecated",
+    "Costs": {
+      "Input": 3,
+      "Output": 15,
+      "CachedInput": 0.3,
+      "CacheWrite": 3.75,
+      "CacheWriteLong": 6
+    }
+  },
+  "claude-sonnet-4-5": {
+    "Provider": "anthropic",
+    "Name": "Claude Sonnet 4.5",
+    "Features": "text,image,pdf,text-out,tools,caching,batch,deprecated",
+    "Costs": {
+      "Input": 3,
+      "Output": 15,
+      "CachedInput": 0.3,
+      "CacheWrite": 3.75,
+      "CacheWriteLong": 6
+    }
+  },
+  "claude-sonnet-4-6": {
+    "Provider": "anthropic",
+    "Name": "Claude Sonnet 4.6",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,batch",
+    "ReasoningEfforts": "low,medium,high,max",
+    "InputTokenLimit": 1000000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 3,
+      "Output": 15,
+      "CachedInput": 0.3,
+      "CacheWrite": 3.75,
+      "CacheWriteLong": 6
+    }
+  },
+  "claude-sonnet-5": {
+    "Provider": "anthropic",
+    "Name": "Claude Sonnet 5",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,batch",
+    "ReasoningEfforts": "low,medium,high,xhigh,max",
+    "InputTokenLimit": 1000000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 2,
+      "Output": 10,
+      "CachedInput": 0.2,
+      "CacheWrite": 2.5,
+      "CacheWriteLong": 4
+    }
+  },
+  "claude-sonnet-5-5": {
+    "Provider": "anthropic",
+    "Name": "Claude Sonnet 5.5",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,batch",
+    "ReasoningEfforts": "low,medium,high,xhigh,max",
+    "InputTokenLimit": 1000000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 2,
+      "Output": 10,
+      "CachedInput": 0.1,
+      "CacheWrite": 2.5,
+      "CacheWriteLong": 4
+    }
+  },
+  "gemini-2.0-flash": {
+    "Provider": "google",
+    "Name": "Gemini 2.0 Flash",
+    "Features": "text,image,audio,video,text-out,tools,structured,caching,web-search,code-execution,batch",
+    "InputTokenLimit": 1048576,
+    "OutputTokenLimit": 8192
+  },
+  "gemini-2.0-flash-lite": {
+    "Provider": "google",
+    "Name": "Gemini 2.0 Flash-Lite",
+    "Features": "text,image,audio,video,text-out,tools,structured,caching,batch",
+    "InputTokenLimit": 1048576,
+    "OutputTokenLimit": 8192
+  },
+  "gemini-2.5-computer-use-preview-10-2025": {
+    "Provider": "google",
+    "Name": "Gemini 2.5 computer use model",
+    "Features": "text,image,text-out",
+    "InputTokenLimit": 128000,
+    "OutputTokenLimit": 64000
+  },
+  "gemini-2.5-flash-image": {
+    "Provider": "google",
+    "Name": "Gemini 2.5 Flash Image (Nano Banana)",
+    "Features": "text,image,text-out,image-out,batch,deprecated",
+    "InputTokenLimit": 65536,
+    "OutputTokenLimit": 32768,
+    "Costs": {
+      "Input": 0.3,
+      "Output": 2.5
+    }
+  },
+  "gemini-2.5-flash-lite": {
+    "Provider": "google",
+    "Name": "Gemini 2.5 Flash-Lite",
+    "Features": "text,image,audio,video,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,batch",
+    "InputTokenLimit": 1048576,
+    "OutputTokenLimit": 65536,
+    "Costs": {
+      "Input": 0.1,
+      "Output": 0.4,
+      "CachedInput": 0.01,
+      "AudioInput": 0.3
+    }
+  },
+  "gemini-2.5-flash-native-audio-preview-12-2025": {
+    "Provider": "google",
+    "Name": "Gemini 2.5 Flash Native Audio (Live API)",
+    "Features": "text,audio,video,text-out,audio-out,reasoning,tools,web-search,realtime",
+    "InputTokenLimit": 131072,
+    "OutputTokenLimit": 8192,
+    "Costs": {
+      "Input": 0.5,
+      "Output": 2,
+      "AudioInput": 3,
+      "AudioOutput": 12
+    }
+  },
+  "gemini-2.5-flash-preview-tts": {
+    "Provider": "google",
+    "Name": "Gemini 2.5 Flash Preview TTS",
+    "Features": "text,audio-out,deprecated",
+    "InputTokenLimit": 8192,
+    "OutputTokenLimit": 16384,
+    "Costs": {
+      "Input": 0.5,
+      "Output": 10,
+      "AudioOutput": 10
+    }
+  },
+  "gemini-2.5-pro-preview-tts": {
+    "Provider": "google",
+    "Name": "Gemini 2.5 Pro Preview TTS",
+    "Features": "text,audio-out,batch,deprecated",
+    "InputTokenLimit": 8192,
+    "OutputTokenLimit": 16384,
+    "Costs": {
+      "Input": 1,
+      "Output": 20,
+      "AudioOutput": 20
+    }
+  },
+  "gemini-3-flash-preview": {
+    "Provider": "google",
+    "Name": "Gemini 3 Flash Preview",
+    "Features": "text,image,audio,video,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,computer-use,batch",
+    "ReasoningEfforts": "minimal,low,medium,high",
+    "InputTokenLimit": 1048576,
+    "OutputTokenLimit": 65536,
+    "Costs": {
+      "Input": 0.5,
+      "Output": 3,
+      "CachedInput": 0.05,
+      "AudioInput": 1
+    }
+  },
+  "gemini-3-pro-image": {
+    "Provider": "google",
+    "Name": "Gemini 3 Pro Image (Nano Banana Pro)",
+    "Features": "text,image,text-out,image-out,reasoning,web-search,batch",
+    "ReasoningEfforts": "low,high",
+    "InputTokenLimit": 65536,
+    "OutputTokenLimit": 32768,
+    "Costs": {
+      "Input": 2,
+      "Output": 12,
+      "ImageOutput": 120
+    }
+  },
+  "gemini-3-pro-preview": {
+    "Provider": "google",
+    "Name": "Gemini 3 Pro preview",
+    "Features": "text,image,audio,video,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,batch",
+    "InputTokenLimit": 1048576,
+    "OutputTokenLimit": 65536
+  },
+  "gemini-3.1-flash-image": {
+    "Provider": "google",
+    "Name": "Gemini 3.1 Flash Image (Nano Banana 2)",
+    "Features": "text,image,video,pdf,text-out,image-out,reasoning,web-search,batch,deprecated",
+    "ReasoningEfforts": "minimal,high",
+    "InputTokenLimit": 131072,
+    "OutputTokenLimit": 32768,
+    "Costs": {
+      "Input": 0.5,
+      "Output": 3,
+      "ImageOutput": 60
+    }
+  },
+  "gemini-3.1-flash-lite": {
+    "Provider": "google",
+    "Name": "Gemini 3.1 Flash-Lite",
+    "Features": "text,image,audio,video,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,batch,deprecated",
+    "ReasoningEfforts": "minimal,low,medium,high",
+    "InputTokenLimit": 1048576,
+    "OutputTokenLimit": 65536,
+    "Costs": {
+      "Input": 0.25,
+      "Output": 1.5,
+      "CachedInput": 0.025,
+      "AudioInput": 0.5
+    }
+  },
+  "gemini-3.1-flash-lite-image": {
+    "Provider": "google",
+    "Name": "Gemini 3.1 Flash Lite Image (Nano Banana 2 Lite)",
+    "Features": "text,image,video,pdf,text-out,image-out,reasoning,batch",
+    "ReasoningEfforts": "minimal,high",
+    "InputTokenLimit": 65536,
+    "OutputTokenLimit": 4096,
+    "Costs": {
+      "Input": 0.25,
+      "Output": 1.5,
+      "ImageOutput": 30
+    }
+  },
+  "gemini-3.1-flash-lite-preview": {
+    "Provider": "google",
+    "Name": "Gemini 3.1 Flash-Lite preview",
+    "Features": "text,image,audio,video,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,batch",
+    "InputTokenLimit": 1048576,
+    "OutputTokenLimit": 65536
+  },
+  "gemini-3.1-flash-live-preview": {
+    "Provider": "google",
+    "Name": "Gemini 3.1 Flash live preview",
+    "Features": "text,image,audio,text-out,audio-out,reasoning,tools,web-search,realtime",
+    "ReasoningEfforts": "minimal,low,medium,high",
+    "InputTokenLimit": 131072,
+    "OutputTokenLimit": 65536,
+    "Costs": {
+      "Input": 0.75,
+      "Output": 4.5,
+      "AudioInput": 3,
+      "AudioOutput": 12,
+      "ImageInput": 1
+    }
+  },
+  "gemini-3.1-flash-tts-preview": {
+    "Provider": "google",
+    "Name": "Gemini 3.1 Flash TTS Preview",
+    "Features": "text,audio-out,batch,deprecated",
+    "InputTokenLimit": 8192,
+    "OutputTokenLimit": 16384,
+    "Costs": {
+      "Input": 1,
+      "Output": 20,
+      "AudioOutput": 20
+    }
+  },
+  "gemini-3.1-pro-preview": {
+    "Provider": "google",
+    "Name": "Gemini 3.1 Pro Preview",
+    "Features": "text,image,audio,video,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,batch",
+    "ReasoningEfforts": "low,medium,high",
+    "InputTokenLimit": 1048576,
+    "OutputTokenLimit": 65536,
+    "Costs": {
+      "Input": 2,
+      "Output": 12,
+      "CachedInput": 0.2,
+      "LongContextAbove": 200000,
+      "LongInput": 4,
+      "LongOutput": 18,
+      "LongCachedInput": 0.4
+    }
+  },
+  "gemini-3.5-flash-lite": {
+    "Provider": "google",
+    "Name": "Gemini 3.5 Flash-Lite",
+    "Features": "text,image,audio,video,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,computer-use,batch",
+    "ReasoningEfforts": "minimal,low,medium,high",
+    "InputTokenLimit": 1048576,
+    "OutputTokenLimit": 65536,
+    "Costs": {
+      "Input": 0.3,
+      "Output": 2.5,
+      "CachedInput": 0.03,
+      "AudioInput": 0.3
+    }
+  },
+  "gemini-3.5-live-translate-preview": {
+    "Provider": "google",
+    "Name": "Gemini 3.5 Live Translate",
+    "Features": "audio,text-out,audio-out,realtime",
+    "InputTokenLimit": 131072,
+    "OutputTokenLimit": 65536,
+    "Costs": {
+      "Input": 3.5,
+      "Output": 21,
+      "AudioInput": 3.5,
+      "AudioOutput": 21
+    }
+  },
+  "gemini-3.5-transcribe": {
+    "Provider": "google",
+    "Name": "Gemini 3.5 Transcribe",
+    "Features": "audio,text-out",
+    "Costs": {
+      "Output": 12,
+      "AudioInput": 2
+    }
+  },
+  "gemini-3.5-transcribe-live": {
+    "Provider": "google",
+    "Name": "Gemini 3.5 Transcribe Live",
+    "Costs": {
+      "Output": 21,
+      "AudioInput": 3.5
+    }
+  },
+  "gemini-3.6-flash": {
+    "Provider": "google",
+    "Name": "Gemini 3.6 Flash",
+    "Features": "text,image,audio,video,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,computer-use,batch",
+    "ReasoningEfforts": "minimal,low,medium,high",
+    "InputTokenLimit": 1048576,
+    "OutputTokenLimit": 65536,
+    "Costs": {
+      "Input": 0.75,
+      "Output": 3.75,
+      "CachedInput": 0.075,
+      "AudioInput": 0.75
+    }
+  },
+  "gemini-3.8-flash": {
+    "Provider": "google",
+    "Name": "Gemini 3.8 Flash",
+    "Features": "text,image,audio,video,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,computer-use,batch",
+    "ReasoningEfforts": "low,medium,high",
+    "InputTokenLimit": 1048576,
+    "OutputTokenLimit": 65536,
+    "Costs": {
+      "Input": 0.75,
+      "Output": 3.75,
+      "CachedInput": 0.075,
+      "AudioInput": 0.75
+    }
+  },
+  "gemini-3.8-flash-lite-tts": {
+    "Provider": "google",
+    "Name": "Gemini 3.8 Flash-Lite TTS",
+    "Features": "text,audio-out,batch",
+    "InputTokenLimit": 8192,
+    "OutputTokenLimit": 16384,
+    "Costs": {
+      "Input": 0.5,
+      "AudioOutput": 6
+    }
+  },
+  "gemini-3.8-flash-tts": {
+    "Provider": "google",
+    "Name": "Gemini 3.8 Flash TTS",
+    "Features": "text,audio-out,batch",
+    "InputTokenLimit": 8192,
+    "OutputTokenLimit": 16384,
+    "Costs": {
+      "Input": 0.5,
+      "AudioOutput": 9
+    }
+  },
+  "gemini-3.8-live": {
+    "Provider": "google",
+    "Name": "Gemini 3.8 Live, Gemini 3.8 Live Extended Thinking, and Gemini 3.1 Flash Live Preview",
+    "Features": "text,image,audio,text-out,audio-out,reasoning,tools,web-search,realtime",
+    "InputTokenLimit": 131072,
+    "OutputTokenLimit": 65536,
+    "Costs": {
+      "Input": 0.75,
+      "Output": 4.5,
+      "AudioInput": 3,
+      "AudioOutput": 12,
+      "ImageInput": 1
+    }
+  },
+  "gemini-3.8-live-extended-thinking": {
+    "Provider": "google",
+    "Name": "Gemini 3.8 Live Extended Thinking",
+    "Features": "text,image,audio,text-out,audio-out,reasoning,tools,web-search,realtime",
+    "InputTokenLimit": 131072,
+    "OutputTokenLimit": 65536,
+    "Costs": {
+      "Input": 0.75,
+      "Output": 4.5,
+      "AudioInput": 3,
+      "AudioOutput": 12,
+      "ImageInput": 1
+    }
+  },
+  "gemini-4-carbon": {
+    "Provider": "google",
+    "Name": "Gemini 4 Carbon",
+    "Features": "text,image,audio,video,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,computer-use,batch",
+    "ReasoningEfforts": "low,medium,high",
+    "InputTokenLimit": 1048576,
+    "OutputTokenLimit": 65536,
+    "Costs": {
+      "Input": 4,
+      "Output": 20,
+      "CachedInput": 0.2,
+      "AudioInput": 4
+    }
+  },
+  "gemini-4-hydrogen": {
+    "Provider": "google",
+    "Name": "Gemini 4 Hydrogen",
+    "Features": "text,image,audio,video,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,computer-use,batch",
+    "ReasoningEfforts": "low,medium,high,xhigh",
+    "InputTokenLimit": 1048576,
+    "OutputTokenLimit": 65536,
+    "Costs": {
+      "Input": 1.5,
+      "Output": 7.5,
+      "CachedInput": 0.075,
+      "AudioInput": 1.5
+    }
+  },
+  "gemini-4-live": {
+    "Provider": "google",
+    "Name": "Gemini 4 Live",
+    "Features": "text,image,audio,video,text-out,audio-out,reasoning,tools,web-search,realtime",
+    "InputTokenLimit": 131072,
+    "OutputTokenLimit": 65536,
+    "Costs": {
+      "Input": 0.75,
+      "Output": 4.5,
+      "AudioInput": 3,
+      "AudioOutput": 12,
+      "ImageInput": 1
+    }
+  },
+  "gemini-4-live-translate": {
+    "Provider": "google",
+    "Name": "Gemini 4 Live Translate",
+    "Features": "audio,text-out,audio-out,realtime",
+    "Costs": {
+      "AudioInput": 3.5,
+      "AudioOutput": 21
+    }
+  },
+  "gemini-4-neon": {
+    "Provider": "google",
+    "Name": "Gemini 4 Neon",
+    "Features": "text,image,audio,video,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,computer-use,batch",
+    "ReasoningEfforts": "low,medium,high,xhigh",
+    "InputTokenLimit": 1048576,
+    "OutputTokenLimit": 65536,
+    "Costs": {
+      "Input": 3,
+      "Output": 15,
+      "CachedInput": 0.15,
+      "AudioInput": 3
+    }
+  },
+  "gemini-decision-1": {
+    "Provider": "google",
+    "Name": "Gemini Decision 1",
+    "Features": "text,image,audio,video,pdf",
+    "InputTokenLimit": 262144,
+    "Costs": {
+      "Input": 0.1
+    }
+  },
+  "gemini-decision-2": {
+    "Provider": "google",
+    "Name": "Gemini Decision 2",
+    "Features": "text,image,audio,video,pdf",
+    "InputTokenLimit": 262144,
+    "Costs": {
+      "Input": 0.1
+    }
+  },
+  "gemini-embedding-001": {
+    "Provider": "google",
+    "Name": "Gemini Embedding",
+    "Features": "text,text-out,embedding,deprecated",
+    "InputTokenLimit": 2048,
+    "OutputTokenLimit": 1,
+    "Costs": {
+      "Input": 0.15,
+      "Output": 0
+    }
+  },
+  "gemini-embedding-2": {
+    "Provider": "google",
+    "Name": "Gemini Embedding 2",
+    "Features": "text,image,audio,video,pdf,text-out,embedding",
+    "InputTokenLimit": 8192,
+    "OutputTokenLimit": 1,
+    "Costs": {
+      "Input": 0.2,
+      "Output": 0,
+      "AudioInput": 6.5
+    }
+  },
+  "gemini-live-1": {
+    "Provider": "google",
+    "Name": "Gemini Live 1",
+    "Features": "text,image,audio,video,text-out,audio-out,reasoning,tools,caching,web-search",
+    "InputTokenLimit": 131072,
+    "OutputTokenLimit": 65536,
+    "Costs": {
+      "Input": 0.75,
+      "Output": 4.5,
+      "CachedInput": 0.0375,
+      "AudioInput": 3,
+      "AudioOutput": 12,
+      "ImageInput": 1
+    }
+  },
+  "gemini-live-duplex-1": {
+    "Provider": "google",
+    "Name": "Gemini Live Duplex 1",
+    "Features": "text,audio,video,audio-out,tools,caching,web-search"
+  },
+  "gemini-nano-banana-2.1": {
+    "Provider": "google",
+    "Name": "Gemini Nano Banana 2.1",
+    "Features": "text,image,video,pdf,text-out,image-out,reasoning,web-search,batch",
+    "InputTokenLimit": 131072,
+    "OutputTokenLimit": 32768,
+    "Costs": {
+      "Input": 1.5,
+      "Output": 7.5,
+      "ImageOutput": 30
+    }
+  },
+  "gemini-nano-banana-3": {
+    "Provider": "google",
+    "Name": "Gemini Nano Banana 3",
+    "Features": "text,image,video,text-out,image-out,reasoning,web-search,batch",
+    "InputTokenLimit": 131072,
+    "OutputTokenLimit": 65536,
+    "Costs": {
+      "Input": 1.5,
+      "Output": 7.5,
+      "ImageOutput": 30
+    }
+  },
+  "gemini-omni-1.2-flash": {
+    "Provider": "google",
+    "Name": "Gemini Omni 1.2 Flash",
+    "Features": "text,image,video,text-out,audio-out,video-out",
+    "Costs": {
+      "Input": 1.5,
+      "Output": 9
+    }
+  },
+  "gemini-robotics-er-1.6-preview": {
+    "Provider": "google",
+    "Name": "Gemini Robotics ER 1.6",
+    "Features": "text,image,audio,video,text-out,reasoning,tools,structured,caching,web-search,code-execution,computer-use,batch",
+    "InputTokenLimit": 131072,
+    "OutputTokenLimit": 65536
+  },
+  "gemini-robotics-er-2-preview": {
+    "Provider": "google",
+    "Name": "Gemini Robotics ER 2 Preview",
+    "Costs": {
+      "Input": 1,
+      "Output": 5,
+      "CachedInput": 0.1
+    }
+  },
+  "gemini-robotics-er-2-streaming-preview": {
+    "Provider": "google",
+    "Name": "Gemini Robotics ER 2 Streaming Preview",
+    "Costs": {
+      "Input": 1,
+      "Output": 5
+    }
+  },
+  "gemini-transcribe-1": {
+    "Provider": "google",
+    "Name": "Gemini Transcribe 1",
+    "Features": "audio,text-out",
+    "Costs": {
+      "Output": 7.5,
+      "AudioInput": 1.25
+    }
+  },
+  "gemini-transcribe-live-1": {
+    "Provider": "google",
+    "Name": "Gemini Transcribe Live 1",
+    "Features": "audio,text-out,realtime",
+    "Costs": {
+      "Output": 15,
+      "AudioInput": 2.5
+    }
+  },
+  "genie-4": {
+    "Provider": "google",
+    "Name": "Genie 4",
+    "Features": "text,image,audio-out,video-out",
+    "Costs": {
+      "Input": 1.5,
+      "Output": 9,
+      "AudioOutput": 17.5
+    }
+  },
+  "lyria-3-clip-preview": {
+    "Provider": "google",
+    "Name": "Lyria 3",
+    "Features": "text,image,text-out,audio-out",
+    "InputTokenLimit": 131072,
+    "OutputTokenLimit": 65536
+  },
+  "lyria-3-pro-preview": {
+    "Provider": "google",
+    "Name": "Lyria 3 Pro Preview",
+    "Features": "text,image,text-out,audio-out",
+    "InputTokenLimit": 131072,
+    "OutputTokenLimit": 65536
+  },
+  "lyria-3.5": {
+    "Provider": "google",
+    "Name": "Lyria 3.5",
+    "Features": "text,image,text-out,audio-out",
+    "InputTokenLimit": 131072
+  },
+  "lyria-4": {
+    "Provider": "google",
+    "Name": "Lyria 4",
+    "Features": "text-out,audio-out",
+    "InputTokenLimit": 1048576,
+    "OutputTokenLimit": 65536
+  },
+  "lyria-realtime-exp": {
+    "Provider": "google",
+    "Name": "Lyria RealTime experimental",
+    "Features": "text,audio-out"
+  },
+  "babbage-002": {
+    "Provider": "openai",
+    "Name": "babbage-002",
+    "Features": "text,text-out,fine-tuning",
+    "OutputTokenLimit": 16384,
+    "Costs": {
+      "Input": 0.4,
+      "Output": 0.4
+    }
+  },
+  "chat-latest": {
+    "Provider": "openai",
+    "Name": "Chat Latest",
+    "Features": "text,image,pdf,text-out,tools,structured,web-search,code-execution",
+    "InputTokenLimit": 272000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 5,
+      "Output": 30,
+      "CachedInput": 0.5
+    }
+  },
+  "chatgpt-4o-latest": {
+    "Provider": "openai",
+    "Name": "ChatGPT-4o",
+    "Features": "text,image,pdf,text-out",
+    "InputTokenLimit": 128000,
+    "OutputTokenLimit": 16384,
+    "Costs": {
+      "Input": 5,
+      "Output": 15
+    }
+  },
+  "chatgpt-image-latest": {
+    "Provider": "openai",
+    "Name": "chatgpt-image-latest",
+    "Features": "text,image,text-out,image-out,batch"
+  },
+  "codex-mini-latest": {
+    "Provider": "openai",
+    "Name": "codex-mini-latest",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching",
+    "ReasoningEfforts": "low,medium,high",
+    "InputTokenLimit": 200000,
+    "OutputTokenLimit": 100000,
+    "Costs": {
+      "Input": 1.5,
+      "Output": 6,
+      "CachedInput": 0.375
+    }
+  },
+  "computer-use-preview": {
+    "Provider": "openai",
+    "Name": "computer-use-preview",
+    "Features": "text,image,pdf,text-out,reasoning,tools,batch",
+    "InputTokenLimit": 8192,
+    "OutputTokenLimit": 1024,
+    "Costs": {
+      "Input": 3,
+      "Output": 12
+    }
+  },
+  "davinci-002": {
+    "Provider": "openai",
+    "Name": "davinci-002",
+    "Features": "text,text-out,fine-tuning",
+    "OutputTokenLimit": 16384,
+    "Costs": {
+      "Input": 2,
+      "Output": 2
+    }
+  },
+  "gpt-3.5-turbo": {
+    "Provider": "openai",
+    "Name": "GPT-3.5 Turbo",
+    "Features": "text,text-out,batch,fine-tuning",
+    "InputTokenLimit": 16385,
+    "OutputTokenLimit": 4096,
+    "Costs": {
+      "Input": 0.5,
+      "Output": 1.5
+    }
+  },
+  "gpt-4": {
+    "Provider": "openai",
+    "Name": "GPT-4",
+    "Features": "text,text-out,batch,fine-tuning",
+    "InputTokenLimit": 8192,
+    "OutputTokenLimit": 8192,
+    "Costs": {
+      "Input": 30,
+      "Output": 60
+    }
+  },
+  "gpt-4-turbo": {
+    "Provider": "openai",
+    "Name": "GPT-4 Turbo",
+    "Features": "text,image,pdf,text-out,tools,batch",
+    "InputTokenLimit": 128000,
+    "OutputTokenLimit": 4096,
+    "Costs": {
+      "Input": 10,
+      "Output": 30
+    }
+  },
+  "gpt-4-turbo-preview": {
+    "Provider": "openai",
+    "Name": "GPT-4 Turbo preview",
+    "Features": "text,text-out,fine-tuning",
+    "InputTokenLimit": 128000,
+    "OutputTokenLimit": 4096,
+    "Costs": {
+      "Input": 10,
+      "Output": 30
+    }
+  },
+  "gpt-4.1": {
+    "Provider": "openai",
+    "Name": "GPT-4.1",
+    "Features": "text,image,pdf,text-out,tools,structured,caching,web-search,code-execution,batch,fine-tuning,deprecated",
+    "InputTokenLimit": 1047576,
+    "OutputTokenLimit": 32768,
+    "Costs": {
+      "Input": 2,
+      "Output": 8,
+      "CachedInput": 0.5
+    }
+  },
+  "gpt-4.1-mini": {
+    "Provider": "openai",
+    "Name": "GPT-4.1 mini",
+    "Features": "text,image,pdf,text-out,tools,structured,web-search,code-execution,batch,fine-tuning,deprecated",
+    "InputTokenLimit": 1047576,
+    "OutputTokenLimit": 32768,
+    "Costs": {
+      "Input": 0.4,
+      "Output": 1.6,
+      "CachedInput": 0.1
+    }
+  },
+  "gpt-4.1-nano": {
+    "Provider": "openai",
+    "Name": "GPT-4.1 nano",
+    "Features": "text,image,pdf,text-out,tools,structured,caching,code-execution,batch,fine-tuning",
+    "InputTokenLimit": 1047576,
+    "OutputTokenLimit": 32768,
+    "Costs": {
+      "Input": 0.1,
+      "Output": 0.4,
+      "CachedInput": 0.025
+    }
+  },
+  "gpt-4.5-preview": {
+    "Provider": "openai",
+    "Name": "GPT-4.5 Preview",
+    "Features": "text,image,pdf,text-out,tools,structured,caching,batch",
+    "InputTokenLimit": 128000,
+    "OutputTokenLimit": 16384,
+    "Costs": {
+      "Input": 75,
+      "Output": 150,
+      "CachedInput": 37.5
+    }
+  },
+  "gpt-4o": {
+    "Provider": "openai",
+    "Name": "GPT-4o",
+    "Features": "text,image,pdf,text-out,tools,structured,web-search,code-execution,batch,fine-tuning,deprecated",
+    "InputTokenLimit": 128000,
+    "OutputTokenLimit": 16384,
+    "Costs": {
+      "Input": 2.5,
+      "Output": 10,
+      "CachedInput": 1.25
+    }
+  },
+  "gpt-4o-audio-preview": {
+    "Provider": "openai",
+    "Name": "GPT-4o Audio",
+    "Features": "text,audio,text-out,audio-out,tools",
+    "InputTokenLimit": 128000,
+    "OutputTokenLimit": 16384,
+    "Costs": {
+      "Input": 2.5,
+      "Output": 10,
+      "AudioInput": 40,
+      "AudioOutput": 80
+    }
+  },
+  "gpt-4o-mini": {
+    "Provider": "openai",
+    "Name": "GPT-4o mini",
+    "Features": "text,image,pdf,text-out,tools,structured,web-search,code-execution,batch,fine-tuning,deprecated",
+    "InputTokenLimit": 128000,
+    "OutputTokenLimit": 16384,
+    "Costs": {
+      "Input": 0.15,
+      "Output": 0.6,
+      "CachedInput": 0.075
+    }
+  },
+  "gpt-4o-mini-audio-preview": {
+    "Provider": "openai",
+    "Name": "GPT-4o Mini Audio",
+    "Features": "text,audio,text-out,audio-out,tools,web-search,code-execution",
+    "InputTokenLimit": 128000,
+    "OutputTokenLimit": 16384,
+    "Costs": {
+      "Input": 0.15,
+      "Output": 0.6,
+      "AudioInput": 10,
+      "AudioOutput": 20
+    }
+  },
+  "gpt-4o-mini-realtime-preview": {
+    "Provider": "openai",
+    "Name": "GPT-4o Mini Realtime",
+    "Features": "text,audio,text-out,audio-out,tools,caching,realtime",
+    "InputTokenLimit": 16000,
+    "OutputTokenLimit": 4096,
+    "Costs": {
+      "Input": 0.6,
+      "Output": 2.4,
+      "CachedInput": 0.3,
+      "AudioInput": 10,
+      "AudioOutput": 20
+    }
+  },
+  "gpt-4o-mini-search-preview": {
+    "Provider": "openai",
+    "Name": "GPT-4o mini search preview",
+    "Features": "text,image,text-out,structured",
+    "InputTokenLimit": 128000,
+    "OutputTokenLimit": 16384,
+    "Costs": {
+      "Input": 0.15,
+      "Output": 0.6
+    }
+  },
+  "gpt-4o-mini-transcribe": {
+    "Provider": "openai",
+    "Name": "GPT-4o Mini Transcribe",
+    "Features": "text,audio,text-out,realtime,deprecated",
+    "InputTokenLimit": 16000,
+    "OutputTokenLimit": 2000
+  },
+  "gpt-4o-mini-tts": {
+    "Provider": "openai",
+    "Name": "GPT-4o mini TTS",
+    "Features": "text,audio-out,deprecated",
+    "Costs": {
+      "Input": 0.6,
+      "AudioOutput": 12
+    }
+  },
+  "gpt-4o-realtime-preview": {
+    "Provider": "openai",
+    "Name": "GPT-4o Realtime",
+    "Features": "text,audio,text-out,audio-out,tools,caching,realtime",
+    "InputTokenLimit": 32000,
+    "OutputTokenLimit": 4096,
+    "Costs": {
+      "Input": 5,
+      "Output": 20,
+      "CachedInput": 2.5,
+      "AudioInput": 40,
+      "AudioOutput": 80
+    }
+  },
+  "gpt-4o-search-preview": {
+    "Provider": "openai",
+    "Name": "GPT-4o search preview",
+    "Features": "text,image,text-out,structured",
+    "InputTokenLimit": 128000,
+    "OutputTokenLimit": 16384,
+    "Costs": {
+      "Input": 2.5,
+      "Output": 10
+    }
+  },
+  "gpt-4o-transcribe": {
+    "Provider": "openai",
+    "Name": "GPT-4o Transcribe",
+    "Features": "text,audio,text-out,realtime,deprecated",
+    "InputTokenLimit": 16000,
+    "OutputTokenLimit": 2000
+  },
+  "gpt-4o-transcribe-diarize": {
+    "Provider": "openai",
+    "Name": "GPT-4o Transcribe Diarize",
+    "Features": "text,audio,text-out,deprecated",
+    "InputTokenLimit": 16000,
+    "OutputTokenLimit": 2000
+  },
+  "gpt-5": {
+    "Provider": "openai",
+    "Name": "GPT-5",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,batch",
+    "ReasoningEfforts": "minimal,low,medium,high",
+    "InputTokenLimit": 272000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 1.25,
+      "Output": 10,
+      "CachedInput": 0.125
+    }
+  },
+  "gpt-5-chat-latest": {
+    "Provider": "openai",
+    "Name": "GPT-5 Chat",
+    "Features": "text,image,pdf,text-out,tools,structured,web-search,code-execution",
+    "InputTokenLimit": 272000,
+    "OutputTokenLimit": 16384,
+    "Costs": {
+      "Input": 1.25,
+      "Output": 10,
+      "CachedInput": 0.125
+    }
+  },
+  "gpt-5-codex": {
+    "Provider": "openai",
+    "Name": "GPT-5-Codex",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search",
+    "ReasoningEfforts": "low,medium,high",
+    "InputTokenLimit": 272000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 1.25,
+      "Output": 10,
+      "CachedInput": 0.125
+    }
+  },
+  "gpt-5-mini": {
+    "Provider": "openai",
+    "Name": "GPT-5 mini",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,web-search,code-execution,batch",
+    "ReasoningEfforts": "minimal,low,medium,high",
+    "InputTokenLimit": 272000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 0.25,
+      "Output": 2,
+      "CachedInput": 0.025
+    }
+  },
+  "gpt-5-nano": {
+    "Provider": "openai",
+    "Name": "GPT-5 nano",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,batch",
+    "ReasoningEfforts": "minimal,low,medium,high",
+    "InputTokenLimit": 272000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 0.05,
+      "Output": 0.4,
+      "CachedInput": 0.005
+    }
+  },
+  "gpt-5-pro": {
+    "Provider": "openai",
+    "Name": "GPT-5 pro",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,web-search,batch",
+    "ReasoningEfforts": "high",
+    "InputTokenLimit": 400000,
+    "OutputTokenLimit": 272000,
+    "Costs": {
+      "Input": 15,
+      "Output": 120
+    }
+  },
+  "gpt-5.1": {
+    "Provider": "openai",
+    "Name": "GPT-5.1",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,batch,deprecated",
+    "ReasoningEfforts": "none,low,medium,high",
+    "InputTokenLimit": 400000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 1.25,
+      "Output": 10,
+      "CachedInput": 0.125
+    }
+  },
+  "gpt-5.1-chat-latest": {
+    "Provider": "openai",
+    "Name": "GPT-5.1 Chat",
+    "Features": "text,image,pdf,text-out,tools,structured,web-search,code-execution",
+    "InputTokenLimit": 272000,
+    "OutputTokenLimit": 16384,
+    "Costs": {
+      "Input": 1.25,
+      "Output": 10,
+      "CachedInput": 0.125
+    }
+  },
+  "gpt-5.1-codex": {
+    "Provider": "openai",
+    "Name": "GPT-5.1-Codex",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search",
+    "ReasoningEfforts": "low,medium,high",
+    "InputTokenLimit": 400000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 1.25,
+      "Output": 10,
+      "CachedInput": 0.125
+    }
+  },
+  "gpt-5.1-codex-max": {
+    "Provider": "openai",
+    "Name": "GPT-5.1-Codex-Max",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search",
+    "ReasoningEfforts": "low,medium,high,xhigh",
+    "InputTokenLimit": 400000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 1.25,
+      "Output": 10,
+      "CachedInput": 0.125
+    }
+  },
+  "gpt-5.1-codex-mini": {
+    "Provider": "openai",
+    "Name": "GPT-5.1-Codex-Mini",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search",
+    "ReasoningEfforts": "low,medium,high",
+    "InputTokenLimit": 400000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 0.25,
+      "Output": 2,
+      "CachedInput": 0.025
+    }
+  },
+  "gpt-5.2": {
+    "Provider": "openai",
+    "Name": "GPT-5.2",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,batch",
+    "ReasoningEfforts": "none,low,medium,high,xhigh",
+    "InputTokenLimit": 400000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 1.75,
+      "Output": 14,
+      "CachedInput": 0.175
+    }
+  },
+  "gpt-5.2-chat-latest": {
+    "Provider": "openai",
+    "Name": "GPT-5.2 Chat",
+    "Features": "text,image,pdf,text-out,tools,structured,web-search,code-execution",
+    "InputTokenLimit": 272000,
+    "OutputTokenLimit": 16384,
+    "Costs": {
+      "Input": 1.75,
+      "Output": 14,
+      "CachedInput": 0.175
+    }
+  },
+  "gpt-5.2-codex": {
+    "Provider": "openai",
+    "Name": "GPT-5.2-Codex",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search",
+    "ReasoningEfforts": "low,medium,high,xhigh",
+    "InputTokenLimit": 272000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 1.75,
+      "Output": 14,
+      "CachedInput": 0.175
+    }
+  },
+  "gpt-5.2-pro": {
+    "Provider": "openai",
+    "Name": "GPT-5.2 Pro",
+    "Features": "text,image,pdf,text-out,reasoning,tools,web-search",
+    "ReasoningEfforts": "medium,high,xhigh",
+    "InputTokenLimit": 400000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 21,
+      "Output": 168
+    }
+  },
+  "gpt-5.3-chat-latest": {
+    "Provider": "openai",
+    "Name": "GPT-5.3 Chat",
+    "Features": "text,image,pdf,text-out,tools,structured,web-search,code-execution",
+    "InputTokenLimit": 272000,
+    "OutputTokenLimit": 16384,
+    "Costs": {
+      "Input": 1.75,
+      "Output": 14,
+      "CachedInput": 0.175
+    }
+  },
+  "gpt-5.3-codex": {
+    "Provider": "openai",
+    "Name": "GPT-5.3-Codex",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,deprecated",
+    "ReasoningEfforts": "low,medium,high,xhigh",
+    "InputTokenLimit": 272000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 1.75,
+      "Output": 14,
+      "CachedInput": 0.175
+    }
+  },
+  "gpt-5.4": {
+    "Provider": "openai",
+    "Name": "GPT-5.4",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,computer-use,batch",
+    "ReasoningEfforts": "none,low,medium,high,xhigh",
+    "InputTokenLimit": 1050000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 2.5,
+      "Output": 15,
+      "CachedInput": 0.25,
+      "LongContextAbove": 272000,
+      "LongInput": 5,
+      "LongOutput": 22.5,
+      "LongCachedInput": 0.5
+    }
+  },
+  "gpt-5.4-mini": {
+    "Provider": "openai",
+    "Name": "GPT-5.4 mini",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,computer-use,batch",
+    "ReasoningEfforts": "none,low,medium,high,xhigh",
+    "InputTokenLimit": 272000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 0.75,
+      "Output": 4.5,
+      "CachedInput": 0.075
+    }
+  },
+  "gpt-5.4-nano": {
+    "Provider": "openai",
+    "Name": "GPT-5.4 nano",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,batch,deprecated",
+    "ReasoningEfforts": "none,low,medium,high,xhigh",
+    "InputTokenLimit": 272000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 0.2,
+      "Output": 1.25,
+      "CachedInput": 0.02
+    }
+  },
+  "gpt-5.4-pro": {
+    "Provider": "openai",
+    "Name": "GPT-5.4 Pro",
+    "Features": "text,image,pdf,text-out,reasoning,tools,web-search,computer-use",
+    "ReasoningEfforts": "medium,high,xhigh",
+    "InputTokenLimit": 1050000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 30,
+      "Output": 180,
+      "LongContextAbove": 272000,
+      "LongInput": 60,
+      "LongOutput": 270
+    }
+  },
+  "gpt-5.5": {
+    "Provider": "openai",
+    "Name": "GPT-5.5",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,computer-use,batch",
+    "ReasoningEfforts": "none,low,medium,high,xhigh",
+    "InputTokenLimit": 1050000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 5,
+      "Output": 30,
+      "CachedInput": 0.5,
+      "LongContextAbove": 272000,
+      "LongInput": 10,
+      "LongOutput": 45,
+      "LongCachedInput": 1
+    }
+  },
+  "gpt-5.5-pro": {
+    "Provider": "openai",
+    "Name": "GPT-5.5 Pro",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,web-search,code-execution,batch",
+    "ReasoningEfforts": "medium,high,xhigh",
+    "InputTokenLimit": 1050000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 30,
+      "Output": 180,
+      "LongContextAbove": 272000,
+      "LongInput": 60,
+      "LongOutput": 270
+    }
+  },
+  "gpt-5.6-cyber": {
+    "Provider": "openai",
+    "Name": "GPT-5.6 Cyber",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,computer-use",
+    "InputTokenLimit": 272000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 12.5,
+      "Output": 75,
+      "CachedInput": 1.25
+    }
+  },
+  "gpt-5.6-luna": {
+    "Provider": "openai",
+    "Name": "GPT-5.6 Luna",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,computer-use,batch",
+    "ReasoningEfforts": "none,low,medium,high,xhigh,max",
+    "InputTokenLimit": 922000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 0.2,
+      "Output": 1.2,
+      "CachedInput": 0.02,
+      "CacheWrite": 0.25,
+      "CacheWriteLong": 0.5,
+      "LongContextAbove": 272000,
+      "LongInput": 0.4,
+      "LongOutput": 1.8,
+      "LongCachedInput": 0.04
+    }
+  },
+  "gpt-5.6-sol": {
+    "Provider": "openai",
+    "Name": "GPT-5.6 Sol",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,computer-use,batch",
+    "ReasoningEfforts": "none,low,medium,high,xhigh,max",
+    "InputTokenLimit": 922000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 5,
+      "Output": 30,
+      "CachedInput": 0.5,
+      "CacheWrite": 6.25,
+      "CacheWriteLong": 12.5,
+      "LongContextAbove": 272000,
+      "LongInput": 10,
+      "LongOutput": 45,
+      "LongCachedInput": 1
+    }
+  },
+  "gpt-5.6-terra": {
+    "Provider": "openai",
+    "Name": "GPT-5.6 Terra",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,computer-use,batch",
+    "ReasoningEfforts": "none,low,medium,high,xhigh,max",
+    "InputTokenLimit": 922000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 2,
+      "Output": 12,
+      "CachedInput": 0.2,
+      "CacheWrite": 2.5,
+      "CacheWriteLong": 5,
+      "LongContextAbove": 272000,
+      "LongInput": 4,
+      "LongOutput": 18,
+      "LongCachedInput": 0.4
+    }
+  },
+  "gpt-6-astra": {
+    "Provider": "openai",
+    "Name": "GPT-6 Astra",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,computer-use,batch",
+    "ReasoningEfforts": "low,medium,high,xhigh,max",
+    "InputTokenLimit": 922000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 10,
+      "Output": 50,
+      "CachedInput": 1,
+      "CacheWrite": 12.5,
+      "CacheWriteLong": 25,
+      "LongContextAbove": 272000,
+      "LongInput": 20,
+      "LongOutput": 75,
+      "LongCachedInput": 2
+    }
+  },
+  "gpt-6-cyber": {
+    "Provider": "openai",
+    "Name": "GPT-6 Cyber",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,computer-use",
+    "InputTokenLimit": 922000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 20,
+      "Output": 100,
+      "CachedInput": 2,
+      "CacheWrite": 25
+    }
+  },
+  "gpt-6-luna": {
+    "Provider": "openai",
+    "Name": "GPT-6 Luna",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,computer-use,batch",
+    "ReasoningEfforts": "none,low,medium,high,xhigh,max",
+    "InputTokenLimit": 922000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 0.1,
+      "Output": 0.5,
+      "CachedInput": 0.01,
+      "CacheWrite": 0.125,
+      "CacheWriteLong": 0.25,
+      "LongContextAbove": 272000,
+      "LongInput": 0.2,
+      "LongOutput": 0.75,
+      "LongCachedInput": 0.02
+    }
+  },
+  "gpt-6-sol": {
+    "Provider": "openai",
+    "Name": "GPT-6 Sol",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,computer-use,batch",
+    "ReasoningEfforts": "none,low,medium,high,xhigh,max",
+    "InputTokenLimit": 922000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 2,
+      "Output": 10,
+      "CachedInput": 0.2,
+      "CacheWrite": 2.5,
+      "CacheWriteLong": 5,
+      "LongContextAbove": 272000,
+      "LongInput": 4,
+      "LongOutput": 15,
+      "LongCachedInput": 0.4
+    }
+  },
+  "gpt-6.1-sol": {
+    "Provider": "openai",
+    "Name": "GPT-6.1 Sol",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,computer-use,batch",
+    "ReasoningEfforts": "low,medium,high,xhigh",
+    "InputTokenLimit": 922000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 2,
+      "Output": 10,
+      "CachedInput": 0.1,
+      "CacheWrite": 2.5,
+      "CacheWriteLong": 5,
+      "LongContextAbove": 272000,
+      "LongInput": 4,
+      "LongOutput": 15,
+      "LongCachedInput": 0.2
+    }
+  },
+  "gpt-6.1-terra": {
+    "Provider": "openai",
+    "Name": "GPT-6.1 Terra",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,computer-use,batch",
+    "ReasoningEfforts": "none,low,medium,high",
+    "InputTokenLimit": 922000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 1,
+      "Output": 5,
+      "CachedInput": 0.05,
+      "CacheWrite": 1.25,
+      "CacheWriteLong": 2.5,
+      "LongContextAbove": 272000,
+      "LongInput": 2,
+      "LongOutput": 7.5,
+      "LongCachedInput": 0.1
+    }
+  },
+  "gpt-6.2-astra": {
+    "Provider": "openai",
+    "Name": "GPT-6.2 Astra",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,computer-use,batch",
+    "ReasoningEfforts": "low,medium,high,xhigh,max",
+    "InputTokenLimit": 922000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 8,
+      "Output": 40,
+      "CachedInput": 0.4,
+      "CacheWrite": 10,
+      "CacheWriteLong": 20,
+      "LongContextAbove": 272000,
+      "LongInput": 16,
+      "LongOutput": 60,
+      "LongCachedInput": 0.8
+    }
+  },
+  "gpt-6.2-sol": {
+    "Provider": "openai",
+    "Name": "GPT-6.2 Sol",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,computer-use,batch",
+    "ReasoningEfforts": "low,medium,high,xhigh,max",
+    "InputTokenLimit": 922000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 2,
+      "Output": 10,
+      "CachedInput": 0.1,
+      "CacheWrite": 2.5,
+      "CacheWriteLong": 5,
+      "LongContextAbove": 272000,
+      "LongInput": 4,
+      "LongOutput": 15,
+      "LongCachedInput": 0.2
+    }
+  },
+  "gpt-6.3-astra": {
+    "Provider": "openai",
+    "Name": "GPT-6.3 Astra",
+    "Features": "text,image,audio,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,computer-use,batch",
+    "ReasoningEfforts": "low,medium,high,xhigh,max",
+    "InputTokenLimit": 922000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 8,
+      "Output": 40,
+      "CachedInput": 0.4,
+      "CacheWrite": 10,
+      "CacheWriteLong": 20,
+      "AudioInput": 8,
+      "LongContextAbove": 272000,
+      "LongInput": 16,
+      "LongOutput": 60,
+      "LongCachedInput": 0.8
+    }
+  },
+  "gpt-audio": {
+    "Provider": "openai",
+    "Name": "GPT-Audio",
+    "Features": "text,audio,text-out,audio-out,tools,deprecated",
+    "InputTokenLimit": 128000,
+    "OutputTokenLimit": 16384,
+    "Costs": {
+      "Input": 2.5,
+      "Output": 10,
+      "AudioInput": 32,
+      "AudioOutput": 64
+    }
+  },
+  "gpt-audio-1.5": {
+    "Provider": "openai",
+    "Name": "GPT-Audio-1.5",
+    "Features": "text,audio,text-out,audio-out,tools",
+    "InputTokenLimit": 128000,
+    "OutputTokenLimit": 16384,
+    "Costs": {
+      "Input": 2.5,
+      "Output": 10,
+      "AudioInput": 32,
+      "AudioOutput": 64
+    }
+  },
+  "gpt-audio-mini": {
+    "Provider": "openai",
+    "Name": "GPT-Audio mini",
+    "Features": "text,audio,text-out,audio-out,tools,caching,deprecated",
+    "InputTokenLimit": 128000,
+    "OutputTokenLimit": 16384,
+    "Costs": {
+      "Input": 0.6,
+      "Output": 2.4,
+      "AudioInput": 10,
+      "AudioOutput": 20
+    }
+  },
+  "gpt-daybreak-blue-latest": {
+    "Provider": "openai",
+    "Name": "Daybreak Blue",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,computer-use,deprecated",
+    "ReasoningEfforts": "none,low,medium,high,xhigh,max",
+    "InputTokenLimit": 922000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 5,
+      "Output": 30,
+      "CachedInput": 0.5,
+      "CacheWrite": 6.25,
+      "LongContextAbove": 200000,
+      "LongInput": 10,
+      "LongOutput": 45,
+      "LongCachedInput": 1
+    }
+  },
+  "gpt-daybreak-red-latest": {
+    "Provider": "openai",
+    "Name": "Daybreak Red",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,computer-use,deprecated",
+    "ReasoningEfforts": "none,low,medium,high,xhigh,max",
+    "InputTokenLimit": 272000,
+    "OutputTokenLimit": 128000,
+    "Costs": {
+      "Input": 12.5,
+      "Output": 75,
+      "CachedInput": 1.25,
+      "CacheWrite": 15.625
+    }
+  },
+  "gpt-image-1": {
+    "Provider": "openai",
+    "Name": "GPT Image 1",
+    "Features": "text,image,pdf,image-out,batch",
+    "Costs": {
+      "Input": 5,
+      "CachedInput": 1.25,
+      "ImageInput": 10,
+      "ImageOutput": 40
+    }
+  },
+  "gpt-image-1-mini": {
+    "Provider": "openai",
+    "Name": "GPT Image 1 mini",
+    "Features": "text,image,image-out,batch"
+  },
+  "gpt-image-1.5": {
+    "Provider": "openai",
+    "Name": "GPT Image 1.5",
+    "Features": "text,image,text-out,image-out,batch"
+  },
+  "gpt-image-2": {
+    "Provider": "openai",
+    "Name": "GPT-Image-2",
+    "Features": "text,image,image-out,batch,deprecated",
+    "InputTokenLimit": 0,
+    "OutputTokenLimit": 0,
+    "Costs": {
+      "Input": 5,
+      "CachedInput": 1.25,
+      "ImageInput": 8,
+      "ImageOutput": 30
+    }
+  },
+  "gpt-image-2.5-flare": {
+    "Provider": "openai",
+    "Name": "GPT-Image-2.5 Flare",
+    "Features": "text,image,image-out,batch",
+    "Costs": {
+      "Input": 5,
+      "CachedInput": 1.25,
+      "ImageInput": 8,
+      "ImageOutput": 30
+    }
+  },
+  "gpt-image-2.5-sunburst": {
+    "Provider": "openai",
+    "Name": "GPT-Image-2.5 Sunburst",
+    "Features": "text,image,image-out,batch",
+    "Costs": {
+      "Input": 5,
+      "CachedInput": 1.25,
+      "ImageInput": 8,
+      "ImageOutput": 30
+    }
+  },
+  "gpt-image-2.6-flare": {
+    "Provider": "openai",
+    "Name": "GPT-Image-2.6 Flare",
+    "Features": "text,image,image-out",
+    "Costs": {
+      "Input": 5,
+      "CachedInput": 1.25,
+      "ImageInput": 8,
+      "ImageOutput": 30
+    }
+  },
+  "gpt-image-2.6-sunburst": {
+    "Provider": "openai",
+    "Name": "GPT-Image-2.6 Sunburst",
+    "Features": "text,image,image-out",
+    "Costs": {
+      "Input": 5,
+      "CachedInput": 1.25,
+      "ImageInput": 8,
+      "ImageOutput": 30
+    }
+  },
+  "gpt-live-1": {
+    "Provider": "openai",
+    "Name": "GPT-Live-1",
+    "Features": "text,audio,text-out,audio-out,tools,deprecated"
+  },
+  "gpt-live-1.1": {
+    "Provider": "openai",
+    "Name": "GPT-Live-1.1",
+    "Features": "text,audio,text-out,audio-out,tools"
+  },
+  "gpt-live-transcribe": {
+    "Provider": "openai",
+    "Name": "GPT-Live-Transcribe",
+    "Features": "text,audio,text-out"
+  },
+  "gpt-oss-120b": {
+    "Provider": "openai",
+    "Name": "gpt-oss-120b",
+    "Features": "text,text-out,reasoning,tools,structured,web-search,code-execution,batch",
+    "ReasoningEfforts": "low,medium,high",
+    "InputTokenLimit": 131072,
+    "OutputTokenLimit": 131072
+  },
+  "gpt-oss-20b": {
+    "Provider": "openai",
+    "Name": "gpt-oss-20b",
+    "Features": "text,text-out,reasoning,tools,structured,web-search,code-execution,batch",
+    "ReasoningEfforts": "low,medium,high",
+    "InputTokenLimit": 131072,
+    "OutputTokenLimit": 131072
+  },
+  "gpt-realtime": {
+    "Provider": "openai",
+    "Name": "GPT-Realtime",
+    "Features": "text,image,audio,text-out,audio-out,tools,caching,realtime,deprecated",
+    "InputTokenLimit": 32000,
+    "OutputTokenLimit": 4096,
+    "Costs": {
+      "Input": 4,
+      "Output": 16,
+      "CachedInput": 0.4,
+      "AudioInput": 32,
+      "AudioOutput": 64,
+      "ImageInput": 5
+    }
+  },
+  "gpt-realtime-1.5": {
+    "Provider": "openai",
+    "Name": "GPT-Realtime-1.5",
+    "Features": "text,image,audio,text-out,audio-out,tools,caching,realtime",
+    "InputTokenLimit": 32000,
+    "OutputTokenLimit": 4096,
+    "Costs": {
+      "Input": 4,
+      "Output": 16,
+      "CachedInput": 0.4,
+      "AudioInput": 32,
+      "AudioOutput": 64,
+      "ImageInput": 5
+    }
+  },
+  "gpt-realtime-2": {
+    "Provider": "openai",
+    "Name": "GPT-Realtime-2",
+    "Features": "text,image,audio,text-out,audio-out,reasoning,tools,caching,realtime,deprecated",
+    "InputTokenLimit": 128000,
+    "OutputTokenLimit": 32000,
+    "Costs": {
+      "Input": 4,
+      "Output": 24,
+      "CachedInput": 0.4,
+      "AudioInput": 32,
+      "AudioOutput": 64,
+      "ImageInput": 5
+    }
+  },
+  "gpt-realtime-2.1": {
+    "Provider": "openai",
+    "Name": "GPT-Realtime-2.1",
+    "Features": "text,image,audio,text-out,audio-out,reasoning,tools,caching,realtime",
+    "InputTokenLimit": 128000,
+    "OutputTokenLimit": 32000,
+    "Costs": {
+      "Input": 4,
+      "Output": 24,
+      "CachedInput": 0.4,
+      "AudioInput": 32,
+      "AudioOutput": 64,
+      "ImageInput": 5
+    }
+  },
+  "gpt-realtime-2.1-mini": {
+    "Provider": "openai",
+    "Name": "GPT-Realtime-2.1 mini",
+    "Features": "text,image,audio,text-out,audio-out,reasoning,tools,caching,realtime",
+    "InputTokenLimit": 128000,
+    "OutputTokenLimit": 32000,
+    "Costs": {
+      "Input": 0.6,
+      "Output": 2.4,
+      "CachedInput": 0.06,
+      "AudioInput": 10,
+      "AudioOutput": 20,
+      "ImageInput": 0.8
+    }
+  },
+  "gpt-realtime-mini": {
+    "Provider": "openai",
+    "Name": "GPT-Realtime mini",
+    "Features": "text,image,audio,text-out,audio-out,tools,caching,realtime,deprecated",
+    "InputTokenLimit": 32000,
+    "OutputTokenLimit": 4096,
+    "Costs": {
+      "Input": 0.6,
+      "Output": 2.4,
+      "CachedInput": 0.06,
+      "AudioInput": 10,
+      "AudioOutput": 20,
+      "ImageInput": 0.8
+    }
+  },
+  "gpt-realtime-translate": {
+    "Provider": "openai",
+    "Name": "GPT-Realtime-Translate",
+    "Features": "audio,text-out,audio-out",
+    "InputTokenLimit": 16000,
+    "OutputTokenLimit": 2000
+  },
+  "gpt-realtime-whisper": {
+    "Provider": "openai",
+    "Name": "GPT-Realtime-Whisper",
+    "Features": "text,audio,text-out",
+    "InputTokenLimit": 16000,
+    "OutputTokenLimit": 2000
+  },
+  "gpt-transcribe": {
+    "Provider": "openai",
+    "Name": "GPT-Transcribe",
+    "Features": "text,audio,text-out"
+  },
+  "o1": {
+    "Provider": "openai",
+    "Name": "o1",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,batch",
+    "ReasoningEfforts": "low,medium,high",
+    "InputTokenLimit": 200000,
+    "OutputTokenLimit": 100000,
+    "Costs": {
+      "Input": 15,
+      "Output": 60,
+      "CachedInput": 7.5
+    }
+  },
+  "o1-mini": {
+    "Provider": "openai",
+    "Name": "o1-mini",
+    "Features": "text,text-out,reasoning,code-execution",
+    "InputTokenLimit": 128000,
+    "OutputTokenLimit": 65536,
+    "Costs": {
+      "Input": 1.1,
+      "Output": 4.4,
+      "CachedInput": 0.55
+    }
+  },
+  "o1-preview": {
+    "Provider": "openai",
+    "Name": "o1-preview",
+    "Features": "text,text-out,reasoning,tools,structured",
+    "InputTokenLimit": 128000,
+    "OutputTokenLimit": 32768,
+    "Costs": {
+      "Input": 15,
+      "Output": 60,
+      "CachedInput": 7.5
+    }
+  },
+  "o1-pro": {
+    "Provider": "openai",
+    "Name": "o1-pro",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,batch",
+    "ReasoningEfforts": "low,medium,high",
+    "InputTokenLimit": 200000,
+    "OutputTokenLimit": 100000,
+    "Costs": {
+      "Input": 150,
+      "Output": 600
+    }
+  },
+  "o3": {
+    "Provider": "openai",
+    "Name": "o3",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,batch",
+    "ReasoningEfforts": "low,medium,high",
+    "InputTokenLimit": 200000,
+    "OutputTokenLimit": 100000,
+    "Costs": {
+      "Input": 2,
+      "Output": 8,
+      "CachedInput": 0.5
+    }
+  },
+  "o3-deep-research": {
+    "Provider": "openai",
+    "Name": "o3-deep-research",
+    "Features": "text,image,pdf,text-out,reasoning,caching,web-search,code-execution,batch",
+    "ReasoningEfforts": "medium",
+    "InputTokenLimit": 200000,
+    "OutputTokenLimit": 100000,
+    "Costs": {
+      "Input": 10,
+      "Output": 40,
+      "CachedInput": 2.5
+    }
+  },
+  "o3-mini": {
+    "Provider": "openai",
+    "Name": "o3-mini",
+    "Features": "text,text-out,reasoning,tools,structured,code-execution,batch",
+    "ReasoningEfforts": "low,medium,high",
+    "InputTokenLimit": 200000,
+    "OutputTokenLimit": 100000,
+    "Costs": {
+      "Input": 1.1,
+      "Output": 4.4,
+      "CachedInput": 0.55
+    }
+  },
+  "o3-pro": {
+    "Provider": "openai",
+    "Name": "o3-pro",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,web-search,batch",
+    "ReasoningEfforts": "low,medium,high",
+    "InputTokenLimit": 200000,
+    "OutputTokenLimit": 100000,
+    "Costs": {
+      "Input": 20,
+      "Output": 80
+    }
+  },
+  "o4-mini": {
+    "Provider": "openai",
+    "Name": "o4-mini",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,batch,fine-tuning",
+    "ReasoningEfforts": "low,medium,high",
+    "InputTokenLimit": 200000,
+    "OutputTokenLimit": 100000,
+    "Costs": {
+      "Input": 1.1,
+      "Output": 4.4,
+      "CachedInput": 0.275
+    }
+  },
+  "o4-mini-deep-research": {
+    "Provider": "openai",
+    "Name": "o4-mini-deep-research",
+    "Features": "text,image,pdf,text-out,reasoning,caching,web-search,code-execution,batch",
+    "ReasoningEfforts": "medium",
+    "InputTokenLimit": 200000,
+    "OutputTokenLimit": 100000,
+    "Costs": {
+      "Input": 2,
+      "Output": 8,
+      "CachedInput": 0.5
+    }
+  },
+  "omni-moderation-latest": {
+    "Provider": "openai",
+    "Name": "omni-moderation",
+    "Features": "text,image,text-out,batch"
+  },
+  "text-embedding-3-large": {
+    "Provider": "openai",
+    "Name": "text-embedding-3-large",
+    "Features": "text,text-out,embedding,batch",
+    "InputTokenLimit": 8191,
+    "OutputTokenLimit": 3072,
+    "Costs": {
+      "Input": 0.13,
+      "Output": 0
+    }
+  },
+  "text-embedding-3-small": {
+    "Provider": "openai",
+    "Name": "text-embedding-3-small",
+    "Features": "text,text-out,embedding,batch",
+    "InputTokenLimit": 8191,
+    "OutputTokenLimit": 1536,
+    "Costs": {
+      "Input": 0.02,
+      "Output": 0
+    }
+  },
+  "text-embedding-ada-002": {
+    "Provider": "openai",
+    "Name": "text-embedding-ada-002",
+    "Features": "text,text-out,embedding,batch",
+    "InputTokenLimit": 8192,
+    "OutputTokenLimit": 1536,
+    "Costs": {
+      "Input": 0.1,
+      "Output": 0
+    }
+  },
+  "text-moderation-latest": {
+    "Provider": "openai",
+    "Name": "text-moderation",
+    "Features": "text,text-out",
+    "OutputTokenLimit": 32768
+  },
+  "text-moderation-stable": {
+    "Provider": "openai",
+    "Name": "text-moderation-stable",
+    "Features": "text,text-out",
+    "OutputTokenLimit": 32768
+  },
+  "tts-1": {
+    "Provider": "openai",
+    "Name": "TTS-1",
+    "Features": "text,audio-out,deprecated"
+  },
+  "tts-1-hd": {
+    "Provider": "openai",
+    "Name": "TTS-1 HD",
+    "Features": "text,audio-out,deprecated"
+  },
+  "whisper-1": {
+    "Provider": "openai",
+    "Name": "Whisper",
+    "Features": "audio,text-out,deprecated"
+  }
+}

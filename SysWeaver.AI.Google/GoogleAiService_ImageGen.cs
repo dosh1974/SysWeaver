@@ -103,6 +103,7 @@ namespace SysWeaver.AI
                 var img = GetImage(r);
                 png = ToPng(img.Data, img.MimeType);
             }
+            RecordImageUse(model, request);
             return AiImageTools.AddPngInfo(png, String.Concat(model, ' ', p.Aspect, p.Large ? " Large" : ""), p.Prompt, p.Title, request?.Session?.Auth?.NickName);
         }
 
@@ -135,6 +136,7 @@ namespace SysWeaver.AI
             var r = await Client.Models.GenerateContentAsync(model, content, CreateImageConfig(model, p)).ConfigureAwait(false);
             var img = GetImage(r);
             var png = ToPng(img.Data, img.MimeType);
+            RecordImageUse(model, request);
             return AiImageTools.AddPngInfo(png, String.Concat(model, ' ', p.Aspect, p.Large ? " Large" : ""), p.Prompt, p.Title, request?.Session?.Auth?.NickName);
         }
 

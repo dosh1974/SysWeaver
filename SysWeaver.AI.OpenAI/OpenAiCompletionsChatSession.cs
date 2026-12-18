@@ -20,14 +20,15 @@ namespace SysWeaver.AI
         /// <inheritdoc />
         public OpenAiChatApi ChatApi => OpenAiChatApi.Completions;
 
-        internal OpenAiCompletionsChatSession(bool isPrivate, ChatClient c, OpenAiSessionParams p, IAiToolCache toolCache, String joinAuth, String clearAuth, PerfMonitor monitor, AsyncLock chatLock, IAiMemory memory)
-            : this(isPrivate, c, p, OpenAiModels.GetOptions(p.Model), toolCache, joinAuth, clearAuth, monitor, chatLock, memory)
+        internal OpenAiCompletionsChatSession(bool isPrivate, ChatClient c, OpenAiSessionParams p, IAiToolCache toolCache, String joinAuth, String clearAuth, PerfMonitor monitor, AsyncLock chatLock, IAiMemory memory, bool optimizePrompt)
+            : this(isPrivate, c, p, OpenAiModels.GetOptions(p.Model), toolCache, joinAuth, clearAuth, monitor, chatLock, memory, optimizePrompt)
         {
         }
 
-        OpenAiCompletionsChatSession(bool isPrivate, ChatClient c, OpenAiSessionParams p, OpenAiModels.Opt o, IAiToolCache toolCache, String joinAuth, String clearAuth, PerfMonitor monitor, AsyncLock chatLock, IAiMemory memory)
-            : base(isPrivate, p.Model, o.Temp, o.System, o.PTools, toolCache, joinAuth, clearAuth, monitor, chatLock, memory, OpenAiService.ServiceName + ".svg")
+        OpenAiCompletionsChatSession(bool isPrivate, ChatClient c, OpenAiSessionParams p, OpenAiModels.Opt o, IAiToolCache toolCache, String joinAuth, String clearAuth, PerfMonitor monitor, AsyncLock chatLock, IAiMemory memory, bool optimizePrompt)
+            : base(isPrivate, p.Model, o.Temp, o.System, o.PTools, toolCache, joinAuth, clearAuth, monitor, chatLock, memory, OpenAiService.ServiceName + ".svg", optimizePrompt)
         {
+            Tracked = new AiConversationMessages<ChatMessage>(this, DescribeMessage, LabelMessage, HideMessage);
             CanDisableReasoning = o.CanDisableReasoning;
             if (o.CanReason)
                 ReasonigLevel = OpenAiModels.ChatReasoningLevels[(int)o.GetReasoning(p.Reasoning ?? AiReasoning.Low)];
@@ -96,16 +97,88 @@ namespace SysWeaver.AI
         /// </summary>
         public readonly List<ChatMessage> ApiMessages = new List<ChatMessage>();
 
-        IEnumerable<ChatMessage> EnumMessages(String p)
+        /// <summary>
+        /// The messages of a request: the system prompt and the conversation as it is sent (ids inline, hidden messages replaced)
+        /// </summary>
+        /// <param name="p">The system prompt to set, null to keep the current one</param>
+        /// <param name="newTurn">True for the first request of a turn</param>
+        List<ChatMessage> EnumMessages(String p, bool newTurn)
         {
             if (p != null)
                 SystemPrompt = p;
+            var mapped = Tracked.Map(ApiMessages, newTurn);
             var m = MsgSystemPrompt;
             if (m != null)
-                yield return m;
-            foreach (var x in ApiMessages)
-                yield return x;
+                mapped.Insert(0, m);
+            return mapped;
         }
+
+        #region Conversation messages
+
+        readonly AiConversationMessages<ChatMessage> Tracked;
+
+        /// <inheritdoc />
+        protected override bool HideWithinTurn => true;
+
+        static String TextOf(ChatMessageContent c)
+            => c == null ? "" : String.Join("\n", c.Where(x => x.Kind == ChatMessageContentPartKind.Text).Select(x => x.Text));
+
+        static String CallsOf(IEnumerable<ChatToolCall> calls)
+            => String.Join(", ", calls.Select(x => x.FunctionName));
+
+        static AiMessageInfo? DescribeMessage(ChatMessage x)
+        {
+            switch (x)
+            {
+                case UserChatMessage u:
+                    return new AiMessageInfo(AiMessageKind.User, null, TextOf(u.Content));
+                case AssistantChatMessage a:
+                    var calls = a.ToolCalls;
+                    var text = TextOf(a.Content);
+                    if (calls.Count <= 0)
+                        return new AiMessageInfo(AiMessageKind.Answer, null, text);
+                    var callText = String.Join("\n", calls.Select(c => String.Concat(c.FunctionName, " ", c.FunctionArguments?.ToString())));
+                    return new AiMessageInfo(text.Length > 0 ? AiMessageKind.Answer : AiMessageKind.ToolCall, CallsOf(calls), text.Length > 0 ? String.Concat(text, "\n", callText) : callText);
+                case ToolChatMessage t:
+                    return new AiMessageInfo(AiMessageKind.ToolResult, null, TextOf(t.Content));
+            }
+            return null;
+        }
+
+        static ChatMessage LabelMessage(ChatMessage x, long id)
+        {
+            switch (x)
+            {
+                case UserChatMessage u:
+                    var parts = new List<ChatMessageContentPart>(u.Content.Count + 1) { ChatMessageContentPart.CreateTextPart(AiConversationMessage.IdText(id)) };
+                    parts.AddRange(u.Content);
+                    return new UserChatMessage(parts) { ParticipantName = u.ParticipantName };
+                case ToolChatMessage t:
+                    return new ToolChatMessage(t.ToolCallId, String.Concat(AiConversationMessage.IdText(id), " ", TextOf(t.Content)));
+            }
+            return x;
+        }
+
+        static ChatMessage HideMessage(ChatMessage x, long id, String text)
+        {
+            switch (x)
+            {
+                case UserChatMessage u:
+                    return new UserChatMessage(String.Concat(AiConversationMessage.IdText(id), " ", text)) { ParticipantName = u.ParticipantName };
+                case AssistantChatMessage a:
+                    var calls = a.ToolCalls;
+                    if (calls.Count <= 0)
+                        return new AssistantChatMessage(text);
+                    //  (the calls keep their ids, so that their results still pair)
+                    var args = BinaryData.FromString(AiConversationMessage.HiddenArguments(text));
+                    return new AssistantChatMessage(calls.Select(c => ChatToolCall.CreateFunctionToolCall(c.Id, c.FunctionName, args)).ToList());
+                case ToolChatMessage t:
+                    return new ToolChatMessage(t.ToolCallId, String.Concat(AiConversationMessage.IdText(id), " ", text));
+            }
+            return x;
+        }
+
+        #endregion//Conversation messages
 
         async Task AiCalls(IReadOnlyList<ChatToolCall> tcs, HttpServerRequest request, AiDebugMessage debugMsg, Action<String> onToolCalls, List<ChatMessage> messages)
         {
@@ -123,7 +196,7 @@ namespace SysWeaver.AI
         }
 
         /// <inheritdoc />
-        public override async Task<String> Query(String text, AiDebugMessage debug = null, Func<String, long, long, Task> onUsage = null, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData = null)
+        protected override async Task<String> QueryCore(String text, AiDebugMessage debug, Func<String, long, long, Task> onUsage, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData)
         {
             using var _a = Monitor?.Track(nameof(Query));
             List<ChatMessage> messages = new List<ChatMessage>(2);
@@ -143,7 +216,7 @@ namespace SysWeaver.AI
         {
             using var _a = Monitor?.Track(nameof(Complete));
             var messages = ApiMessages;
-            var um = new UserChatMessage(text);
+            var um = new UserChatMessage(UserText(text));
             if (!String.IsNullOrEmpty(from))
                 um.ParticipantName = from;
             messages.Add(um);
@@ -166,11 +239,11 @@ namespace SysWeaver.AI
             long totalIn = 0;
             long totalOut = 0;
             var model = Model;
-            for (; ; )
+            for (bool first = true; ; first = false)
             {
                 IEnumerable<ChatMessage> mm = input;
                 if (mm == null)
-                    mm = EnumMessages(session == null ? null : await BuildSystemPrompt(session).ConfigureAwait(false));
+                    mm = EnumMessages(session == null ? null : await BuildSystemPrompt(session).ConfigureAwait(false), first);
                 ClientResult<ChatCompletion> r;
                 using (var _b = await ((useLock ? ChatLock : null)?.Lock() ?? AsyncLock.NoLock).ConfigureAwait(false))
                 {
@@ -182,6 +255,7 @@ namespace SysWeaver.AI
                 var usage = v.Usage;
                 if (usage != null)
                 {
+                    AiUsageScope.AddCached(usage.InputTokenDetails?.CachedTokenCount ?? 0);
                     totalIn += usage.InputTokenCount;
                     totalOut += usage.OutputTokenCount;
                 }
@@ -279,13 +353,13 @@ namespace SysWeaver.AI
             var session = request.Session;
             var client = Client;
             var model = Model;
-            for (; ; )
+            for (bool first = true; ; first = false)
             {
                 StringBuilder e = new StringBuilder();
                 Dictionary<String, Tuple<int, String>> toolCallIndices = new Dictionary<string, Tuple<int, string>>(StringComparer.Ordinal);
                 List<StringBuilder> toolCalls = new List<StringBuilder>();
                 var p = await BuildSystemPrompt(session).ConfigureAwait(false);
-                var mm = EnumMessages(p);
+                var mm = EnumMessages(p, first);
                 using (var _ = await (ChatLock?.Lock() ?? AsyncLock.NoLock).ConfigureAwait(false))
                 {
                     using var _b = Monitor?.Track(nameof(Client.CompleteChatStreaming));
@@ -349,6 +423,7 @@ namespace SysWeaver.AI
 
                     if (usage != null)
                     {
+                        AiUsageScope.AddCached(usage.InputTokenDetails?.CachedTokenCount ?? 0);
                         totalIn += usage.InputTokenCount;
                         totalOut += usage.OutputTokenCount;
                         if (debug != null)
@@ -416,7 +491,11 @@ namespace SysWeaver.AI
         }
 
         /// <inheritdoc />
-        public override void ClearApiMessages() => ApiMessages.Clear();
+        public override void ClearApiMessages()
+        {
+            ApiMessages.Clear();
+            ClearConversation();
+        }
 
         /// <inheritdoc />
         protected override void WriteConversation(Utf8JsonWriter writer)

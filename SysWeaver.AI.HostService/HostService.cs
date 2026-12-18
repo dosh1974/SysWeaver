@@ -293,6 +293,28 @@ namespace SysWeaver.AI
             w.WriteString("object", "model");
             w.WriteNumber("created", m.Created.HasValue ? new DateTimeOffset(DateTime.SpecifyKind(m.Created.Value, DateTimeKind.Utc)).ToUnixTimeSeconds() : 0);
             w.WriteString("owned_by", String.IsNullOrEmpty(m.Owner) ? "system" : m.Owner);
+            WritePricing(w, m);
+            w.WriteEndObject();
+        }
+
+        /// <summary>
+        /// The prices of a model, if known: "pricing": { "input", "cached_input", "output" (USD per million tokens), "reference" (USD for a
+        /// reference request, see <see cref="AiReferenceCost"/>) }; a property standard clients ignore
+        /// </summary>
+        internal static void WritePricing(Utf8JsonWriter w, AiLlmModel m)
+        {
+            if (!(m.InputCost.HasValue || m.OutputCost.HasValue))
+                return;
+            w.WriteStartObject("pricing");
+            if (m.InputCost.HasValue)
+                w.WriteNumber("input", m.InputCost.Value);
+            if (m.CachedInputCost.HasValue)
+                w.WriteNumber("cached_input", m.CachedInputCost.Value);
+            if (m.OutputCost.HasValue)
+                w.WriteNumber("output", m.OutputCost.Value);
+            var reference = m.ReferenceCost ?? AiReferenceCost.Of(m.InputCost, m.CachedInputCost, m.OutputCost);
+            if (reference.HasValue)
+                w.WriteNumber("reference", reference.Value);
             w.WriteEndObject();
         }
 
