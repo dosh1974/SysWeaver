@@ -186,6 +186,13 @@ namespace SysWeaver.Net
         public int FirstCertRetryMinutes = 5;
 
         /// <summary>
+        /// If true the server starts even if the certificate of a https prefix can't be retrieved during start up (the failure is logged),
+        /// a new attempt is made after <see cref="FirstCertRetryMinutes"/> (and then every <see cref="CertRetryMinutes"/>) until it succeeds, the prefix is then bound to the certificate.
+        /// If false the server fails to start (the exception is thrown).
+        /// </summary>
+        public bool StartWithoutCert = true;
+
+        /// <summary>
         /// Number of minutes to wait before retrying to get a certificate if it fails during an update.
         /// </summary>
         public int CertRetryMinutes = 60;

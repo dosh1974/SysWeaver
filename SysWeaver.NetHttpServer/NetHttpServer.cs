@@ -201,7 +201,18 @@ namespace SysWeaver.Net
                         var provider = x.Item2;
                         var pre = x.Item3.Prefix;
                         provider.OnChanged += newCert => OnCertChanged(provider, pre);
-                        var cert = provider.GetCert().RunAsync();
+                        System.Security.Cryptography.X509Certificates.X509Certificate2 cert;
+                        try
+                        {
+                            cert = provider.GetCert().RunAsync();
+                        }
+                        catch (Exception ex)
+                        {
+                            if (!p.StartWithoutCert)
+                                throw;
+                            msg?.AddMessage(MessageLevels.Warning, $"{Prefix}Failed to get the certificate for prefix \"{pre}\", starting without it", ex);
+                            cert = null;
+                        }
                         if (cert == null || (!CertificateBinder.BindHttps(pre, cert, msg, Prefix).RunAsync()))
                         {
                             var retry = DateTime.UtcNow.AddMinutes(FirstCertRetryMinutes);
