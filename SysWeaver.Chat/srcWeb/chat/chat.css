@@ -11,7 +11,7 @@
  *          .chat-time) > .chat-icon > .chat-msg-more ; .chat-content ; .chat-data > .chat-att (.chat-att-image [.chat-att-blocked: a "Show image" placeholder], .chat-att-status, .chat-att-file, .chat-att-html)
  *     .chat-menu-button (only without input: a bar above the list), .chat-split (the list / input splitter),
  *     .chat-input (.chat-labels, .chat-pad-row) > .chat-write-box (.chat-write textarea: .chat-listening, .chat-dragging)
- *        + .chat-input-pad (.chat-attach, .chat-input-flag, .chat-mic (.chat-recording), .chat-send) + .chat-menu-button
+ *        + .chat-input-pad (.chat-answering) (.chat-attach, .chat-input-flag, .chat-mic (.chat-recording), .chat-send, .chat-stop) + .chat-menu-button
  *   Chat root states (set by chat.js): .chat-autosize (automatic split, the text box sized to its text), .chat-compact (low chat), .chat-tight (very low chat: one input row),
  *     .chat-drop-files (files dragged over the chat: the drop frame, data-drop; .chat-drop-full: no more files fit).
  * Custom properties: --chat-ics (set by JS on the icon buttons from the options: icon size), --chat-si (sender image size),
@@ -1051,6 +1051,7 @@ html:has(body.ChatMain), body.ChatMain {
 
 .chat-menu-button,
 .chat-send,
+.chat-stop,
 .chat-mic,
 .chat-attach {
     min-width: var(--chat-ics, 48px);
@@ -1288,8 +1289,15 @@ html:has(body.ChatMain), body.ChatMain {
         grid-area: mic;
     }
 
-    .chat-input-pad > .chat-send {
+    .chat-input-pad > .chat-send,
+    .chat-input-pad > .chat-stop {
         grid-area: send;
+    }
+
+    /* Stop takes the place of Send while an answer runs (.chat-answering, Composer.UpdateStop) */
+    .chat-input-pad.chat-answering > .chat-send,
+    .chat-input-pad:not(.chat-answering) > .chat-stop {
+        display: none;
     }
 
     .chat-input-pad > .chat-labelled,
@@ -1308,27 +1316,28 @@ html:has(body.ChatMain), body.ChatMain {
         height: calc(var(--chat-pad-cell) * 0.48);
     }
 
-    .chat-input-pad > .chat-send {
+    .chat-input-pad > .chat-send,
+    .chat-input-pad > .chat-stop {
         transition: background-color var(--sw-dur-1) var(--sw-ease, ease), color var(--sw-dur-1) var(--sw-ease, ease);
     }
 
-    /* Send is the main action: a filled accent button once there is something to send (faded and outlined only while empty) */
-    .chat-input-pad > .chat-send:not(:disabled):not([aria-disabled="true"]) {
+    /* Send is the main action: a filled accent button once there is something to send (faded and outlined only while empty); Stop, in its place while an answer runs, looks the same */
+    .chat-input-pad > :is(.chat-send, .chat-stop):not(:disabled):not([aria-disabled="true"]) {
         background-color: var(--sw-accent1);
         color: var(--sw-on-accent);
     }
 
-        .chat-input-pad > .chat-send:not(:disabled):not([aria-disabled="true"]) .chat-tlabel {
+        .chat-input-pad > :is(.chat-send, .chat-stop):not(:disabled):not([aria-disabled="true"]) .chat-tlabel {
             color: var(--sw-on-accent);
         }
 
 @media (hover: hover) {
-    .chat-input-pad > .chat-send:not(:disabled):not([aria-disabled="true"]):hover {
+    .chat-input-pad > :is(.chat-send, .chat-stop):not(:disabled):not([aria-disabled="true"]):hover {
         background-color: color-mix(in oklab, var(--sw-accent1), var(--sw-fg) 15%);
     }
 }
 
-.chat-input-pad > .chat-send:not(:disabled):not([aria-disabled="true"]):active {
+.chat-input-pad > :is(.chat-send, .chat-stop):not(:disabled):not([aria-disabled="true"]):active {
     background-color: color-mix(in oklab, var(--sw-accent1), var(--sw-fg) 25%);
 }
 

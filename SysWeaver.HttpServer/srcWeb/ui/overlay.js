@@ -13,6 +13,7 @@
  *  - Sw.ServerBlock: the dialog shown while the server is paused / restarting / shut down / unreachable (movable, closable; no reload button)
  *  - Sw.FullScreen: full screen helpers (the old FullScreen and Ew.Fullscreen)
  *  - Sw.Overlay: the "covers nothing" geometry check of fixed overlays (toasts, activity lines): developer warnings and Check()
+ *  - Pop-ups of framed pages: shown by the outermost same-origin window above the page (Sw.Popup.FrameHost, ui/README.md)
  * Needs ui/base.js and ui/controls.js. Documentation: ui/README.md.
  */
 
@@ -32,10 +33,61 @@
     function anchorRect(anchor) {
         const vw = window.innerWidth, vh = window.innerHeight;
         if (anchor && anchor.getBoundingClientRect)
-            return anchor.getBoundingClientRect();
+            return toThisView(anchor.getBoundingClientRect(), viewOf(anchor));
         if (anchor && anchor.X !== undefined)
-            return { left: anchor.X, right: anchor.X, top: anchor.Y, bottom: anchor.Y, width: 0, height: 0 };
+            return toThisView({ left: anchor.X, right: anchor.X, top: anchor.Y, bottom: anchor.Y, width: 0, height: 0 }, anchor.View);
         return { left: vw / 2, right: vw / 2, top: vh / 2, bottom: vh / 2, width: 0, height: 0 };
+    }
+
+    /**
+     * The window whose viewport an anchor's coordinates are in: a point's View, an element's (or a range's) window; null = this one.
+     * @param {*} anchor The anchor.
+     * @returns {Window|null} The window.
+     */
+    function viewOf(anchor) {
+        try {
+            if (anchor.View)
+                return anchor.View;
+            const d = anchor.ownerDocument || (anchor.startContainer && anchor.startContainer.ownerDocument);
+            return d ? d.defaultView : null;
+        }
+        catch {
+            return null;
+        }
+    }
+
+    /**
+     * A rectangle in the viewport of a framed window (a frame of this page, at any depth) in the viewport of this window: the frames'
+     * positions, borders, padding and scale are added, step by step. A window that is not framed by this one keeps its rectangle.
+     * @param {{left: number, right: number, top: number, bottom: number}} r The rectangle.
+     * @param {Window|null} v Its window (null or this window: unchanged).
+     * @returns {{left: number, right: number, top: number, bottom: number, width: number, height: number}} The rectangle here.
+     */
+    function toThisView(r, v) {
+        if (!v || v === window)
+            return r;
+        let x0 = r.left, y0 = r.top, x1 = r.right, y1 = r.bottom;
+        try {
+            for (let w = v; w !== window; w = w.parent) {
+                const fe = w.frameElement;
+                if (!fe || w.parent === w)
+                    return r;
+                const fr = fe.getBoundingClientRect();
+                //  (a frame scaled by a css transform: its rectangle is scaled, its offsetWidth is not)
+                const s = fe.offsetWidth ? fr.width / fe.offsetWidth : 1;
+                const cs = fe.ownerDocument.defaultView.getComputedStyle(fe);
+                const ox = fr.left + (fe.clientLeft + (parseFloat(cs.paddingLeft) || 0)) * s;
+                const oy = fr.top + (fe.clientTop + (parseFloat(cs.paddingTop) || 0)) * s;
+                x0 = ox + x0 * s;
+                x1 = ox + x1 * s;
+                y0 = oy + y0 * s;
+                y1 = oy + y1 * s;
+            }
+        }
+        catch {
+            return r;
+        }
+        return { left: x0, top: y0, right: x1, bottom: y1, width: x1 - x0, height: y1 - y0 };
     }
 
     /**
@@ -91,7 +143,8 @@
     function Track(anchor, box, o) {
         let target = anchor;
         let rel = null;
-        if (anchor instanceof MouseEvent) {
+        //  (a mouse event of any window: tested by shape, see Sw.IsNode)
+        if (anchor && typeof anchor.clientX === "number" && typeof anchor.preventDefault === "function" && Sw.IsElement(anchor.target)) {
             target = anchor.target;
             const r = target.getBoundingClientRect();
             if (anchor.isTrusted && r.width > 0 && r.height > 0)
@@ -105,7 +158,7 @@
             }
             if (rel) {
                 const r = target.getBoundingClientRect();
-                Place(box, { X: r.left + rel[0] * r.width, Y: r.top + rel[1] * r.height }, o);
+                Place(box, { X: r.left + rel[0] * r.width, Y: r.top + rel[1] * r.height, View: viewOf(target) }, o);
             }
             else
                 Place(box, target, o);
@@ -711,6 +764,10 @@
             const o = opts || {};
             if (!o._Menu)
                 checkOpts("Sw.Popup.Show", o);
+            //  a framed page: shown by the top window of this origin (see "Pop-ups of framed pages"); an own Host stays here
+            const ph = o.Host ? null : popupHost();
+            if (ph)
+                return ph.Api.Call(window, () => ph.Sw.Popup.Show(guestAnchor(anchor), guestContent(content), guestOpts(o, ph)));
             const layer = o.NoLayer ? null : el("div.sw-layer" + (o.Dim ? ".sw-dim" : ""));
             const box = el("div.sw-popup.sw-root", {
                 class: o.Class || null, tabIndex: -1,
@@ -727,7 +784,7 @@
             //  outside layer covers the owner too, so a press on the owner closes the popup and does nothing else, POP-2) and closes
             //  with it (POP-5)
             const owner = o.Owner !== undefined ? resolveOwner(o.Owner) : ownerOf(anchor);
-            const p = { Layer: layer, Box: box, Closed: false, NoEscape: !!o.NoEscape, Owner: owner || null };
+            const p = { Layer: layer, Box: box, Closed: false, NoEscape: !!o.NoEscape, Owner: owner || null, From: curFrom };
             const z = ownerZ(owner);
             if (z) {
                 if (layer)
@@ -795,19 +852,25 @@
             }
             return p;
         },
-        /** Close all popups and dialogs (from code: no close attempt, dirty or busy dialogs close too). */
-        CloseAll: () => stack.slice().reverse().forEach(p => p.Close()),
+        /** Close all popups and dialogs (from code: no close attempt, dirty or busy dialogs close too), also this page's in the top window. */
+        CloseAll: () => {
+            stack.slice().reverse().forEach(p => p.Close());
+            const ph = guestHost();
+            if (ph)
+                ph.Api.CloseFrom(window);
+        },
         /**
-         * Test if any popup or dialog is open.
+         * Test if any popup or dialog is open (here, or this page's in the top window).
          * @returns {boolean} True if open.
          */
-        IsOpen: () => stack.length > 0,
+        IsOpen: () => stack.length > 0 || guestCount() > 0,
         /**
          * The number of open pop-up levels (menus, submenus, popups, dialogs): this window's, plus in the top window those of the
-         * framed pages (they report it with the message "SwPopupDepth").
+         * framed pages (they report it with the message "SwPopupDepth", or are shown there), plus in a framed page those the top
+         * window shows for it.
          * @returns {number} The depth (0 = none).
          */
-        Depth: () => totalDepth(),
+        Depth: () => totalDepth() + guestCount(),
         /**
          * Call a function whenever the pop-up depth changes (the browser / phone Back closes the top pop-up first, UX-MOB-3: the app
          * shell keeps one history entry while the depth is above 0).
@@ -834,6 +897,9 @@
                     top.Close();
                 return true;
             }
+            const ph = guestHost();
+            if (ph && ph.Api.CloseTop(window, kind || "back"))
+                return true;
             for (const [w, n] of frameDepth) {
                 if (n <= 0)
                     continue;
@@ -1020,6 +1086,989 @@
         }
     }
 
+    // ------------------------------------------------------------------ pop-ups of framed pages in the top window
+
+    /*
+     * A framed page's pop-ups (Sw.Popup, Sw.Menu and its context menus, Sw.Dialog and the framework's dialogs built on it; its toasts
+     * while one of them is open, and the hints of its controls in them) are shown by the outermost window of the same origin above it
+     * that has the Sw UI library with its styles (the app shell, or the page that frames this one): their scrim and inert background
+     * cover that whole window, a dialog moves, resizes and maximizes in all of it, and a menu is never cut by the frame's edges.
+     * Every step up must be same origin (the walk stops at the first window that is not); a frame element with the attribute
+     * data-sw-local-popups keeps the pop-ups of its page, and of the frames inside it, in itself. Sw.Popup.Hosting = false keeps a
+     * page's pop-ups in the page; Sw.Popup.AcceptFrames = false in a page shows none of its frames' pop-ups.
+     * The page's code keeps using its own Sw: a call is passed to the top window (FrameHost.Call), the content nodes move into the top
+     * document and the callbacks run in the page. The top window:
+     *  - marks the page's pop-ups with the class of the page (sw-guest-<n>) and adds the page's own style sheets (those the top window
+     *    doesn't load itself) scoped to them, so the content looks as it does in the page;
+     *  - resolves relative urls in them against the page, and a plain link in them navigates the page, not the top window;
+     *  - closes them when the page goes away (navigation, reload, the frame removed);
+     *  - records the requests the page sends for a dialog's work (the honest Cancel, trackJobRequests).
+     * The page's document answers activeElement, hasFocus(), getElementById(), querySelector() and querySelectorAll() for its pop-ups
+     * too, so page code that looks for its dialog's fields in the document keeps working. Listeners on the page's document or window
+     * don't get the events of its pop-ups (they happen in the top document): listen on the content's elements.
+     */
+
+    /** The version of the contract between a framed page and the window that shows its pop-ups (both run this file). */
+    const HostVersion = 1;
+
+    /** @type {Window|null} Host: the framed page whose call is being shown now (FrameHost.Call); the entries it creates get From. */
+    let curFrom = null;
+
+    /** @type {Map<Window, object>} Host: the framed pages that show pop-ups here: { Class, Sheets, Observer, Later, Timer, Gone }. */
+    const guests = new Map();
+
+    /** @type {number} Host: the number of the last guest class. */
+    let guestSeq = 0;
+
+    /** @type {boolean} Host: the Sw UI styles are loaded here. */
+    let hostStyled = false;
+
+    /** The url attributes resolved against the framed page (guestUrls). */
+    const UrlAttrs = ["src", "href", "srcset", "poster", "action", "formaction", "data"];
+
+    /** Grouping rules whose inner rules are scoped one by one (guestCss). */
+    const GroupRules = /^(CSSMediaRule|CSSSupportsRule|CSSContainerRule|CSSLayerBlockRule|CSSStartingStyleRule)$/;
+
+    /**
+     * Host: test if this window has the Sw UI styles: a page may load sw/ui.js without sw/ui.css (its own UI), it can't show another
+     * page's pop-ups.
+     * @returns {boolean} True when styled.
+     */
+    function isHostStyled() {
+        if (hostStyled)
+            return true;
+        const p = document.createElement("div");
+        p.className = "sw-popup";
+        p.style.visibility = "hidden";
+        p.setAttribute("aria-hidden", "true");
+        //  (on the root element, not the body: the body's observer of an open modal doesn't see it)
+        document.documentElement.append(p);
+        try {
+            hostStyled = getComputedStyle(p).position === "fixed";
+        }
+        finally {
+            p.remove();
+        }
+        return hostStyled;
+    }
+
+    /**
+     * Host: the entries of the open pop-ups of a framed page.
+     * @param {Window} win The page's window.
+     * @returns {Array<object>} The entries, bottom first.
+     */
+    function entriesFrom(win) {
+        return stack.filter(p => p.From === win && !p.Closed);
+    }
+
+    /**
+     * Host: start showing pop-ups of a framed page (once per page): its class, its style sheets (kept in step with its head), the end
+     * when it goes away, the requests of its dialogs' work.
+     * @param {Window} win The page's window.
+     * @returns {object} The guest.
+     */
+    function attachGuest(win) {
+        let g = guests.get(win);
+        if (g)
+            return g;
+        g = { Class: "sw-guest-" + (++guestSeq), Sheets: [], Observer: null, Later: 0, Timer: 0, Gone: null };
+        guests.set(win, g);
+        syncGuestCss(win, g);
+        try {
+            const d = win.document;
+            //  style sheets and style elements the page adds or changes later (a theme, an editor that loads its styles)
+            g.Observer = new MutationObserver(() => {
+                if (!g.Later)
+                    g.Later = setTimeout(() => {
+                        g.Later = 0;
+                        if (guests.get(win) === g)
+                            syncGuestCss(win, g);
+                    }, 50);
+            });
+            g.Observer.observe(d.head || d.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["href", "media", "disabled"] });
+        }
+        catch {
+        }
+        g.Gone = () => detachGuest(win);
+        try {
+            win.addEventListener("pagehide", g.Gone);
+        }
+        catch {
+        }
+        trackJobRequests(win);
+        return g;
+    }
+
+    /**
+     * Host: while a framed page has pop-ups here, check every second that it is still there (a frame removed without a pagehide).
+     * @param {Window} win The page's window.
+     * @param {object} g The guest.
+     */
+    function watchGuest(win, g) {
+        if (g.Timer)
+            return;
+        g.Timer = setInterval(() => {
+            let gone = true;
+            try {
+                gone = win.closed || !win.document;
+            }
+            catch {
+            }
+            if (gone)
+                detachGuest(win);
+            else if (!entriesFrom(win).length) {
+                clearInterval(g.Timer);
+                g.Timer = 0;
+            }
+        }, 1000);
+    }
+
+    /**
+     * Host: a framed page went away: its pop-ups close (from code: no close attempt, there is no page left to keep them for), its
+     * style sheets go after their exit transitions.
+     * @param {Window} win The page's window.
+     */
+    function detachGuest(win) {
+        const g = guests.get(win);
+        if (!g)
+            return;
+        guests.delete(win);
+        clearInterval(g.Timer);
+        clearTimeout(g.Later);
+        if (g.Observer)
+            g.Observer.disconnect();
+        try {
+            win.removeEventListener("pagehide", g.Gone);
+        }
+        catch {
+        }
+        for (const p of stack.slice().reverse())
+            if (p.From === win && !p.Closed)
+                try {
+                    p.Close();
+                }
+                catch (x) {
+                    console.error(x);
+                }
+        setTimeout(() => setGuestSheets(g, []), 1000);
+    }
+
+    /**
+     * Host: copy the style sheets of a framed page that this window doesn't load (same url) as constructed sheets scoped to the page's
+     * pop-ups; unchanged sheets are kept.
+     * @param {Window} win The page's window.
+     * @param {object} g The guest.
+     */
+    function syncGuestCss(win, g) {
+        let parts;
+        try {
+            parts = guestCss(win.document, g.Class);
+        }
+        catch (x) {
+            console.error(x);
+            return;
+        }
+        const next = parts.map(pt => {
+            const old = g.Sheets.find(s => s.Base === pt.Base && s.Text === pt.Text);
+            if (old)
+                return old;
+            //  (the base url of the page's sheet: its relative urls, ex: background images, stay right)
+            const sheet = new CSSStyleSheet({ baseURL: pt.Base });
+            try {
+                sheet.replaceSync(pt.Text);
+            }
+            catch (x) {
+                console.error(x);
+            }
+            return { Base: pt.Base, Text: pt.Text, Sheet: sheet };
+        });
+        setGuestSheets(g, next);
+    }
+
+    /**
+     * Host: replace a guest's constructed sheets in this document (the sheets of other guests and of the page stay).
+     * @param {object} g The guest.
+     * @param {Array<{Sheet: CSSStyleSheet}>} next The new sheets.
+     */
+    function setGuestSheets(g, next) {
+        const old = new Set(g.Sheets.map(s => s.Sheet));
+        g.Sheets = next;
+        try {
+            const keep = Array.from(document.adoptedStyleSheets || []).filter(s => !old.has(s));
+            document.adoptedStyleSheets = keep.concat(next.map(s => s.Sheet));
+        }
+        catch {
+        }
+    }
+
+    /**
+     * Host: the style sheets of a framed page that this window doesn't load, as css texts scoped to the page's pop-ups: every style
+     * rule's selectors match only in them (scopeSelectors), the custom properties of the page's :root / html rules are set on them,
+     * relative urls are resolved against the sheet, imports become sheets of their own (before the sheet that imports them).
+     * @param {Document} doc The page's document.
+     * @param {string} cls The guest class.
+     * @returns {Array<{Base: string, Text: string}>} The sheets in cascade order.
+     */
+    function guestCss(doc, cls) {
+        const own = new Set();
+        for (const s of document.styleSheets)
+            if (s.href)
+                own.add(s.href);
+        const out = [];
+        const add = sheet => {
+            if (!sheet || sheet.disabled || (sheet.href && own.has(sheet.href)))
+                return;
+            let rules;
+            try {
+                rules = sheet.cssRules;
+            }
+            catch {
+                //  (a sheet of another origin can't be read)
+                return;
+            }
+            for (const r of rules)
+                if (ruleKind(r) === "CSSImportRule")
+                    add(r.styleSheet);
+            const base = sheet.href || doc.baseURI;
+            let text = scopedRules(rules, cls, base);
+            if (!text)
+                return;
+            const m = sheet.media && sheet.media.mediaText;
+            if (m && m !== "all")
+                text = "@media " + m + " {\n" + text + "}\n";
+            out.push({ Base: base, Text: text });
+        };
+        for (const s of doc.styleSheets)
+            add(s);
+        for (const s of doc.adoptedStyleSheets || [])
+            add(s);
+        return out;
+    }
+
+    /**
+     * The kind of a css rule of any window (its interface name, ex: "CSSStyleRule").
+     * @param {CSSRule} r The rule.
+     * @returns {string} The name.
+     */
+    function ruleKind(r) {
+        return (r && r.constructor && r.constructor.name) || "";
+    }
+
+    /**
+     * The css text of a framed page's rules scoped to its pop-ups (see guestCss): style rules get scoped selectors, grouping rules
+     * (media, supports ...) are scoped inside, the rules of the whole document (fonts, keyframes ...) stay as they are.
+     * @param {CSSRuleList} rules The rules.
+     * @param {string} cls The guest class.
+     * @param {string} base The base url of the sheet.
+     * @returns {string} The text.
+     */
+    function scopedRules(rules, cls, base) {
+        let s = "";
+        for (const r of rules) {
+            const k = ruleKind(r);
+            if (k === "CSSImportRule")
+                continue;
+            if (k === "CSSStyleRule") {
+                //  the page's own variables (:root { --x }) on its pop-ups; the other properties of the page's root are not theirs
+                if (/^\s*(?::root|html)\s*(?:,\s*(?::root|html)\s*)*$/i.test(r.selectorText)) {
+                    let d = "";
+                    const st = r.style;
+                    for (let i = 0; i < st.length; ++i) {
+                        const n = st[i];
+                        if (n.startsWith("--"))
+                            d += n + ":" + st.getPropertyValue(n) + (st.getPropertyPriority(n) ? " !important" : "") + ";";
+                    }
+                    if (d)
+                        s += cssUrls(":where(." + cls + "){" + d + "}", base) + "\n";
+                    continue;
+                }
+                const t = r.cssText;
+                s += scopeSelectors(r.selectorText, cls) + cssUrls(t.substring(t.indexOf("{", r.selectorText.length - 1)), base) + "\n";
+                continue;
+            }
+            if (GroupRules.test(k) && r.cssRules) {
+                const inner = scopedRules(r.cssRules, cls, base);
+                if (inner)
+                    s += r.cssText.substring(0, r.cssText.indexOf("{")) + "{\n" + inner + "}\n";
+                continue;
+            }
+            s += cssUrls(r.cssText, base) + "\n";
+        }
+        return s;
+    }
+
+    /**
+     * Scope a selector list to a guest's pop-ups: the subject of each selector (its last compound, before a pseudo-element) gets
+     * ":where(.<cls>, .<cls> *)", so it matches a pop-up box itself and the elements in it, its ancestors may be anywhere (a rule like
+     * "html .x" or "body.dark .x" still works), and the specificity stays the page's.
+     * @param {string} list The selector list.
+     * @param {string} cls The guest class.
+     * @returns {string} The scoped list.
+     */
+    function scopeSelectors(list, cls) {
+        const w = ":where(." + cls + ", ." + cls + " *)";
+        return splitSelectors(list).map(sel => {
+            sel = sel.trim();
+            //  the subject compound starts after the last combinator outside brackets, parentheses and strings
+            let start = 0, depth = 0, q = "";
+            for (let i = 0; i < sel.length; ++i) {
+                const c = sel[i];
+                if (q) {
+                    if (c === "\\")
+                        ++i;
+                    else if (c === q)
+                        q = "";
+                }
+                else if (c === "\\")
+                    ++i;
+                else if (c === "\"" || c === "'")
+                    q = c;
+                else if (c === "(" || c === "[")
+                    ++depth;
+                else if (c === ")" || c === "]")
+                    --depth;
+                else if (depth === 0 && (c === " " || c === ">" || c === "+" || c === "~"))
+                    start = i + 1;
+            }
+            //  before its first pseudo-element (::before, the old :before ...)
+            let at = sel.length;
+            depth = 0;
+            for (let i = start; i < sel.length; ++i) {
+                const c = sel[i];
+                if (c === "\\")
+                    ++i;
+                else if (c === "(" || c === "[")
+                    ++depth;
+                else if (c === ")" || c === "]")
+                    --depth;
+                else if (depth === 0 && c === ":" && (sel[i + 1] === ":" || /^:(before|after|first-line|first-letter)(?![\w-])/i.test(sel.substring(i)))) {
+                    at = i;
+                    break;
+                }
+            }
+            return sel.substring(0, at) + w + sel.substring(at);
+        }).join(", ");
+    }
+
+    /**
+     * Split a selector list at its top level commas (not inside parentheses, brackets or strings).
+     * @param {string} list The list.
+     * @returns {Array<string>} The selectors.
+     */
+    function splitSelectors(list) {
+        const out = [];
+        let depth = 0, q = "", from = 0;
+        for (let i = 0; i < list.length; ++i) {
+            const c = list[i];
+            if (q) {
+                if (c === "\\")
+                    ++i;
+                else if (c === q)
+                    q = "";
+            }
+            else if (c === "\\")
+                ++i;
+            else if (c === "\"" || c === "'")
+                q = c;
+            else if (c === "(" || c === "[")
+                ++depth;
+            else if (c === ")" || c === "]")
+                --depth;
+            else if (c === "," && depth === 0) {
+                out.push(list.substring(from, i));
+                from = i + 1;
+            }
+        }
+        out.push(list.substring(from));
+        return out;
+    }
+
+    /**
+     * Resolve the relative urls of a css text against the base url of its sheet (a constructed sheet's own base url is not used by
+     * every browser).
+     * @param {string} text The css text.
+     * @param {string} base The base url.
+     * @returns {string} The text.
+     */
+    function cssUrls(text, base) {
+        return text.indexOf("url(") < 0 ? text : text.replace(/url\(\s*(["']?)([^"')]*)\1\s*\)/g, (m, q, u) => isRelUrl(u) ? "url(\"" + (absUrl(u.trim(), base) || u) + "\")" : m);
+    }
+
+    /**
+     * An url resolved against a base, null when it can't be.
+     * @param {string} u The url.
+     * @param {string} base The base.
+     * @returns {string|null} The absolute url.
+     */
+    function absUrl(u, base) {
+        try {
+            return new URL(u, base).href;
+        }
+        catch {
+            return null;
+        }
+    }
+
+    /**
+     * Test for a relative url (not absolute, not protocol relative, not a link inside the page).
+     * @param {string} u The url.
+     * @returns {boolean} True when relative.
+     */
+    function isRelUrl(u) {
+        const t = String(u || "").trim();
+        return !!t && t[0] !== "#" && !t.startsWith("//") && !/^[a-z][a-z0-9+.-]*:/i.test(t);
+    }
+
+    /**
+     * Resolve the relative urls of an element and its descendants against a framed page: an element that moved into the top document
+     * would resolve them against the top page (images, links ...).
+     * @param {Node} root The element.
+     * @param {string} base The page's base url.
+     */
+    function guestUrls(root, base) {
+        if (!root || root.nodeType !== 1)
+            return;
+        guestUrlsOf(root, base);
+        for (const e of root.querySelectorAll("[src], [href], [srcset], [poster], [action], [formaction], object[data]"))
+            guestUrlsOf(e, base);
+    }
+
+    /**
+     * Resolve the relative url attributes of one element (see guestUrls).
+     * @param {Element} e The element.
+     * @param {string} base The page's base url.
+     */
+    function guestUrlsOf(e, base) {
+        for (const a of UrlAttrs) {
+            const v = e.getAttribute(a);
+            if (!v || (a === "data" && e.tagName !== "OBJECT"))
+                continue;
+            let nv = null;
+            if (a === "srcset") {
+                if (v.indexOf("data:") < 0)
+                    nv = v.split(",").map(c => {
+                        const m = c.trim().match(/^(\S+)(.*)$/);
+                        return m && isRelUrl(m[1]) ? (absUrl(m[1], base) || m[1]) + m[2] : c.trim();
+                    }).join(", ");
+            }
+            else if (isRelUrl(v))
+                nv = absUrl(v.trim(), base);
+            if (nv && nv !== v)
+                e.setAttribute(a, nv);
+        }
+    }
+
+    /**
+     * Host: a click on a plain link in a framed page's pop-up navigates the page, as it did in the page (in the top document the link
+     * would navigate the top window); links with a target, download links and handled clicks are left alone.
+     * @param {MouseEvent} e The click.
+     * @param {Window} win The page's window.
+     */
+    function guestLink(e, win) {
+        if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)
+            return;
+        const a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+        if (!a || !e.currentTarget.contains(a) || a.hasAttribute("download"))
+            return;
+        const t = (a.getAttribute("target") || "").toLowerCase();
+        if (t && t !== "_self")
+            return;
+        const h = a.getAttribute("href").trim();
+        try {
+            const url = h[0] === "#" ? null : absUrl(h, win.document.baseURI);
+            e.preventDefault();
+            if (h[0] === "#")
+                win.location.hash = h;
+            else if (url)
+                win.location.href = url;
+        }
+        catch {
+        }
+    }
+
+    /**
+     * Host: a framed page's pop-up that opened here: its urls follow the page (now and as content is added), its plain links navigate
+     * the page.
+     * @param {object} p The entry.
+     * @param {Window} win The page's window.
+     */
+    function watchGuestBox(p, win) {
+        if (p.GuestWatched || !p.Box)
+            return;
+        p.GuestWatched = true;
+        const base = () => {
+            try {
+                return win.document.baseURI;
+            }
+            catch {
+                return null;
+            }
+        };
+        const b = base();
+        if (b)
+            guestUrls(p.Box, b);
+        new MutationObserver(list => {
+            const bu = base();
+            if (!bu)
+                return;
+            for (const m of list)
+                if (m.type === "attributes")
+                    guestUrlsOf(m.target, bu);
+                else
+                    for (const n of m.addedNodes)
+                        guestUrls(n, bu);
+        }).observe(p.Box, { subtree: true, childList: true, attributes: true, attributeFilter: UrlAttrs });
+        p.Box.addEventListener("click", e => guestLink(e, win));
+    }
+
+    /**
+     * The hosting api of this window (Sw.Popup.FrameHost), used by the framed pages of this origin (see above). Not for pages: they
+     * call Sw.Popup / Sw.Menu / Sw.Dialog as always.
+     */
+    const FrameHost = {
+        /** The contract version. */
+        Version: HostVersion,
+        /**
+         * Test if this window shows the pop-ups of framed pages (not with Sw.Popup.AcceptFrames = false, not without the Sw UI styles).
+         * @returns {boolean} True when it does.
+         */
+        Accepts: () => Popup.AcceptFrames !== false && isHostStyled(),
+        /**
+         * Run a framed page's call of Sw.Popup / Sw.Menu / Sw.Dialog / Sw.Toast here: the entries it opens belong to the page.
+         * @param {Window} win The page's window.
+         * @param {function():*} fn The call.
+         * @returns {*} Its result.
+         */
+        Call(win, fn) {
+            const g = attachGuest(win);
+            const before = new Set(stack);
+            const prev = curFrom;
+            curFrom = win;
+            try {
+                return fn();
+            }
+            finally {
+                curFrom = prev;
+                for (const p of stack)
+                    if (p.From === win && !before.has(p))
+                        watchGuestBox(p, win);
+                if (entriesFrom(win).length)
+                    watchGuest(win, g);
+            }
+        },
+        /**
+         * The class of a framed page's pop-ups (their page style sheets are scoped to it).
+         * @param {Window} win The page's window.
+         * @returns {string} The class.
+         */
+        Guest: win => attachGuest(win).Class,
+        /**
+         * The number of open pop-ups of a framed page here.
+         * @param {Window} win The page's window.
+         * @returns {number} The count.
+         */
+        Count: win => entriesFrom(win).length,
+        /**
+         * The entries of the open pop-ups of a framed page here, bottom first.
+         * @param {Window} win The page's window.
+         * @returns {Array<object>} The entries.
+         */
+        Entries: win => entriesFrom(win),
+        /**
+         * Close every pop-up of a framed page (from code: no close attempt).
+         * @param {Window} win The page's window.
+         */
+        CloseFrom(win) {
+            for (const p of entriesFrom(win).reverse())
+                p.Close();
+        },
+        /**
+         * Close the top pop-up of a framed page as a close attempt (Sw.Popup.CloseTop).
+         * @param {Window} win The page's window.
+         * @param {string} kind The close attempt.
+         * @returns {boolean} True when it had one.
+         */
+        CloseTop(win, kind) {
+            const e = entriesFrom(win).pop();
+            if (!e)
+                return false;
+            if (e.Attempt)
+                e.Attempt(kind);
+            else
+                e.Close();
+            return true;
+        },
+        /**
+         * The top dialog of a framed page here, as Sw.Dialog.Top gives it.
+         * @param {Window} win The page's window.
+         * @returns {object|null} The dialog.
+         */
+        TopDialog(win) {
+            const e = entriesFrom(win).reverse().find(p => p.IsDialog);
+            return e ? { Box: e.Box, Attempt: k => e.Attempt(k || "x"), Handle: e.Handle || null } : null;
+        },
+    };
+
+    /** The hosting api of this window (see FrameHost). */
+    Popup.FrameHost = FrameHost;
+    /** False: this page keeps its pop-ups in itself, also when it is framed (default true: see "Pop-ups of framed pages"). */
+    Popup.Hosting = true;
+    /** False: this window shows none of its framed pages' pop-ups (they stay in their frames; default true). */
+    Popup.AcceptFrames = true;
+
+    /** @type {{Win: Window, Sw: object, Api: object}|null} Guest: the window that showed this page's pop-ups last. */
+    let lastHost = null;
+
+    /** @type {Window|null} Guest: the window this page was set up for (setupGuest). */
+    let guestOf = null;
+
+    /** @type {{X: number, Y: number, T: number}|null} Guest: the last pointer press in the host window (a point anchor taken from it). */
+    let hostPtr = null;
+
+    /**
+     * Guest: the window that shows this page's pop-ups: the outermost window of this origin above it with the Sw UI library and its
+     * styles, below any frame marked data-sw-local-popups; null to show them here (not framed, Sw.Popup.Hosting = false, no such window).
+     * @returns {{Win: Window, Sw: object, Api: object}|null} The host.
+     */
+    function popupHost() {
+        if (!inFrameWindow() || Popup.Hosting === false)
+            return null;
+        let best = null;
+        let w = window;
+        for (let i = 0; i < 32; ++i) {
+            let fe = null, p = null;
+            try {
+                fe = w.frameElement;
+                p = w.parent;
+            }
+            catch {
+                break;
+            }
+            //  (frameElement is null when the parent is of another origin)
+            if (!fe || !p || p === w || fe.hasAttribute("data-sw-local-popups"))
+                break;
+            try {
+                if (p.location.origin !== location.origin)
+                    break;
+                const S = p.Sw;
+                const api = S && S.Popup && S.Popup.FrameHost;
+                if (api && api.Version === HostVersion && api !== FrameHost && api.Accepts())
+                    best = { Win: p, Sw: S, Api: api };
+            }
+            catch {
+                break;
+            }
+            w = p;
+        }
+        if (best) {
+            if (!lastHost || lastHost.Win !== best.Win)
+                lastHost = best;
+            setupGuest(lastHost);
+        }
+        return best ? lastHost : null;
+    }
+
+    /**
+     * Guest: the window that showed this page's pop-ups last, while it is there.
+     * @returns {{Win: Window, Sw: object, Api: object}|null} The host.
+     */
+    function guestHost() {
+        try {
+            return lastHost && !lastHost.Win.closed ? lastHost : null;
+        }
+        catch {
+            return null;
+        }
+    }
+
+    /**
+     * Guest: the entries of this page's open pop-ups in the host window.
+     * @returns {Array<object>} The entries, bottom first.
+     */
+    function guestStack() {
+        const h = guestHost();
+        try {
+            return h ? Array.from(h.Api.Entries(window)) : [];
+        }
+        catch {
+            return [];
+        }
+    }
+
+    /**
+     * Guest: the number of this page's open pop-ups in the host window.
+     * @returns {number} The count.
+     */
+    function guestCount() {
+        const h = guestHost();
+        try {
+            return h ? h.Api.Count(window) : 0;
+        }
+        catch {
+            return 0;
+        }
+    }
+
+    /**
+     * Guest: once per host window: the document answers for this page's pop-ups (installGuestShims), a point anchor of an event in the
+     * host is known (hostPtr), the dialog listeners (Sw.Dialog.OnChange) hear the host's dialogs.
+     * @param {{Win: Window, Sw: object, Api: object}} h The host.
+     */
+    function setupGuest(h) {
+        if (guestOf === h.Win)
+            return;
+        guestOf = h.Win;
+        installGuestShims();
+        const rec = ev => {
+            hostPtr = { X: ev.clientX, Y: ev.clientY, T: Date.now() };
+        };
+        const types = ["pointerdown", "contextmenu"];
+        let off = null;
+        try {
+            types.forEach(t => h.Win.addEventListener(t, rec, true));
+            off = h.Sw.Dialog.OnChange(() => notifyDialogs());
+        }
+        catch {
+        }
+        window.addEventListener("pagehide", () => {
+            try {
+                types.forEach(t => h.Win.removeEventListener(t, rec, true));
+                if (off)
+                    off();
+            }
+            catch {
+            }
+        }, { once: true });
+    }
+
+    /**
+     * Guest: the frame element in the host document that holds this page (the outermost one of nested frames).
+     * @param {Window} hostWin The host window.
+     * @returns {Element|null} The frame.
+     */
+    function frameIn(hostWin) {
+        try {
+            let w = window;
+            while (w.parent !== hostWin && w.parent !== w)
+                w = w.parent;
+            return w.frameElement;
+        }
+        catch {
+            return null;
+        }
+    }
+
+    /**
+     * Guest: an anchor for the host: elements as they are (the host reads their window), a point gets the window it is in (View): this
+     * page's, or the host's when it is the place of the last press there (a point of an event in one of this page's pop-ups).
+     * @param {*} anchor The anchor.
+     * @returns {*} The anchor for the host.
+     */
+    function guestAnchor(anchor) {
+        if (!anchor || anchor.nodeType || anchor.X === undefined || anchor.View)
+            return anchor;
+        const h = guestHost();
+        const q = hostPtr;
+        const there = h && q && q.X === anchor.X && q.Y === anchor.Y && Date.now() - q.T < 5000;
+        return Object.assign({}, anchor, { View: there ? h.Win : window });
+    }
+
+    /**
+     * Guest: an icon option that is a relative url (Sw.Icon: a name, an icon class, or an url with a "." or "/") resolved against this
+     * page (the host builds the icon).
+     * @param {*} v The icon.
+     * @returns {*} The icon for the host.
+     */
+    function guestIcon(v) {
+        if (typeof v !== "string" || (v.indexOf("/") < 0 && v.indexOf(".") < 0) || !isRelUrl(v))
+            return v;
+        const star = v.endsWith("*");
+        const u = absUrl(star ? v.slice(0, -1) : v, document.baseURI);
+        return u ? u + (star ? "*" : "") : v;
+    }
+
+    /**
+     * Guest: resolve the relative urls of content given to the host (nodes, components, arrays, promises of them) against this page,
+     * before it moves into the host document.
+     * @param {*} x The content.
+     * @returns {*} The same content.
+     */
+    function guestContent(x) {
+        if (!x)
+            return x;
+        if (Array.isArray(x))
+            x.forEach(guestContent);
+        else if (Sw.IsElement(x))
+            guestUrls(x, document.baseURI);
+        else if (Sw.IsNode(x) && x.nodeType === 11)
+            x.childNodes.forEach(n => guestUrls(n, document.baseURI));
+        else if (typeof x.then === "function")
+            return x.then(v => guestContent(v));
+        else if (Sw.IsElement(x.E))
+            guestUrls(x.E, document.baseURI);
+        return x;
+    }
+
+    /**
+     * Guest: resolve the icon urls of menu items (in place: the items are the caller's objects, OnClick gets them back).
+     * @param {*} items The items.
+     */
+    function guestItems(items) {
+        if (!Array.isArray(items))
+            return;
+        for (const it of items)
+            if (it && typeof it === "object") {
+                if (it.Icon)
+                    it.Icon = guestIcon(it.Icon);
+                guestItems(it.Items);
+            }
+    }
+
+    /**
+     * Guest: the options of a call passed to the host: the page's class (its style sheets apply), icon and content urls resolved
+     * against the page, and the focus back in the page when the pop-up closes (OnClose).
+     * @param {object} o The options.
+     * @param {{Win: Window, Sw: object, Api: object}} h The host.
+     * @returns {object} The options for the host (a copy).
+     */
+    function guestOpts(o, h) {
+        const c = Object.assign({}, o);
+        c.Class = (o.Class ? o.Class + " " : "") + h.Api.Guest(window);
+        if (o.Icon)
+            c.Icon = guestIcon(o.Icon);
+        if (Array.isArray(o.Buttons))
+            for (const b of o.Buttons)
+                if (b && b.Icon)
+                    b.Icon = guestIcon(b.Icon);
+        if (o.Content !== undefined)
+            c.Content = typeof o.Content === "function" ? function (...a) {
+                return guestContent(o.Content.apply(this, a));
+            } : guestContent(o.Content);
+        //  (the active element of this page: with the shims, an element of one of its pop-ups in the host)
+        const prev = document.activeElement;
+        const onClose = o.OnClose;
+        c.OnClose = function (...a) {
+            guestRestoreFocus(prev, h);
+            return onClose ? onClose.apply(this, a) : undefined;
+        };
+        return c;
+    }
+
+    /**
+     * Guest: after one of this page's pop-ups closed, the focus goes back to the element that had it in the page (the host gives it to
+     * the frame at most): when nothing else took it (the host's body, the frame, a leaving pop-up has it).
+     * @param {Element|null} prev The element.
+     * @param {{Win: Window}} h The host.
+     */
+    function guestRestoreFocus(prev, h) {
+        if (!prev || prev === document.body || prev === document.documentElement)
+            return;
+        setTimeout(() => {
+            try {
+                if (!prev.isConnected || typeof prev.focus !== "function")
+                    return;
+                const hd = h.Win.document;
+                const a = hd.activeElement;
+                if (a && a !== hd.body && a !== frameIn(h.Win) && a.isConnected && !(a.closest && a.closest(".sw-leaving")))
+                    return;
+                //  (not when the user went to another window meanwhile)
+                if (hd.hasFocus())
+                    prev.focus({ preventScroll: true });
+            }
+            catch {
+            }
+        }, 0);
+    }
+
+    /**
+     * Guest: this page's document answers for its pop-ups in the host too (once): activeElement and hasFocus() (the focus is in one of
+     * them), getElementById / querySelector (when the page itself has no match) and querySelectorAll (the page's matches, then
+     * theirs; an array then).
+     */
+    function installGuestShims() {
+        if (installGuestShims.Done)
+            return;
+        installGuestShims.Done = true;
+        const D = Document.prototype;
+        /** @returns {{Win: Window, Api: object}|null} The host while this page has pop-ups there. */
+        const own = () => {
+            const h = guestHost();
+            try {
+                return h && h.Api.Count(window) > 0 ? h : null;
+            }
+            catch {
+                return null;
+            }
+        };
+        /** @returns {Element[]} The boxes of this page's pop-ups. */
+        const boxes = () => {
+            const h = own();
+            try {
+                return h ? Array.from(h.Win.document.querySelectorAll("." + h.Api.Guest(window))) : [];
+            }
+            catch {
+                return [];
+            }
+        };
+        /** @returns {Element|null} The focused element when it is in one of this page's pop-ups. */
+        const ownActive = () => {
+            const h = own();
+            try {
+                const a = h ? h.Win.document.activeElement : null;
+                return a && a.closest && a.closest("." + h.Api.Guest(window)) ? a : null;
+            }
+            catch {
+                return null;
+            }
+        };
+        const act = Object.getOwnPropertyDescriptor(D, "activeElement");
+        if (act && act.get)
+            Object.defineProperty(document, "activeElement", {
+                configurable: true,
+                get() {
+                    return ownActive() || act.get.call(document);
+                },
+            });
+        const hasFocus = D.hasFocus, byId = D.getElementById, qs = D.querySelector, qsa = D.querySelectorAll;
+        document.hasFocus = function () {
+            return hasFocus.call(this) || !!ownActive();
+        };
+        document.getElementById = function (id) {
+            const e = byId.call(this, id);
+            if (e || this !== document)
+                return e;
+            for (const b of boxes()) {
+                const x = b.id === id ? b : b.querySelector("#" + CSS.escape(id));
+                if (x)
+                    return x;
+            }
+            return null;
+        };
+        document.querySelector = function (s) {
+            const e = qs.call(this, s);
+            if (e || this !== document)
+                return e;
+            for (const b of boxes()) {
+                const x = b.matches(s) ? b : b.querySelector(s);
+                if (x)
+                    return x;
+            }
+            return null;
+        };
+        document.querySelectorAll = function (s) {
+            const n = qsa.call(this, s);
+            if (this !== document)
+                return n;
+            const more = [];
+            for (const b of boxes()) {
+                if (b.matches(s))
+                    more.push(b);
+                more.push(...b.querySelectorAll(s));
+            }
+            return more.length ? Array.from(n).concat(more) : n;
+        };
+    }
+
     // ------------------------------------------------------------------ menu
 
     /**
@@ -1060,6 +2109,12 @@
         Show(anchor, items, opts) {
             const o = opts || {};
             checkOpts("Sw.Menu.Show", o);
+            //  a framed page: shown by the top window of this origin (see "Pop-ups of framed pages")
+            const ph = o.Host ? null : popupHost();
+            if (ph) {
+                guestItems(items);
+                return ph.Api.Call(window, () => ph.Sw.Menu.Show(guestAnchor(anchor), items, guestOpts(o, ph)));
+            }
             //  One menu per anchor: showing it again (a second press on ⋮, a synthetic click) closes the open one (the anchor toggles)
             const anchorE = anchor && anchor.nodeType === 1 ? anchor : null;
             if (anchorE && anchorE.SwMenu && !anchorE.SwMenu.Closed) {
@@ -1128,7 +2183,8 @@
                 const list = typeof items === "function" ? await items(ev) : items;
                 if (!list || !list.length)
                     return;
-                const at = ev.clientX !== undefined && (ev.clientX || ev.clientY) ? { X: ev.clientX, Y: ev.clientY } : (ev.target || target);
+                //  (the point is in the viewport of the event's window: the target may be in a dialog the top window shows for this page)
+                const at = ev.clientX !== undefined && (ev.clientX || ev.clientY) ? { X: ev.clientX, Y: ev.clientY, View: ev.view || viewOf(target) || window } : (ev.target || target);
                 Menu.Show(at, list, opts);
             });
         },
@@ -1851,15 +2907,18 @@
      * work can no longer be cancelled, only no longer waited for ("Stop waiting", POP-6). The one write test is Sw.Net.IsWrite: not a
      * write is a Sw.Net.Read / Get, a Send with { ReadOnly: true } (a read api) or { AbortSafe: true } (the server undoes / stops the
      * work when the request is aborted, ex: a job that honours the connection), a GET / HEAD fetch. The inner fetch of a Sw.Net call
-     * (Request.SwNet) is not counted again.
+     * (Request.SwNet) is not counted again. A framed page whose dialogs this window shows has its requests recorded here too (its own
+     * Sw.Net and fetch, see "Pop-ups of framed pages").
+     * @param {Window} [win] The window whose requests are recorded (default this one).
      */
-    function trackJobRequests() {
-        if (trackJobRequests.Done)
+    function trackJobRequests(win) {
+        win = win || window;
+        if (trackedWins.has(win))
             return;
-        trackJobRequests.Done = true;
+        trackedWins.add(win);
         const wrap = (host, name, optsAt, sigName) => {
             const f = host && host[name];
-            if (typeof f !== "function" || f.SwDlgTracked)
+            if (typeof f !== "function" || f.SwDlgTrackedBy === window)
                 return;
             const w = function (...args) {
                 const o = args[optsAt];
@@ -1882,18 +2941,26 @@
                 }
                 return p;
             };
-            w.SwDlgTracked = true;
+            w.SwDlgTrackedBy = window;
             //  keep the marks of a wrapper below (ui/base.js tracks requests too)
             if (f.SwTracked)
                 w.SwTracked = true;
             host[name] = w;
         };
-        if (Sw.Net) {
-            wrap(Sw.Net, "Send", 2, "Signal");
-            wrap(Sw.Net, "Get", 1, "Signal");
+        try {
+            const net = win.Sw && win.Sw.Net;
+            if (net) {
+                wrap(net, "Send", 2, "Signal");
+                wrap(net, "Get", 1, "Signal");
+            }
+            wrap(win, "fetch", 1, "signal");
         }
-        wrap(window, "fetch", 1, "signal");
+        catch {
+        }
     }
+
+    /** @type {WeakSet<Window>} The windows whose requests trackJobRequests records. */
+    const trackedWins = new WeakSet();
 
     /**
      * Create the button row of a dialog.
@@ -3355,6 +4422,17 @@
          */
         Open(o) {
             o = o || {};
+            //  a framed page: shown by the top window of this origin (see "Pop-ups of framed pages"), with the id of this page (its path)
+            //  and the Sw.Button of this page whose click opened it
+            const ph = popupHost();
+            if (ph)
+                return ph.Api.Call(window, () => {
+                    const g = guestOpts(o, ph);
+                    if (!o.Id)
+                        g._AutoId = defaultDialogId(o);
+                    g._Opener = Sw.Button && Sw.Button.Current && typeof Sw.Button.Current.Abort === "function" ? Sw.Button.Current : null;
+                    return ph.Sw.Dialog.Open(g);
+                });
             //  Every dialog has a title (Dialog rules): it names the dialog for screen readers and a screenshot of it says what it shows
             if (!o.Title && !o.AriaLabel)
                 devWarn("Sw.Dialog: a dialog without a Title (every dialog needs one; it names the dialog for screen readers and screenshots).", "dlg-notitle:" + (new Error().stack || "").split("\n").slice(2, 3).join(""));
@@ -3363,7 +4441,7 @@
                 if (b)
                     checkOpts("Sw.Dialog button \"" + (b.Text || "") + "\"", b, "Sw.Dialog button");
             //  Every dialog kind remembers its position (UX-POP-7): without an Id a stable one is derived from the page and the dialog
-            const dlgId = o.Id || defaultDialogId(o);
+            const dlgId = o.Id || o._AutoId || defaultDialogId(o);
             if (o.Id && stack.some(p => p.IsDialog && !p.Closed && p.DlgId === o.Id))
                 devWarn("Sw.Dialog: a second dialog with the Id \"" + o.Id + "\" opened on top of the first one (UX-POP-5); focus the open one, or give each dialog kind its own Id.", "dlg-id2:" + o.Id);
             //  A confirmation (alertdialog) holds no user data: never "Discard changes?" for a typed safety check (POP-6); a dialog that
@@ -3389,10 +4467,10 @@
             }
             //  Owner (explicit): a question of a dialog (its "Discard changes?") closes with that dialog, it never stays alone on the page
             const entry = { Box: box, Layer: layer, DimLayer: true, IsDialog: true, Above: !!o.Above, NoEscape: !!o.NoEscape, Closed: false, DlgId: o.Id || null, Opened: Date.now(),
-                Owner: o.Owner ? resolveOwner(o.Owner) : null };
+                Owner: o.Owner ? resolveOwner(o.Owner) : null, From: curFrom };
             //  The Sw.Button whose OnClick opened this dialog (its click scope runs now): cancelling the dialog's work aborts that
-            //  button's work too (Sw.Button.Abort: its AbortSignal and the requests its click started)
-            const opener = Sw.Button && Sw.Button.Current && typeof Sw.Button.Current.Abort === "function" ? Sw.Button.Current : null;
+            //  button's work too (Sw.Button.Abort: its AbortSignal and the requests its click started); _Opener: the framed page's button
+            const opener = o._Opener || (Sw.Button && Sw.Button.Current && typeof Sw.Button.Current.Abort === "function" ? Sw.Button.Current : null);
             //  The element the focus comes from (the opener): it gets the focus back when the dialog closes and the focus would be lost
             //  (ex: a late result closed it under its own question, FOC-1)
             const openerFocus = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
@@ -5724,7 +6802,7 @@
                         d = body.querySelector(d);
                     if (!d && o.Describe === undefined)
                         d = o.Role === "alertdialog" ? body : body.querySelector(".sw-dialog-text");
-                    if (d instanceof Element && d.textContent.trim()) {
+                    if (Sw.IsElement(d) && d.textContent.trim()) {
                         if (!d.id)
                             d.id = Sw.Uid("sw-dlg-desc");
                         descId = d.id;
@@ -6093,7 +7171,7 @@
                 const r = c(body, close, tools);
                 if (r && typeof r.then === "function")
                     r.then(n => {
-                        if (n instanceof Node)
+                        if (Sw.IsNode(n))
                             body.append(n);
                         finish();
                     }, x => {
@@ -6102,7 +7180,7 @@
                         close(null);
                     });
                 else {
-                    if (r instanceof Node)
+                    if (Sw.IsNode(r))
                         body.append(r);
                     finish();
                 }
@@ -6147,7 +7225,11 @@
          */
         Top() {
             const e = topDialogEntry();
-            return e ? { Box: e.Box, Attempt: k => e.Attempt(k || "x"), Handle: e.Handle || null } : null;
+            if (e)
+                return { Box: e.Box, Attempt: k => e.Attempt(k || "x"), Handle: e.Handle || null };
+            //  a framed page: its top dialog that the top window shows
+            const ph = guestHost();
+            return ph ? ph.Api.TopDialog(window) : null;
         },
 
         /**
@@ -6169,7 +7251,7 @@
          * @param {number} t The time (Date.now()).
          * @returns {boolean} True when such a dialog is open.
          */
-        OpenSince: t => stack.some(p => p.IsDialog && !p.Closed && p.Opened >= t),
+        OpenSince: t => stack.some(p => p.IsDialog && !p.Closed && p.Opened >= t) || guestStack().some(p => p.IsDialog && !p.Closed && p.Opened >= t),
 
         /**
          * Call a function whenever a dialog opens or closes.
@@ -6187,7 +7269,7 @@
          * @returns {HTMLElement} The host.
          */
         LiveHost() {
-            const e = topDialogEntry();
+            const e = topDialogEntry() || guestStack().reverse().find(p => p.IsDialog && !p.Closed);
             return e ? e.Box : document.body;
         },
 
@@ -6207,7 +7289,7 @@
          * @returns {Promise<boolean>} True if confirmed.
          */
         Confirm(title, text, okText, o) {
-            if (title && typeof title === "object" && !(title instanceof Element) && text === undefined && okText === undefined && o === undefined) {
+            if (title && typeof title === "object" && !Sw.IsElement(title) && text === undefined && okText === undefined && o === undefined) {
                 //  (checked as the options form: an unknown name lists Title, Text and OkText too, FD S5b N2)
                 checkOpts("Sw.Dialog.Confirm", title, "Sw.Dialog.Confirm({...})");
                 const { Title, Text, OkText, ...rest } = title;
@@ -6357,7 +7439,7 @@
                     return;
                 list.replaceChildren();
                 for (const it of r) {
-                    if (it instanceof Node) {
+                    if (Sw.IsNode(it)) {
                         list.append(it);
                         continue;
                     }
@@ -7070,6 +8152,11 @@
     function Toast(text, o) {
         o = o || {};
         checkOpts("Sw.Toast", o);
+        //  a framed page with a pop-up in the top window (behind its scrim this page is inert): the toast goes there, into the dialog
+        if (guestCount() > 0) {
+            const ph = guestHost();
+            return ph.Api.Call(window, () => ph.Sw.Toast(text, o));
+        }
         text = text === null || text === undefined ? "" : String(text);
         let fresh = false;
         if (!toastHost || !toastHost.isConnected) {
@@ -7381,6 +8468,9 @@
     /** @type {{Close: function}|null} The visible hint. */
     let hintShown = null;
 
+    /** @type {object|null} The Sw.Hint of the window that shows the last hint of this page (an element of another window, Hint.Show). */
+    let hintElsewhere = null;
+
     /**
      * Tooltips for users without a mouse: a long press (touch / pen) or keyboard focus shows the element's title in a bubble.
      */
@@ -7393,6 +8483,18 @@
          */
         Show(e, text, ms) {
             Hint.Hide();
+            //  an element of another window (a framed page's control in a dialog that the top window shows): that window shows it
+            const v = viewOf(e);
+            if (v && v !== window) {
+                try {
+                    if (v.Sw && v.Sw.Hint && v.Sw.Hint !== Hint) {
+                        hintElsewhere = v.Sw.Hint;
+                        return v.Sw.Hint.Show(e, text, ms);
+                    }
+                }
+                catch {
+                }
+            }
             text = text || e.getAttribute("title") || e.getAttribute("aria-label");
             if (!text)
                 return;
@@ -7417,6 +8519,15 @@
         /** Hide the visible hint. */
         Hide() {
             hintShown && hintShown.Close();
+            if (hintElsewhere) {
+                const h = hintElsewhere;
+                hintElsewhere = null;
+                try {
+                    h.Hide();
+                }
+                catch {
+                }
+            }
         },
         /**
          * Test if a hint bubble is visible (it takes the first Escape, UX-TIP-5 / POP-3).
@@ -7463,7 +8574,7 @@
                     return;
                 if (e.matches(":focus-visible"))
                     ftimer = setTimeout(() => {
-                        if (document.activeElement === e)
+                        if (e.ownerDocument.activeElement === e)
                             Hint.Show(e, text, 0);
                     }, 700);
             };
@@ -8094,7 +9205,8 @@
         //  Sw.Page.Announce puts its live region into the open top dialog (UX-POP-1)
         if (P && !P.AnnounceHost)
             P.AnnounceHost = () => {
-                const e = topDialogEntry();
+                //  (a framed page: its top dialog that the top window shows)
+                const e = topDialogEntry() || guestStack().reverse().find(p => p.IsDialog);
                 return e && !e.Closed ? e.Box : null;
             };
     }

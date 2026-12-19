@@ -2,7 +2,7 @@
   "claude-fable-5": {
     "Provider": "anthropic",
     "Name": "Claude Fable 5",
-    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,batch",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,batch",
     "ReasoningEfforts": "low,medium,high,xhigh,max",
     "InputTokenLimit": 1000000,
     "OutputTokenLimit": 128000,
@@ -17,7 +17,7 @@
   "claude-fable-5-1": {
     "Provider": "anthropic",
     "Name": "Claude Fable 5.1",
-    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,batch",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,batch",
     "ReasoningEfforts": "low,medium,high,xhigh,max",
     "InputTokenLimit": 1000000,
     "OutputTokenLimit": 128000,
@@ -32,7 +32,7 @@
   "claude-fable-5-2": {
     "Provider": "anthropic",
     "Name": "Claude Fable 5.2",
-    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,batch",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,batch",
     "ReasoningEfforts": "low,medium,high,xhigh,max",
     "InputTokenLimit": 1000000,
     "OutputTokenLimit": 128000,
@@ -61,7 +61,7 @@
   "claude-haiku-4-5-20251001": {
     "Provider": "anthropic",
     "Name": "Claude Haiku 4.5",
-    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,batch",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,batch",
     "InputTokenLimit": 200000,
     "OutputTokenLimit": 64000,
     "Costs": {
@@ -75,7 +75,7 @@
   "claude-haiku-5-5": {
     "Provider": "anthropic",
     "Name": "Claude Haiku 5.5",
-    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,batch",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,batch",
     "ReasoningEfforts": "low,medium,high,xhigh,max",
     "InputTokenLimit": 1000000,
     "OutputTokenLimit": 128000,
@@ -178,7 +178,7 @@
   "claude-opus-4-5-20251101": {
     "Provider": "anthropic",
     "Name": "Claude Opus 4.5",
-    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,batch,deprecated",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,batch,deprecated",
     "ReasoningEfforts": "low,medium,high",
     "InputTokenLimit": 200000,
     "OutputTokenLimit": 64000,
@@ -193,7 +193,7 @@
   "claude-opus-4-6": {
     "Provider": "anthropic",
     "Name": "Claude Opus 4.6",
-    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,batch",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,batch",
     "ReasoningEfforts": "low,medium,high,max",
     "InputTokenLimit": 1000000,
     "OutputTokenLimit": 128000,
@@ -208,7 +208,7 @@
   "claude-opus-4-7": {
     "Provider": "anthropic",
     "Name": "Claude Opus 4.7",
-    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,batch",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,batch",
     "ReasoningEfforts": "low,medium,high,xhigh,max",
     "InputTokenLimit": 1000000,
     "OutputTokenLimit": 128000,
@@ -223,7 +223,7 @@
   "claude-opus-4-8": {
     "Provider": "anthropic",
     "Name": "Claude Opus 4.8",
-    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,batch",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,batch",
     "ReasoningEfforts": "low,medium,high,xhigh,max",
     "InputTokenLimit": 1000000,
     "OutputTokenLimit": 128000,
@@ -238,7 +238,7 @@
   "claude-opus-5": {
     "Provider": "anthropic",
     "Name": "Claude Opus 5",
-    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,batch",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,batch",
     "ReasoningEfforts": "low,medium,high,xhigh,max",
     "InputTokenLimit": 1000000,
     "OutputTokenLimit": 128000,
@@ -253,7 +253,7 @@
   "claude-opus-5-5": {
     "Provider": "anthropic",
     "Name": "Claude Opus 5.5",
-    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,batch",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,batch",
     "ReasoningEfforts": "low,medium,high,xhigh,max",
     "InputTokenLimit": 1000000,
     "OutputTokenLimit": 128000,
@@ -292,7 +292,7 @@
   "claude-sonnet-4-6": {
     "Provider": "anthropic",
     "Name": "Claude Sonnet 4.6",
-    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,batch",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,batch",
     "ReasoningEfforts": "low,medium,high,max",
     "InputTokenLimit": 1000000,
     "OutputTokenLimit": 128000,
@@ -307,7 +307,7 @@
   "claude-sonnet-5": {
     "Provider": "anthropic",
     "Name": "Claude Sonnet 5",
-    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,batch",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,batch",
     "ReasoningEfforts": "low,medium,high,xhigh,max",
     "InputTokenLimit": 1000000,
     "OutputTokenLimit": 128000,
@@ -322,7 +322,7 @@
   "claude-sonnet-5-5": {
     "Provider": "anthropic",
     "Name": "Claude Sonnet 5.5",
-    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,batch",
+    "Features": "text,image,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,batch",
     "ReasoningEfforts": "low,medium,high,xhigh,max",
     "InputTokenLimit": 1000000,
     "OutputTokenLimit": 128000,
@@ -355,11 +355,24 @@
     "InputTokenLimit": 128000,
     "OutputTokenLimit": 64000
   },
+  "gemini-2.5-flash": {
+    "Provider": "google",
+    "Name": "Gemini 2.5 Flash",
+    "Features": "text,image,audio,video,pdf,text-out,reasoning,tools,structured,deprecated",
+    "InputTokenLimit": 1048576,
+    "OutputTokenLimit": 65536,
+    "Costs": {
+      "Input": 0.3,
+      "Output": 2.5,
+      "CachedInput": 0.03,
+      "AudioInput": 0.3
+    }
+  },
   "gemini-2.5-flash-image": {
     "Provider": "google",
-    "Name": "Gemini 2.5 Flash Image (Nano Banana)",
+    "Name": "Nano Banana",
     "Features": "text,image,text-out,image-out,batch,deprecated",
-    "InputTokenLimit": 65536,
+    "InputTokenLimit": 32768,
     "OutputTokenLimit": 32768,
     "Costs": {
       "Input": 0.3,
@@ -404,6 +417,18 @@
       "AudioOutput": 10
     }
   },
+  "gemini-2.5-pro": {
+    "Provider": "google",
+    "Name": "Gemini 2.5 Pro",
+    "Features": "text,image,audio,video,pdf,text-out,reasoning,tools,structured,deprecated",
+    "InputTokenLimit": 1048576,
+    "OutputTokenLimit": 65536,
+    "Costs": {
+      "Input": 1.5,
+      "Output": 7.5,
+      "CachedInput": 0.15
+    }
+  },
   "gemini-2.5-pro-preview-tts": {
     "Provider": "google",
     "Name": "Gemini 2.5 Pro Preview TTS",
@@ -432,10 +457,10 @@
   },
   "gemini-3-pro-image": {
     "Provider": "google",
-    "Name": "Gemini 3 Pro Image (Nano Banana Pro)",
+    "Name": "Nano Banana Pro",
     "Features": "text,image,text-out,image-out,reasoning,web-search,batch",
     "ReasoningEfforts": "low,high",
-    "InputTokenLimit": 65536,
+    "InputTokenLimit": 131072,
     "OutputTokenLimit": 32768,
     "Costs": {
       "Input": 2,
@@ -452,11 +477,11 @@
   },
   "gemini-3.1-flash-image": {
     "Provider": "google",
-    "Name": "Gemini 3.1 Flash Image (Nano Banana 2)",
+    "Name": "Nano Banana 2",
     "Features": "text,image,video,pdf,text-out,image-out,reasoning,web-search,batch,deprecated",
     "ReasoningEfforts": "minimal,high",
-    "InputTokenLimit": 131072,
-    "OutputTokenLimit": 32768,
+    "InputTokenLimit": 65536,
+    "OutputTokenLimit": 65536,
     "Costs": {
       "Input": 0.5,
       "Output": 3,
@@ -465,7 +490,7 @@
   },
   "gemini-3.1-flash-lite": {
     "Provider": "google",
-    "Name": "Gemini 3.1 Flash-Lite",
+    "Name": "Gemini 3.1 Flash Lite",
     "Features": "text,image,audio,video,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,batch,deprecated",
     "ReasoningEfforts": "minimal,low,medium,high",
     "InputTokenLimit": 1048576,
@@ -479,11 +504,11 @@
   },
   "gemini-3.1-flash-lite-image": {
     "Provider": "google",
-    "Name": "Gemini 3.1 Flash Lite Image (Nano Banana 2 Lite)",
+    "Name": "Nano Banana 2 Lite",
     "Features": "text,image,video,pdf,text-out,image-out,reasoning,batch",
     "ReasoningEfforts": "minimal,high",
     "InputTokenLimit": 65536,
-    "OutputTokenLimit": 4096,
+    "OutputTokenLimit": 65536,
     "Costs": {
       "Input": 0.25,
       "Output": 1.5,
@@ -541,9 +566,23 @@
       "LongCachedInput": 0.4
     }
   },
+  "gemini-3.5-flash": {
+    "Provider": "google",
+    "Name": "Gemini 3.5 Flash",
+    "Features": "text,image,audio,video,pdf,text-out,reasoning,tools,structured,deprecated",
+    "ReasoningEfforts": "minimal,low,medium,high",
+    "InputTokenLimit": 1048576,
+    "OutputTokenLimit": 65536,
+    "Costs": {
+      "Input": 1.5,
+      "Output": 9,
+      "CachedInput": 0.15,
+      "AudioInput": 1.5
+    }
+  },
   "gemini-3.5-flash-lite": {
     "Provider": "google",
-    "Name": "Gemini 3.5 Flash-Lite",
+    "Name": "Gemini 3.5 Flash Lite",
     "Features": "text,image,audio,video,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,computer-use,batch",
     "ReasoningEfforts": "minimal,low,medium,high",
     "InputTokenLimit": 1048576,
@@ -596,7 +635,21 @@
       "Input": 0.75,
       "Output": 3.75,
       "CachedInput": 0.075,
-      "AudioInput": 0.75
+      "AudioInput": 1.5
+    }
+  },
+  "gemini-3.7-flash": {
+    "Provider": "google",
+    "Name": "Gemini 3.7 Flash",
+    "Features": "text,image,audio,video,pdf,text-out,reasoning,tools,structured,deprecated",
+    "ReasoningEfforts": "low,medium,high",
+    "InputTokenLimit": 1048576,
+    "OutputTokenLimit": 65536,
+    "Costs": {
+      "Input": 1.5,
+      "Output": 7.5,
+      "CachedInput": 0.15,
+      "AudioInput": 1.5
     }
   },
   "gemini-3.8-flash": {
@@ -610,7 +663,7 @@
       "Input": 0.75,
       "Output": 3.75,
       "CachedInput": 0.075,
-      "AudioInput": 0.75
+      "AudioInput": 1.5
     }
   },
   "gemini-3.8-flash-lite-tts": {
@@ -663,19 +716,40 @@
       "ImageInput": 1
     }
   },
-  "gemini-4-carbon": {
+  "gemini-4-argon": {
     "Provider": "google",
-    "Name": "Gemini 4 Carbon",
-    "Features": "text,image,audio,video,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,computer-use,batch",
+    "Name": "Gemini 4 Argon",
+    "Features": "text,image,audio,video,pdf,text-out,reasoning,tools,structured,deprecated",
     "ReasoningEfforts": "low,medium,high",
     "InputTokenLimit": 1048576,
-    "OutputTokenLimit": 65536,
+    "OutputTokenLimit": 32768,
     "Costs": {
       "Input": 4,
       "Output": 20,
       "CachedInput": 0.2,
       "AudioInput": 4
     }
+  },
+  "gemini-4-carbon": {
+    "Provider": "google",
+    "Name": "Gemini 4 Carbon",
+    "Features": "text,image,audio,video,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,computer-use,batch",
+    "ReasoningEfforts": "low,medium,high",
+    "InputTokenLimit": 1048576,
+    "OutputTokenLimit": 32768,
+    "Costs": {
+      "Input": 4,
+      "Output": 20,
+      "CachedInput": 0.2,
+      "AudioInput": 4
+    }
+  },
+  "gemini-4-helium": {
+    "Provider": "google",
+    "Name": "Gemini 4 Helium",
+    "Features": "reasoning",
+    "InputTokenLimit": 1048576,
+    "OutputTokenLimit": 65536
   },
   "gemini-4-hydrogen": {
     "Provider": "google",
@@ -769,6 +843,20 @@
       "AudioInput": 6.5
     }
   },
+  "gemini-helium": {
+    "Provider": "google",
+    "Name": "Gemini Helium",
+    "Features": "text,image,audio,video,pdf,text-out,reasoning,tools,structured,caching,web-search,code-execution,computer-use,batch",
+    "ReasoningEfforts": "minimal,low,medium,high,xhigh",
+    "InputTokenLimit": 1048576,
+    "OutputTokenLimit": 65536,
+    "Costs": {
+      "Input": 1.5,
+      "Output": 7.5,
+      "CachedInput": 0.075,
+      "AudioInput": 1.5
+    }
+  },
   "gemini-live-1": {
     "Provider": "google",
     "Name": "Gemini Live 1",
@@ -791,10 +879,10 @@
   },
   "gemini-nano-banana-2.1": {
     "Provider": "google",
-    "Name": "Gemini Nano Banana 2.1",
+    "Name": "Nano Banana 2.1",
     "Features": "text,image,video,pdf,text-out,image-out,reasoning,web-search,batch",
-    "InputTokenLimit": 131072,
-    "OutputTokenLimit": 32768,
+    "InputTokenLimit": 65536,
+    "OutputTokenLimit": 65536,
     "Costs": {
       "Input": 1.5,
       "Output": 7.5,
@@ -803,7 +891,7 @@
   },
   "gemini-nano-banana-3": {
     "Provider": "google",
-    "Name": "Gemini Nano Banana 3",
+    "Name": "Nano Banana 3",
     "Features": "text,image,video,text-out,image-out,reasoning,web-search,batch",
     "InputTokenLimit": 131072,
     "OutputTokenLimit": 65536,
@@ -816,11 +904,20 @@
   "gemini-omni-1.2-flash": {
     "Provider": "google",
     "Name": "Gemini Omni 1.2 Flash",
-    "Features": "text,image,video,text-out,audio-out,video-out",
+    "Features": "text,image,video,text-out,audio-out,video-out,reasoning",
+    "InputTokenLimit": 131072,
+    "OutputTokenLimit": 65536,
     "Costs": {
       "Input": 1.5,
       "Output": 9
     }
+  },
+  "gemini-omni-flash-preview": {
+    "Provider": "google",
+    "Name": "Gemini Omni Flash Preview",
+    "Features": "reasoning",
+    "InputTokenLimit": 131072,
+    "OutputTokenLimit": 65536
   },
   "gemini-robotics-er-1.6-preview": {
     "Provider": "google",
@@ -862,6 +959,28 @@
     "Costs": {
       "Output": 15,
       "AudioInput": 2.5
+    }
+  },
+  "gemma-4-26b-a4b-it": {
+    "Provider": "google",
+    "Name": "Gemma 4 26B A4B IT",
+    "Features": "text,image,text-out,reasoning,tools,structured",
+    "InputTokenLimit": 262144,
+    "OutputTokenLimit": 32768,
+    "Costs": {
+      "Input": 0,
+      "Output": 0
+    }
+  },
+  "gemma-4-31b-it": {
+    "Provider": "google",
+    "Name": "Gemma 4 31B IT",
+    "Features": "text,image,text-out,reasoning,tools,structured",
+    "InputTokenLimit": 262144,
+    "OutputTokenLimit": 32768,
+    "Costs": {
+      "Input": 0,
+      "Output": 0
     }
   },
   "genie-4": {
@@ -1898,6 +2017,11 @@
     "Provider": "openai",
     "Name": "GPT-Live-1.1",
     "Features": "text,audio,text-out,audio-out,tools"
+  },
+  "gpt-live-1.2": {
+    "Provider": "openai",
+    "Name": "GPT-Live-1.2",
+    "Features": "text,audio,video,text-out,audio-out,tools"
   },
   "gpt-live-transcribe": {
     "Provider": "openai",

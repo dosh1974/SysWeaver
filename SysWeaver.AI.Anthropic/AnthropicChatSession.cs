@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using SysWeaver.Net;
 
@@ -175,19 +176,19 @@ namespace SysWeaver.AI
         }
 
         /// <inheritdoc />
-        protected override async Task<String> QueryCore(String text, AiDebugMessage debug, Func<String, long, long, Task> onUsage, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData)
+        protected override async Task<String> QueryCore(String text, AiDebugMessage debug, Func<String, long, long, Task> onUsage, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData, CancellationToken cancel)
         {
             using var _a = Monitor?.Track(nameof(Query));
             var history = new List<MessageParam> { AnthropicModels.CreateUserMessage(text, extraData, null) };
             var sb = new StringBuilder();
             var err = await AnthropicModels.Run(Client, Model, RequestBuilder(SystemPrompt, false), history,
-                calls => AiCalls(calls, null, debug, null),
-                null, Monitor, debug, onUsage, null, null, sb).ConfigureAwait(false);
+                calls => AiCalls(calls, null, debug, null, cancel),
+                null, Monitor, debug, onUsage, null, null, sb, cancel).ConfigureAwait(false);
             return err ?? sb.ToString();
         }
 
         /// <inheritdoc />
-        public override async Task<String> Complete(String text, HttpServerRequest request, AiDebugMessage debug = null, String from = null, Func<String, long, long, Task> onUsage = null)
+        protected override async Task<String> CompleteCore(String text, HttpServerRequest request, AiDebugMessage debug, String from, Func<String, long, long, Task> onUsage, CancellationToken cancel)
         {
             using var _a = Monitor?.Track(nameof(Complete));
             var messages = ApiMessages;
@@ -198,8 +199,8 @@ namespace SysWeaver.AI
             try
             {
                 err = await AnthropicModels.Run(Client, Model, build, messages,
-                    calls => AiCalls(calls, request, debug, null),
-                    ChatLock, Monitor, debug, onUsage, null, null, sb).ConfigureAwait(false);
+                    calls => AiCalls(calls, request, debug, null, cancel),
+                    ChatLock, Monitor, debug, onUsage, null, null, sb, cancel).ConfigureAwait(false);
             }
             finally
             {
@@ -209,7 +210,7 @@ namespace SysWeaver.AI
         }
 
         /// <inheritdoc />
-        public override async Task<String> CompleteUpdate(String text,
+        protected override async Task<String> CompleteUpdateCore(String text,
             IReadOnlyList<ValueTuple<AiContentPart, String>> extraData,
             HttpServerRequest request,
             Func<String, String, Task> onUpdate,
@@ -218,7 +219,8 @@ namespace SysWeaver.AI
             Action<String> onTools,
             AiDebugMessage debug,
             String from,
-            Func<String, long, long, Task> onUsage
+            Func<String, long, long, Task> onUsage,
+            CancellationToken cancel
             )
         {
             using var _a = Monitor?.Track(nameof(CompleteUpdate));
@@ -236,7 +238,7 @@ namespace SysWeaver.AI
             try
             {
                 err = await AnthropicModels.Run(Client, Model, build, messages,
-                    calls => AiCalls(calls, request, debug, onTools),
+                    calls => AiCalls(calls, request, debug, onTools, cancel),
                     ChatLock, Monitor, debug, onUsage,
                     t => onUpdate(t, link.ToString()),
                     async () =>
@@ -249,7 +251,7 @@ namespace SysWeaver.AI
                         }
                         onTools?.Invoke(null);
                     },
-                    sb).ConfigureAwait(false);
+                    sb, cancel).ConfigureAwait(false);
             }
             finally
             {

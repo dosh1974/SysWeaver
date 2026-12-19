@@ -107,6 +107,26 @@ namespace SysWeaver.Net
         /// <returns>All links stored by the user</returns>
         Task<StoredLinkInfo[]> GetAllStoredLinks(HttpServerRequest context);
 
+        /// <summary>
+        /// Delete a stored file of the user of the request.
+        /// A file that is part of a stored link, or that the user may not delete (stored for a link), is refused.
+        /// </summary>
+        /// <param name="context">The request context identifying the user (the file must be the user's, unless the session may manage every user's files)</param>
+        /// <param name="url">The url of the file, as <see cref="GetAllStoredFiles"/> gives it</param>
+        /// <returns>True if the file was deleted, false if it wasn't found</returns>
+        /// <exception cref="HttpResponseException">The file is part of a link</exception>
+        /// <exception cref="UserNotAllowedException">The file isn't the user's, or the user may not delete it</exception>
+        Task<bool> DeleteStoredFile(HttpServerRequest context, String url);
+
+        /// <summary>
+        /// Delete a stored link of the user of the request, with the files that were stored for it (and that no other link uses).
+        /// </summary>
+        /// <param name="context">The request context identifying the user (the link must be the user's, unless the session may manage every user's links)</param>
+        /// <param name="url">The url of the link, as <see cref="GetAllStoredLinks"/> gives it</param>
+        /// <returns>True if the link was deleted, false if it wasn't found</returns>
+        /// <exception cref="UserNotAllowedException">The link isn't the user's</exception>
+        Task<bool> DeleteStoredLink(HttpServerRequest context, String url);
+
     }
 
 

@@ -395,7 +395,7 @@
         ];
         const out = tag(el("div.g-box.sw-selectable", { attrs: { role: "status" } }), "ux-parity-out");
         /** @param {object} c A control. @returns {Element} Its focusable part. */
-        const focusE = c => c.Input || (c.Button instanceof Element ? c.Button : null) || (c.Buttons ? c.Buttons[0] : null) || c.E;
+        const focusE = c => c.Input || (Sw.IsElement(c.Button) ? c.Button : null) || (c.Buttons ? c.Buttons[0] : null) || c.E;
         /** Audit the controls and list the result. */
         const check = () => {
             const rows = [];

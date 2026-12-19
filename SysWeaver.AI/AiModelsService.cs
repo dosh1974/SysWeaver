@@ -94,6 +94,19 @@ namespace SysWeaver.AI
             }
         }
 
+        /// <summary>
+        /// The AI services of a service manager
+        /// </summary>
+        /// <param name="sm">The service manager, null for none</param>
+        /// <returns>The services (empty if none)</returns>
+        internal static AiServiceBase[] GetServices(ServiceManager sm)
+        {
+            if (sm == null)
+                return [];
+            lock (Instances)
+                return Instances.TryGetValue(sm, out var i) ? i.Services : [];
+        }
+
         #endregion//Instances
 
         #region Tables

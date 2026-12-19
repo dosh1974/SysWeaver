@@ -57,6 +57,7 @@
     <Project Path="Serialization/SysWeaver.Serialization.Utf8Json/SysWeaver.Serialization.Utf8Json.csproj" />
   </Folder>
   <Project Path="SysWeaver.AI.Anthropic/SysWeaver.AI.Anthropic.csproj" />
+  <Project Path="SysWeaver.AI.Blender/SysWeaver.AI.Blender.csproj" />
   <Project Path="SysWeaver.AI.ChatMcp/SysWeaver.AI.ChatMcp.csproj" />
   <Project Path="SysWeaver.AI.ComfyUi/SysWeaver.AI.ComfyUi.csproj" />
   <Project Path="SysWeaver.AI.Google/SysWeaver.AI.Google.csproj" />
@@ -66,6 +67,7 @@
   <Project Path="SysWeaver.AI.McpService/SysWeaver.AI.McpService.csproj" />
   <Project Path="SysWeaver.AI.OpenAI/SysWeaver.AI.OpenAI.csproj" />
   <Project Path="SysWeaver.AI.Tools/SysWeaver.AI.Tools.csproj" />
+  <Project Path="SysWeaver.AI.UserChat/SysWeaver.AI.UserChat.csproj" />
   <Project Path="SysWeaver.AI/SysWeaver.AI.csproj" />
   <Project Path="SysWeaver.AspHttpServer/SysWeaver.AspHttpServer.csproj" />
   <Project Path="SysWeaver.Auth.Core/SysWeaver.Auth.Core.csproj" />

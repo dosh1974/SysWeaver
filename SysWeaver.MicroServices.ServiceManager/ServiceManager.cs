@@ -26,6 +26,7 @@ namespace SysWeaver.MicroService
     /// <summary>
     /// The service managers act as an object registry, where you can register object instances that can be used by other services.
     /// </summary>
+    [WebMenuEmbedded(null, "Monitoring/StatsTable", "Statistics", "services/stats.html", "The statistics of the systems and services: all values, and pages for the services that supply one", "IconTableStats", 13, Roles.Ops)]
     public partial class ServiceManager : MessageHost, IDisposable, IPerfMonitored
     {
         /// <summary>
@@ -439,6 +440,7 @@ namespace SysWeaver.MicroService
                 AddMessageHandler(instance as MessageHandler);
                 AddHavePerfMonitor(instance as IPerfMonitored);
                 AddHaveStats(instance as IHaveStats);
+                AddPlugins(instance);
             }
             AddMessage(MessageLevels.Info, $"{Tag} Registered instance of type {ServiceName(instance, info)}");
             OnServiceAdded.RaiseEvents(instance, info);
@@ -1952,6 +1954,7 @@ namespace SysWeaver.MicroService
         {
             const String sys = nameof(ServiceManager);
             yield return new Stats(sys, nameof(Monitor.LockContentionCount), Monitor.LockContentionCount, "The number of times there was contention when trying to take the monitor's lock");
+            yield return new Stats(sys, "Services", Instances.Count, "The number of service instances registered in the service manager");
             foreach (var x in Stats.SafeGetStats(EnvInfo.GetStats))
                yield return x;
             foreach (var x in Stats.SafeGetStats(MovingAverage.GetGlobalStats))
@@ -2012,7 +2015,6 @@ namespace SysWeaver.MicroService
         [WebApiClientCache(1)]
         [WebApiRequestCache(1, WebApiCaches.Globally)]
         [WebApiCompression(WebDefaults.DynamicCompression)]
-        [WebMenuTable(null, "Monitoring/{0}", "Statistics", null, "IconTableStats", 13)]
         public Task<TableData> StatsTable(TableDataRequest r, HttpServerRequest context) => TableDataTools.Get(context, r, 1000, GetStats());
 
         /// <summary>

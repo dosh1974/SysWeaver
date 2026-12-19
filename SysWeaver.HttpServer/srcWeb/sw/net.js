@@ -1424,7 +1424,8 @@ window.Sw.Sources["core/base.js"] = "sw/net.js";
                     setTimeout(() => resolve(false), ms);
                     return;
                 }
-                const isSignal = (typeof AbortSignal !== "undefined") && (abort instanceof AbortSignal);
+                //  (tested by shape: a signal of another window, ex: the dialog that the top window shows for a framed page, is no instanceof AbortSignal here)
+                const isSignal = typeof abort === "object" && typeof abort.aborted === "boolean" && typeof abort.addEventListener === "function";
                 if (isSignal && abort.aborted) {
                     resolve(true);
                     return;

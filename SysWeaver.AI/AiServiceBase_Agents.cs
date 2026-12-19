@@ -1,0 +1,468 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+using SysWeaver.Net;
+
+namespace SysWeaver.AI
+{
+    public abstract partial class AiServiceBase
+    {
+        #region Agent templates
+
+        /// <summary>
+        /// The agent templates that every chat of this service can create agents from (with the agent tools, <see cref="AddTool_AddAgentSupport"/>)
+        /// </summary>
+        readonly AiAgentTemplates AgentTemplates = new AiAgentTemplates();
+
+        /// <summary>
+        /// The most agents that a chat may have open at a time (<see cref="AiServiceParams.MaxAgentsPerChat"/>)
+        /// </summary>
+        public int MaxAgentsPerChat { get; }
+
+        /// <summary>
+        /// How deep agents may create agents (<see cref="AiServiceParams.MaxAgentDepth"/>)
+        /// </summary>
+        public int MaxAgentDepth { get; }
+
+        /// <summary>
+        /// Add an agent template that every chat of this service with the agent tools (<see cref="AddTool_AddAgentSupport"/>) can create agents from.
+        /// A chat can have templates of its own (<see cref="IAiChatSession.AddAgentTemplate{T}"/>), they replace the ones here with the same id.
+        /// </summary>
+        /// <typeparam name="T">The agent type, created for each agent</typeparam>
+        /// <param name="template">The template (copied)</param>
+        /// <returns>False if a template with the same id exists</returns>
+        public bool AddAgentTemplate<T>(AiAgentTemplate template) where T : BaseAiAgent, new()
+            => AgentTemplates.Add<T>(template);
+
+        /// <summary>
+        /// Remove the agent templates of an agent type (open agents stay open)
+        /// </summary>
+        /// <typeparam name="T">The agent type</typeparam>
+        /// <returns>True if any template was removed</returns>
+        public bool RemoveAgentTemplate<T>() where T : BaseAiAgent, new()
+            => AgentTemplates.Remove(typeof(T));
+
+        /// <summary>
+        /// Remove an agent template (open agents stay open)
+        /// </summary>
+        /// <param name="id">The template id</param>
+        /// <returns>True if it was removed</returns>
+        public bool RemoveAgentTemplate(String id)
+            => AgentTemplates.Remove(id);
+
+        /// <summary>
+        /// The templates that a chat can use: its own, then the ones of this service that it doesn't replace
+        /// </summary>
+        IEnumerable<AiAgentTemplates.Entry> GetAgentTemplates(AiChatSessionBase s)
+        {
+            HashSet<String> ids = new(StringComparer.OrdinalIgnoreCase);
+            foreach (var x in s.AgentTemplates.All)
+            {
+                ids.Add(x.Template.Id);
+                yield return x;
+            }
+            foreach (var x in AgentTemplates.All)
+                if (!ids.Contains(x.Template.Id))
+                    yield return x;
+        }
+
+        bool TryGetAgentTemplate(AiChatSessionBase s, String id, out AiAgentTemplates.Entry entry)
+            => s.AgentTemplates.TryGet(id, out entry) || AgentTemplates.TryGet(id, out entry);
+
+        /// <summary>
+        /// The AI service that runs the models of a provider: this service if it matches (or if no provider is given), else another AI service
+        /// of the same service manager
+        /// </summary>
+        /// <param name="provider">The name of an AI service or a catalog provider (<see cref="AiModelProviders"/>), null for this service</param>
+        /// <returns>The service, null if none is found</returns>
+        AiServiceBase FindAgentService(String provider)
+        {
+            static bool matches(AiServiceBase x, String p)
+                => String.Equals(x.Name, p, StringComparison.OrdinalIgnoreCase) || String.Equals(x.ModelCatalogProvider, p, StringComparison.OrdinalIgnoreCase);
+            if (String.IsNullOrWhiteSpace(provider))
+                return this;
+            provider = provider.Trim();
+            if (matches(this, provider))
+                return this;
+            return AiModelsService.GetServices(Manager).FirstOrDefault(x => matches(x, provider));
+        }
+
+        /// <summary>
+        /// The model of an agent and the AI service that runs it
+        /// </summary>
+        /// <param name="s">The chat that creates the agent</param>
+        /// <param name="t">The template</param>
+        /// <param name="o">The options: <see cref="AiAgentOptions.ModelId"/> null for the agent's default model, "" for the model of the creating chat
+        /// (if the agent can use it, else the default), else a model id</param>
+        /// <returns>The service, the model (null for the default model of the service) and the reasoning effort</returns>
+        /// <exception cref="Exception">The provider isn't found or the model can't be used</exception>
+        (AiServiceBase Service, String Model, AiReasoning? Reasoning) GetAgentModel(AiChatSessionBase s, AiAgentTemplate t, AiAgentOptions o)
+        {
+            var reasoning = o.ReasoningLevel;
+            AiServiceBase provider = null;
+            if (!String.IsNullOrWhiteSpace(o.Provider))
+                provider = FindAgentService(o.Provider) ?? throw new Exception("There is no AI provider " + o.Provider.ToQuoted() + ", leave the provider out to use any");
+            var models = t.Models;
+            var hasList = (models != null) && (models.Length > 0);
+            AiAgentModel[] usable = null;
+            if (hasList)
+            {
+                usable = models.Where(x => IsUsable(x) && ((provider == null) || (FindAgentService(x.Provider) == provider))).ToArray();
+                if (usable.Length <= 0)
+                    throw new Exception(provider == null
+                        ? "None of the models of the agent " + t.Id.ToQuoted() + " is available"
+                        : "The agent " + t.Id.ToQuoted() + " can't use a model of the provider " + o.Provider.ToQuoted());
+            }
+            var modelId = o.ModelId?.Trim();
+            if (modelId?.Length == 0)
+            {
+                //  The model of the creating chat, if the agent can use it
+                var cs = s.OwnerService ?? this;
+                var cm = s.Model;
+                bool ok;
+                if (String.IsNullOrEmpty(cm))
+                    ok = false;
+                else if (hasList)
+                    ok = usable.Any(x => String.Equals(x.Id, cm, StringComparison.OrdinalIgnoreCase) && (FindAgentService(x.Provider) == cs));
+                else
+                    ok = ((provider == null) || (provider == cs)) && cs.IsModelAllowed(cm);
+                if (ok)
+                    return (cs, cm, reasoning ?? s.Reasoning);
+                modelId = null;
+            }
+            if (modelId == null)
+            {
+                if (!hasList)
+                    return (provider ?? this, null, reasoning);
+                var d = usable[0];
+                return (FindAgentService(d.Provider), d.Id, reasoning);
+            }
+            if (!hasList)
+            {
+                var svc = provider ?? this;
+                if (!svc.IsModelAllowed(modelId))
+                    throw new Exception("The model " + modelId.ToQuoted() + " isn't allowed, leave the model out (null) to use the default model");
+                return (svc, modelId, reasoning);
+            }
+            var m = usable.FirstOrDefault(x => String.Equals(x.Id, modelId, StringComparison.OrdinalIgnoreCase));
+            if (m == null)
+                throw new Exception("The agent " + t.Id.ToQuoted() + " can't use the model " + modelId.ToQuoted() + ", it can use: " + String.Join(", ", usable.Select(x => x.Id.ToQuoted())));
+            return (FindAgentService(m.Provider), m.Id, reasoning);
+        }
+
+        /// <summary>
+        /// The user storage tools (<see cref="AddTool_Store"/>), an agent gets the ones that the creating chat has
+        /// </summary>
+        static readonly String[] AgentStorageTools = ["StoreFile", "StoreLink", "GetStoredFiles", "GetStoredLinks", "DeleteStoredFilesAndLinks"];
+
+        /// <summary>
+        /// True if a model of a template can be used: its AI service is found and allows it
+        /// </summary>
+        bool IsUsable(AiAgentModel m)
+        {
+            if ((m == null) || String.IsNullOrWhiteSpace(m.Id))
+                return false;
+            var s = FindAgentService(m.Provider);
+            return (s != null) && s.IsModelAllowed(m.Id);
+        }
+
+        #endregion//Agent templates
+
+        #region Agent tools
+
+        /// <summary>
+        /// The chat session of a tool call
+        /// </summary>
+        static AiChatSessionBase GetAgentChat(HttpServerRequest request)
+        {
+            if ((request?.Properties[RequestAiToolContext] is AiToolContext c) && (c.Session is AiChatSessionBase s))
+                return s;
+            throw new Exception("Agents are only available in an AI chat");
+        }
+
+        /// <summary>
+        /// List the agents that you can create (with CreateAgent): what each does, its options and the models it can use (the default model first).
+        /// An agent is an AI with its own conversation and tools: give it a task (QueryAgent) and get its response (GetAgentResponse) when it's done.
+        /// </summary>
+        /// <param name="request"></param>
+        /// <returns>The agent templates</returns>
+        [AiTool("🤖📋")]
+        [AiHideMcp]
+        AiAgentTemplate[] ListAgentTemplates(HttpServerRequest request)
+        {
+            var s = GetAgentChat(request);
+            var res = new List<AiAgentTemplate>();
+            foreach (var x in GetAgentTemplates(s))
+            {
+                var t = x.Template.Clone();
+                var models = t.Models;
+                if ((models != null) && (models.Length > 0))
+                {
+                    t.Models = models.Where(IsUsable).ToArray();
+                    if (t.Models.Length <= 0)
+                        continue;
+                    foreach (var m in t.Models)
+                        FillFromCatalog(m);
+                }
+                res.Add(t);
+            }
+            return res.ToArray();
+        }
+
+        static void FillFromCatalog(AiAgentModel m)
+        {
+            var i = AiModelCatalog.Get(m.Id);
+            if (i == null)
+                return;
+            m.Features ??= i.Features;
+            m.ReasoningEfforts ??= i.ReasoningEfforts;
+            m.CanReason ??= i.Has(AiModelFeatures.Reasoning);
+            m.ReferenceCost ??= i.ReferenceCost;
+        }
+
+        /// <summary>
+        /// Create an agent from a template (see ListAgentTemplates).
+        /// The agent starts without knowing anything about this conversation: tell it what it needs in each query (QueryAgent).
+        /// It shares your AI memory and stored files (when you have them).
+        /// Close the agent (CloseAgent) when it isn't needed any more.
+        /// </summary>
+        /// <param name="options">The agent to create: ModelId null for the agent's default model, "" for your own model and reasoning effort</param>
+        /// <param name="request"></param>
+        /// <returns>The id of the new agent (used by QueryAgent, GetAgentResponse and CloseAgent)</returns>
+        [AiTool("🤖✨")]
+        [AiHideMcp]
+        String CreateAgent(AiAgentOptions options, HttpServerRequest request)
+        {
+            var s = GetAgentChat(request);
+            ArgumentNullException.ThrowIfNull(options);
+            if (request.Session == null)
+                throw new Exception("Agents need a user session");
+            if (s.AgentDepth >= MaxAgentDepth)
+                throw new Exception(MaxAgentDepth <= 0 ? "Agents aren't allowed" : "This agent may not create agents (at most " + MaxAgentDepth + " levels of agents)");
+            if (s.Agents.Count >= MaxAgentsPerChat)
+                throw new Exception("At most " + MaxAgentsPerChat + " agents can be open at a time: close one (CloseAgent) first");
+            if (!TryGetAgentTemplate(s, options.TypeId, out var entry))
+                throw new Exception("There is no agent template " + options.TypeId.ToQuoted() + ", use one listed by ListAgentTemplates");
+            var t = entry.Template;
+            var (service, model, reasoning) = GetAgentModel(s, t, options);
+            if (service == null)
+                throw new Exception("The AI service of the model isn't available");
+            if (service.ChatController == null)
+                throw new Exception("Agents need the AI service " + service.Name.ToQuoted() + " to be registered with a chat service");
+
+            var join = s.JoinAuth;
+            var clear = s.ClearAuth;
+            var chat = service.NewChatSession(true, new AiSessionParams
+            {
+                Model = model,
+                Reasoning = reasoning,
+            }, join == null ? null : String.Join(',', join), clear == null ? null : String.Join(',', clear), false, s.AiMemory, false) as AiChatSessionBase;
+            if (chat == null)
+                throw new Exception("The AI service " + service.Name.ToQuoted() + " can't create agent chats");
+            chat.AgentDepth = s.AgentDepth + 1;
+            chat.AgentName = t.Id;
+            //  (the memory tools come with the memory)
+            var parentTools = s.ALlTools.Select(x => x.Key).ToHashSet(StringComparer.Ordinal);
+            foreach (var x in AgentStorageTools)
+                if (parentTools.Contains(x))
+                    chat.AddRegistredTool(x);
+            var opts = options.Clone();
+            opts.ModelId = chat.Model;
+            opts.Provider = service.Name;
+            opts.ReasoningLevel = reasoning;
+
+            var id = s.Agents.NextId(t.Id);
+            var chatId = String.Concat(String.IsNullOrEmpty(s.ChatId) ? "Chat" : s.ChatId, "/", id);
+            var agent = new AiAgentInstance(id, chatId, t, opts, service, chat, s.Agents, request, UserStorage);
+            try
+            {
+                agent.Register(request);
+                var a = entry.Create();
+                a.Id = id;
+                a.Template = t;
+                agent.Agent = a;
+                if (!a.Init(service, chat, opts.Clone()))
+                    throw new Exception("The agent " + t.Id.ToQuoted() + " couldn't be created");
+                chat.GetSystemPrompt = a.GetSystemPrompt;
+                if (!s.Agents.TryAdd(agent))
+                    throw new Exception("An agent with the id " + id.ToQuoted() + " already exists");
+            }
+            catch
+            {
+                agent.Close();
+                throw;
+            }
+            return id;
+        }
+
+        /// <summary>
+        /// Give an agent a task: the query runs in the background, get the response with GetAgentResponse.
+        /// An agent runs one query at a time.
+        /// </summary>
+        /// <param name="query">The agent and the query</param>
+        /// <param name="request"></param>
+        /// <returns>null (nothing) when the query started, else the reason why it couldn't start (ex: the agent is busy with a query)</returns>
+        [AiTool("🤖💬")]
+        [AiHideMcp]
+        Task<String> QueryAgent(AiAgentQuery query, HttpServerRequest request)
+        {
+            var s = GetAgentChat(request);
+            ArgumentNullException.ThrowIfNull(query);
+            if (!s.Agents.TryGet(query.AgentId, out var agent))
+                return Task.FromResult("There is no agent " + query.AgentId.ToQuoted() + " (create one with CreateAgent)");
+            return agent.Start(query);
+        }
+
+        /// <summary>
+        /// The longest time GetAgentResponse waits
+        /// </summary>
+        const int MaxAgentWaitSeconds = 300;
+
+        /// <summary>
+        /// Get the response of an agent to its query (see QueryAgent), each response is returned once.
+        /// With several agents, the first response that is ready is returned: call again for the others.
+        /// </summary>
+        /// <param name="agents">The agents to get a response from, and how long to wait</param>
+        /// <param name="request"></param>
+        /// <returns>The response, AgentId is null if there is none (the reason is in Response, ex: none was ready in time)</returns>
+        [AiTool("🤖📥")]
+        [AiHideMcp]
+        async Task<AiAgentResponse> GetAgentResponse(AiAgentGetResponse agents, HttpServerRequest request)
+        {
+            var s = GetAgentChat(request);
+            var list = s.Agents;
+            var get = agents;
+            List<AiAgentInstance> found;
+            var ids = get?.AgentIds?.Where(x => !String.IsNullOrWhiteSpace(x)).ToArray();
+            if ((ids == null) || (ids.Length <= 0))
+            {
+                found = list.All.ToList();
+            }
+            else
+            {
+                found = new List<AiAgentInstance>(ids.Length);
+                List<String> unknown = null;
+                foreach (var x in ids)
+                {
+                    if (list.TryGet(x, out var a))
+                        found.Add(a);
+                    else
+                        (unknown ??= new()).Add(x);
+                }
+                if (unknown != null)
+                    return new AiAgentResponse { Response = "There is no agent " + String.Join(", ", unknown.Select(x => x.ToQuoted())) };
+            }
+            found = found.Where(x => x.HasWork).ToList();
+            if (found.Count <= 0)
+                return new AiAgentResponse { Response = "None of the agents has a query running or a response waiting (query an agent with QueryAgent first)" };
+            var wait = Math.Min(get?.Wait ?? 0, MaxAgentWaitSeconds);
+            var end = DateTime.UtcNow.AddSeconds(Math.Max(0, wait));
+            //  (the answer of the chat that waits is stopped: stop waiting too)
+            var cancel = s.TurnCancel;
+            for (; ; )
+            {
+                foreach (var a in found)
+                {
+                    var r = a.TakeResponse();
+                    if (r != null)
+                        return r;
+                }
+                var left = end - DateTime.UtcNow;
+                var running = found.Select(x => x.RunningTask).Where(x => x != null).ToArray();
+                if ((left <= TimeSpan.Zero) || (running.Length <= 0))
+                    break;
+                try
+                {
+                    await Task.WhenAny(Task.WhenAny(running), Task.Delay(left, cancel)).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+                if (cancel.IsCancellationRequested)
+                    return new AiAgentResponse { Response = "Stopped" };
+            }
+            var busy = found.Where(x => x.IsRunning).Select(x => x.Id.ToQuoted()).ToArray();
+            return new AiAgentResponse
+            {
+                Response = busy.Length > 0
+                    ? "No response yet, still working: " + String.Join(", ", busy) + " (wait longer or get the response later)"
+                    : "No response",
+            };
+        }
+
+        /// <summary>
+        /// Close an agent: a running query is stopped and its response is lost
+        /// </summary>
+        /// <param name="agentId">The id of the agent</param>
+        /// <param name="request"></param>
+        /// <returns>True if the agent was closed, false if there is no such agent</returns>
+        [AiTool("🤖🛑")]
+        [AiHideMcp]
+        bool CloseAgent(String agentId, HttpServerRequest request)
+            => GetAgentChat(request).Agents.Close(agentId);
+
+        /// <summary>
+        /// Get what an agent is (its template, provider, model and options), what it is doing and what it has used (tokens and their estimated cost)
+        /// </summary>
+        /// <param name="agentId">The id of the agent</param>
+        /// <param name="request"></param>
+        /// <returns>The agent info</returns>
+        [AiTool("🤖ℹ️")]
+        [AiHideMcp]
+        AiAgentInfo GetAgentInfo(String agentId, HttpServerRequest request)
+        {
+            if (!GetAgentChat(request).Agents.TryGet(agentId, out var a))
+                throw new Exception("There is no agent " + agentId.ToQuoted());
+            return a.GetInfo();
+        }
+
+        /// <summary>
+        /// Stop what an agent is doing: its running query is aborted (and the queries of the agents it created).
+        /// The agent stays open; its response is what it had answered so far (get it with GetAgentResponse).
+        /// </summary>
+        /// <param name="agentId">The id of the agent</param>
+        /// <param name="request"></param>
+        /// <returns>True if a query was running and was stopped, false if the agent wasn't doing anything</returns>
+        [AiTool("🤖⏹️")]
+        [AiHideMcp]
+        bool StopAgent(String agentId, HttpServerRequest request)
+        {
+            if (!GetAgentChat(request).Agents.TryGet(agentId, out var a))
+                throw new Exception("There is no agent " + agentId.ToQuoted());
+            var running = a.IsRunning;
+            a.Stop();
+            return running;
+        }
+
+        static readonly MethodInfo Method_StopAgent = typeof(AiServiceBase).GetMethod(nameof(StopAgent), BindingFlags.NonPublic | BindingFlags.Instance);
+        static readonly MethodInfo Method_GetAgentInfo = typeof(AiServiceBase).GetMethod(nameof(GetAgentInfo), BindingFlags.NonPublic | BindingFlags.Instance);
+        static readonly MethodInfo Method_ListAgentTemplates = typeof(AiServiceBase).GetMethod(nameof(ListAgentTemplates), BindingFlags.NonPublic | BindingFlags.Instance);
+        static readonly MethodInfo Method_CreateAgent = typeof(AiServiceBase).GetMethod(nameof(CreateAgent), BindingFlags.NonPublic | BindingFlags.Instance);
+        static readonly MethodInfo Method_QueryAgent = typeof(AiServiceBase).GetMethod(nameof(QueryAgent), BindingFlags.NonPublic | BindingFlags.Instance);
+        static readonly MethodInfo Method_GetAgentResponse = typeof(AiServiceBase).GetMethod(nameof(GetAgentResponse), BindingFlags.NonPublic | BindingFlags.Instance);
+        static readonly MethodInfo Method_CloseAgent = typeof(AiServiceBase).GetMethod(nameof(CloseAgent), BindingFlags.NonPublic | BindingFlags.Instance);
+
+        /// <summary>
+        /// Add the agent tools to a chat session: ListAgentTemplates, CreateAgent, QueryAgent, GetAgentResponse, GetAgentInfo, StopAgent and CloseAgent.
+        /// The chat can then create agents from the templates of this service (<see cref="AddAgentTemplate{T}"/>) and of the chat
+        /// (<see cref="IAiChatSession.AddAgentTemplate{T}"/>). An agent adds them to its own chat session to create agents of its own
+        /// (up to <see cref="MaxAgentDepth"/> levels).
+        /// </summary>
+        /// <param name="s">The chat session</param>
+        public void AddTool_AddAgentSupport(IAiChatSession s)
+        {
+            s.AddTool(this, Method_ListAgentTemplates, null, PerfMon);
+            s.AddTool(this, Method_CreateAgent, null, PerfMon);
+            s.AddTool(this, Method_QueryAgent, null, PerfMon);
+            s.AddTool(this, Method_GetAgentResponse, null, PerfMon);
+            s.AddTool(this, Method_GetAgentInfo, null, PerfMon);
+            s.AddTool(this, Method_StopAgent, null, PerfMon);
+            s.AddTool(this, Method_CloseAgent, null, PerfMon);
+        }
+
+        #endregion//Agent tools
+    }
+}

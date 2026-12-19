@@ -16,7 +16,7 @@
  * - `Add(...)`       creates a ChatView (legacy `Chat.addChat`), `Color(name)` (legacy `Chat.chatColor`), `Main()` (legacy `chatMain`).
  *
  * Server: `ChatService` api methods relative to the page (`apiBase` + Join, GetMessages, UserMessage, RemoveMessage, ClearAllMessages,
- * SetValue, Translate, StoreFile, StoreLink, GetInputLanguages) and `../Api/UserStorage/DeleteStoredFile`; live updates are the
+ * StopResponse (only when the chat joins with CanStop), SetValue, Translate, StoreFile, StoreLink, GetInputLanguages) and `../Api/UserStorage/DeleteStoredFile`; live updates are the
  * session messages `chat.post|replace|remove|clear.<provider>.<chatId lower cased>` (Sw.Session). Uploads use the FileUploader
  * library `common/fileUploader.js` (`Sw.Upload`, or the legacy global `fileUploader` of an older copy; loaded on demand when the
  * chat has an `UploadRepo`).
@@ -1153,6 +1153,8 @@
         async Update(m) {
             const wasWorking = !!this.Msg && (this.Msg.Flags & Flags.IsWorking) !== 0;
             this.Msg = m;
+            if (!this.IsPreview && this.View.Composer)
+                this.View.Composer.UpdateStop();
             this.UpdateLabels();
             this.UpdateData(m.Data);
             if (this.IsTranslated) {
@@ -1455,6 +1457,8 @@
             this.Rows.delete(id);
             this.Resizer.unobserve(row.E);
             row.E.remove();
+            if (this.View.Composer)
+                this.View.Composer.UpdateStop();
         }
 
         /** Remove all messages (the preview row stays). */
@@ -1465,6 +1469,20 @@
             }
             this.Rows.clear();
             this.E.querySelectorAll(":scope > .chat-loading").forEach(x => x.remove());
+            if (this.View.Composer)
+                this.View.Composer.UpdateStop();
+        }
+
+        /**
+         * True while an AI answer is being written (a message with the IsWorking and FromAi flags).
+         * @returns {boolean} True if an answer runs.
+         */
+        HasRunningAnswer() {
+            const running = Flags.IsWorking | Flags.FromAi;
+            for (const row of this.Rows.values())
+                if (row.Msg && (row.Msg.Flags & running) === running)
+                    return true;
+            return false;
         }
 
         /**
@@ -1587,6 +1605,20 @@
             });
             t.Send.E.style.setProperty("--chat-ics", (view.Options.SendIconSize || 48) + "px");
             addTouchLabel(t.Send.E, _TF("Send", "Short label below the send button of a chat (touch devices), keep it short"));
+            /**
+             * @type {?Sw.Button} The stop button: in the place of the send button while an answer runs (UpdateStop); only in a chat that can
+             * stop a running response (CanStop, the AI chats).
+             */
+            t.Stop = null;
+            if (data.CanStop) {
+                t.Stop = new Sw.Button({
+                    Icon: "stop", Kind: "ghost", Class: "chat-stop",
+                    Title: _TF("Stop the answer", "A tool tip description on a button that when clicked will stop the AI answer that is being written in a chat"),
+                    OnClick: () => t.DoStop(),
+                });
+                t.Stop.E.style.setProperty("--chat-ics", (view.Options.SendIconSize || 48) + "px");
+                addTouchLabel(t.Stop.E, _TF("Stop", "Short label below the stop button of a chat, that stops the AI answer being written (touch devices), keep it short"));
+            }
             /** The input language flag (click selects the language). */
             t.Flag = el("button.chat-input-flag", { type: "button" }, el("img", { alt: "" }));
             attachHint(t.Flag);
@@ -1629,7 +1661,7 @@
              * The buttons beside the text box (never over the text): a 2 x 2 square at its right (Attach, Language / Speak, Send), then
              * the Menu button (ChatView); a row below the text box when the input is narrow (.chat-pad-row, Composer.WatchSize).
              */
-            t.Pad = el("div.chat-input-pad", null, ...[t.Attach && t.Attach.E, t.Flag, t.Mic && t.Mic.E, t.Send.E].filter(x => x));
+            t.Pad = el("div.chat-input-pad", null, ...[t.Attach && t.Attach.E, t.Flag, t.Mic && t.Mic.E, t.Send.E, t.Stop && t.Stop.E].filter(x => x));
             t.E.append(el("div.chat-write-box", null, t.Write), t.Pad);
             t.UpdateFlag();
 
@@ -1812,6 +1844,39 @@
         }
 
         /**
+         * Show the stop button in the place of the send button while an answer runs: a message is being sent (the server answers the
+         * send when the AI answer is done) or an AI answer is being written (a message with the IsWorking and FromAi flags). A focused
+         * button hands the focus to the shown one.
+         */
+        UpdateStop() {
+            const t = this;
+            const stop = t.Stop;
+            if (!stop)
+                return;
+            const running = t.Sending || t.View.List.HasRunningAnswer();
+            if (t.Pad.classList.contains("chat-answering") === running)
+                return;
+            const hadFocus = (running ? t.Send.E : stop.E).contains(document.activeElement);
+            t.Pad.classList.toggle("chat-answering", running);
+            if (hadFocus)
+                (running ? stop.E : t.Send.E).focus();
+        }
+
+        /**
+         * Stop the running answer (`StopResponse`, the chat id as argument): the answer so far stays, marked as stopped.
+         * @returns {Promise<void>}
+         */
+        async DoStop() {
+            try {
+                //  (false: no answer was running any more, nothing to report)
+                await Sw.Net.Send(this.View.Api("StopResponse"), this.View.ChatId);
+            }
+            catch (e) {
+                Sw.Fail(withError(_TF("Failed to stop the answer.", "An error message shown when a user tries to stop the AI answer being written in a chat but the server returns a failure"), e));
+            }
+        }
+
+        /**
          * Keyboard: pure Alt (Option on mac) + Enter sends, + ArrowUp / ArrowDown browse the history; plain Enter is a new line.
          * @param {KeyboardEvent} e The event.
          */
@@ -1895,6 +1960,7 @@
                 return;
             t.Sending = true;
             t.Send.SetWorking(true);
+            t.UpdateStop();
             t.History.push(text);
             if (t.History.length > 100)
                 t.History.splice(0, t.History.length - 100);
@@ -1930,6 +1996,7 @@
             }
             t.Sending = false;
             t.Send.SetWorking(false);
+            t.UpdateStop();
             w.readOnly = false;
             w.placeholder = ph;
             t.Changed();

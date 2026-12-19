@@ -1,22 +1,25 @@
 ﻿/**
- * @file Script of the Home page (app/Home.html), the first main-menu item for signed in users: the Design v2 dashboard
- * (Design v2, PORTING.md B11). Loaded with a static `<script defer>` tag after ../sw/core.js and ../sw/ui.js; started by
- * `<body onload="homeMain()">`. Home.html is a server template (application name and description, session nick name, start time,
- * version) and holds the page header: the user image (an upload target when the custom user image service exists), the application name as
- * the title and the greeting + description as the subtitle (decision 43 / 9.3). home.js adds:
+ * @file Script of the Home page (app/Home.html), the first main-menu item for signed in users: a card dashboard the user arranges
+ * (Design v2, PORTING.md B11). Loaded with a static `<script defer>` tag after ../sw/core.js, ../sw/ui.js and homecards.js (the dashboard:
+ * HomeDashboard, HomeCardContext); started by `<body data-sw-main="homeMain()">`. Home.html is a server template (application name and
+ * description, session nick name, start time, version) and holds the page header: the user image (an upload target when the custom user
+ * image service exists), the application name as the title and the greeting + description as the subtitle (decision 43 / 9.3), the status
+ * and the "Manage" button. home.js adds:
  *  - the passkey card on top ("Sign in easier and more secure", accent colored; homePassKey): when the passkey service runs, the browser can use
  *    passkeys and the user has none on this device (Api/auth/passkey/SuggestPassKey); "Add passkey" adds one from the card, "Not now" hides it
  *    for 30 days (localStorage "SysWeaver.Home.PassKeyLater"; "SysWeaver.Home.PassKey" draws it from the first paint when the last visit showed it),
  *  - the overall status badge in the header (connected / not connected, the server time; problems when known),
- *  - the KPI tiles (uptime, version, managed services and problems when the user may see them),
- *  - the server facts strip on a server with the server manager, for every user who may call its APIs (Sw.Access.CanCall) (CPUs, memory, processes, drives; each opens its page),
- *  - inside the shell: the shortcut tiles (top level menu pages), the "Recent pages" and "Most used" cards (Sw.Shell.App.GetQuickLinks and
- *    localStorage "SysWeaver.RecentPages") and the "Problems" card (the latest failures of the exception trackers, Api/debug/ProblemsTable; the log on older servers), with empty states,
+ *  - the built-in cards (homeBuiltInCards) of the dashboard: the KPI tiles (managed services, uptime, version, problems in 24 h), the server
+ *    facts strip (CPUs, memory, processes, drives; each opens its page), the shortcut tiles (top level menu pages), the "Recent pages" and
+ *    "Most used" cards (Sw.Shell.App.GetQuickLinks and localStorage "SysWeaver.RecentPages") and the "Problems" card (the latest failures of
+ *    the exception trackers, Api/debug/ProblemsTable; the log on older servers); a card the user may not have is left out,
+ *  - the cards of the home card plugins of the running services (homeLoadPlugins: Api/HomeCardPlugins, swHomeCard_<Name>),
+ *  - the custom cards users made from tables and charts ("Add to home page"; HomeDashboard.LoadCustom: Api/GetHomeCustomCards),
  *  - the getting started hint.
  *
- * Globals defined: `homeMain`, `homeUploaded` and the page helpers home* (ex: `homeKpis`, `homeQuickLinks`, `homeProblems`).
+ * Globals defined: `homeMain`, `homeUploaded` and the page helpers home* (ex: `homeBuiltInCards`, `homeLoadPlugins`, `homeProblemRows`).
  * Dependencies: Sw core / ui (`Sw.Page`, `Sw.Net`, `Sw.Url`, `Sw.InterOp`, `Sw.Info`, `Sw.Fail`, `Sw.SetImageSource`, `Sw.PageHeader` markup,
- * `Sw.StateView`, `Sw.Badge`); loaded on demand: common/fileUploader.js (`Sw.Upload`, SysWeaver.MicroService.FileUploader).
+ * `Sw.StateView`, `Sw.Badge`, `Sw.Button`), homecards.js; loaded on demand: common/fileUploader.js (`Sw.Upload`, SysWeaver.MicroService.FileUploader).
  * Convention: the user image only becomes an upload target when the server hosts
  * `SysWeaver.MicroService.CustomUserImageService`; a changed image is broadcast as the InterOp message
  * `UserImageChanged` (the shell refreshes its user button).
@@ -202,7 +205,7 @@ function homeGreeting(main) {
  * @param {string} o.Label - What the value is.
  * @param {string} [o.Title] - Tool tip (details).
  * @param {string|function():string} [o.Url] - Page to open on a click (inside the shell); a function when it is known later (a reserved tile).
- * @param {boolean} [o.Loading] - A reserved tile (homePlan): the value is a skeleton until the data arrives (class HomeLoading).
+ * @param {boolean} [o.Loading] - A reserved tile: the value is a skeleton until the data arrives (class HomeLoading).
  * @returns {{E: HTMLElement, Value: HTMLElement, Unit: HTMLElement, Sub: HTMLElement}} The tile and its parts (for updates).
  */
 function homeKpi(o) {
@@ -242,33 +245,8 @@ function homeKpi(o) {
 }
 
 /**
- * The layout of the parts that load in the background (UX guide LAY-1: reserve the space, CLS 0 with slow servers): which of the
- * managed services tile (S), the server facts strip (F, N facts), the problems tile (P) and the problems card (C) this user saw last
- * time (localStorage "SysWeaver.HomeLayout.<nick>"), else, inside the shell, what the main menu suggests (server manager pages: S and
- * F; the Problems page: P and C).
- * @param {HTMLElement} main The page (main.Home).
- * @param {object|null} shell The shell (homeShell).
- * @returns {{Key: string, S: boolean, F: boolean, N: number, P: boolean, C: boolean}} The plan.
- */
-function homePlan(main, shell) {
-    const key = "SysWeaver.HomeLayout." + String(main.dataset.nick || "").replace(/[^\w@.\-]/g, "_").substring(0, 64);
-    const p = Sw.Storage.Local.GetJson(key, null);
-    if (p && typeof p === "object")
-        return { Key: key, S: !!p.S, F: !!p.F, N: p.N > 0 ? Math.min(6, p.N | 0) : 5, P: !!p.P, C: !!p.C && !!shell };
-    const plan = { Key: key, S: false, F: false, N: 5, P: false, C: false };
-    try {
-        const urls = shell && shell.Menu && Array.isArray(shell.Menu.Entries) ? shell.Menu.Entries.map(e => String(e.Url || (e.Item && e.Item.Data) || "")) : [];
-        plan.S = plan.F = urls.some(u => /(^|[\/=])ServerManager\//i.test(u));
-        plan.P = plan.C = urls.some(u => /(^|[\/=])Api\/debug\/ProblemsTable([?&#]|$)/i.test(u));
-    }
-    catch {
-    }
-    return plan;
-}
-
-/**
- * A reserved server facts strip (homePlan): the labels with skeleton values, filled by homeServer in place.
- * @param {number} n The number of facts last time.
+ * A reserved server facts strip (the place of the "Server" card while it loads): the labels with skeleton values.
+ * @param {number} n The number of facts.
  * @returns {HTMLElement} The strip (dl.sw-facts.HomeFacts.HomeLoading).
  */
 function homeFactsSkeleton(n) {
@@ -279,7 +257,7 @@ function homeFactsSkeleton(n) {
 }
 
 /**
- * A reserved problems card (homePlan): the title and three skeleton rows, replaced by the real card (homeProblems).
+ * A reserved problems card (the place of the "Problems" card while it loads): the title and three skeleton rows.
  * @returns {HTMLElement} The card.
  */
 function homeProblemsSkeleton() {
@@ -292,19 +270,21 @@ function homeProblemsSkeleton() {
 
 /**
  * The uptime tile from the template start time (whole minutes, the two largest units: "4 h 59 min", "2 d 3 h"; updated twice a minute).
- * @param {HTMLElement} list The KPI row.
  * @param {Date} start The server start time.
+ * @param {HomeCardContext} ctx The card (the updates stop when it is hidden).
+ * @returns {HTMLElement} The tile.
  */
-function homeUptime(list, start) {
+function homeUptime(start, ctx) {
+    const since = Sw.Format.TimeStamp(start)[1];
     const k = homeKpi({
         Icon: "clock",
         Label: _TF("Service uptime", "Label of the tile with the time the service has been running, on the home page"),
-        Title: _T("The service started {0}", Sw.Format.DateTime(start, { dateStyle: "medium", timeStyle: "short" }), "Tool tip of the service uptime on the home page.{0} is replaced with the date and time the service started"),
+        Title: _T("The service started {0}", since, "Tool tip of the service uptime on the home page.{0} is replaced with the date and time the service started"),
     });
     const sameDay = start.toDateString() === new Date().toDateString();
     k.Sub.textContent = sameDay
         ? _T("Since {0} today", Sw.Format.Time(start, false), "Sub line of the server uptime tile on the home page.{0} is replaced with the time the server started (hours and minutes)")
-        : _T("Since {0}", Sw.Format.DateTime(start, { dateStyle: "medium", timeStyle: "short" }), "Sub line of the server uptime tile on the home page.{0} is replaced with the date and time the server started");
+        : _T("Since {0}", since, "Sub line of the server uptime tile on the home page.{0} is replaced with the date and time the server started");
     const update = () => {
         const min = Math.floor(Math.max(0, homeNow().getTime() - start.getTime()) / 60000);
         const d = Math.floor(min / 1440);
@@ -317,35 +297,43 @@ function homeUptime(list, start) {
                 : _T("{0} min", m, "Server uptime on the home page in minutes.{0} is replaced with the number of minutes"));
     };
     update();
-    setInterval(update, 30000);
-    list.append(k.E);
+    ctx.Every(30000, update);
+    return k.E;
 }
 
 /**
- * The application version tile from the template attributes main.Home[data-appversion] (EnvInfo.AppVersion: AppInfoParams.AppVersion
- * from the *.Services.json, else the version of the executable) and [data-appbuild] (EnvInfo.AppBuildTime: UTC "yyyy-MM-dd HH:mm:ss").
- * The tile shows the version without a "+<source revision>" suffix and the build date (local time) below; the tool tip has the full version
- * and the build time. The build line is left out when the build time is unknown (single file apps).
- * Nothing is added when the page was not templated (ex: ?raw).
+ * The application version (template attribute main.Home[data-appversion]: EnvInfo.AppVersion, AppInfoParams.AppVersion from the
+ * *.Services.json, else the version of the executable), without a "+<source revision>" suffix; "" when the page was not templated (ex: ?raw).
  * @param {HTMLElement} main The page (main.Home).
- * @param {HTMLElement} list The KPI row.
+ * @returns {string} The full version text.
  */
-function homeVersion(main, list) {
-    const ds = main.dataset;
-    const v = String(ds.appversion || "").trim();
-    if (!v || v.indexOf("${") >= 0)
-        return;
+function homeVersionText(main) {
+    const v = String(main.dataset.appversion || "").trim();
+    return !v || v.indexOf("${") >= 0 ? "" : v;
+}
+
+/**
+ * The application version tile (homeVersionText) and the build date below (main.Home[data-appbuild]: EnvInfo.AppBuildTime, UTC
+ * "yyyy-MM-dd HH:mm:ss"); the tool tip has the full version and the build time. The build line is left out when the build time is unknown
+ * (single file apps).
+ * @param {HTMLElement} main The page (main.Home).
+ * @returns {?HTMLElement} The tile, null when the version is unknown.
+ */
+function homeVersion(main) {
+    const v = homeVersionText(main);
+    if (!v)
+        return null;
     const short = v.split("+")[0] || v;
     let tip = _T("Application version {0}", v, "Tool tip of the application version on the home page.{0} is replaced with the full version text");
     const k = homeKpi({ Icon: "layers", Label: _TF("Version", "Label of the application version tile on the home page") });
     k.Value.textContent = short;
-    const built = homeParseUtc(ds.appbuild);
+    const built = homeParseUtc(main.dataset.appbuild);
     if (built) {
-        k.Sub.textContent = _T("Built {0}", Sw.Format.DateTime(built, { dateStyle: "medium" }), "Sub line of the application version tile on the home page.{0} is replaced with the date the application was built (the last write time of its main file)");
-        tip += "\n" + _T("Built {0}", Sw.Format.DateTime(built, { dateStyle: "full", timeStyle: "medium" }), "Tool tip line of the application version tile on the home page.{0} is replaced with the date and time the application was built (the last write time of its main file)");
+        k.Sub.textContent = _T("Built {0}", Sw.Format.DateText(built), "Sub line of the application version tile on the home page.{0} is replaced with the date the application was built (the last write time of its main file)");
+        tip += "\n" + _T("Built {0}", Sw.Format.TimeStamp(built)[1], "Tool tip line of the application version tile on the home page.{0} is replaced with the date and time the application was built (the last write time of its main file)");
     }
     k.E.title = tip;
-    list.append(k.E);
+    return k.E;
 }
 
 /**
@@ -456,111 +444,101 @@ function homeMetricsUrl(sm, api, title) {
     return sm + "server_metrics.html?q1=" + encodeURIComponent(api) + "&q2=" + encodeURIComponent(s) + "&q3=" + encodeURIComponent(h) + "&title=" + encodeURIComponent(title);
 }
 
+/** @type {?Promise<?{Info: object, Services: ?{Run: number, Stop: number}}>} The server data (homeServerData), asked once. */
+let homeServerP = null;
+
 /**
- * Add the server rows on a server with the server manager for every user who may call its APIs (Api/HaveService, then Sw.Access.CanCall:
- * no token names in shared pages, so Debug, Admin, Ops and custom tokens all work), then ServerManager/GetServerInfo and GetServicesChart, the same calls as the Server page): the "Managed services" KPI tile (running of total, a
- * warning badge for stopped ones; opens the services page) and the facts strip (host, CPUs, memory, processes, drives; each opens its detail page).
- * @param {HTMLElement} main The page (main.Home).
- * @param {HTMLElement} list The KPI row.
- * @param {{Tile: object|null, Facts: HTMLElement|null}} [slot] The reserved tile and facts strip (homePlan), filled in place; removed when
- * there is nothing to show.
- * @returns {Promise<{S: boolean, F: boolean, N: number}>} What was shown (for the next plan).
+ * The server data on a server with the server manager, for every user who may call its APIs (only when the shell's menu has the server
+ * manager's pages; then Sw.Access.CanCall, so Debug, Admin, Ops and custom tokens all work): ServerManager/GetServerInfo and
+ * GetServicesChart (data [running, stopped]), the same calls as the Server page. Asked once, shared by the cards.
+ * @returns {Promise<?{Info: object, Services: ?{Run: number, Stop: number}}>} The data, null without access.
  */
-async function homeServer(main, list, slot) {
-    slot = slot || { Tile: null, Facts: null };
-    const shown = { S: false, F: false, N: 0 };
-    /** Remove the reserved parts that got no data. */
-    const unused = () => {
-        if (slot.Tile && !shown.S)
-            slot.Tile.E.remove();
-        if (slot.Facts && !shown.F)
-            slot.Facts.remove();
-        return shown;
-    };
-    try {
-        //  every user who may call the APIs sees the rows (Debug, Admin, Ops, custom tokens): only when the shell's menu has the server
-        //  manager's pages (no Api/HaveService request, the original Home asked nothing of it; stand-alone: not shown)
+function homeServerData() {
+    if (homeServerP)
+        return homeServerP;
+    homeServerP = (async () => {
         if (!homeShellHas(/(^|[\/=])ServerManager\//i))
-            return unused();
-        if (await Sw.Access.CanCall(Sw.Url.Root + "ServerManager/GetServerInfo") === false)
-            return unused();
-        const info = await Sw.Net.Get(Sw.Url.Root + "ServerManager/GetServerInfo", { NoNavigate: true });
+            return null;
+        const root = Sw.Url.Root;
+        if (await Sw.Access.CanCall(root + "ServerManager/GetServerInfo") === false)
+            return null;
+        const info = await Sw.Net.Get(root + "ServerManager/GetServerInfo", { NoNavigate: true });
         if (!info)
-            return unused();
-        const sm = "../ServerManager/";
-        //  Managed services: running / total from the services chart (GetServicesChart: data [running, stopped])
+            return null;
+        let services = null;
         try {
-            const c = await Sw.Access.CanCall(Sw.Url.Root + "ServerManager/GetServicesChart") === false
+            const c = await Sw.Access.CanCall(root + "ServerManager/GetServicesChart") === false
                 ? null
-                : await Sw.Net.Get(Sw.Url.Root + "ServerManager/GetServicesChart", { NoNavigate: true });
+                : await Sw.Net.Get(root + "ServerManager/GetServicesChart", { NoNavigate: true });
             const d = c && c.data && c.data.datasets && c.data.datasets[0] && c.data.datasets[0].data;
-            if (Array.isArray(d)) {
-                const run = Math.round(+d[0] || 0);
-                const stop = Math.round(+d[1] || 0);
-                const k = slot.Tile || homeServicesTile();
-                k.Loaded();
-                k.Value.textContent = String(run);
-                k.Unit.textContent = _T("of {0} running", run + stop, "Unit after the number of running managed services on the home page.{0} is replaced with the number of managed services");
-                if (stop > 0)
-                    k.Sub.append(Sw.Badge(_T("{0} stopped", stop, "Badge on the managed services tile of the home page.{0} is replaced with the number of stopped services"), "warning"));
-                else if (run + stop === 0)
-                    k.Sub.textContent = _TF("No managed services", "Sub line of the managed services tile on the home page when the server manages no services");
-                else
-                    k.Sub.append(Sw.Badge(_TF("All running", "Badge on the managed services tile of the home page when every service runs"), "ok"));
-                if (!k.E.isConnected)
-                    list.prepend(k.E);
-                shown.S = true;
-            }
+            if (Array.isArray(d))
+                services = { Run: Math.round(+d[0] || 0), Stop: Math.round(+d[1] || 0) };
         }
         catch (x) {
             console.info("Home: services not shown: " + (x && x.message));
         }
-        const details = _TF("Show details.", "Tool tip line of a clickable value in the server status row on the home page");
-        //  The reserved strip is filled in place (same box: nothing below moves)
-        let dl = slot.Facts;
-        if (dl) {
-            dl.replaceChildren();
-            dl.classList.remove("HomeLoading");
-            dl.removeAttribute("aria-busy");
-        }
-        else
-            dl = Sw.el("dl.sw-card.sw-facts.HomeFacts", { attrs: { "aria-label": _TF("Server", "Accessible name of the server facts on the home page") } });
-        homeFact(dl, _TF("Server", "Label of the server (machine) name on the home page"), info.Machine || "", _TF("Name of the server.", "Tool tip of the server name on the home page") + "\n" + details, sm + "server.html");
-        homeFact(dl, info.ProcessorCount === 1
-            ? _TF("CPU", "Label below the number of logical cpu cores of the server on the home page (exactly one)")
-            : _TF("CPUs", "Label below the number of logical cpu cores of the server on the home page"),
-        String(info.ProcessorCount), _TF("Number of logical CPU cores.", "Tool tip of the server cpu count on the home page") + "\n" + details,
-            homeMetricsUrl(sm, "GetCpuChart", _TF("CPU use", "Title of a page showing the cpu use of a server")));
-        homeFact(dl, _TF("Memory", "Label of the amount of physical memory of the server on the home page"), Sw.Format.Bytes(info.Memory, 2),
-            _TF("Amount of physical RAM memory.", "Tool tip of the server memory size on the home page") + "\n" + details,
-            homeMetricsUrl(sm, "GetMemChart", _TF("Memory use", "Title of a page showing the memory use of a server")));
-        homeFact(dl, _TF("Processes", "Label of the number of running processes of the server on the home page"), String(info.ProcessCount),
-            _TF("Number of processes that are running.", "Tool tip of the server process count on the home page") + "\n" + details, "../explore/table.html?q=../ServerManager/ProcessInfoTable");
-        if (info.DriveCount > 0)
-            homeFact(dl, info.DriveCount === 1
-                ? _TF("Drive", "Label of the number of drives of the server on the home page (exactly one)")
-                : _TF("Drives", "Label of the number of drives of the server on the home page"),
-            String(info.DriveCount), _TF("Number of drives of the server.", "Tool tip of the server drive count on the home page") + "\n" + details, "../explore/table.html?q=../ServerManager/DriveInfoTable");
-        if (!dl.isConnected)
-            list.after(dl);
-        shown.F = true;
-        shown.N = dl.children.length;
-    }
-    catch (x) {
+        return { Info: info, Services: services };
+    })().catch(x => {
         //  Only extra information (no access, no server manager): the page keeps what it has
         console.info("Home: server status not shown: " + (x && x.message));
-    }
-    return unused();
+        return null;
+    });
+    return homeServerP;
 }
 
 /**
- * The managed services tile (filled by homeServer; created early as a reserved tile by homeMain).
- * @param {boolean} [loading] Reserved: a skeleton value until the data arrives.
+ * The managed services tile: running of total, a warning badge for stopped ones; opens the services page.
+ * @param {{Run: number, Stop: number}} s The services.
+ * @returns {HTMLElement} The tile.
+ */
+function homeServicesKpi(s) {
+    const k = homeServicesTile();
+    k.Value.textContent = String(s.Run);
+    k.Unit.textContent = _T("of {0} running", s.Run + s.Stop, "Unit after the number of running managed services on the home page.{0} is replaced with the number of managed services");
+    if (s.Stop > 0)
+        k.Sub.append(Sw.Badge(_T("{0} stopped", s.Stop, "Badge on the managed services tile of the home page.{0} is replaced with the number of stopped services"), "warning"));
+    else if (s.Run + s.Stop === 0)
+        k.Sub.textContent = _TF("No managed services", "Sub line of the managed services tile on the home page when the server manages no services");
+    else
+        k.Sub.append(Sw.Badge(_TF("All running", "Badge on the managed services tile of the home page when every service runs"), "ok"));
+    return k.E;
+}
+
+/**
+ * The server facts strip: host, CPUs, memory, processes, drives; each opens its detail page.
+ * @param {object} info ServerManager/GetServerInfo.
+ * @returns {HTMLElement} The strip (dl.sw-card.sw-facts.HomeFacts).
+ */
+function homeServerFacts(info) {
+    const sm = "../ServerManager/";
+    const details = _TF("Show details.", "Tool tip line of a clickable value in the server status row on the home page");
+    const dl = Sw.el("dl.sw-card.sw-facts.HomeFacts", { attrs: { "aria-label": _TF("Server", "Accessible name of the server facts on the home page") } });
+    homeFact(dl, _TF("Server", "Label of the server (machine) name on the home page"), info.Machine || "", _TF("Name of the server.", "Tool tip of the server name on the home page") + "\n" + details, sm + "server.html");
+    homeFact(dl, info.ProcessorCount === 1
+        ? _TF("CPU", "Label below the number of logical cpu cores of the server on the home page (exactly one)")
+        : _TF("CPUs", "Label below the number of logical cpu cores of the server on the home page"),
+    String(info.ProcessorCount), _TF("Number of logical CPU cores.", "Tool tip of the server cpu count on the home page") + "\n" + details,
+        homeMetricsUrl(sm, "GetCpuChart", _TF("CPU use", "Title of a page showing the cpu use of a server")));
+    homeFact(dl, _TF("Memory", "Label of the amount of physical memory of the server on the home page"), Sw.Format.Bytes(info.Memory, 2),
+        _TF("Amount of physical RAM memory.", "Tool tip of the server memory size on the home page") + "\n" + details,
+        homeMetricsUrl(sm, "GetMemChart", _TF("Memory use", "Title of a page showing the memory use of a server")));
+    homeFact(dl, _TF("Processes", "Label of the number of running processes of the server on the home page"), String(info.ProcessCount),
+        _TF("Number of processes that are running.", "Tool tip of the server process count on the home page") + "\n" + details, "../explore/table.html?q=../ServerManager/ProcessInfoTable");
+    if (info.DriveCount > 0)
+        homeFact(dl, info.DriveCount === 1
+            ? _TF("Drive", "Label of the number of drives of the server on the home page (exactly one)")
+            : _TF("Drives", "Label of the number of drives of the server on the home page"),
+        String(info.DriveCount), _TF("Number of drives of the server.", "Tool tip of the server drive count on the home page") + "\n" + details, "../explore/table.html?q=../ServerManager/DriveInfoTable");
+    return dl;
+}
+
+/**
+ * The managed services tile (filled by homeServicesKpi).
  * @returns {object} The tile (homeKpi).
  */
-function homeServicesTile(loading) {
+function homeServicesTile() {
     return homeKpi({
-        Icon: "grid", Url: "../ServerManager/services.html", Loading: !!loading,
+        Icon: "grid", Url: "../ServerManager/services.html",
         Label: _TF("Managed services", "Label of the tile with the number of managed services on the home page"),
         Title: _TF("Show the managed services", "Tool tip of the managed services tile on the home page"),
     });
@@ -678,46 +656,45 @@ async function homeProblemRows() {
     };
 }
 
+/** @type {?Promise} The problems (homeProblemsData), asked once. */
+let homeProblemsP = null;
+
 /**
- * The problems of the last 24 hours (homeProblemRows: the exception trackers; the log on older servers): a KPI tile (the number of
- * parts that failed in the last 24 h, opens the Problems page), the "Problems" card with the latest 3 (badge, part + last exception, time)
- * and the header status. Nothing is shown without access.
- * @param {HTMLElement} list The KPI row.
- * @param {HTMLElement} cards The card grid (or null stand alone: tile only).
- * @param {{SetProblems: function(number):void}} status The header status.
- * @param {{Tile: object|null, Card: HTMLElement|null}} [slot] The reserved tile and card (homePlan): the tile is filled in place, the
- * reserved card is replaced by the caller; both are removed when nothing is shown.
- * @returns {Promise<HTMLElement|null>} The card (not yet inserted), null without access.
+ * The problems (homeProblemRows), asked once and shared by the header status and the cards.
+ * @returns {Promise<?{Tracker: boolean, Url: string, Rows: {Time:number, Error:boolean, Text:string, Title:string, Count:number}[]}>} The
+ * problems, null without access.
  */
-async function homeProblems(list, cards, status, slot) {
-    slot = slot || { Tile: null, Card: null };
-    const none = () => {
-        if (slot.Tile)
-            slot.Tile.E.remove();
-        if (slot.Card)
-            slot.Card.remove();
-        return null;
-    };
-    let p;
-    try {
-        p = await homeProblemRows();
-        if (!p)
-            return none();
-    }
-    catch (x) {
-        console.info("Home: problems not shown: " + (x && x.message));
-        return none();
-    }
+function homeProblemsData() {
+    if (!homeProblemsP)
+        homeProblemsP = homeProblemRows().catch(x => {
+            console.info("Home: problems not shown: " + (x && x.message));
+            return null;
+        });
+    return homeProblemsP;
+}
+
+/**
+ * The problems of the last 24 hours.
+ * @param {{Rows: {Time: number}[]}} p The problems.
+ * @returns {object[]} The rows of the last 24 hours, newest first.
+ */
+function homeProblemsDay(p) {
+    return p.Rows.filter(x => x.Time > Date.now() - 86400000);
+}
+
+/**
+ * The problems tile: the number of parts that failed in the last 24 h (the log: warnings and errors), opens the Problems page.
+ * @param {object} p The problems (homeProblemsData).
+ * @returns {HTMLElement} The tile.
+ */
+function homeProblemsKpi(p) {
     const rows = p.Rows;
-    const url = p.Url;
-    const day = rows.filter(x => x.Time > Date.now() - 86400000);
-    status.SetProblems(day.length);
-    const k = slot.Tile || homeProblemsTile();
-    k.Url = url;
+    const day = homeProblemsDay(p);
+    const k = homeProblemsTile();
+    k.Url = p.Url;
     k.E.title = p.Tracker
         ? _TF("Show the problems: how often each part of the system failed, when and why", "Tool tip of the problems tile on the home page (opens the problems table)")
         : _TF("Show the log", "Tool tip of the problems tile on the home page");
-    k.Loaded();
     k.Value.textContent = String(day.length) + (rows.length >= 200 && day.length >= 200 ? "+" : "");
     if (p.Tracker && day.length)
         k.Unit.textContent = day.length === 1
@@ -728,14 +705,20 @@ async function homeProblems(list, cards, status, slot) {
         : (p.Tracker
             ? _TF("No failures", "Sub line of the problems tile on the home page when no part of the system failed in the last 24 hours")
             : _TF("No warnings or errors", "Sub line of the problems tile on the home page when nothing was logged"));
-    if (!k.E.isConnected)
-        list.append(k.E);
-    slot.Shown = true;
-    if (!cards) {
-        if (slot.Card)
-            slot.Card.remove();
-        return null;
-    }
+    return k.E;
+}
+
+/**
+ * The "Problems" card: the latest problems that fit its size (badge, part + last exception, time), a count badge for the last 24 h and
+ * "Open Problems".
+ * @param {object} p The problems (homeProblemsData).
+ * @param {HomeCardContext} ctx The card (the rows that fit its size are shown).
+ * @returns {HTMLElement} The card.
+ */
+function homeProblemsCard(p, ctx) {
+    const rows = p.Rows;
+    const url = p.Url;
+    const day = homeProblemsDay(p);
     const open = Sw.el("button.sw-linkbtn.sw-push", {
         type: "button",
         text: p.Tracker
@@ -765,7 +748,7 @@ async function homeProblems(list, cards, status, slot) {
         }).E);
     else {
         const ul = Sw.el("ul.sw-rows");
-        for (const x of rows.slice(0, 3)) {
+        for (const x of rows.slice(0, 12)) {
             const recent = x.Time > Date.now() - 86400000;
             const badge = p.Tracker
                 ? (recent
@@ -774,24 +757,23 @@ async function homeProblems(list, cards, status, slot) {
                 : Sw.Badge(x.Error ? _TF("Error", "Level badge of a logged error on the home page") : _TF("Warning", "Level badge of a logged warning on the home page"), x.Error ? "error" : "warning");
             ul.append(Sw.el("li", { title: x.Title },
                 badge,
-                Sw.el("span.sw-rows-text", { text: x.Text }),
+                Sw.el("span.sw-rows-text.sw-selectable", { text: x.Text }),
                 Sw.el("span.sw-rows-meta", { text: homeAgo(x.Time) })));
         }
         card.append(ul);
+        ctx.FitList(ul);
     }
     return card;
 }
 
 /**
- * The problems tile (filled by homeProblems; created early as a reserved tile by homeMain). Its page is set by homeProblems (Url: the
- * problems table, or the log on older servers).
- * @param {boolean} [loading] Reserved: a skeleton value until the data arrives.
+ * The problems tile (filled by homeProblemsKpi). Its page is set by homeProblemsKpi (Url: the problems table, or the log on older servers).
  * @returns {object} The tile (homeKpi) with a writable Url.
  */
-function homeProblemsTile(loading) {
+function homeProblemsTile() {
     const ref = { Url: "../explore/table.html?q=../Api/debug/ProblemsTable" };
     const k = homeKpi({
-        Icon: "warning", Url: () => ref.Url, Loading: !!loading,
+        Icon: "warning", Url: () => ref.Url,
         Label: _TF("Problems, last 24 h", "Label of the tile with the number of logged warnings and errors of the last 24 hours on the home page"),
         Title: _TF("Show the problems: how often each part of the system failed, when and why", "Tool tip of the problems tile on the home page (opens the problems table)"),
     });
@@ -836,46 +818,20 @@ function homeLinkRow(l, meta) {
 }
 
 /**
- * The quick links inside the shell (Sw.Shell.App.GetQuickLinks, localStorage "SysWeaver.RecentPages"):
- *  - "Shortcuts": the top level main menu pages as tiles (tonal icon square, name, one line description; the full text in the tool tip),
- *  - "Recent pages": the last visited pages with how long ago (a "Clear" button forgets the history), an empty state before the first visit,
- *  - "Most used": the pages this browser opened most often (at least twice) with the visit count.
- * A click (Enter / Space) opens the page like its menu item.
- * @param {HTMLElement} main The page (main.Home).
+ * The quick links of the shell (Sw.Shell.App.GetQuickLinks) and the visit times of its recent pages (localStorage "SysWeaver.RecentPages",
+ * by normalized url).
  * @param {object} shell The shell (Sw.Shell.App of the top window).
- * @returns {{Count: number, Cards: HTMLElement[]}} The number of links shown and the cards (not yet inserted).
+ * @returns {?{Q: object, Times: Map<string, {T: number, C: number}>}} The links, null when the shell failed.
  */
-function homeQuickLinks(main, shell) {
+function homeQuick(shell) {
     let q;
     try {
-        q = shell.GetQuickLinks({ MaxRecent: 6, MaxLast: 6, MaxTop: 12, MinCount: 2 });
+        q = shell.GetQuickLinks({ MaxRecent: 12, MaxLast: 12, MaxTop: 24, MinCount: 2 });
     }
     catch (x) {
         console.warn("Home: quick links failed: " + (x && x.message));
-        return { Count: 0, Cards: [] };
+        return null;
     }
-    let count = 0;
-    //  Shortcuts: tiles
-    if (q.Top && q.Top.length) {
-        const ul = Sw.el("ul.sw-tiles.QuickList", { attrs: { "aria-labelledby": "home-ql-Top" } });
-        for (const l of q.Top) {
-            const b = Sw.el("button.sw-tile.QuickLink", { type: "button", title: l.Title ? l.Name + "\n\n" + l.Title : l.Name },
-                Sw.el("span.sw-tile-ico", { attrs: { "aria-hidden": "true" } }, l.Icon ? (Sw.LineIcon ? Sw.LineIcon(l.Icon, "QuickIcon") : Sw.IconClass(l.Icon, { Class: "QuickIcon" })) : Sw.Icon("file")),
-                Sw.el("span.sw-tile-text", {}, Sw.el("b", { text: l.Name }), l.Title ? Sw.el("span", { text: l.Title }) : null));
-            b.addEventListener("click", ev => {
-                if (!Sw.BadClick(ev))
-                    l.Open(ev);
-            });
-            ul.append(Sw.el("li", {}, b));
-            ++count;
-        }
-        const sec = Sw.el("section.QuickLinks", {},
-            Sw.el("div.sw-section-title", {}, Sw.el("h2.QuickHeading", { id: "home-ql-Top", text: _TF("Shortcuts", "Heading of a list of quick links on the home page: the main pages of the application menu") }),
-                Sw.el("span", { text: _TF("The main pages of the menu", "Sub title of the shortcuts on the home page") })),
-            ul);
-        main.querySelector(".HomeCards").before(sec);
-    }
-    //  Visit times of the shell's recent pages (by normalized url)
     const times = new Map();
     try {
         const list = Sw.Storage.GetJson("SysWeaver.RecentPages", []);
@@ -886,53 +842,269 @@ function homeQuickLinks(main, shell) {
     }
     catch {
     }
-    const cards = [];
-    //  Recent pages
-    {
-        const head = Sw.el("div.sw-card-head", {}, Sw.el("h2", { id: "home-ql-Last", text: _TF("Recent pages", "Heading of a list of quick links on the home page: the pages the user opened last") }));
-        const card = Sw.el("section.sw-card.HomeCard.QuickGroup.Last", { attrs: { "aria-labelledby": "home-ql-Last" } }, head);
-        const last = q.Last || [];
-        if (last.length) {
-            const clear = Sw.el("button.sw-linkbtn.sw-push", { type: "button", text: _TF("Clear", "Button in the recent pages card of the home page that forgets the visited pages"),
-                title: _TF("Forget the pages this browser visited", "Tool tip of the clear button in the recent pages card of the home page") });
-            clear.addEventListener("click", ev => {
-                if (Sw.BadClick(ev))
-                    return;
-                Sw.Storage.Remove("SysWeaver.RecentPages");
-                card.querySelector(".sw-rows")?.replaceWith(homeNoRecent());
-                const grid = card.parentElement;
-                document.querySelector(".HomeMost")?.remove();
-                if (grid)
-                    homePlaceCards(grid, [...grid.children]);
-                clear.remove();
-            });
-            head.append(clear);
-            const ul = Sw.el("ul.sw-rows.QuickList");
-            for (const l of last) {
-                const t = times.get(homeUrlKey(l.Url));
-                ul.append(homeLinkRow(l, t ? homeAgo(t.T) : ""));
-                ++count;
-            }
-            card.append(ul);
-        }
-        else
-            card.append(homeNoRecent());
-        cards.push(card);
+    return { Q: q, Times: times };
+}
+
+/**
+ * The "Shortcuts" card: the top level main menu pages as tiles (tonal icon square, name, one line description; the full text in the tool
+ * tip), as many as fit its size. A click (Enter / Space) opens the page like its menu item.
+ * @param {object} shell The shell.
+ * @param {HomeCardContext} ctx The card.
+ * @returns {?HTMLElement} The card, null when the menu has no pages.
+ */
+function homeShortcuts(shell, ctx) {
+    const d = homeQuick(shell);
+    const top = d && d.Q.Top;
+    if (!top || !top.length)
+        return null;
+    const ul = Sw.el("ul.sw-tiles.QuickList", { attrs: { "aria-labelledby": "home-ql-Top" } });
+    for (const l of top) {
+        const b = Sw.el("button.sw-tile.QuickLink", { type: "button", title: l.Title ? l.Name + "\n\n" + l.Title : l.Name },
+            Sw.el("span.sw-tile-ico", { attrs: { "aria-hidden": "true" } }, l.Icon ? (Sw.LineIcon ? Sw.LineIcon(l.Icon, "QuickIcon") : Sw.IconClass(l.Icon, { Class: "QuickIcon" })) : Sw.Icon("file")),
+            Sw.el("span.sw-tile-text", {}, Sw.el("b", { text: l.Name }), l.Title ? Sw.el("span", { text: l.Title }) : null));
+        b.addEventListener("click", ev => {
+            if (!Sw.BadClick(ev))
+                l.Open(ev);
+        });
+        ul.append(Sw.el("li", {}, b));
     }
-    //  Most used (pages opened at least twice)
-    const recent = q.Recent || [];
-    if (recent.length) {
+    const card = Sw.el("section.sw-card.HomeCard.QuickLinks", { attrs: { "aria-labelledby": "home-ql-Top" } },
+        Sw.el("div.sw-card-head", {}, Sw.el("h2", { id: "home-ql-Top", text: _TF("Shortcuts", "Heading of a list of quick links on the home page: the main pages of the application menu") }),
+            Sw.el("span.sw-card-sub", { text: _TF("The main pages of the menu", "Sub title of the shortcuts on the home page") })),
+        Sw.el("div.sw-card-body", {}, ul));
+    ctx.FitList(ul);
+    return card;
+}
+
+/**
+ * The "Recent pages" card: the last visited pages with how long ago (a "Clear" button forgets the history), an empty state before the
+ * first visit.
+ * @param {object} shell The shell.
+ * @param {HomeCardContext} ctx The card ("Clear" rebuilds this card and "Most used").
+ * @returns {?HTMLElement} The card.
+ */
+function homeRecentCard(shell, ctx) {
+    const d = homeQuick(shell);
+    if (!d)
+        return null;
+    const head = Sw.el("div.sw-card-head", {}, Sw.el("h2", { id: "home-ql-Last", text: _TF("Recent pages", "Heading of a list of quick links on the home page: the pages the user opened last") }));
+    const card = Sw.el("section.sw-card.HomeCard.QuickGroup.Last", { attrs: { "aria-labelledby": "home-ql-Last" } }, head);
+    const last = d.Q.Last || [];
+    if (last.length) {
+        const clear = Sw.el("button.sw-linkbtn.sw-push", { type: "button", text: _TF("Clear", "Button in the recent pages card of the home page that forgets the visited pages"),
+            title: _TF("Forget the pages this browser visited", "Tool tip of the clear button in the recent pages card of the home page") });
+        clear.addEventListener("click", ev => {
+            if (Sw.BadClick(ev))
+                return;
+            Sw.Storage.Remove("SysWeaver.RecentPages");
+            ctx.Dash.Rebuild("Home.Recent");
+            ctx.Dash.Rebuild("Home.MostUsed");
+        });
+        head.append(clear);
         const ul = Sw.el("ul.sw-rows.QuickList");
-        for (const l of recent) {
-            const t = times.get(homeUrlKey(l.Url));
-            ul.append(homeLinkRow(l, t ? _T("{0} visits", t.C, "Meta text of a most used page on the home page.{0} is replaced with the number of visits") : ""));
-            ++count;
+        for (const l of last) {
+            const t = d.Times.get(homeUrlKey(l.Url));
+            ul.append(homeLinkRow(l, t ? homeAgo(t.T) : ""));
         }
-        cards.push(Sw.el("section.sw-card.HomeCard.HomeMost.QuickGroup.Recent", { attrs: { "aria-labelledby": "home-ql-Recent" } },
-            Sw.el("div.sw-card-head", {}, Sw.el("h2", { id: "home-ql-Recent", text: _TF("Most used", "Heading of a list of quick links on the home page: the pages the user opened most often") })),
-            ul));
+        card.append(ul);
+        ctx.FitList(ul);
     }
-    return { Count: count, Cards: cards };
+    else
+        card.append(homeNoRecent());
+    return card;
+}
+
+/**
+ * The "Most used" card: the pages this browser opened most often (at least twice) with the visit count, as many as fit its size.
+ * @param {object} shell The shell.
+ * @param {HomeCardContext} ctx The card.
+ * @returns {?HTMLElement} The card, null before a page was opened twice.
+ */
+function homeMostUsedCard(shell, ctx) {
+    const d = homeQuick(shell);
+    const recent = d ? d.Q.Recent || [] : [];
+    if (!recent.length)
+        return null;
+    const ul = Sw.el("ul.sw-rows.QuickList");
+    for (const l of recent) {
+        const t = d.Times.get(homeUrlKey(l.Url));
+        ul.append(homeLinkRow(l, t ? _T("{0} visits", t.C, "Meta text of a most used page on the home page.{0} is replaced with the number of visits") : ""));
+    }
+    const card = Sw.el("section.sw-card.HomeCard.HomeMost.QuickGroup.Recent", { attrs: { "aria-labelledby": "home-ql-Recent" } },
+        Sw.el("div.sw-card-head", {}, Sw.el("h2", { id: "home-ql-Recent", text: _TF("Most used", "Heading of a list of quick links on the home page: the pages the user opened most often") })),
+        ul);
+    ctx.FitList(ul);
+    return card;
+}
+
+/**
+ * The built-in cards of the home page (homecards.js HomeCardDef: the default order 100 - 900, the sizes in cells, the default first). A card
+ * the user may not have is not available (left out, also in the Manage dialog).
+ * @param {HTMLElement} main The page (main.Home).
+ * @param {?object} shell The shell (homeShell), null stand alone.
+ * @returns {HomeCardDef[]} The cards.
+ */
+function homeBuiltInCards(main, shell) {
+    const server = async () => !!(await homeServerData());
+    const problems = async () => !!(await homeProblemsData());
+    return [
+        {
+            Id: "Home.Services", Order: 100, Size: { W: 1, H: 2, MinW: 1, MaxW: 2, MinH: 2, MaxH: 2 }, Icon: "grid",
+            Title: _TF("Managed services", "Label of the tile with the number of managed services on the home page"),
+            Desc: _TF("The services of the server manager that run", "Description of the managed services card in the dialog that manages the cards of the home page"),
+            Available: async () => !!((await homeServerData()) || {}).Services,
+            Create: async () => {
+                const d = await homeServerData();
+                return d && d.Services ? homeServicesKpi(d.Services) : null;
+            },
+        },
+        {
+            Id: "Home.Uptime", Order: 200, Size: { W: 1, H: 2, MinW: 1, MaxW: 2, MinH: 2, MaxH: 2 }, Icon: "clock",
+            Title: _TF("Service uptime", "Label of the tile with the time the service has been running, on the home page"),
+            Desc: _TF("How long the service has been running", "Description of the uptime card in the dialog that manages the cards of the home page"),
+            Available: async () => !!homeAppStart(main) && await homeMaySeeFacts(),
+            Create: ctx => homeUptime(homeAppStart(main), ctx),
+        },
+        {
+            Id: "Home.Version", Order: 300, Size: { W: 1, H: 2, MinW: 1, MaxW: 2, MinH: 2, MaxH: 2 }, Icon: "layers",
+            Title: _TF("Version", "Label of the application version tile on the home page"),
+            Desc: _TF("The application version and when it was built", "Description of the version card in the dialog that manages the cards of the home page"),
+            Available: async () => !!homeVersionText(main) && await homeMaySeeFacts(),
+            Create: () => homeVersion(main),
+        },
+        {
+            Id: "Home.ProblemCount", Order: 400, Size: { W: 1, H: 2, MinW: 1, MaxW: 2, MinH: 2, MaxH: 2 }, Icon: "warning",
+            Title: _TF("Problems, last 24 h", "Label of the tile with the number of logged warnings and errors of the last 24 hours on the home page"),
+            Desc: _TF("How many parts of the system failed in the last 24 hours", "Description of the problems tile in the dialog that manages the cards of the home page"),
+            Available: problems,
+            Create: async () => {
+                const p = await homeProblemsData();
+                return p ? homeProblemsKpi(p) : null;
+            },
+        },
+        {
+            Id: "Home.Server", Order: 500, Size: { W: 4, H: 2, MinW: 1, MaxW: 8, MinH: 2, MaxH: 8 }, Icon: "server",
+            Title: _TF("Server", "Label of the server (machine) name on the home page"),
+            Desc: _TF("The server name, CPUs, memory, processes and drives", "Description of the server facts card in the dialog that manages the cards of the home page"),
+            Available: server,
+            Skeleton: () => homeFactsSkeleton(5),
+            Create: async () => {
+                const d = await homeServerData();
+                return d ? homeServerFacts(d.Info) : null;
+            },
+        },
+        {
+            Id: "Home.Shortcuts", Order: 600, Size: { W: 4, H: 4, MinW: 2, MaxW: 16, MinH: 4, MaxH: 16 }, Icon: "grid",
+            Title: _TF("Shortcuts", "Heading of a list of quick links on the home page: the main pages of the application menu"),
+            Desc: _TF("The main pages of the menu", "Sub title of the shortcuts on the home page"),
+            Available: () => !!shell,
+            Create: ctx => homeShortcuts(shell, ctx),
+        },
+        {
+            Id: "Home.Recent", Order: 700, Size: { W: 2, H: 4, MinW: 2, MaxW: 4, MinH: 4, MaxH: 16 }, Icon: "history",
+            Title: _TF("Recent pages", "Heading of a list of quick links on the home page: the pages the user opened last"),
+            Desc: _TF("The pages you opened last", "Description of the recent pages card in the dialog that manages the cards of the home page"),
+            Available: () => !!shell,
+            Create: ctx => homeRecentCard(shell, ctx),
+        },
+        {
+            Id: "Home.MostUsed", Order: 800, Size: { W: 2, H: 4, MinW: 2, MaxW: 4, MinH: 4, MaxH: 16 }, Icon: "star",
+            Title: _TF("Most used", "Heading of a list of quick links on the home page: the pages the user opened most often"),
+            Desc: _TF("The pages you opened most often", "Description of the most used pages card in the dialog that manages the cards of the home page"),
+            Available: () => !!shell,
+            Create: ctx => homeMostUsedCard(shell, ctx),
+        },
+        {
+            Id: "Home.Problems", Order: 900, Size: { W: 4, H: 4, MinW: 2, MaxW: 16, MinH: 4, MaxH: 16 }, Icon: "warning",
+            Title: _TF("Problems", "Title of the card with the latest logged warnings and errors on the home page"),
+            Desc: _TF("The latest failures and why", "Description of the problems card in the dialog that manages the cards of the home page"),
+            Available: problems,
+            Skeleton: homeProblemsSkeleton,
+            Create: async ctx => {
+                const p = await homeProblemsData();
+                return p ? homeProblemsCard(p, ctx) : null;
+            },
+        },
+    ];
+}
+
+/**
+ * Load the cards of the home card plugins of the running services (`Api/HomeCardPlugins`: only those the user may get, then each script
+ * `Api/HomeCard.js?"<Name>"`). A plugin is one card, id "P.<Name>": its json gives the Title, Desc, Icon, Size, Show and Order (in the
+ * list), its script defines `swHomeCard_<Name>(ctx)`, called once with a context of the card, that returns the rest of the card definition
+ * ({ Create, Available, Skeleton }, or only the Create function). A plugin that fails is left out (a console warning).
+ * @param {HomeDashboard} dash The dashboard.
+ * @returns {Promise<void>}
+ */
+async function homeLoadPlugins(dash) {
+    let list;
+    try {
+        list = await Sw.Net.Get(Sw.Url.Root + "Api/HomeCardPlugins", { NoNavigate: true, Detached: true });
+    }
+    catch (e) {
+        console.info("Home: no home card plugins: " + Sw.ErrorMessage(e));
+        return;
+    }
+    if (!Array.isArray(list))
+        return;
+    const defs = await Promise.all(list.map(async p => {
+        if (!p || !/^\w{1,64}$/.test(String(p.Name)) || typeof p.Script !== "string")
+            return null;
+        const fnName = "swHomeCard_" + p.Name;
+        const r = await Sw.Net.IncludeJs(null, Sw.Url.Root + "Api/" + p.Script, true);
+        const fn = r && r.loaded ? window[fnName] : null;
+        if (typeof fn !== "function") {
+            console.warn("Home: the home card plugin \"" + p.Name + "\" defines no function " + fnName);
+            return null;
+        }
+        //  the json of the plugin (the server translates the title and the description)
+        const meta = {
+            Id: "P." + p.Name, Title: String(p.Title || p.Name), Desc: p.Desc || "", Icon: p.Icon || "grid",
+            Size: homeSizeRange(p.Size), Show: p.Show !== false, Order: Number.isFinite(p.Order) ? p.Order : 1000,
+        };
+        let res;
+        try {
+            res = await fn(new HomeCardContext(dash, Object.assign({ Create: () => null }, meta), p));
+        }
+        catch (e) {
+            console.warn("Home: the home card plugin \"" + p.Name + "\" failed: " + Sw.ErrorMessage(e));
+            return null;
+        }
+        if (typeof res === "function")
+            res = { Create: res };
+        if (!res || typeof res !== "object" || typeof res.Create !== "function") {
+            console.warn("Home: the home card plugin \"" + p.Name + "\" returned no card (an object with Create)");
+            return null;
+        }
+        return Object.assign({}, res, meta);
+    }));
+    list.forEach((p, i) => {
+        if (defs[i])
+            dash.Add([defs[i]], p);
+    });
+}
+
+/**
+ * The "Manage" button of the page header: the dialog that chooses, hides and orders the cards.
+ * @param {HTMLElement} main The page (main.Home).
+ * @param {HomeDashboard} dash The dashboard.
+ */
+function homeManageButton(main, dash) {
+    const head = main.querySelector(".HomeHead");
+    if (!head)
+        return;
+    let actions = head.querySelector(".sw-ph-actions");
+    if (!actions) {
+        actions = Sw.el("div.sw-ph-actions");
+        head.append(actions);
+    }
+    const b = new Sw.Button({
+        Text: _TF("Manage", "Button in the header of the home page that opens the dialog to choose, hide and order the cards"),
+        Title: _TF("Choose, hide and order the cards of the home page", "Tool tip of the manage button of the home page"),
+        Icon: "sliders",
+        OnClick: () => dash.Manage(),
+    });
+    actions.append(b.E);
 }
 
 /**
@@ -945,21 +1117,6 @@ function homeNoRecent() {
         Title: _TF("No pages visited yet", "Title of the empty recent pages card on the home page"),
         Text: _TF("Pages you open from the menu appear here.", "Text of the empty recent pages card on the home page"),
     }).E;
-}
-
-/**
- * Place the cards in the card grid: two per row (one per row on narrow screens), three in a row when there are three.
- * @param {HTMLElement} grid The grid (div.HomeCards).
- * @param {HTMLElement[]} cards The cards.
- */
-function homePlaceCards(grid, cards) {
-    const span = cards.length === 3 ? "sw-span-4" : "sw-span-6";
-    for (const c of cards) {
-        c.classList.remove("sw-span-4", "sw-span-6");
-        c.classList.add(span);
-        grid.append(c);
-    }
-    grid.hidden = !grid.children.length;
 }
 
 /** localStorage: "1" when the last visit showed the passkey card (it is drawn from the first paint, LAY-1), "0" when it didn't. */
@@ -1139,9 +1296,9 @@ async function homePassKey(main) {
 }
 
 /**
- * Page entry point (body onload): shows the loader, titles the user image, sets the greeting, adds the status badge, the KPI tiles (uptime,
- * version; managed services, server facts and problems in the background when the user may see them), the quick links and the getting
- * started hint (inside the shell), asks the server whether the custom user image service exists (`Api/HaveService`) and if so loads
+ * Page entry point (body data-sw-main): shows the loader, titles the user image, sets the greeting, adds the status badge, starts the card
+ * dashboard (the built-in cards; the user's layout from the server and the plugin cards in the background) and the "Manage" button, the
+ * getting started hint (inside the shell), asks the server whether the custom user image service exists (`Api/HaveService`) and if so loads
  * common/fileUploader.js and makes the user image an upload target (click, Enter / Space or drop an image; repo "UserImage", images only in the picker).
  * @returns {Promise<void>}
  */
@@ -1158,66 +1315,29 @@ async function homeMain() {
         //  (the passkey card loads in the background, its place is kept from the last visit)
         homePassKey(main).catch(e => console.warn("Passkey card: " + Sw.ErrorMessage(e)));
         const status = homeStatus(main);
-        const kpis = main.querySelector(".HomeKpis");
-        kpis.setAttribute("aria-label", _TF("Server status", "Accessible name of the row of server status values (uptime, cpus, memory ...) on the home page"));
-        main.querySelector(".HomeCards").setAttribute("aria-label", _TF("Pages and problems", "Accessible name of the cards with recent pages and problems on the home page"));
-        const grid = main.querySelector(".HomeCards");
+        //  the problems of the header status (the same request as the problems cards)
+        homeProblemsData().then(p => {
+            if (p)
+                status.SetProblems(homeProblemsDay(p).length);
+        }).catch(e => console.warn("Home: the problems status failed: " + Sw.ErrorMessage(e)));
         const shell = homeShell();
-        //  The final layout from the first paint (UX guide LAY-1, LAY-2): the parts that load in the background get their place now
-        //  (the layout of the last visit, else what the menu suggests) and are filled in place, so nothing moves when slow data arrives
-        const plan = homePlan(main, shell);
-        const sTile = plan.S ? homeServicesTile(true) : null;
-        if (sTile)
-            kpis.append(sTile.E);
-        //  Uptime and version (with the build date): Ops, Admin, Dev and Debug only (their place is kept, filled when the user is known)
-        const factsAt = document.createComment("facts");
-        kpis.append(factsAt);
-        homeMaySeeFacts().then(ok => {
-            if (!ok) {
-                factsAt.remove();
-                return;
-            }
-            const tmp = document.createElement("div");
-            const start = homeAppStart(main);
-            if (start)
-                homeUptime(tmp, start);
-            homeVersion(main, tmp);
-            factsAt.replaceWith(...tmp.childNodes);
-        });
-        const pTile = plan.P ? homeProblemsTile(true) : null;
-        if (pTile)
-            kpis.append(pTile.E);
-        const facts = plan.F ? homeFactsSkeleton(plan.N) : null;
-        if (facts)
-            kpis.after(facts);
-        const ql = shell ? homeQuickLinks(main, shell) : { Count: 0, Cards: [] };
-        const pCard = plan.C && shell ? homeProblemsSkeleton() : null;
-        homePlaceCards(grid, pCard ? [...ql.Cards, pCard] : ql.Cards);
+        const grid = main.querySelector(".HomeDash");
+        grid.setAttribute("aria-label", _TF("Cards", "Accessible name of the cards of the home page"));
+        const dash = new HomeDashboard({ Main: main, Grid: grid, Shell: shell, Nick: main.dataset.nick });
+        dash.Add(homeBuiltInCards(main, shell));
+        homeManageButton(main, dash);
+        //  The final layout from the first paint (UX guide LAY-1, LAY-2): the cards that had content on the last visit get their place now
+        //  and are filled in place, so nothing moves when slow data arrives
+        dash.Sync();
         const hint = main.querySelector(".HomeHint");
         if (hint && Sw.Page.IsEmbedded)
-            hint.textContent = homeHint(ql.Count > 0);
-        //  Server facts and problems load in the background (the page shows at once); what was shown is the next visit's plan
-        const server = homeServer(main, kpis, { Tile: sTile, Facts: facts });
-        const pSlot = { Tile: pTile, Card: pCard, Shown: false };
-        const problems = homeProblems(kpis, shell ? grid : null, status, pSlot).then(card => {
-            if (card && pCard && pCard.isConnected) {
-                //  The real card takes the reserved card's place (and its grid span)
-                card.classList.add(...[...pCard.classList].filter(c => c.startsWith("sw-span-")));
-                pCard.replaceWith(card);
-            }
-            else if (card)
-                homePlaceCards(grid, [...grid.children, card]);
-            else if (pCard)
-                homePlaceCards(grid, [...grid.children]);
-            return { P: pSlot.Shown, C: !!card };
-        });
-        Promise.all([server, problems]).then(([s, p]) => {
-            try {
-                Sw.Storage.Local.SetJson(plan.Key, { S: s.S, F: s.F, N: s.N || plan.N, P: p.P, C: p.C });
-            }
-            catch {
-            }
-        }, () => { });
+            hint.textContent = homeHint(!!shell);
+        //  The user's layout (server), the plugin cards and the custom cards load in the background
+        dash.LoadServer();
+        Promise.all([
+            homeLoadPlugins(dash).catch(e => console.warn("Home: plugin cards: " + Sw.ErrorMessage(e))),
+            dash.LoadCustom().catch(e => console.warn("Home: custom cards: " + Sw.ErrorMessage(e))),
+        ]).finally(() => dash.SetPluginsDone());
         //  The application name of the shell when the template had none
         const h = main.querySelector("h1.AppName");
         if (h && !h.textContent.trim())

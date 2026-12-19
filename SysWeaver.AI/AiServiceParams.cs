@@ -101,6 +101,18 @@ namespace SysWeaver.AI
         /// </summary>
         public String[] BlockedModels;
 
+        /// <summary>
+        /// The highest reference cost in USD (<see cref="AiModelInfo.ReferenceCost"/>, from the AI model catalog) of a language model that may be used,
+        /// 0 or less for no limit. Checked before <see cref="AllowedModels"/> and <see cref="BlockedModels"/>: a more expensive model can't be used even if it's allowed there.
+        /// </summary>
+        public double MaxReferenceCost = 0;
+
+        /// <summary>
+        /// True to allow language models whose cost isn't known (not in the AI model catalog), false to refuse them.
+        /// Checked before <see cref="AllowedModels"/> and <see cref="BlockedModels"/>.
+        /// </summary>
+        public bool AllowUnknownCost = false;
+
         #endregion//Chat
 
 
@@ -161,6 +173,21 @@ namespace SysWeaver.AI
         public double ModelCatalogUpdateHours = 24;
 
         #endregion//Model catalog
+
+
+        #region Agents
+
+        /// <summary>
+        /// The most agents that a chat may have open at a time (the CreateAgent tool refuses more), 0 or less for no agents
+        /// </summary>
+        public int MaxAgentsPerChat = 8;
+
+        /// <summary>
+        /// How deep agents may create agents: 1 lets a chat create agents, 2 also lets those agents create agents, and so on; 0 or less for no agents
+        /// </summary>
+        public int MaxAgentDepth = 3;
+
+        #endregion//Agents
 
     }
 

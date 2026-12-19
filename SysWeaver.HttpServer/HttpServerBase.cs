@@ -1050,6 +1050,54 @@ namespace SysWeaver.Net
         }
 
         /// <summary>
+        /// The auth of the urls that <see cref="GetUrlAuth(string)"/> found a handler for, by the url without its query string (kept while the process runs)
+        /// </summary>
+        readonly ConcurrentDictionary<String, HttpUrlAuth> UrlAuths = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// The most urls whose auth <see cref="GetUrlAuth(string)"/> keeps (the urls come from stored data, ex: the custom cards of the home page)
+        /// </summary>
+        const int MaxUrlAuths = 4096;
+
+        /// <summary>
+        /// Find what a session needs to use a url without running its handler: the handler that serves the url (an API, a file ...) and the tokens it requires.
+        /// A url that is found is remembered while the process runs (the auth of a handler doesn't change), a url that isn't found is looked up again
+        /// on the next call (a service that serves it may start later).
+        /// </summary>
+        /// <param name="newUrl">The absolute url (<see cref="HttpServerRequest.Prefix"/> + the local url), the query string is ignored</param>
+        /// <returns>Found is false if no handler serves the url; Auth is the tokens a session needs (null: none, empty: any signed in user)</returns>
+        public async Task<HttpUrlAuth> GetUrlAuth(String newUrl)
+        {
+            if (String.IsNullOrEmpty(newUrl))
+                return default;
+            var qi = newUrl.IndexOf('?');
+            if (qi >= 0)
+                newUrl = newUrl.Substring(0, qi);
+            if (UrlAuths.TryGetValue(newUrl, out var known))
+                return known;
+            var key = newUrl;
+            var host = GetHost(out var pre, out int qs, out bool didIndex, ref newUrl);
+            if (pre == null)
+                return default;
+            using var n = new ManualHttpServerRequest("GET", newUrl, pre, this, host, qs, didIndex);
+            IHttpRequestHandler h;
+            try
+            {
+                h = await GetHandler(n, null).ConfigureAwait(false);
+            }
+            catch
+            {
+                return default;
+            }
+            if ((h == null) || (h == HttpServerTools.AlreadyHandled))
+                return default;
+            var res = new HttpUrlAuth(true, h.Auth);
+            if (UrlAuths.Count < MaxUrlAuths)
+                UrlAuths.TryAdd(key, res);
+            return res;
+        }
+
+        /// <summary>
         /// Read the (decompressed) response data for a url by running it through the module handlers (no caching, templates or transformers are applied).
         /// A protected handler is only run if the session has the required tokens (else null is returned, the handler doesn't run).
         /// </summary>

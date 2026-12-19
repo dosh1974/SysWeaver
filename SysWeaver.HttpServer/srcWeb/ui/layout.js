@@ -773,7 +773,7 @@
      */
     function nodes(items) {
         return (Array.isArray(items) ? items : [items]).filter(x => x !== null && x !== undefined && x !== false)
-            .map(x => x.E ? x.E : (x instanceof Node ? x : document.createTextNode(String(x))));
+            .map(x => x.E ? x.E : (Sw.IsNode(x) ? x : document.createTextNode(String(x))));
     }
 
     /**
@@ -784,7 +784,7 @@
     function statusBadge(s) {
         if (!s)
             return null;
-        if (s instanceof Node)
+        if (Sw.IsNode(s))
             return s;
         if (s.E)
             return s.E;
@@ -1041,7 +1041,7 @@
          */
         Remember(items) {
             (Array.isArray(items) ? items : [items]).forEach(x => {
-                if (x && x.E instanceof Node)
+                if (x && Sw.IsNode(x.E))
                     this.Comps.set(x.E, x);
             });
         }

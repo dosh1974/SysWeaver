@@ -16,4 +16,16 @@
     <ProjectReference Include="..\SysWeaver.MicroServices.ServiceManager\SysWeaver.MicroServices.ServiceManager.csproj" />
   </ItemGroup>
 
+  <Target Name="EmbedLocal" BeforeTargets="BeforeBuild" DependsOnTargets="EmbedLocalInputs" Inputs="$(EmbedLocalInputsFile)" Outputs="$(EmbedLocalStamp)">
+    <!-- The workflow capabilities page (comfyui/caps.html) -->
+    <Exec Command="..\_tools\compress\Compress.exe -Methods br .\srcWeb\comfyui\* .\web\comfyui" />
+    <!-- The capabilities of the workflows (ComfyWorkflowCapsStore reads SysWeaver.AI.data.Workflows.*.json.br) -->
+    <Exec Command="..\_tools\compress\Compress.exe -Methods br .\srcData\*+ .\data" />
+    <ItemGroup>
+      <EmbeddedResource Include="web\**\*.br" Visible="false" />
+      <EmbeddedResource Include="data\**\*.br" Visible="false" />
+    </ItemGroup>
+    <Touch Files="$(EmbedLocalStamp)" AlwaysCreate="true" />
+  </Target>
+
 </Project>

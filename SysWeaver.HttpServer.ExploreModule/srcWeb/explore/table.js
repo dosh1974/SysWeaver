@@ -2188,7 +2188,13 @@
      * text applies after a short pause, Enter at once; false: only on Enter / leaving the field / Clear; table.html "livesearch=0"), `Card` ("name@path": a card template, explore/README "Card templates"; default TableData.Card; false: none), `AutoHideEmpty` (true: a grid wider than its area hides
      * the columns that are empty on the shown rows; default false: every column is shown, like the original table), `HostFit` (embedded
      * tables in a host with a fixed height: default on when the frame overflows the host; true: the host has a fixed height, keep the
-     * table in it from the first fit, so "Auto" rows fill the host also when the table sits far down a long page; false: never).
+     * table in it from the first fit, so "Auto" rows fill the host also when the table sits far down a long page; false: never),
+     * `Static` (true: a table to look at, not to use, ex: a card of the home page: no page header, tool bar, filter chips, filter row or footer,
+     * no menus and no keyboard or pointer input (the root is inert, so a click goes to what is under it), the rows that fit the container
+     * (which has a fixed height) are shown, the state comes from `State` and is never stored, the row action, switch and icon only link
+     * columns are hidden; the data still refreshes live), `ColPrefs` (the column choices {Hide, Show, Wrap, RowNums} by column name: a
+     * Static table uses them as they are; any other table stores them as the viewer's choices, so a link that opens the table, ex: a
+     * home card, shows the same columns; table.html: the `c` url parameter).
      *
      * Members: `E` (root element), `State`, `Data` (last TableData), `Cols`, `UpdateNow()`, `SetRows(rows)` (local data), `Destroy()`.
      * A reply with more rows than the page (an api that ignores MaxRowCount) shows the page only, with one console warning.
@@ -2228,6 +2234,8 @@
         Card: ["string", "boolean"],
         Scroll: "boolean",
         LiveSearch: "boolean",
+        Static: "boolean",
+        ColPrefs: "object",
     };
 
     /**
@@ -2324,6 +2332,30 @@
         }
     }
 
+    /**
+     * Column choices with the expected shape (Table.ColPrefs): lists of column names and the row numbers flag (default on).
+     * @param {?object} p The stored or given choices.
+     * @returns {{Hide: string[], Show: string[], Wrap: string[], RowNums: boolean}}
+     */
+    function cleanColPrefs(p) {
+        const list = x => p && Array.isArray(p[x]) ? p[x].filter(y => typeof y === "string") : [];
+        return { Hide: list("Hide"), Show: list("Show"), Wrap: list("Wrap"), RowNums: !(p && p.RowNums === false) };
+    }
+
+    /**
+     * True for a column that only makes sense in a table the user works with (hidden in a static table, option Static): row actions,
+     * switches, and links that show only an icon (an empty text part of a Url format).
+     * @param {object} c The column.
+     * @returns {boolean}
+     */
+    function interactiveOnly(c) {
+        const f = String(c.Format || "");
+        if (/^(Actions|Toggle)(;|$)/.test(f))
+            return true;
+        const p = f.split(";");
+        return p[0] === "Url" && p.length > 1 && p[1] === "";
+    }
+
     class Table {
         /**
          * Create a table and start loading.
@@ -2344,6 +2376,8 @@
             //  (developer mode: unknown, misspelled, wrong typed or colliding options are named in the console, TableOptions)
             checkOptions(o);
             this.O = o;
+            /** @type {boolean} A table to look at, not to use (option Static: no tools, no input, nothing stored; see the class). */
+            this.Static = !!o.Static;
             /** @type {?LocalData} The rows given by the page (option Rows: sorted, filtered and paged in the browser), null = a table api. */
             this.Local = Array.isArray(o.Rows) ? new LocalData(o.Rows, o.Cols, o.Name || "") : null;
             /** @type {string} The api url (local data: "local:" and the name or the page path, the key of the stored state). */
@@ -2472,7 +2506,8 @@
             const kp = o.KeyParam;
             const keySeed = kp ? (this.Url + "\u0000" + (typeof kp === "string" ? kp : JSON.stringify(kp))) : this.Url;
             this.Key = "SysWeaver.Table." + await Sw.Util.HashString(keySeed);
-            const raw = o.State || Sw.Storage.Local.Get(this.Key, null);
+            //  (a static table shows the given state only: its own choices never replace the viewer's stored state of the table)
+            const raw = o.State || (this.Static ? null : Sw.Storage.Local.Get(this.Key, null));
             let s = null;
             try {
                 s = raw ? JSON.parse(raw) : null;
@@ -2500,6 +2535,9 @@
             }
             //  The filter row (State.Expanded: 0 hidden / 1 the filter row / 2 all filter options) is part of the table state, like the
             //  original table: shown by default (1), a saved choice (also "hidden") is kept with the state
+            //  A static table has no filter row (its filters still apply)
+            if (this.Static)
+                s.Expanded = 0;
             /** @type {State} The state. */
             this.State = s;
             /** @type {object} The request (State.RequestParams). */
@@ -2510,6 +2548,12 @@
                 delete this.Req.Param;
             else
                 this.Req.Param = o.Param;
+            //  Column choices of the caller (option ColPrefs, table.html "c"): a static table uses them (ColPrefs), any other table keeps
+            //  them as the viewer's choices
+            if (o.ColPrefs && !this.Static) {
+                this.ColPref = cleanColPrefs(o.ColPrefs);
+                this.SaveColPrefsOnly();
+            }
             this.Save();
             this.Build();
             this.Update();
@@ -2529,9 +2573,10 @@
             return Math.max(5, Math.min(100, Math.floor(n / 5) * 5));
         }
 
-        /** Persist the state. */
+        /** Persist the state (not for a static table: its state is the caller's). */
         Save() {
-            Sw.Storage.Local.Set(this.Key, JSON.stringify(this.State));
+            if (!this.Static)
+                Sw.Storage.Local.Set(this.Key, JSON.stringify(this.State));
         }
 
         /**
@@ -2677,8 +2722,8 @@
             t.Note = el("p.sw-table-note");
             t.Note.hidden = true;
             /** @type {boolean} Embedded table that takes the free height of its container (option Fill, else the container class). */
-            t.Fill = !o.Page && (o.Fill !== undefined ? !!o.Fill : !!(o.Element && o.Element.classList && (o.Element.classList.contains("sw-fill") || o.Element.classList.contains("sw-table-fill"))));
-            if (o.Header !== undefined ? !!o.Header : !!o.Page) {
+            t.Fill = t.Static || !o.Page && (o.Fill !== undefined ? !!o.Fill : !!(o.Element && o.Element.classList && (o.Element.classList.contains("sw-fill") || o.Element.classList.contains("sw-table-fill"))));
+            if (!t.Static && (o.Header !== undefined ? !!o.Header : !!o.Page)) {
                 /** @type {HTMLElement} The title of the page header (table.html: h1; an embedded table with Header: true: h2). */
                 t.PHTitle = el(o.Page ? "h1.sw-table-ph-title" : "h2.sw-table-ph-title", { text: t.Name });
                 //  Stable from the first frame: the menu item name when it is known at once (the page in the app shell,
@@ -2722,6 +2767,11 @@
                 t.E.setAttribute("role", "main");
             /** (the table of a root element: Sw.Table.Of(element)) */
             t.E.SwTable = t;
+            //  A static table (table.css sw-table-static: no tool bar, chips or footer): no input at all, a click goes to what is under it
+            if (t.Static) {
+                t.E.classList.add("sw-table-static");
+                t.E.inert = true;
+            }
             //  Calm grid options (table.css): column rules (row actions are always shown: RowActions "always" is the only mode)
             if (o.ColumnLines)
                 t.E.classList.add("sw-table-vlines");
@@ -2733,6 +2783,8 @@
             t.BuildToolbar();
             if (t.PH)
                 (o.Element || document.body).append(t.PH, t.E);
+            else if (t.Static)
+                (o.Element || document.body).append(t.E);
             else
                 (o.Element || document.body).append(t.Note, t.E);
             t.Offs.push(() => {
@@ -2824,12 +2876,14 @@
             //  Filter rows: one tab stop in the simple filter mode (roving, see UpdateFilterTabs / OnFilterKey)
             t.FilterBody.addEventListener("focusin", ev => t.SetFilterStop(ev.target));
             t.FilterBody.addEventListener("keydown", ev => t.OnFilterKey(ev));
-            if (o.Page)
+            if (o.Page && !t.Static)
                 t.BindPageKeys();
-            const menuOpts = { Label: _TF("Cell options", "Accessible name of the menu with the options of a data table cell") };
-            t.Offs.push(Sw.Menu.Context(t.Head, ev => t.HeadMenu(ev.target), menuOpts));
-            t.Offs.push(Sw.Menu.Context(t.Body, ev => t.CellMenu(ev.target), menuOpts));
-            t.Offs.push(Sw.Menu.Context(t.CardList, ev => t.CardMenu(ev.target), { Label: _TF("Card options", "Accessible name of the menu with the options of a card of a data table") }));
+            if (!t.Static) {
+                const menuOpts = { Label: _TF("Cell options", "Accessible name of the menu with the options of a data table cell") };
+                t.Offs.push(Sw.Menu.Context(t.Head, ev => t.HeadMenu(ev.target), menuOpts));
+                t.Offs.push(Sw.Menu.Context(t.Body, ev => t.CellMenu(ev.target), menuOpts));
+                t.Offs.push(Sw.Menu.Context(t.CardList, ev => t.CardMenu(ev.target), { Label: _TF("Card options", "Accessible name of the menu with the options of a card of a data table") }));
+            }
             //  Infinite scrolling: load when the view comes near the end (also a page that scrolls around an embedded table)
             if (t.ScrollOn) {
                 const near = () => t.ScrollEnsure();
@@ -2854,7 +2908,7 @@
                 t.UpdateEdges();
                 t.UpdateFit();
                 //  (a table shown again, ex: its tab: the page size Fit skipped while it was hidden)
-                if (t.FitHidden && t.E.getClientRects().length)
+                if ((t.FitHidden || t.Static) && t.E.getClientRects().length)
                     requestAnimationFrame(() => t.Fit());
             };
             window.addEventListener("resize", layout);
@@ -2940,9 +2994,10 @@
             //  Hysteresis against any other feedback (ex: a scroll bar of the page that comes or goes with the layout): a layout is left
             //  only when the width is clearly past its limit (a scroll bar's width), so one width never alternates between two layouts
             const band = 16;
-            const narrow = w < (E.contains("sw-table-narrow") ? 600 + band : 600);
+            //  (a static table is always the plain grid: it shows the columns that fit, a card of the home page is narrow by design)
+            const narrow = !t.Static && w < (E.contains("sw-table-narrow") ? 600 + band : 600);
             const mobile = !!((Sw.Layout && Sw.Layout.Mobile) || Sw.Platform.IsTouch);
-            const compact = narrow || (mobile && w < (E.contains("sw-table-compact") ? 1000 + band : 1000));
+            const compact = !t.Static && (narrow || (mobile && w < (E.contains("sw-table-compact") ? 1000 + band : 1000)));
             const pref = Sw.Storage.Local.Get(LayoutKey, "");
             const low = window.innerHeight <= 500;
             //  (a card template replaces the built in cards of compact screens: its table view is the compact grid)
@@ -3804,7 +3859,7 @@
                 t.FilterTB.E,
                 t.ProblemsB.E,
                 el("div.sw-table-tspacer"),
-                el("div.sw-table-ttools", null, t.CardSortB.E, t.ColsB.E, t.DensityB.E, t.ExportB.E, t.RefreshB.E, t.LayoutB.E, t.MoreTB.E));
+                el("div.sw-table-ttools", null, t.CardSortB.E, t.ColsB.E, t.DensityB.E, t.HomeAddB.E, t.ExportB.E, t.RefreshB.E, t.LayoutB.E, t.MoreTB.E));
             t.UpdateCardBar();
         }
 
@@ -3819,6 +3874,7 @@
                 { Text: _TF("Download", "Menu item of the overflow menu of a data table tool bar on phones that shows the export (download) choices"), Title: t.ExportB.E.title || null, Disabled: t.ExportB.E.disabled, OnClick: () => t.ExportMenu(at) },
                 t.Local ? null : { Text: _TF("Refresh now", "A tool tip description on a button that if clicked will reload the data of a table"), Disabled: t.RefreshB.E.disabled, OnClick: () => t.Changed(true) },
                 { Text: _TF("Row density and stripes", "Tool tip of the density button of a data table (the height of the rows, striped rows)"), OnClick: () => t.DensityMenu(at) },
+                t.HomeAddB.E.hidden ? null : { Text: _TF("Add to home page", "Menu item of the overflow menu of a data table tool bar on phones that adds the table as a card to the home page"), Icon: "home", Title: t.HomeAddB.E.title || null, OnClick: () => t.AddToHome() },
             ].filter(x => x);
             if (!t.LayoutB.E.hidden)
                 items.push("-", { Text: t.LayoutB.E.getAttribute("aria-label") || t.LayoutB.E.title || "", Title: t.LayoutB.E.title || null, OnClick: () => t.ToggleLayout() });
@@ -4489,6 +4545,11 @@
             t.RefreshB.E.hidden = !!t.Local;
             t.ExportB = toolButton("download", _TF("Download the data as a file (export)", "A tool tip description on a button that if clicked will show a menu with data table export (download) options"), () => t.ExportMenu());
             t.ExportB.E.setAttribute("aria-haspopup", "menu");
+            /** @type {object} "Add to home page" (a card of the home page with this table as it is now; shown when the user may add cards, CheckHomeAdd). */
+            t.HomeAddB = toolButton("home", _TF("Add this table to the home page (with the current filters, order and columns)", "Tool tip of the button of a data table that adds it as a card to the home page"), () => t.AddToHome());
+            t.HomeAddB.E.hidden = true;
+            t.HomeAddB.E.classList.add("sw-table-tover");
+            t.CheckHomeAdd();
             /** @type {object} Cards / grid switch (compact screens only, see UpdateLayout). */
             t.LayoutB = toolButton("table", "", () => t.ToggleLayout());
             t.LayoutB.E.hidden = true;
@@ -4812,6 +4873,150 @@
                 el("span", { text: "." }));
         }
 
+        // -------------------------------------------------------------- add to the home page
+
+        /**
+         * Show the "Add to home page" tool when the user may add home cards (ServiceManager Api/AddHomeCustomCard; Sw.Access.CanCall asks
+         * the server once per page). Not for static tables (they are home cards) and tables of local rows (no api to read again).
+         * @returns {Promise<void>}
+         */
+        async CheckHomeAdd() {
+            const t = this;
+            if (t.Static || t.Local || !t.Url)
+                return;
+            let ok = false;
+            try {
+                ok = (await Sw.Access.CanCall(new URL("Api/AddHomeCustomCard", Sw.Url.Root).href)) === true;
+            }
+            catch {
+                ok = false;
+            }
+            if (!t.Dead)
+                t.HomeAddB.E.hidden = !ok;
+        }
+
+        /**
+         * Add the table as a card of the home page (app/homeadd.js, loaded now): the card shows the rows with the current search, filters,
+         * order and columns (row actions, switches and icon only links hidden), and the link in its head opens this table with the same view.
+         * @returns {Promise<void>}
+         */
+        async AddToHome() {
+            const t = this;
+            await t.FlushPending();
+            const inc = await Sw.Net.IncludeJs(null, new URL("app/homeadd.js", Sw.Url.Root).href, true);
+            if (!Sw.HomeAdd) {
+                Sw.Fail(_TF("Cards can't be added to the home page here.", "Message when the dialog that adds a card to the home page could not be loaded"));
+                console.warn("Sw.Table: app/homeadd.js was not loaded: " + (inc && inc.error));
+                return;
+            }
+            const api = new URL(t.Url, window.location.href).href;
+            const path = Sw.HomeAdd.RootPath(api);
+            if (!path) {
+                Sw.Fail(_TF("This view can't be added to the home page.", "Message when a page offers Add to home page for data that is not on this site"));
+                return;
+            }
+            //  The view as it is now: search, filters, order (the first page; the card picks its own page size)
+            const st = JSON.parse(JSON.stringify(t.State));
+            const rp = st.RequestParams || {};
+            delete rp.Param;
+            rp.Row = 0;
+            rp.Cc = 0;
+            const prefs = t.ColPrefs();
+            //  The card hides the columns that only make sense in a table the user works with (also when the table shows them)
+            const cardHide = new Set(prefs.Hide);
+            (t.Cols || []).forEach(c => {
+                if (interactiveOnly(c))
+                    cardHide.add(c.Name);
+            });
+            const param = t.Req.Param;
+            const q = new URLSearchParams();
+            q.set("q", "../" + path);
+            q.set("s", JSON.stringify(st));
+            q.set("c", JSON.stringify(prefs));
+            if (typeof param === "string")
+                q.set("p", param);
+            if (typeof t.O.KeyParam === "string" && t.O.KeyParam)
+                q.set("uniqueParam", t.O.KeyParam);
+            const open = new URL("explore/table.html?" + q.toString(), Sw.Url.Root).href;
+            //  The suggested name: the name the page shows (the menu item, else the table name), "(filtered)" when only some rows show
+            const shown = (t.PHTitle && !t.PHTitle.classList.contains("sw-table-ph-pending") && t.PHTitle.textContent.trim()) || t.Name || "";
+            const filtered = !!(rp.SearchText || (st.Filters || []).some(set => (set || []).some(f => f && String(f.Value ?? "").trim() !== "")));
+            const title = filtered ? _T("{0} (filtered)", shown, "Suggested name of a home page card made from a filtered table. {0} is the name of the table") : shown;
+            await Sw.HomeAdd.Show({
+                Kind: "Table", Title: title, Icon: "table", Data: [api], Open: open, Size: t.HomeCardSize(cardHide),
+                Config: { Param: param === undefined ? null : param, State: st, Cols: { Hide: Array.from(cardHide), Show: prefs.Show, Wrap: prefs.Wrap, RowNums: false } },
+            });
+        }
+
+        /**
+         * The suggested sizes of a home page card of this table, in cells of the home page (app/homecards.js: columns about 10rem wide plus
+         * the gap, rows of 3.5rem plus the gap; each size 1, 2, 4, 8 or 16): the default width fits the content of the columns shown now
+         * (their titles and the texts of the first rows, each column at most 20rem; without the columns the card hides), at most 8 columns;
+         * the default height the head and up to 10 rows (fewer when the table has fewer). At least 2 columns and 4 rows wide / high
+         * (narrower is not readable); the card may be half as large as the default and twice as large.
+         * @param {Set<string>} cardHide - The columns the card hides.
+         * @returns {{W: number, H: number, MinW: number, MaxW: number, MinH: number, MaxH: number}} The sizes.
+         */
+        HomeCardSize(cardHide) {
+            const t = this;
+            const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+            const gap = rem;
+            const colPx = 10 * rem + gap;
+            const rowPx = 3.5 * rem + gap;
+            const steps = [1, 2, 4, 8, 16];
+            //  (the smallest step whose cells hold the pixels, at most 16)
+            const cells = (px, cell) => steps.find(n => n * cell - gap >= px) || 16;
+            //  (the width of the content of a cell, not of the cell: the table stretches its columns to its width; from its texts, icons and
+            //  images, as block wrappers are as wide as the cell)
+            const range = document.createRange();
+            const contentWidth = e => {
+                if (!e)
+                    return 0;
+                let left = Infinity;
+                let right = -Infinity;
+                const add = r => {
+                    if (r.width > 0) {
+                        left = Math.min(left, r.left);
+                        right = Math.max(right, r.right);
+                    }
+                };
+                const walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+                for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+                    if (!n.nodeValue.trim())
+                        continue;
+                    range.selectNodeContents(n);
+                    add(range.getBoundingClientRect());
+                }
+                for (const x of e.querySelectorAll("img, svg, .sw-icon, button"))
+                    add(x.getBoundingClientRect());
+                if (right < left)
+                    return 0;
+                const cs = getComputedStyle(e);
+                return right - left + (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+            };
+            const dataRows = t.Body ? Array.from(t.Body.querySelectorAll("tr:not(.sw-table-frow)")).filter(r => !r.querySelector(".sw-state")).slice(0, 20) : [];
+            let width = 0;
+            for (const th of t.HeadRow ? t.HeadRow.children : []) {
+                const c = typeof th.SwCol === "number" && t.Cols ? t.Cols[th.SwCol] : null;
+                if (!c || cardHide.has(c.Name) || !th.getClientRects().length)
+                    continue;
+                //  (the title with its sort button, and the cells of the first rows)
+                let w = contentWidth(th);
+                for (const r of dataRows)
+                    w = Math.max(w, contentWidth(r.cells[th.cellIndex]));
+                width += Math.min(20 * rem, w);
+            }
+            range.detach();
+            const firstRow = dataRows[0] || null;
+            const rowH = Math.max(28, Math.min(80, firstRow ? firstRow.getBoundingClientRect().height : 36));
+            const count = t.Data ? (t.Data.RowCount || (t.Data.Rows || []).length) : 10;
+            const rows = Math.max(3, Math.min(10, count));
+            //  (the padding of the card and its head with the title, the head row of the table, the rows)
+            const W = Math.min(8, Math.max(2, cells(width + 2 * rem, colPx)));
+            const H = Math.max(4, cells(4.5 * rem + 2.5 * rem + rows * rowH, rowPx));
+            return { W, H, MinW: Math.max(2, W / 2), MaxW: Math.min(16, W * 2), MinH: Math.max(4, H / 2), MaxH: Math.min(16, H * 2) };
+        }
+
         // -------------------------------------------------------------- wide tables: fit, hidden columns, column chooser
 
         /**
@@ -4823,22 +5028,30 @@
          */
         ColPrefs() {
             const t = this;
-            if (!t.ColPref) {
-                const p = Sw.Storage.Local.GetJson(t.Key + ".Cols", null);
-                const list = x => p && Array.isArray(p[x]) ? p[x].filter(y => typeof y === "string") : [];
-                t.ColPref = { Hide: list("Hide"), Show: list("Show"), Wrap: list("Wrap"), RowNums: !(p && p.RowNums === false) };
-            }
+            if (!t.ColPref)
+                //  (a static table: the caller's choices, no row numbers unless asked for)
+                t.ColPref = t.Static
+                    ? cleanColPrefs(Object.assign({ RowNums: false }, t.O.ColPrefs || {}))
+                    : cleanColPrefs(Sw.Storage.Local.GetJson(t.Key + ".Cols", null));
             return t.ColPref;
         }
 
-        /** Remember the column choices (ColPrefs) and fit the grid again. */
-        SaveColPrefs() {
+        /** Store the column choices (ColPrefs) of the viewer (not for a static table). */
+        SaveColPrefsOnly() {
             const t = this;
+            if (t.Static)
+                return;
             const p = t.ColPrefs();
             if (p.Hide.length || p.Show.length || p.Wrap.length || !p.RowNums)
                 Sw.Storage.Local.SetJson(t.Key + ".Cols", p);
             else
                 Sw.Storage.Local.Remove(t.Key + ".Cols");
+        }
+
+        /** Remember the column choices (ColPrefs) and fit the grid again. */
+        SaveColPrefs() {
+            const t = this;
+            t.SaveColPrefsOnly();
             t.ColWKey = "";
             t.UpdateFit(true);
         }
@@ -4921,7 +5134,7 @@
                 const s = srvHidden(v.Col) && !p.Show.includes(v.Col.Name);
                 if (s)
                     srv.add(vi + 1);
-                if (s || hide.has(v.Col.Name))
+                if (s || hide.has(v.Col.Name) || (t.Static && interactiveOnly(v.Col)))
                     idx.add(vi + 1);
             });
             t.HiddenIdx = idx;
@@ -6175,6 +6388,10 @@
         Fit() {
             const t = this;
             const r = t.Req;
+            if (t.Static) {
+                t.StaticFit();
+                return;
+            }
             t.HostFit();
             //  Infinite scrolling has no pages
             if (t.ScrollOn) {
@@ -6398,6 +6615,37 @@
                 return;
             }
             t.FillRows(avail, rowH, sizeH, Math.min(rows.length, n), rows.length >= n && n < 100);
+        }
+
+        /**
+         * The page size of a static table (option Static): the whole rows that fit the rows area of its container (at least one, at most
+         * 100; no multiple of 5, a card shows exactly what fits), from the median row height. A smaller size drops the extra rows at once;
+         * a new size is fetched like the automatic size of other tables (AutoFetch: never a user change).
+         */
+        StaticFit() {
+            const t = this;
+            const r = t.Req;
+            const rows = t.Body.rows;
+            if (t.Dead || !rows.length || !t.E.getClientRects().length || !(t.Area.clientHeight > 0) || !(rows[0].offsetHeight > 0))
+                return;
+            const hs = Array.from(rows, row => row.offsetHeight).sort((a, b) => a - b);
+            const rowH = Math.max(8, hs[Math.floor(hs.length / 2)]);
+            const avail = t.Area.clientHeight - t.Head.offsetHeight;
+            const n = Math.max(1, Math.min(100, Math.floor(avail / rowH)));
+            if (n === r.MaxRowCount)
+                return;
+            const was = r.MaxRowCount;
+            r.MaxRowCount = n;
+            const d = t.Data;
+            if (n < was) {
+                //  (fewer rows fit: the extra rows go at once, the next refresh asks for the new size)
+                if (d && d.Rows && d.Rows.length > n && !t.Local)
+                    t.Render(Object.assign({}, d, { Rows: d.Rows.slice(0, n) }), false);
+                return;
+            }
+            //  (more rows fit: ask for them, unless the last answer had every row: fewer rows than asked for)
+            if (!(d && d.Rows && d.Rows.length < was))
+                t.AutoFetch();
         }
 
         /**
@@ -10561,7 +10809,7 @@
      * source run to compute the Param, was removed for security, no producer exists in any SysWeaver project; a link with it
      * shows a message in place of the table and fetches nothing), `scroll` (infinite scrolling instead of pages, unless `scroll=0` or `scroll=false`; option Scroll), `card` (`name@path`, the card template, before the server's TableData.Card; `card=0` or `card=false`: none; option Card; explore/README "Card templates"), `uniqueParam` (opts this table into its own saved filter / sort state: folded into the storage key, option
      * KeyParam; used alone it also supplies the request Param, so only one url param is needed; with `p` it only seeds the key and `p`
-     * stays the Param, so a high-cardinality Param can share one stable state keyed by a table-type label), `n` title / name (untrusted: Sw.Page.SetLinkTitle, at most 80 characters, shown as plain text), `r` rows per page (accepted, unused: the page size is automatic), `s` state json, `f` filter json.
+     * stays the Param, so a high-cardinality Param can share one stable state keyed by a table-type label), `n` title / name (untrusted: Sw.Page.SetLinkTitle, at most 80 characters, shown as plain text), `r` rows per page (accepted, unused: the page size is automatic), `s` state json, `f` filter json, `c` column choices json ({Hide, Show, Wrap, RowNums}: stored as the viewer's choices, option ColPrefs).
      * @returns {Promise<void>}
      */
     window.tableMain = async function () {
@@ -10637,13 +10885,23 @@
                 remove();
                 return;
             }
+            //  "c": column choices (json {Hide, Show, Wrap, RowNums}, ex: from a home card): stored as the viewer's choices (option ColPrefs)
+            let colPrefs;
+            try {
+                const c = U.Get("c");
+                const v = c ? JSON.parse(c) : null;
+                colPrefs = v && typeof v === "object" && !Array.isArray(v) ? v : undefined;
+            }
+            catch (e) {
+                console.warn("explore/table.html: the c url parameter is not valid json: " + e);
+            }
             //  Inside the shell Sw.MenuTitle knows the menu item name without a request; on its own the page is named like the original
             //  table (the server's title, no menu request)
             const inShell = typeof Sw.MenuTitle === "function" && !!Sw.MenuTitle();
             const menuP = Promise.resolve(null);
             await Table.Create({
                 //  The link form is kept when it is the same url (the saved table state is keyed by the url)
-                Url: abs === U.SafeSameOrigin(url) ? url : abs, Param: p, KeyParam: uniqueParam || undefined, Name: name, State: U.Get("s"), Filter: U.Get("f"), Page: true,
+                Url: abs === U.SafeSameOrigin(url) ? url : abs, Param: p, KeyParam: uniqueParam || undefined, Name: name, State: U.Get("s"), Filter: U.Get("f"), ColPrefs: colPrefs, Page: true,
                 MenuName: menuP,
                 Header: hdr === "false" || hdr === "0" ? false : undefined, HeaderTitle: ttl === "false" || ttl === "0" ? false : undefined, EmptyTitle: plain(U.Get("et")), EmptyText: plain(U.Get("ed")),
                 Card: card, Scroll: scroll, LiveSearch: liveSearch,

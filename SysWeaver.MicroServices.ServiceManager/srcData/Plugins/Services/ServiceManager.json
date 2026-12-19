@@ -1,0 +1,6 @@
+{
+    "Title": "Service manager",
+    "Desc": "The services, lock contention and the failures of every system",
+    "Icon": "grid",
+    "Auth": "Ops,Debug"
+}

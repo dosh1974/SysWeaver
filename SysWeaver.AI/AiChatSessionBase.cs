@@ -578,14 +578,44 @@ namespace SysWeaver.AI
         /// <param name="debug">An optional obejct used to track tool calls etc</param>
         /// <param name="from">Optional name of the user</param>
         /// <param name="onUsage">An optional function to call when token in/out usage is changed</param>
+        /// <param name="cancel">Stops the response (as does <see cref="AiQuerySessionBase.CancelTurn"/> while a turn runs): the request to the AI is aborted, no more tools are started,
+        /// and an <see cref="OperationCanceledException"/> is thrown</param>
         /// <returns>The AI response</returns>
-        public abstract Task<String> Complete(String text, HttpServerRequest request, AiDebugMessage debug = null, String from = null, Func<String, long, long, Task> onUsage = null);
+        public async Task<String> Complete(String text, HttpServerRequest request, AiDebugMessage debug = null, String from = null, Func<String, long, long, Task> onUsage = null, CancellationToken cancel = default)
+        {
+            using var linked = LinkTurn(cancel, out var token);
+            return await CompleteCore(text, request, debug, from, onUsage, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Add a user message to the conversation and get the AI response, the API specific part of <see cref="Complete"/>
+        /// </summary>
+        /// <param name="text">The user message</param>
+        /// <param name="request">The request</param>
+        /// <param name="debug">An optional obejct used to track tool calls etc</param>
+        /// <param name="from">Optional name of the user</param>
+        /// <param name="onUsage">An optional function to call when token in/out usage is changed</param>
+        /// <param name="cancel">Stops the response (the caller's token and the turn's): pass it to the request to the AI and to <see cref="AiQuerySessionBase.AiCalls"/></param>
+        /// <returns>The AI response</returns>
+        protected abstract Task<String> CompleteCore(String text, HttpServerRequest request, AiDebugMessage debug, String from, Func<String, long, long, Task> onUsage, CancellationToken cancel);
 
         /// <summary>
         /// Add a user message to the conversation and stream the AI response (tools are executed as needed).
         /// </summary>
+        /// <param name="text">The user message</param>
+        /// <param name="extraData">Optional attachments</param>
+        /// <param name="request">The request</param>
+        /// <param name="onUpdate">Called with the accumulated text and links whenever they change</param>
+        /// <param name="saveFile">Function used by tools to save a file (mime type, data, file name), returns the url</param>
+        /// <param name="saveData">Function used by tools to save data, returns the url</param>
+        /// <param name="onTools">Optional callback with a summary (icons) of the tools being called, null when a batch ends</param>
+        /// <param name="debug">An optional obejct used to track tool calls etc</param>
+        /// <param name="from">Optional name of the user</param>
+        /// <param name="onUsage">An optional function to call when token in/out usage is changed</param>
+        /// <param name="cancel">Stops the response (as does <see cref="AiQuerySessionBase.CancelTurn"/> while a turn runs): the request to the AI is aborted, no more tools are started,
+        /// and an <see cref="OperationCanceledException"/> is thrown</param>
         /// <returns>null if successful, else an error message</returns>
-        public abstract Task<String> CompleteUpdate(String text,
+        public async Task<String> CompleteUpdate(String text,
             IReadOnlyList<ValueTuple<AiContentPart, String>> extraData,
             HttpServerRequest request,
             Func<String, String, Task> onUpdate,
@@ -594,7 +624,40 @@ namespace SysWeaver.AI
             Action<String> onTools,
             AiDebugMessage debug,
             String from,
-            Func<String, long, long, Task> onUsage
+            Func<String, long, long, Task> onUsage,
+            CancellationToken cancel = default
+            )
+        {
+            using var linked = LinkTurn(cancel, out var token);
+            return await CompleteUpdateCore(text, extraData, request, onUpdate, saveFile, saveData, onTools, debug, from, onUsage, token).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Add a user message to the conversation and stream the AI response, the API specific part of <see cref="CompleteUpdate"/>
+        /// </summary>
+        /// <param name="text">The user message</param>
+        /// <param name="extraData">Optional attachments</param>
+        /// <param name="request">The request</param>
+        /// <param name="onUpdate">Called with the accumulated text and links whenever they change</param>
+        /// <param name="saveFile">Function used by tools to save a file (mime type, data, file name), returns the url</param>
+        /// <param name="saveData">Function used by tools to save data, returns the url</param>
+        /// <param name="onTools">Optional callback with a summary (icons) of the tools being called, null when a batch ends</param>
+        /// <param name="debug">An optional obejct used to track tool calls etc</param>
+        /// <param name="from">Optional name of the user</param>
+        /// <param name="onUsage">An optional function to call when token in/out usage is changed</param>
+        /// <param name="cancel">Stops the response (the caller's token and the turn's): pass it to the request to the AI and to <see cref="AiQuerySessionBase.AiCalls"/></param>
+        /// <returns>null if successful, else an error message</returns>
+        protected abstract Task<String> CompleteUpdateCore(String text,
+            IReadOnlyList<ValueTuple<AiContentPart, String>> extraData,
+            HttpServerRequest request,
+            Func<String, String, Task> onUpdate,
+            Func<String, String, String, String> saveFile,
+            Func<Object, String> saveData,
+            Action<String> onTools,
+            AiDebugMessage debug,
+            String from,
+            Func<String, long, long, Task> onUsage,
+            CancellationToken cancel
             );
 
         /// <summary>
@@ -737,6 +800,136 @@ namespace SysWeaver.AI
         }
 
         #endregion//Properties
+
+        #region Agents
+
+        /// <summary>
+        /// The agent templates of this chat (in addition to the templates of the AI service)
+        /// </summary>
+        internal readonly AiAgentTemplates AgentTemplates = new AiAgentTemplates();
+
+        /// <summary>
+        /// The open agents that this chat created
+        /// </summary>
+        internal readonly AiAgentList Agents = new AiAgentList();
+
+        /// <summary>
+        /// 0 for a chat, 1 for the chat of an agent, 2 for the chat of an agent created by an agent ...
+        /// </summary>
+        internal int AgentDepth;
+
+        /// <summary>
+        /// The AI service that created the session, null if unknown
+        /// </summary>
+        internal AiServiceBase OwnerService;
+
+        /// <summary>
+        /// The reasoning effort that the session was created with, null for the default of its AI service
+        /// </summary>
+        internal AiReasoning? Reasoning;
+
+        long UsedInput;
+        long UsedCachedInput;
+        long UsedOutput;
+
+        /// <summary>
+        /// Count the tokens used by an answer of the chat
+        /// </summary>
+        /// <param name="input">Input tokens (including the cached ones)</param>
+        /// <param name="cachedInput">Cached input tokens</param>
+        /// <param name="output">Output tokens</param>
+        internal void AddUsage(long input, long cachedInput, long output)
+        {
+            Interlocked.Add(ref UsedInput, input);
+            Interlocked.Add(ref UsedCachedInput, cachedInput);
+            Interlocked.Add(ref UsedOutput, output);
+        }
+
+        /// <summary>
+        /// The tokens used by the answers of the chat
+        /// </summary>
+        internal (long Input, long CachedInput, long Output) Usage
+            => (Interlocked.Read(ref UsedInput), Interlocked.Read(ref UsedCachedInput), Interlocked.Read(ref UsedOutput));
+
+        /// <inheritdoc />
+        public bool AddAgentTemplate<T>(AiAgentTemplate template) where T : BaseAiAgent, new()
+            => AgentTemplates.Add<T>(template);
+
+        /// <inheritdoc />
+        public bool RemoveAgentTemplate<T>() where T : BaseAiAgent, new()
+            => AgentTemplates.Remove(typeof(T));
+
+        /// <inheritdoc />
+        public bool RemoveAgentTemplate(String id)
+            => AgentTemplates.Remove(id);
+
+        /// <inheritdoc />
+        public void CloseAgents()
+            => Agents.CloseAll();
+
+        /// <inheritdoc />
+        public void StopAgents()
+            => Agents.StopAll();
+
+        #endregion//Agents
+
+        #region Dispose
+
+        int IsDisposed;
+
+        /// <summary>
+        /// True once the session is disposed
+        /// </summary>
+        public bool Disposed => Volatile.Read(ref IsDisposed) != 0;
+
+        /// <summary>
+        /// Dispose the session: the running answer is stopped and the agents are closed (only the first call does anything).
+        /// Override <see cref="OnDispose"/> to release resources of a derived session.
+        /// </summary>
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref IsDisposed, 1) != 0)
+                return;
+            CancelTurn();
+            CloseAgents();
+            Interlocked.Exchange(ref HttpSessionOwner, null)?.Unhook();
+            OnDispose();
+            GC.SuppressFinalize(this);
+        }
+
+        /// <summary>
+        /// Called once when the session is disposed (after its agents are closed), release resources of a derived session here
+        /// </summary>
+        protected virtual void OnDispose()
+        {
+        }
+
+        /// <summary>
+        /// Disposes a chat stored in an http session when that http session closes
+        /// </summary>
+        internal sealed class HttpSessionLink
+        {
+            public HttpSessionLink(AiChatSessionBase chat, HttpSession session)
+            {
+                Chat = chat;
+                Session = session;
+                session.OnClose += OnClose;
+            }
+
+            readonly AiChatSessionBase Chat;
+            readonly HttpSession Session;
+
+            void OnClose(HttpSession s) => Chat.Dispose();
+
+            public void Unhook() => Session.OnClose -= OnClose;
+        }
+
+        /// <summary>
+        /// The http session that the chat is stored in (it is disposed when the http session closes), null if none
+        /// </summary>
+        internal HttpSessionLink HttpSessionOwner;
+
+        #endregion//Dispose
 
         #region IAiChatSession (internal members)
 

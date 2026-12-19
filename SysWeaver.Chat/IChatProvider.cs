@@ -83,6 +83,17 @@ namespace SysWeaver.Chat
         Task<bool> UserMessage(String providerChatId, HttpServerRequest request, ChatMessageBody message);
 
         /// <summary>
+        /// Stop the running response of the chat, if any (ex: the answer of an AI).
+        /// Implement it in a provider that sets <see cref="ChatJoinResponse.CanStop"/>, the default refuses.
+        /// </summary>
+        /// <param name="providerChatId">The unique id of the chat session, as returned by the CreateNewChat method (or any static chat "channels" available)</param>
+        /// <param name="request">The http request of the callee</param>
+        /// <returns>True if a running response was stopped, false if none was running</returns>
+        /// <exception cref="HttpResponseException">409 with the reason: the chat doesn't support stopping a response</exception>
+        Task<bool> Stop(String providerChatId, HttpServerRequest request)
+            => throw HttpResponseException.Refused("The chat doesn't support stopping a response");
+
+        /// <summary>
         /// Set a chat variable
         /// </summary>
         /// <param name="providerChatId">The unique id of the chat session, as returned by the CreateNewChat method (or any static chat "channels" available)</param>

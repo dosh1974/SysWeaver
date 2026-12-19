@@ -5,9 +5,11 @@ using System.Text.RegularExpressions;
 namespace SysWeaver.AI
 {
     /// <summary>
-    /// Which models of an AI service may be used: an allow list and a block list of model id patterns ('*' matches any text, '?' one character,
-    /// case is ignored). When the allow list has any pattern, only the models it matches are allowed and the block list is ignored;
-    /// otherwise every model is allowed except those the block list matches.
+    /// Which models of an AI service may be used.
+    /// First the cost limits: a model whose reference cost (<see cref="AiModelInfo.ReferenceCost"/>, from the <see cref="AiModelCatalog"/>) is above the
+    /// maximum is refused, and so is a model with an unknown cost unless unknown costs are allowed.
+    /// Then an allow list and a block list of model id patterns ('*' matches any text, '?' one character, case is ignored): when the allow list has
+    /// any pattern, only the models it matches are allowed and the block list is ignored; otherwise every model is allowed except those the block list matches.
     /// </summary>
     public sealed class AiModelFilter
     {
@@ -16,11 +18,31 @@ namespace SysWeaver.AI
         /// </summary>
         /// <param name="allowed">The patterns of the allowed models, null or empty to allow every model that isn't blocked</param>
         /// <param name="blocked">The patterns of the blocked models (ignored when there are allowed patterns), null or empty for none</param>
-        public AiModelFilter(String[] allowed, String[] blocked)
+        /// <param name="maxReferenceCost">The highest reference cost (USD) of an allowed model, 0 or less for no limit</param>
+        /// <param name="allowUnknownCost">True to allow models whose cost isn't known</param>
+        /// <remarks>The cost limits only apply to a model id that is given (not to an empty id)</remarks>
+        public AiModelFilter(String[] allowed, String[] blocked, double maxReferenceCost = 0, bool allowUnknownCost = true)
         {
             Allowed = Patterns(allowed);
             Blocked = Allowed.Length > 0 ? [] : Patterns(blocked);
+            MaxReferenceCost = maxReferenceCost > 0 ? maxReferenceCost : 0;
+            AllowUnknownCost = allowUnknownCost;
         }
+
+        /// <summary>
+        /// The highest reference cost (USD) of an allowed model, 0 for no limit
+        /// </summary>
+        public readonly double MaxReferenceCost;
+
+        /// <summary>
+        /// True if models whose cost isn't known are allowed
+        /// </summary>
+        public readonly bool AllowUnknownCost;
+
+        /// <summary>
+        /// True if the filter checks the costs of the models
+        /// </summary>
+        bool ChecksCost => (MaxReferenceCost > 0) || (!AllowUnknownCost);
 
         /// <summary>
         /// A filter that allows every model
@@ -33,7 +55,7 @@ namespace SysWeaver.AI
         /// <summary>
         /// True if the filter allows every model
         /// </summary>
-        public bool AllowsAll => (Allowed.Length == 0) && (Blocked.Length == 0);
+        public bool AllowsAll => (Allowed.Length == 0) && (Blocked.Length == 0) && (!ChecksCost);
 
         /// <summary>
         /// Check if a model may be used
@@ -45,6 +67,20 @@ namespace SysWeaver.AI
             if (AllowsAll)
                 return true;
             model = model?.Trim() ?? "";
+            if ((model.Length > 0) && ChecksCost)
+            {
+                //  (the catalog is updated while running: checked each time)
+                var cost = AiModelCatalog.Get(model)?.ReferenceCost;
+                if (cost == null)
+                {
+                    if (!AllowUnknownCost)
+                        return false;
+                }
+                else if ((MaxReferenceCost > 0) && (cost.Value > MaxReferenceCost))
+                    return false;
+            }
+            if ((Allowed.Length == 0) && (Blocked.Length == 0))
+                return true;
             if (model.Length == 0)
                 return false;
             return Allowed.Length > 0 ? Allowed.Any(x => x.IsMatch(model)) : !Blocked.Any(x => x.IsMatch(model));

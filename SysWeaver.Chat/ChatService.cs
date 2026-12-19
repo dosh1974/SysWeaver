@@ -98,7 +98,18 @@ namespace SysWeaver.Chat
             UserStore = manager.TryGet<IUserStorageService>();
             manager.OnServiceAdded += ServiceAdded;
             manager.OnServiceRemoved += ServiceRemoved;
+            //  The AI tool that deletes stored items is a service of its own: AI chats and MCP only see it when it is registered
+            if (p.AiCanDeleteStored && (UserStore != null))
+            {
+                DeleteTool = new ChatStorageDeleteTool(UserStore);
+                manager.Register(DeleteTool, null, false);
+            }
         }
+
+        /// <summary>
+        /// The AI tool that deletes stored files and links (null when <see cref="ChatServiceParams.AiCanDeleteStored"/> is false or there is no user storage)
+        /// </summary>
+        readonly ChatStorageDeleteTool DeleteTool;
 
         /// <summary>
         /// If true, the user can store files in chat in a way that anyone can look at them
@@ -145,6 +156,8 @@ namespace SysWeaver.Chat
             var m = Manager;
             m.OnServiceRemoved -= ServiceRemoved;
             m.OnServiceAdded -= ServiceAdded;
+            if (DeleteTool != null)
+                m.Unregister(DeleteTool);
         }
 
         void ServiceRemoved(object inst, ServiceInfo info)
@@ -348,6 +361,23 @@ namespace SysWeaver.Chat
             if (!await c.Provider.Clear(pid, context).ConfigureAwait(false))
                 throw HttpResponseException.Refused("Can't clear the chat " + chatId.ToQuoted() + ": it doesn't support being cleared");
             return true;
+        }
+
+        /// <summary>
+        /// Stop the running response of the specified chat session, if any (ex: the answer of an AI).
+        /// Only for a chat that joins with <see cref="ChatJoinResponse.CanStop"/> set.
+        /// </summary>
+        /// <param name="chatId">The unique id of the chat session, as returned by the CreateNewChat method (or any static chat "channels" available)</param>
+        /// <param name="context">The context for the http request (ignore)</param>
+        /// <returns>True if a running response was stopped, false if none was running</returns>
+        /// <exception cref="ArgumentException">Unknown chat id</exception>
+        /// <exception cref="HttpResponseException">409 with the reason: the chat doesn't support stopping a response</exception>
+        [WebApi]
+        public Task<bool> StopResponse(String chatId, HttpServerRequest context)
+        {
+            if (!TryGetController(chatId, out var c, out var pid))
+                throw new ArgumentException("Unknown chat id!", nameof(chatId));
+            return c.Provider.Stop(pid, context);
         }
 
         /// <summary>

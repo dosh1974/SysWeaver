@@ -1,0 +1,93 @@
+/*
+ * stats.css - the statistics page of the service manager (stats.html, stats.js).
+ *
+ *  main.sw-page-fill > header.sw-ph + div.sw-tabs.st-tabs.sw-fill (takes the rest of the height)
+ *    .sw-tabs-body > div.st-all.sw-table-fill   the "All" tab: the live table
+ *    .sw-tabs-body > div.st-plugin > div.st-view   a plugin tab: the view a plugin builds (cards in Sw.Grid rows), scrolls
+ *  dl.st-values > div.st-row > dt.st-name + dd.st-value   the value list of StatsPluginContext.ValueList (a card body)
+ *  svg.st-trend > polygon.st-trend-area + polyline.st-trend-line   the sparkline of StatsPluginContext.Trend
+ */
+
+/* The "All" tab: the table takes the whole tab, with the gap of the page under the strip */
+.st-tabs .st-all {
+    display: flex;
+    flex-direction: column;
+    padding-top: var(--sw-space-3);
+}
+
+/* A plugin tab: the view scrolls in the tab, with the gap of the page under the strip */
+.st-tabs .st-plugin {
+    padding: var(--sw-space-4) 0 var(--sw-space-6);
+}
+
+.st-view {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sw-space-4);
+}
+
+/* The value list: name left, value right, a hairline between the rows */
+.st-values {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.st-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--sw-space-4);
+    padding: var(--sw-space-2) 0;
+    border-bottom: 1px solid var(--sw-border);
+    min-width: 0;
+}
+
+.st-row:last-child {
+    border-bottom: none;
+}
+
+.st-name {
+    color: var(--sw-text-2);
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.st-value {
+    margin: 0;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    user-select: text;
+}
+
+.st-empty {
+    margin: 0;
+    color: var(--sw-text-2);
+}
+
+.st-empty[hidden] {
+    display: none;
+}
+
+/* The sparkline: the first chart colour, a light area under the line */
+.st-trend {
+    display: block;
+    width: 100%;
+    height: 2rem;
+    margin-top: var(--sw-space-2);
+    overflow: visible;
+}
+
+.st-trend-line {
+    fill: none;
+    stroke: var(--sw-chart-1);
+    stroke-width: 1.5;
+    stroke-linejoin: round;
+}
+
+.st-trend-area {
+    fill: color-mix(in oklab, var(--sw-chart-1), transparent 85%);
+    stroke: none;
+}

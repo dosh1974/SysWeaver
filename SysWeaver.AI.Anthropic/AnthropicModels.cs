@@ -582,11 +582,12 @@ namespace SysWeaver.AI
         /// <param name="onText">If non null, this is called with the accumulated text whenever it changes</param>
         /// <param name="afterTools">Optional callback after each batch of tool calls</param>
         /// <param name="text">The accumulated text output (from all requests) is appended to this</param>
+        /// <param name="cancel">Stops the run: the request to the model is aborted (an <see cref="OperationCanceledException"/> is thrown)</param>
         /// <returns>null if successful, else an error message</returns>
         internal static async Task<String> Run(IAnthropicClient client, String model, Func<List<MessageParam>, MessageCreateParams> build, List<MessageParam> history,
             Func<IReadOnlyList<AiFunctionCall>, Task<String[]>> exec,
             AsyncLock chatLock, PerfMonitor monitor, AiDebugMessage debug, Func<String, long, long, Task> onUsage,
-            Func<String, Task> onText, Func<Task> afterTools, StringBuilder text)
+            Func<String, Task> onText, Func<Task> afterTools, StringBuilder text, CancellationToken cancel)
         {
             long totalIn = 0;
             long totalOut = 0;
@@ -599,12 +600,14 @@ namespace SysWeaver.AI
             {
                 for (; ; )
                 {
+                    //  (a stopped run sends no more requests, also after its tool results are added)
+                    cancel.ThrowIfCancellationRequested();
                     var p = build(history);
                     Message m;
                     using (var _ = await (chatLock?.Lock() ?? AsyncLock.NoLock).ConfigureAwait(false))
                     {
                         using var _m = monitor?.Track(nameof(Send));
-                        m = await Send(client, p, onDelta).ConfigureAwait(false);
+                        m = await Send(client, p, onDelta, cancel).ConfigureAwait(false);
                     }
                     var (i, cached, o) = GetUsage(m);
                     AiUsageScope.AddCached(cached);

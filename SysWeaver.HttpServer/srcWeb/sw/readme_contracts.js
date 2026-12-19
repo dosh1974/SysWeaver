@@ -27,12 +27,9 @@
         { Name: "Sw.Access.User", Kind: "function", Where: "core/README.md:296" },
         { Name: "Sw.ActionName", Kind: "function", Where: "ui/README.md:232", Pure: true },
         { Name: "Sw.Activity.RestoreServer", Kind: "function", Where: "core/README.md:379" },
-        { Name: "Sw.Activity.StartServer", Kind: "function", Where: "explore/README.md:70", Options: ["DoneText", "DoneTitle", "Kind"] },
         { Name: "Sw.BadClick", Kind: "function", Where: "ui/README.md:225" },
         { Name: "Sw.Badge", Kind: "function", Where: "ui/README.md:403", Options: ["Text", "Kind", "Title"] },
-        { Name: "Sw.Bleed.Groups.push", Kind: "function", Where: "ui/README.md:1171" },
-        { Name: "Sw.Bleed.Surfaces.push", Kind: "function", Where: "ui/README.md:1171" },
-        { Name: "Sw.Bleed.Update", Kind: "function", Where: "ui/README.md:1171" },
+        { Name: "Sw.Bleed.Update", Kind: "function", Where: "ui/README.md:1183" },
         { Name: "Sw.Button", Kind: "constructor", Where: "ui/README.md:286", Options: ["Text", "Icon", "Title", "AriaLabel", "Kind", "Small", "Block", "Pressable", "Pressed", "AutoToggle", "Repeat", "Disabled", "Working", "IconRight", "Type", "Class", "OnClick", "Submit", "Menu"] },
         { Name: "Sw.ButtonRow", Kind: "function", Where: "ui/README.md:299" },
         { Name: "Sw.Cancel.Controller", Kind: "function", Where: "core/README.md:151" },
@@ -40,13 +37,12 @@
         { Name: "Sw.Cancel.Sent", Kind: "function", Where: "core/README.md:151" },
         { Name: "Sw.Cancel.Settle", Kind: "function", Where: "core/README.md:147" },
         { Name: "Sw.Card", Kind: "function", Where: "ui/README.md:516", Options: ["OnClick"] },
-        { Name: "Sw.Cells.AuthTag", Kind: "function", Where: "ui/README.md:1287" },
+        { Name: "Sw.Cells.AuthTag", Kind: "function", Where: "ui/README.md:1299" },
         { Name: "Sw.Cells.ConfirmDanger", Kind: "function", Where: "ui/README.md:682", Options: ["Action", "Target", "Title", "ItemLabel", "Item", "Text", "Warning", "OkText"] },
-        { Name: "Sw.Cells.External", Kind: "function", Where: "ui/README.md:1286" },
-        { Name: "Sw.Cells.ExternalLink", Kind: "function", Where: "ui/README.md:1286" },
-        { Name: "Sw.Cells.FormatFormatters.set", Kind: "function", Where: "explore/README.md:171" },
-        { Name: "Sw.Cells.IpLink", Kind: "function", Where: "ui/README.md:1286" },
-        { Name: "Sw.Cells.Update", Kind: "function", Where: "ui/README.md:1282" },
+        { Name: "Sw.Cells.External", Kind: "function", Where: "ui/README.md:1298" },
+        { Name: "Sw.Cells.ExternalLink", Kind: "function", Where: "ui/README.md:1298" },
+        { Name: "Sw.Cells.IpLink", Kind: "function", Where: "ui/README.md:1298" },
+        { Name: "Sw.Cells.Update", Kind: "function", Where: "ui/README.md:1294" },
         { Name: "Sw.Chip", Kind: "constructor", Where: "ui/README.md:408", Options: ["Text", "Icon", "Title", "Pressed", "Pressable", "Removable", "OnChange", "OnRemove", "OnClick"] },
         { Name: "Sw.Clipboard.AltClickLinks", Kind: "function", Where: "ui/README.md:249" },
         { Name: "Sw.Clipboard.Copy", Kind: "function", Where: "ui/README.md:244", Options: ["Toast", "Generic", "What", "Button"] },
@@ -56,7 +52,7 @@
         { Name: "Sw.Clipboard.Read", Kind: "function", Where: "ui/README.md:247" },
         { Name: "Sw.Color", Kind: "member", Where: "ui/README.md:250" },
         { Name: "Sw.ColorPicker", Kind: "constructor", Where: "ui/README.md:399", Options: ["Value", "Hex", "Title", "Disabled", "OnInput", "OnChange"] },
-        { Name: "Sw.Columns", Kind: "constructor", Where: "ui/README.md:1083", Options: ["MinWidth", "Gap", "Max", "Class", "Content"] },
+        { Name: "Sw.Columns", Kind: "constructor", Where: "ui/README.md:1095", Options: ["MinWidth", "Gap", "Max", "Class", "Content"] },
         { Name: "Sw.CopyButton", Kind: "function", Where: "ui/README.md:246", Options: ["Value", "What", "Title", "Label", "Generic", "Small", "Kind", "Text"] },
         { Name: "Sw.CreateIFrame", Kind: "function", Where: "ui/README.md:252" },
         { Name: "Sw.CreateImg", Kind: "function", Where: "ui/README.md:252" },
@@ -89,7 +85,6 @@
         { Name: "Sw.Draft.DiscardIn", Kind: "function", Where: "core/README.md:394" },
         { Name: "Sw.Draft.RemoveFor", Kind: "function", Where: "core/README.md:390" },
         { Name: "Sw.Drag", Kind: "function", Where: "ui/README.md:243", Options: ["OnStart", "OnMove", "OnEnd", "OnTap", "Threshold", "Button", "Touch"] },
-        { Name: "Sw.Edit.Init", Kind: "function", Where: "explore/README.md:106" },
         { Name: "Sw.Edits.IsDirty", Kind: "function", Where: "ui/README.md:615" },
         { Name: "Sw.Edits.Saved", Kind: "function", Where: "ui/README.md:567" },
         { Name: "Sw.Edits.UserAt", Kind: "function", Where: "ui/README.md:584" },
@@ -115,7 +110,7 @@
         { Name: "Sw.Focus.Show", Kind: "function", Where: "ui/README.md:227" },
         { Name: "Sw.Focus.Tabbables", Kind: "function", Where: "ui/README.md:239" },
         { Name: "Sw.Focus.Trap", Kind: "function", Where: "ui/README.md:236" },
-        { Name: "Sw.Form", Kind: "function", Where: "ui/README.md:1200", Options: ["Fields", "Submit", "OnSubmit", "Gate"] },
+        { Name: "Sw.Form", Kind: "function", Where: "ui/README.md:1212", Options: ["Fields", "Submit", "OnSubmit", "Gate"] },
         { Name: "Sw.Format.DateText", Kind: "function", Where: "core/README.md:271" },
         { Name: "Sw.Format.DateTime", Kind: "function", Where: "core/README.md:271" },
         { Name: "Sw.Format.OffsetText", Kind: "function", Where: "core/README.md:265" },
@@ -172,11 +167,11 @@
         { Name: "Sw.Lock", Kind: "function", Where: "ui/README.md:443" },
         { Name: "Sw.Log", Kind: "function", Where: "core/README.md:110" },
         { Name: "Sw.LongPress", Kind: "function", Where: "ui/README.md:233", Options: ["Ms", "Skip", "Mouse"] },
-        { Name: "Sw.Markdown.CanAutoLoadImage", Kind: "function", Where: "ui/README.md:1326" },
-        { Name: "Sw.Markdown.ImagePlaceholder", Kind: "function", Where: "ui/README.md:1326" },
-        { Name: "Sw.Markdown.Load", Kind: "function", Where: "ui/README.md:1315" },
-        { Name: "Sw.Markdown.Set", Kind: "function", Where: "ui/README.md:1315" },
-        { Name: "Sw.Markdown.ToHtml", Kind: "function", Where: "ui/README.md:1315" },
+        { Name: "Sw.Markdown.CanAutoLoadImage", Kind: "function", Where: "ui/README.md:1338" },
+        { Name: "Sw.Markdown.ImagePlaceholder", Kind: "function", Where: "ui/README.md:1338" },
+        { Name: "Sw.Markdown.Load", Kind: "function", Where: "ui/README.md:1327" },
+        { Name: "Sw.Markdown.Set", Kind: "function", Where: "ui/README.md:1327" },
+        { Name: "Sw.Markdown.ToHtml", Kind: "function", Where: "ui/README.md:1327" },
         { Name: "Sw.Menu.Appearance", Kind: "function", Where: "ui/README.md:656", Options: ["Theme", "Density", "TextSize", "Hacker"] },
         { Name: "Sw.Menu.Context", Kind: "function", Where: "ui/README.md:655" },
         { Name: "Sw.Menu.Show", Kind: "function", Where: "ui/README.md:84", Options: ["Side", "Align", "MinWidth", "NoFocus", "Focus", "DrillDown", "Label", "OnClose", "Owner"] },
@@ -263,7 +258,7 @@
         { Name: "Sw.Page.TrackScroll", Kind: "function", Where: "core/README.md:366" },
         { Name: "Sw.Page.View", Kind: "function", Where: "core/README.md:365" },
         { Name: "Sw.Page.WorkText", Kind: "function", Where: "core/README.md:360" },
-        { Name: "Sw.Pager", Kind: "constructor", Where: "ui/README.md:1079", Options: ["OnChange", "Swipe"] },
+        { Name: "Sw.Pager", Kind: "constructor", Where: "ui/README.md:1091", Options: ["OnChange", "Swipe"] },
         { Name: "Sw.PendingImages", Kind: "constructor", Where: "ui/README.md:254" },
         { Name: "Sw.Place", Kind: "function", Where: "ui/README.md:625" },
         { Name: "Sw.Popup.CloseAll", Kind: "function", Where: "ui/README.md:620" },
@@ -324,25 +319,10 @@
         { Name: "Sw.Slider", Kind: "constructor", Where: "ui/README.md:370", Options: ["Min", "Max", "Step", "Value", "Default", "Log", "Vertical", "Fader", "Center", "Accent2", "Title", "AriaLabel", "Disabled", "OnStart", "OnInput", "OnChange", "OnEnd"] },
         { Name: "Sw.Spinner", Kind: "constructor", Where: "ui/README.md:413", Options: ["Size", "Title", "Class"] },
         { Name: "Sw.Split", Kind: "constructor", Where: "ui/README.md:1021", Options: ["A", "B", "Vertical", "Size", "Min", "Key", "Label", "OnResize"] },
-        { Name: "Sw.Steps", Kind: "function", Where: "ui/README.md:1257", Options: ["Steps", "Label", "FinishText", "NextText", "BackText", "OnFinish", "OnCancel", "Start", "Class"] },
+        { Name: "Sw.Steps", Kind: "function", Where: "ui/README.md:1269", Options: ["Steps", "Label", "FinishText", "NextText", "BackText", "OnFinish", "OnCancel", "Start", "Class"] },
         { Name: "Sw.Storage.Local", Kind: "member", Where: "core/README.md:229" },
         { Name: "Sw.Storage.Session", Kind: "member", Where: "core/README.md:229" },
-        { Name: "Sw.Table.CanShowChart", Kind: "function", Where: "explore/README.md:136" },
-        { Name: "Sw.Table.Create", Kind: "function", Where: "explore/README.md:125", Options: ["Url", "Rows", "Cols", "Element", "Param", "Name", "State", "Filter", "Order", "Timeout", "OnFirstLoad", "OnFirstData", "OnCount", "Page", "HeaderTitle", "Header", "Fill", "HostFit", "EmptyTitle", "EmptyText", "ColumnLines", "RowActions", "CardTitle", "MenuName"], Returns: "Promise" },
-        { Name: "Sw.Table.DefaultRequest", Kind: "function", Where: "explore/README.md:136" },
-        { Name: "Sw.Table.ExporterDesc", Kind: "function", Where: "explore/README.md:136" },
-        { Name: "Sw.Table.ExporterExt", Kind: "function", Where: "explore/README.md:136" },
-        { Name: "Sw.Table.FileStamp", Kind: "function", Where: "explore/README.md:70" },
-        { Name: "Sw.Table.Filter", Kind: "member", Where: "explore/README.md:134" },
-        { Name: "Sw.Table.GetExporters", Kind: "function", Where: "explore/README.md:136" },
-        { Name: "Sw.Table.KeepStamp", Kind: "function", Where: "explore/README.md:70" },
-        { Name: "Sw.Table.Of", Kind: "function", Where: "explore/README.md:136" },
-        { Name: "Sw.Table.Ops", Kind: "member", Where: "explore/README.md:133" },
-        { Name: "Sw.Table.Props", Kind: "member", Where: "explore/README.md:132" },
-        { Name: "Sw.Table.RepairState", Kind: "function", Where: "explore/README.md:136" },
-        { Name: "Sw.Table.Sort", Kind: "member", Where: "explore/README.md:135" },
-        { Name: "Sw.Table.State", Kind: "member", Where: "explore/README.md:134" },
-        { Name: "Sw.Tabs", Kind: "constructor", Where: "ui/README.md:1015", Options: ["Closable", "OnSelect", "OnClose", "OnAdd", "AddTitle", "Small", "Label", "Fill", "Class"] },
+        { Name: "Sw.Tabs", Kind: "constructor", Where: "ui/README.md:1015", Options: ["Closable", "OnSelect", "OnLeave", "OnClose", "OnAdd", "AddTitle", "Small", "Label", "Fill", "Class"] },
         { Name: "Sw.TextBox", Kind: "constructor", Where: "core/README.md:391", Options: ["Draft", "Label", "Value", "Placeholder", "AriaLabel", "Hint", "Title", "Type", "Multiline", "Rows", "Clear", "Reveal", "Copy", "Icon", "MaxLength", "AutoComplete", "InputMode", "SpellCheck", "Width", "Disabled", "ReadOnly", "Mono", "Required", "Validate", "OnInput", "OnChange", "OnEnter"] },
         { Name: "Sw.Theme.Animations", Kind: "member", Where: "core/README.md:317" },
         { Name: "Sw.Theme.Apply", Kind: "function", Where: "core/README.md:313" },
@@ -463,6 +443,17 @@
         }
         return v;
     }
+    /** @returns {boolean} True when the last part of a dotted path is a property of its owner (a getter that gives undefined for now is defined). */
+    function declared(path) {
+        const parts = path.split(".");
+        const owner = resolve(parts.slice(0, -1).join("."));
+        try {
+            return (owner !== null) && (typeof owner === "object" || typeof owner === "function") && (parts[parts.length - 1] in owner);
+        }
+        catch {
+            return false;
+        }
+    }
     /** @returns {boolean|string} True, or what is wrong. */
     function typeOk(t, v) {
         switch (t) {
@@ -502,7 +493,7 @@
                 continue;
             }
             const v = resolve(r.Name);
-            if (v === undefined) {
+            if ((v === undefined) && !declared(r.Name)) {
                 res.Problems.push(r.Where + ": " + r.Name + " is documented but not defined");
                 continue;
             }

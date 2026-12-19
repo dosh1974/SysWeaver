@@ -1,7 +1,8 @@
 ﻿/*
  * ui/components.css - SysWeaver UI library (Sw) styles, part 2 of 7: controls and layout components (Design v2).
  *
- * Icons (sw-icon), buttons (sw-button), groups (sw-group: a card with a header row), switches (sw-toggle), segmented controls (sw-seg), sliders
+ * Icons (sw-icon), buttons (sw-button), groups (sw-group: a card with a header row), switches (sw-toggle), segmented controls (sw-seg), segmented
+ * ranges (sw-segrange), sliders
  * (sw-slider), inputs (sw-input, sw-number, sw-text), selects (sw-select, sw-listpicker), color pickers (sw-swatch, sw-cp), badges / chips,
  * progress bars, spinners, tabs (sw-tabs), splits (sw-split), trees (sw-tree), pagers (sw-pager), columns (sw-columns), the property editor (sw-props),
  * keyboard keys (sw-kbd), the "not allowed" state (sw-denied, core/access.js).
@@ -292,6 +293,27 @@ svg.sw-icon {
 }
 
 .sw-button.sw-ghost:active:not(:disabled, [aria-disabled="true"]) {
+    background: var(--sw-pressed);
+}
+
+/* Link: a text link that acts (a card head's "Open Problems", "Statistics", "Clear"; the look of .sw-linkbtn, UX guide LST-8) */
+.sw-button.sw-link {
+    min-width: 0;
+    padding: 0 var(--sw-space-2);
+    border-color: transparent;
+    background: transparent;
+    color: var(--sw-text-accent);
+    font-size: var(--sw-text-sm);
+}
+
+@media (hover: hover) {
+    .sw-button.sw-link:hover:not(:disabled, [aria-disabled="true"]) {
+        background: var(--sw-hover);
+        text-decoration: underline;
+    }
+}
+
+.sw-button.sw-link:active:not(:disabled, [aria-disabled="true"]) {
     background: var(--sw-pressed);
 }
 
@@ -913,6 +935,135 @@ svg.sw-icon {
     }
 }
 
+/* ---------- Segmented range (Sw.SegmentedRange) ---------- */
+
+/* The look of a segmented control: steps side by side in a sunken track; the chosen steps form a copper tinted band with a grip at
+   each end (the band and the grips sit in the grid columns of their steps) */
+.sw-segrange {
+    position: relative;
+    display: inline-grid;
+    grid-template-columns: repeat(var(--sw-segrange-n, 5), minmax(2.25rem, auto));
+    grid-template-rows: minmax(calc(var(--sw-control-h) - 6px), auto);
+    gap: 2px;
+    padding: 2px;
+    max-width: 100%;
+    border: 1px solid var(--sw-border);
+    border-radius: var(--sw-radius);
+    background: var(--sw-surface-sunken);
+    vertical-align: middle;
+    cursor: pointer;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.sw-segrange-band {
+    grid-row: 1;
+    border-radius: calc(var(--sw-radius) - 2px);
+    background: var(--sw-accent1-soft);
+    outline: 1px solid var(--sw-accent1);
+    outline-offset: -1px;
+    transition: grid-column var(--sw-dur-1);
+}
+
+.sw-segrange-item {
+    grid-row: 1;
+    position: relative;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 var(--sw-space-3);
+    color: var(--sw-text-2);
+    font-size: var(--sw-text-sm);
+    font-weight: var(--sw-weight-medium);
+    white-space: nowrap;
+}
+
+.sw-segrange-item.sw-on {
+    color: var(--sw-text);
+}
+
+@media (hover: hover) {
+    .sw-segrange:not(.sw-disabled) .sw-segrange-item:not(.sw-on):hover {
+        color: var(--sw-text);
+        background: var(--sw-hover);
+        border-radius: calc(var(--sw-radius) - 2px);
+    }
+}
+
+/* A grip: a short copper bar on the inner edge of the end step of the band, with a larger invisible hit area */
+.sw-segrange-grip {
+    grid-row: 1;
+    position: relative;
+    z-index: 2;
+    align-self: center;
+    width: 4px;
+    height: 60%;
+    margin: 0 3px;
+    border-radius: 2px;
+    background: var(--sw-accent1);
+    cursor: ew-resize;
+    outline: none;
+}
+
+.sw-segrange-min {
+    justify-self: start;
+}
+
+.sw-segrange-max {
+    justify-self: end;
+}
+
+.sw-segrange-grip::after {
+    content: "";
+    position: absolute;
+    inset: -8px -10px;
+}
+
+.sw-segrange-grip:focus-visible {
+    outline: 2px solid var(--sw-focus);
+    outline-offset: 2px;
+}
+
+.sw-segrange.sw-dragging,
+.sw-segrange.sw-dragging .sw-segrange-grip {
+    cursor: ew-resize;
+}
+
+.sw-segrange.sw-disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.sw-segrange.sw-disabled .sw-segrange-grip {
+    cursor: not-allowed;
+}
+
+.sw-segrange.sw-small {
+    grid-template-columns: repeat(var(--sw-segrange-n, 5), minmax(1.75rem, auto));
+}
+
+.sw-segrange.sw-small .sw-segrange-item {
+    padding: 0 var(--sw-space-2);
+}
+
+@media (forced-colors: active) {
+    .sw-segrange-band {
+        outline: 2px solid Highlight;
+    }
+
+    .sw-segrange-grip {
+        background: Highlight;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .sw-segrange-band {
+        transition: none;
+    }
+}
+
 /* ---------- Slider (Sw.Slider) ---------- */
 
 .sw-slider {
@@ -1416,8 +1567,8 @@ html.SwMobile .sw-number {
     cursor: default;
 }
 
-:is(.sw-locked, [data-sw-locked]):is(.sw-toggle, .sw-slider, .sw-seg, .sw-select, .sw-swatch, .sw-chip, .sw-chip-wrap),
-:is(.sw-locked, [data-sw-locked]) :is(.sw-toggle, .sw-slider, .sw-seg-item, .sw-select, .sw-swatch, .sw-chip) {
+:is(.sw-locked, [data-sw-locked]):is(.sw-toggle, .sw-slider, .sw-seg, .sw-segrange, .sw-select, .sw-swatch, .sw-chip, .sw-chip-wrap),
+:is(.sw-locked, [data-sw-locked]) :is(.sw-toggle, .sw-slider, .sw-seg-item, .sw-segrange-grip, .sw-select, .sw-swatch, .sw-chip) {
     cursor: default;
 }
 

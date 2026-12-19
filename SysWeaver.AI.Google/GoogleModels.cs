@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace SysWeaver.AI
@@ -316,11 +317,13 @@ namespace SysWeaver.AI
         /// <param name="onText">If non null, streaming is used and this is called with the accumulated text whenever it changes</param>
         /// <param name="afterTools">Optional callback after each batch of tool calls</param>
         /// <param name="text">The accumulated text output (from all requests) is appended to this</param>
+        /// <param name="cancel">Stops the run: the request to the model is aborted (an <see cref="OperationCanceledException"/> is thrown)</param>
+        /// <param name="map">Optional function that maps the history to the contents sent (the history, true for the first request of the run)</param>
         /// <returns>null if successful, else an error message</returns>
         internal static async Task<String> Run(Client client, String model, Func<Task<GenerateContentConfig>> getConfig, Content prefix, List<Content> history,
             Func<IReadOnlyList<AiFunctionCall>, Task<String[]>> exec,
             AsyncLock chatLock, PerfMonitor monitor, AiDebugMessage debug, Func<String, long, long, Task> onUsage,
-            Func<String, Task> onText, Func<Task> afterTools, StringBuilder text,
+            Func<String, Task> onText, Func<Task> afterTools, StringBuilder text, CancellationToken cancel,
             Func<List<Content>, bool, List<Content>> map = null)
         {
             long totalIn = 0;
@@ -329,6 +332,8 @@ namespace SysWeaver.AI
             {
                 for (bool first = true; ; first = false)
                 {
+                    //  (a stopped run sends no more requests, also after its tool results are added)
+                    cancel.ThrowIfCancellationRequested();
                     var config = await getConfig().ConfigureAwait(false);
                     //  (a chat's conversation as it is sent: ids inline, hidden messages replaced)
                     var sent = map == null ? history : map(history, first);
@@ -366,12 +371,12 @@ namespace SysWeaver.AI
                         if (onText == null)
                         {
                             using var _m = monitor?.Track(nameof(Models.GenerateContentAsync));
-                            Process(await client.Models.GenerateContentAsync(model, input, config).ConfigureAwait(false));
+                            Process(await client.Models.GenerateContentAsync(model, input, config, cancel).ConfigureAwait(false));
                         }
                         else
                         {
                             using var _m = monitor?.Track(nameof(Models.GenerateContentStreamAsync));
-                            await foreach (var r in client.Models.GenerateContentStreamAsync(model, input, config).ConfigureAwait(false))
+                            await foreach (var r in client.Models.GenerateContentStreamAsync(model, input, config, cancel).ConfigureAwait(false))
                             {
                                 var before = parts.Count;
                                 Process(r);

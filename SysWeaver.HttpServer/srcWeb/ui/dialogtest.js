@@ -661,6 +661,8 @@
             fr.style.height = h + "px";
             fr.style.transform = "scale(" + s + ")";
             fr.title = "Dialog self-test " + w + "x" + h + " " + t;
+            //  each frame measures its own dialogs at its size: they stay in the frame (not shown by this page, ui/overlay.js)
+            fr.setAttribute("data-sw-local-popups", "");
             fr.src = "dialogtest.html?fixture&usetheme=" + t + extra;
             const list = mk("ul", "dt-list");
             clip.append(fr);

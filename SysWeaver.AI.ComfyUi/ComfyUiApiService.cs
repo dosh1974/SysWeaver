@@ -57,6 +57,8 @@ namespace SysWeaver.AI
             nameof(GetDefaultWorkflow),
             nameof(GetWorkflowNames),
             nameof(GetDefaultWorkflows),
+            nameof(GetWorkflowCaps),
+            nameof(DownloadWorkflowCaps),
         ];
 
         /// <summary>
@@ -92,6 +94,18 @@ namespace SysWeaver.AI
             /// </summary>
             [TableDataText]
             public String Parameters;
+
+            /// <summary>
+            /// What the workflow can do (the longest audio / video, the supported resolutions, true transparency), see <see cref="ComfyWorkflowCaps"/>
+            /// </summary>
+            [TableDataText]
+            public String Capabilities;
+
+            /// <summary>
+            /// Where the capabilities come from: "Embedded", "Override" (an admin changed them; the changed values follow) or "None" (no configuration: no limits)
+            /// </summary>
+            [TableDataText]
+            public String CapsSource;
 
             /// <summary>
             /// The number of reference files (load image / audio nodes)
@@ -210,6 +224,28 @@ namespace SysWeaver.AI
             /// </summary>
             [TableDataHide]
             public DateTime FileChanged;
+
+            /// <summary>
+            /// The row actions: Edit (the capabilities page) and Download config (the json of the capabilities, to embed it in srcData/Workflows)
+            /// </summary>
+            [TableDataActionsFull(new[] { TableDataActionFlags.Main, TableDataActionFlags.None },
+                "Edit",
+                "Edit the capabilities of the workflow (an override of the embedded configuration)",
+                "&../comfyui/caps.html?{0}",
+                "../icons/edit.svg",
+                TableDataActionsExAttribute.NoConfirm,
+                "",
+                "",
+
+                "Download config",
+                "Download the capabilities of the workflow as a json file (to embed it as srcData/Workflows/[name].json)",
+                "&../Api/comfyui/DownloadWorkflowCaps?\"{0}\"",
+                "../icons/download.svg",
+                TableDataActionsExAttribute.NoConfirm,
+                "",
+                "")]
+            [TableDataOrder(100)]
+            public String Actions;
         }
 
         /// <summary>
@@ -233,6 +269,9 @@ namespace SysWeaver.AI
                     Default = i.IsDefault,
                     Model = i.Model ?? "",
                     Parameters = String.Join(", ", i.Parameters),
+                    Capabilities = i.Caps.Describe(),
+                    CapsSource = CapsSource(i.Name),
+                    Actions = i.Name,
                     Files = i.FileCount,
                     ModelFiles = String.Join(", ", i.ModelFiles),
                     Loras = String.Join(", ", i.Loras),
@@ -309,6 +348,87 @@ namespace SysWeaver.AI
                 Workflow = Comfy.GetDefaultWorkflow(t),
                 Count = Comfy.GetWorkflows(t).Count,
             }).ToArray();
+
+        /// <summary>
+        /// Where the capabilities of a workflow come from, for the table: "Embedded", "Override: MaxDuration, Sizes" or "None"
+        /// </summary>
+        static String CapsSource(String workflow)
+        {
+            var info = ComfyWorkflowCapsStore.GetInfo(workflow);
+            if (info.Override != null)
+                return info.Overridden.Length == 0 ? "Override (same as embedded)" : ("Override: " + String.Join(", ", info.Overridden));
+            return info.Embedded != null ? "Embedded" : "None";
+        }
+
+        /// <summary>
+        /// The name of a loaded workflow (as loaded, the case may differ from the request), or an exception
+        /// </summary>
+        String GetWorkflowName(String name)
+        {
+            var wf = String.IsNullOrWhiteSpace(name) ? null : Comfy.GetTaskWorkflow(name.Trim());
+            return wf?.Name ?? throw new Exception("No workflow named " + (name ?? "").ToQuoted() + " found!");
+        }
+
+        /// <summary>
+        /// Get the capabilities of a workflow from every source: the embedded configuration, the admin override, the one that is used and the overridden values.
+        /// </summary>
+        /// <param name="name">The workflow name (case insensitive)</param>
+        /// <returns>The capabilities</returns>
+        [WebApi]
+        [AiHideMcp]
+        public ComfyWorkflowCapsInfo GetWorkflowCaps(String name)
+            => ComfyWorkflowCapsStore.GetInfo(GetWorkflowName(name));
+
+        /// <summary>
+        /// Override the capabilities of a workflow (replaces the embedded configuration until the override is removed).
+        /// Stored in the shared key value store of this computer, so every service on it uses the override.
+        /// </summary>
+        /// <param name="caps">The capabilities, Workflow is the name of the workflow</param>
+        /// <returns>The capabilities of the workflow from every source</returns>
+        [WebApi]
+        [WebApiAuth(Roles.AdminOps)]
+        [WebApiAudit("ComfyUi")]
+        [AiHideMcp]
+        public async Task<ComfyWorkflowCapsInfo> SetWorkflowCapsOverride(ComfyWorkflowCaps caps)
+        {
+            ArgumentNullException.ThrowIfNull(caps);
+            var name = GetWorkflowName(caps.Workflow);
+            var c = caps.Clean(name);
+            await ComfyWorkflowCapsStore.SetOverride(c).ConfigureAwait(false);
+            return ComfyWorkflowCapsStore.GetInfo(name);
+        }
+
+        /// <summary>
+        /// Remove the override of the capabilities of a workflow: the embedded configuration is used again.
+        /// </summary>
+        /// <param name="name">The workflow name (case insensitive)</param>
+        /// <returns>The capabilities of the workflow from every source</returns>
+        [WebApi]
+        [WebApiAuth(Roles.AdminOps)]
+        [WebApiAudit("ComfyUi")]
+        [AiHideMcp]
+        public async Task<ComfyWorkflowCapsInfo> DeleteWorkflowCapsOverride(String name)
+        {
+            name = GetWorkflowName(name);
+            await ComfyWorkflowCapsStore.DeleteOverride(name).ConfigureAwait(false);
+            return ComfyWorkflowCapsStore.GetInfo(name);
+        }
+
+        /// <summary>
+        /// Download the capabilities that are used for a workflow (the override, else the embedded configuration) as a json file named
+        /// "[workflow].json", the format of the embedded files: put it in srcData/Workflows of SysWeaver.AI.ComfyUi to embed it.
+        /// </summary>
+        /// <param name="name">The workflow name (case insensitive)</param>
+        /// <returns>The json file (a download)</returns>
+        [WebApi]
+        [WebApiRaw]
+        [AiHideMcp]
+        public MemoryFile DownloadWorkflowCaps(String name)
+        {
+            name = GetWorkflowName(name);
+            var json = ComfyWorkflowCapsStore.GetEffective(name).Clean(name).ToJson();
+            return new MemoryDownloadFile(name + ".json", "application/json", System.Text.Encoding.UTF8.GetBytes(json + "\n"));
+        }
 
         readonly ComfyUiService Comfy;
 

@@ -5,8 +5,11 @@
  *  - the header (.HomeHead): the user picture (img.UserImage, an upload target when the custom user image service exists) before the
  *    application name and the greeting + description line, the status badge (.HomeStatus with a .HomeDot) right;
  *  - the passkey card (.HomePassKey, accent colored, above everything else);
- *  - the KPI row (.HomeKpis: auto fitting tiles, two per row on phones), the server facts strip (.HomeFacts), the shortcuts
- *    (.QuickLinks), the cards (.HomeCards: recent pages, most used, problems) and the getting started hint (.HomeHint).
+ *  - the card dashboard (.HomeDash, homecards.js): a grid of cells (columns of at least --home-col, homecards.js sets --home-cols; rows
+ *    of --home-row), one place per card (.HomeSlot, sized --home-w x --home-h cells, the card fills it and clips), the corner resize
+ *    handle (.HomeResize), the drag and resize states (.HomeSortLift, .HomeSortDrag, .HomeSorting, html.HomeSortingDoc, .HomeResizing,
+ *    html.HomeResizingDoc), the empty state (.HomeDashEmpty), the sparkline of plugin cards (.HomeTrend) and the Manage dialog (.HomeManage*);
+ *  - the server facts strip (.HomeFacts), the shortcuts (.QuickLinks) and the getting started hint (.HomeHint).
  * Uses the Sw tokens (--sw-*), so every theme applies; flat (no shadows, no gradients). The body keeps the transparent background of embedded
  * pages (theme.css html.Embedded) and the theme background when opened stand alone.
  */
@@ -112,31 +115,396 @@ img.UserImage {
     background: currentColor;
 }
 
-/* ===== KPI row and facts ===== */
+/* ===== The card dashboard (homecards.js) ===== */
 
-/* Two to four tiles (uptime, version; managed services and problems by access): they share the row; two per row on phones */
-.HomeKpis {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+/* A grid of cells: as many columns of at least --home-col as fit the width (homecards.js MeasureCols sets --home-cols), rows of --home-row.
+   A card takes a whole number of cells (--home-w x --home-h, set on its place); later cards fill the gaps */
+.HomeDash {
+    --home-col: 10rem;
+    --home-row: 3.5rem;
+    display: grid;
+    grid-template-columns: repeat(var(--home-cols, 4), minmax(0, 1fr));
+    grid-auto-rows: var(--home-row);
+    grid-auto-flow: row dense;
+    gap: var(--sw-space-4);
 }
 
-    /* Four tiles: four in a row where four fit, else two rows of two, never 3 + 1 (Designer D28, 844x390). The column width is
-       a quarter of the row when four 15rem tiles fit (the threshold term is negative), else half of it (the term is huge) */
-    .HomeKpis:has(> :nth-child(4):last-child) {
-        grid-template-columns: repeat(auto-fill, minmax(max(calc((100% - 3 * var(--sw-space-4)) / 4), min(calc((100% - var(--sw-space-4)) / 2), calc((60rem + 3 * var(--sw-space-4) - 100%) * 999))), 1fr));
+@media (max-width: 599px) {
+    .HomeDash {
+        gap: var(--sw-space-3);
     }
+}
 
-    .HomeKpis:empty {
+/* One place per card: the card fills it and clips what doesn't fit (lists show the rows that fit: HomeCardContext.FitList); a long press
+   shows no browser callout */
+.HomeSlot {
+    grid-column: span var(--home-w, 1);
+    grid-row: span var(--home-h, 2);
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    -webkit-touch-callout: none;
+}
+
+    .HomeSlot[hidden] {
         display: none;
     }
 
-.HomeFacts {
-    margin-top: var(--sw-space-4);
+    /* Content that doesn't fit its place scrolls (both ways) instead of being cut */
+    .HomeSlot > :first-child {
+        flex: 1 1 auto;
+        min-height: 0;
+        margin: 0;
+        overflow: auto;
+    }
+
+    /* A card: the head keeps its height, the body takes the rest */
+    /* (a card keeps its head: its body scrolls) */
+    .HomeSlot > section.sw-card:first-child {
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+    }
+
+        .HomeSlot > section.sw-card:first-child > * {
+            flex: none;
+        }
+
+        .HomeSlot > section.sw-card:first-child > :is(.sw-card-body, ul, .sw-state) {
+            flex: 1 1 auto;
+            min-height: 0;
+            overflow: auto;
+        }
+
+        /* The head of a narrow card keeps the title and a link on one row: a smaller gap, the link text on the padding line */
+        .HomeSlot > section.sw-card:first-child > .sw-card-head {
+            column-gap: var(--sw-space-2);
+        }
+
+            .HomeSlot > section.sw-card:first-child > .sw-card-head .sw-card-tools > .sw-button.sw-link:last-child {
+                margin-inline-end: calc(-1 * var(--sw-space-2));
+            }
+
+        /* A body with a sparkline: the sparkline takes the height that is left (none in a short card) */
+        .HomeSlot > section.sw-card:first-child > .sw-card-body:has(> .HomeTrend) {
+            display: flex;
+            flex-direction: column;
+        }
+
+            .HomeSlot > section.sw-card:first-child > .sw-card-body:has(> .HomeTrend) > * {
+                flex: none;
+            }
+
+            .HomeSlot > section.sw-card:first-child > .sw-card-body > .HomeTrend {
+                flex: 1 1 0;
+                min-height: 0;
+                height: auto;
+            }
+
+    /* A KPI tile with a sparkline: the sparkline takes the rows that are left */
+    .HomeSlot > .sw-kpi:first-child:has(> .HomeTrend) {
+        grid-template-rows: auto auto auto minmax(0, 1fr);
+    }
+
+        .HomeSlot > .sw-kpi:first-child > .HomeTrend {
+            height: 100%;
+            min-height: 0;
+        }
+
+    /* A facts strip as the card: its cells centered in the height of the place */
+    .HomeSlot > .sw-facts:first-child {
+        align-content: center;
+    }
+
+/* The corner handle of a card with more than one size (mouse): drag to resize, click for the size menu. Shown while the pointer is over the
+   card or the handle has the keyboard focus; touch screens use the card menu (long press) */
+.HomeResize {
+    position: absolute;
+    right: 2px;
+    bottom: 2px;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    padding: 0;
+    border: 0;
+    border-radius: var(--sw-radius-sm);
+    background: var(--sw-surface);
+    color: var(--sw-text-3);
+    cursor: nwse-resize;
+    opacity: 0;
+    transition: opacity var(--sw-dur-1) linear, background-color var(--sw-dur-1) linear, color var(--sw-dur-1) linear;
 }
 
-/* ===== Reserved parts (home.js homePlan: the layout is final from the first paint, UX guide LAY-1) ===== */
+    .HomeResize .sw-icon {
+        width: 0.875rem;
+        height: 0.875rem;
+        transform: rotate(90deg);
+    }
+
+    .HomeResize:focus-visible {
+        opacity: 1;
+        outline: 2px solid var(--sw-focus);
+        outline-offset: -2px;
+    }
+
+@media (hover: hover) {
+    .HomeSlot:hover > .HomeResize, .HomeResizing > .HomeResize {
+        opacity: 1;
+    }
+
+    .HomeResize:hover {
+        background: var(--sw-hover);
+        color: var(--sw-text);
+    }
+}
+
+@media (hover: none) {
+    .HomeResize {
+        display: none;
+    }
+}
+
+/* A card that is resized: the accent outline; no text selection, the resize pointer everywhere */
+.HomeResizing > :first-child {
+    outline: 2px solid var(--sw-accent1);
+    outline-offset: 2px;
+}
+
+html.HomeResizingDoc, html.HomeResizingDoc * {
+    -webkit-user-select: none;
+    user-select: none;
+    cursor: nwse-resize;
+}
+
+/* Touch: the long press lifted the card (move it, or lift the finger for its menu) */
+.HomeSortLift > * {
+    outline: 2px solid var(--sw-accent1);
+    outline-offset: 2px;
+}
+
+/* The card that is dragged: above the others, follows the pointer (a transform set by homeSortable) */
+.HomeSortDrag {
+    z-index: 5;
+    cursor: grabbing;
+}
+
+    .HomeSortDrag > * {
+        outline: 2px solid var(--sw-accent1);
+        outline-offset: 2px;
+        box-shadow: var(--sw-elev-2);
+    }
+
+/* While a card is dragged no text is selected and the pointer is a grabbing hand */
+html.HomeSortingDoc, html.HomeSortingDoc * {
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+    html.HomeSortingDoc .HomeSorting, html.HomeSortingDoc .HomeSorting * {
+        cursor: grabbing;
+    }
+
+/* No card shown: the empty state with "Manage cards", over the full width */
+.HomeDashEmpty {
+    grid-column: 1 / -1;
+    grid-row: span 4;
+}
+
+    .HomeDashEmpty[hidden] {
+        display: none;
+    }
+
+/* The sparkline of a plugin card (homeTrend): the full width of the card */
+.HomeTrend {
+    display: block;
+    width: 100%;
+    height: 2rem;
+    margin-top: var(--sw-space-2);
+    overflow: visible;
+}
+
+.HomeTrendLine {
+    fill: none;
+    stroke: var(--sw-chart-1, var(--sw-accent1));
+    stroke-width: 1.5;
+}
+
+.HomeTrendArea {
+    fill: color-mix(in srgb, var(--sw-chart-1, var(--sw-accent1)) 10%, transparent);
+}
+
+/* ===== The Manage dialog (HomeDashboard.Manage) ===== */
+
+.HomeManage {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sw-space-3);
+}
+
+.HomeManageBar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sw-space-2) var(--sw-space-3);
+}
+
+    .HomeManageBar > :first-child {
+        flex: 1 1 14rem;
+        min-width: 0;
+    }
+
+.HomeManageList {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--sw-border);
+    border-radius: var(--sw-radius);
+    overflow: hidden;
+}
+
+.HomeManageRow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sw-space-1);
+    padding: var(--sw-space-1) var(--sw-space-2) var(--sw-space-1) var(--sw-space-1);
+    background: var(--sw-surface, var(--sw-bg));
+}
+
+    .HomeManageRow + .HomeManageRow {
+        border-top: 1px solid var(--sw-border);
+    }
+
+    .HomeManageRow.HomeSortDrag {
+        position: relative;
+        border-radius: var(--sw-radius-sm);
+    }
+
+/* The drag handle: no scrolling from it on touch (a press drags at once) */
+.HomeManageGrip {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2.5rem;
+    padding: 0;
+    border: 0;
+    border-radius: var(--sw-radius-sm);
+    background: none;
+    color: var(--sw-text-3);
+    cursor: grab;
+    touch-action: none;
+}
+
+    .HomeManageGrip:focus-visible {
+        outline: 2px solid var(--sw-focus);
+        outline-offset: -2px;
+    }
+
+/* The size choice of a card: right of the text, on its own line in a narrow dialog */
+.HomeManageSize {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: var(--sw-space-1);
+    margin-left: auto;
+    padding-left: calc(2rem + var(--sw-space-1));
+}
+
+/* The width or the height choice of a card: a short label before its steps */
+.HomeManageDim {
+    display: flex;
+    align-items: center;
+    gap: var(--sw-space-2);
+}
+
+/* (every step as wide: the steps of all rows line up) */
+.HomeManageSteps .sw-seg-item {
+    width: 2rem;
+    padding: 0;
+}
+
+.HomeManageDimLabel {
+    color: var(--sw-text-3);
+    font-size: var(--sw-text-sm, 0.8125rem);
+}
+
+.HomeManageFixed .HomeManageGrip {
+    cursor: not-allowed;
+    opacity: 0.4;
+}
+
+.HomeManageLabel {
+    flex: 1 1 16rem;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--sw-space-3);
+    padding: var(--sw-space-2) 0;
+    cursor: pointer;
+}
+
+input[type="checkbox"].HomeManageCheck {
+    flex: none;
+    width: 1.125rem;
+    height: 1.125rem;
+    margin: 0;
+    accent-color: var(--sw-accent1);
+}
+
+.HomeManageIcon {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    border-radius: var(--sw-radius-sm);
+    background: color-mix(in srgb, var(--sw-accent1) 12%, transparent);
+    color: var(--sw-text-accent, var(--sw-accent1));
+}
+
+.HomeManageText {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+    .HomeManageText > span {
+        font-size: var(--sw-text-sm);
+        color: var(--sw-text-2);
+    }
+
+    .HomeManageText > small {
+        font-size: var(--sw-text-xs, 0.75rem);
+        color: var(--sw-text-3);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+.HomeManageNone {
+    padding: var(--sw-space-4);
+    color: var(--sw-text-2);
+}
+
+.HomeManageCount {
+    margin: 0;
+    font-size: var(--sw-text-sm);
+    color: var(--sw-text-2);
+}
+
+/* ===== Reserved places (homecards.js: the layout is final from the first paint, UX guide LAY-1) ===== */
 
 /* A value line keeps its height before its first value (the tiles never grow when the data arrives) */
-.HomeKpis .sw-kpi-value {
+.HomeDash .sw-kpi-value {
     min-height: 1.1em;
 }
 
@@ -180,10 +548,10 @@ img.UserImage {
         width: min(100%, 18em);
     }
 
-/* ===== Shortcuts and cards ===== */
+/* ===== Shortcuts ===== */
 
-.QuickLinks .sw-section-title {
-    margin-top: var(--sw-space-8);
+.QuickLinks .sw-tiles {
+    margin: 0;
 }
 
 .QuickIcon {
@@ -206,14 +574,6 @@ img.UserImage {
     display: inline-block;
 }
 
-.HomeCards {
-    margin-top: var(--sw-space-8);
-}
-
-    .HomeCards[hidden] {
-        display: none;
-    }
-
 /* ===== Hint ===== */
 
 .HomeHint {
@@ -230,25 +590,12 @@ img.UserImage {
 /* ===== Phones ===== */
 
 @media (max-width: 599px) {
-    .HomeKpis {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-        /* An odd number of tiles: the first one (the most important) spans the row, so no row has an empty cell */
-        .HomeKpis > :first-child:nth-last-child(odd) {
-            grid-column: 1 / -1;
-        }
-
     img.UserImage {
         --size: 2.75rem;
     }
 
     .HomeHead .sw-ph-status {
         flex-basis: 100%;
-    }
-
-    .QuickLinks .sw-section-title, .HomeCards {
-        margin-top: var(--sw-space-6);
     }
 }
 
@@ -257,8 +604,36 @@ img.UserImage {
     img.UserImage {
         --size: 2.25rem;
     }
+}
 
-    .QuickLinks .sw-section-title, .HomeCards {
-        margin-top: var(--sw-space-4);
-    }
+/* The delete button of a custom card in the Manage dialog: at the end of its row */
+.HomeManageDelete {
+    flex: none;
+    margin-left: auto;
+}
+
+.HomeManageSize + .HomeManageDelete {
+    margin-left: 0;
+}
+
+/* Custom cards (homecards.js homeCustomDef): the body holds the static table or the live chart and takes the height of the card */
+.HomeSlot > section.sw-card.HomeCustom:first-child > .sw-card-body {
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+}
+
+.HomeCustomBody {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.HomeCustomChart .HomeCustomBody > SysWeaver-Chart {
+    flex: 1 1 0;
+    min-height: 0;
+    height: auto !important;
 }

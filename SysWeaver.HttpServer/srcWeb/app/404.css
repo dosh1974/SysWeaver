@@ -49,8 +49,8 @@
         font-family: var(--sw-mono);
         font-size: var(--sw-mono-size);
         padding: 2px 6px;
-        border-radius: 4px;
-        background: var(--sw-bg-inset);
+        border-radius: var(--sw-radius-sm);
+        background: var(--sw-surface-sunken);
         color: var(--sw-text-2);
     }
 

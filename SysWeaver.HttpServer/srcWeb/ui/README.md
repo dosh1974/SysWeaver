@@ -218,6 +218,7 @@ Status colors are never series colors. Used by the chart viewer's default "Theme
 | Function | Description |
 |---|---|
 | `Sw.el(tag, props, ...children)` | Create an element. `tag` may have classes (`"div.a.b"`). Props: `class, text, html, title, attrs, style, dataset, on: {event: fn}` or any element property. Children: nodes, texts and numbers; **arrays are flattened** (any depth: `Sw.el("div", null, [a, b], c)` = `Sw.el("div", null, a, b, c)`); a **component** (`{E}`, ex: a `Sw.Button`) adds its `E`; `null` / `undefined` / `false` are skipped; any other object is left out with a console error (never the text "[object Object]"). An array or a component in the `props` place is the first child |
+| `Sw.IsNode(x)`, `Sw.IsElement(x)` | A DOM node / element of any window of this origin. Use them instead of `instanceof Node` / `instanceof Element`, which are false for a node made in another window (the content of a framed page's dialog that the top window shows, see "Pop-ups of framed pages") |
 | `Sw.Icon(name, cls)` | An inline svg icon (24×24, stroked; `Sw.Icons.List()` names), or for icon classes / urls a mask icon (`Sw.IconClass`). An **unknown name** shows a neutral dashed square (`svg.sw-icon-unknown`, `data-icon` = the name) and logs one console warning per name |
 | `Sw.Icons.Add(name, svgInner)`, `Has(name)`, `List()` | Register / query inline icons |
 | `Sw.IconClass(image, {Size, Color, Title, Class})` | Mask icon from a SysWeaver icon class (`"IconReload"`) or an url (`"../icons/x.svg"`; a trailing `*` = full color image). Drawn in the text color, or `Color` (css color or an `IconColorTheme*` name) |
@@ -283,7 +284,7 @@ button, conditional help) has its space **before the first key**, and only its o
 ## Components
 
 ### Button
-`new Sw.Button({ Text, Icon, Title, AriaLabel, Kind: "primary" | "accent" | "ghost" | "danger", Small, Block, Pressable, Pressed, AutoToggle, Repeat, Disabled, Working, IconRight, Type, Class, OnClick(button, event) })`
+`new Sw.Button({ Text, Icon, Title, AriaLabel, Kind: "primary" | "accent" | "ghost" | "link" (a text link that acts: the links of a card head, UX guide LST-8) | "danger", Small, Block, Pressable, Pressed, AutoToggle, Repeat, Disabled, Working, IconRight, Type, Class, OnClick(button, event) })`
 * Accessible name: `AriaLabel`; else the visible `Text` (the `Title` stays the tool tip, read as the description); else (icon only, or a text without letters / digits) the `Title` as an action (`Sw.ActionName`); else the icon name. Give buttons that repeat per item an `AriaLabel` with the item ("Copy the url of the Fire effect page"); `SetLabel(text)` changes it.
 * `Icon`: an inline icon name, an icon class (`"IconReload"`) or an url.
 * `OnClick` returning a promise makes the button busy until it settles (FBK-2 / 3): repeated clicks and Enter are absorbed, `aria-busy`, `cursor: progress`; after 250 ms a spinner in the icon's place, or in front of the label of a text only button (the one busy look, `Sw.Work.SpinBeside`: clear of the rounded edge; on a wide / full width button right before the label, which stays; on a tight one spinner and label move together by the missing room; the label stays at full strength, the width stays, nothing is covered) and "Working…" announced. An async handler that started a request before its first `await` without awaiting it stays busy until that request ends too. Returning a `Sw.Activity` job (`Start`, or the job `StartServer` resolves) keeps the button busy until the job ends: done = done, failed = not done (the activity list says it in the shell; a stand-alone page gets the failure toast), cancelled = stopped.
@@ -342,6 +343,15 @@ flip it. `Required`: the switch must be on (a marker after the label, `aria-requ
 `new Sw.Segmented({ Items: [{ Value, Text, Icon, Title, Disabled }], Value, AriaLabel, Small, Class, Required, Validate(v), OnChange(value, item) })`:
 a few mutually exclusive options side by side (a radio group; arrows, Home / End move and select). `Get`, `Set`, `SetDisabled`. A visible
 label: put it in a `Sw.Field`.
+
+### SegmentedRange
+`new Sw.SegmentedRange({ Items: [{ Value, Text, Title }], Value: { Min, Max }, AriaLabel, MinLabel, MaxLabel, Small, Class, Validate(v), OnChange({ Min, Max }) })`:
+a span of a few fixed steps in order (ex: the widths 1, 2, 4, 8, 16 a card may take), in the look of a `Segmented`: the chosen steps form a
+copper tinted band with a grip at each end. A press on a step moves the nearer end there (a step outside the band: the end on its side) and a
+drag carries it along; the ends may meet (one step) but not cross. Each grip is a slider (`role="slider"`, named `MinLabel` / `MaxLabel`,
+default "Smallest" / "Largest"; its value text is the step's `Title` or `Text`): Left / Down, Right / Up move it one step, Home / End to the
+first / last step it may take. `Get()` returns `{ Min, Max }` (item values), `Set(value, silent)`, `SetDisabled`. Next to a `Segmented` of
+the same steps (a default inside the range) it lines up step for step.
 
 ### RadioGroup
 `new Sw.RadioGroup({ Items: [{ Value, Text, Hint, Content, Title, Disabled }], Value, Label, AriaLabel, Inline, Class, Required, Validate(v), OnChange(value, item) })`:
@@ -614,6 +624,33 @@ The controls implement these UX guide 1.0 rules; use the same helpers in your ow
   false` for the framework's own write, ex: a failed auto save putting the saved value back; a `Set()` from code fires nothing); dialogs
   use it to compare with the opening values. `IsDirty()`, `MarkClean()`, `Pick(value)` (select as the user did) on each of these controls; `Sw.Edits.IsDirty()` for all.
 
+### Pop-ups of framed pages
+A page in a frame shows its pop-ups in the **outermost window of the same origin above it** that has the Sw UI library and its styles
+(the app shell, or the page that frames it; nested frames are walked up step by step): `Sw.Popup`, `Sw.Menu` and its context menus,
+`Sw.Dialog` with the framework's dialogs built on it, the toasts of the page while one of them is open, and the hints (tool tips) of its
+controls in them. Their scrim and inert background cover that whole window, a dialog moves, resizes and maximizes in all of it, a menu
+is never cut by the frame's edges, and Escape, Back and the outside press work as for the window's own pop-ups.
+* **Nothing changes for page code:** it calls its own `Sw.Popup` / `Sw.Menu` / `Sw.Dialog`; the call is passed to that window
+  (`Sw.Popup.FrameHost`), the content nodes move into its document and the callbacks run in the page. Anchors in the page (elements,
+  points `{X, Y}`) are placed through the frames. `Sw.Popup.IsOpen()` / `Depth()` / `CloseAll()` / `CloseTop()`, `Sw.Dialog.Top()` /
+  `Of(node)` / `OpenSince()` / `OnChange()` include them.
+* **The page's look and urls stay:** its pop-ups get the page's class (`sw-guest-<n>`), and the page's own style sheets (those the top
+  window doesn't load itself) are copied scoped to them: every selector's subject gets `:where(.sw-guest-<n>, .sw-guest-<n> *)` (a
+  rule on the dialog's `Class`, `html .x` and `::before` rules work; specificity is unchanged), the custom properties of the page's
+  `:root` / `html` rules apply in them, and the copies follow the page's head. Relative urls in the content (`src`, `href`, `srcset` ...)
+  and in icon options resolve against the page; a plain link in a pop-up navigates the page, not the top window.
+* **The page's document answers for its pop-ups:** `document.activeElement` and `hasFocus()` (the focus is in one of them),
+  `getElementById()` / `querySelector()` (when the page itself has no match) and `querySelectorAll()` (the page's matches, then
+  theirs, as an array). Closing gives the focus back to the element of the page that had it.
+* **What differs:** listeners on the page's `document` or `window` don't get the events of its pop-ups (they happen in the top
+  document): listen on the content's elements. Use `Sw.IsElement` / `Sw.IsNode` instead of `instanceof` for nodes that may come from the
+  other window. The pop-ups close when the page goes away (navigation, reload, the frame removed). The requests the page sends for a
+  dialog button's work are recorded for the honest Cancel as the top window's own.
+* **Keeping pop-ups in the frame:** the attribute `data-sw-local-popups` on a frame element keeps the pop-ups of its page, and of the
+  frames inside it, in that frame (ex: the frames of `dialogtest.html`, which measure dialogs at their own size); `Sw.Popup.Hosting = false`
+  in a page keeps its own; `Sw.Popup.AcceptFrames = false` in a page shows none of its frames' pop-ups. A window of another origin, a
+  sandboxed frame without `allow-same-origin` and a top window without the Sw UI styles never show them: the pop-ups stay in the frame.
+
 ### Popup
 `Sw.Popup.Show(anchor, content, { Side, Align, Gap, Dim, Class, MinWidth, Modal, NoEscape, NoLayer, NoTrap, Focus, Role, Label, OnClose, Owner })`
 Shows content next to an element (or `{X, Y}`, or null = centered), keeps it on screen (flips sides), re-places on resize, traps the focus.
@@ -641,7 +678,7 @@ Items: `{ Text, Icon, Hint, Title, Desc, Checked, Radio, Disabled, Danger, Keep,
   the dialog's body, Close or × behind the dialog's ⋮ menu only closes the menu); it belongs to the pop-up its anchor is in and closes with
   it (never an orphan menu); an anchor has one menu at a time (showing it again, ex: a synthetic second click on ⋮, closes the open one;
   `aria-expanded` follows on an anchor with `aria-haspopup`). Every level leaves with its exit transition (`Sw.Motion.Out`).
-* **One modal layer across frames:** a menu or pop-up open in a framed page also covers the app shell around the frame (transparent press
+* **One modal layer across frames:** a menu or pop-up that a framed page keeps in its frame (see "Pop-ups of framed pages") also covers the app shell around the frame (transparent press
   catchers in the top window): a press on the shell header or sidebar only closes the menu and does nothing else; the second press acts.
   Nothing to do for pages (the framed page tells the shell `SwPopupDepth { Count, Dialogs }`; the shell answers `SwPopupOutside`).
 * Submenus cascade to the side on wide screens with a mouse (hover opens them) and drill down (a back row) on touch / narrow screens.
@@ -905,7 +942,9 @@ explanation" (C# `TableDataActionsExAttribute`),
    soon as the window gets the focus (the app shell moves the focus into the frame, also down nested frames), so Tab, Enter and Escape
    work at once.
 5. **Keys:** Escape is a close attempt (a clean dialog resolves null; dirty asks, busy refuses with the cue; `NoEscape`: the cue); Enter confirms only where `EnterValue` says so (never for Danger; `Confirm` only with `Safe`); Escape in a field is a close attempt too.
-6. **Modal over the whole app:** a dialog in a page shown by the app shell dims the shell too. The page posts
+6. **Modal over the whole app:** a framed page's dialog is shown by the app shell itself (see "Pop-ups of framed pages"): its scrim
+   and inert background cover the whole app. A dialog that a framed page keeps in its frame (`data-sw-local-popups`,
+   `Sw.Popup.Hosting = false`, no styled top window) dims the shell too: the page posts
    `{Type: "SwDialogModal", Count}` to the top window (overlay.js, automatic for every `Sw.Dialog`, also through `compat_common.js`);
    the shell puts its scrim (`app-modalscrim`) over the top bar and the menu, raises the content frame above it, makes the chrome
    `inert` and moves the focus into the frame; a tap on the shell scrim, or Escape while the focus is in the shell, is passed back
@@ -1172,7 +1211,7 @@ Sw.Page.Main(async () => {
 On a narrow screen (max-width 599 px, the phone layout of the page anatomy) the cards use the whole width, with no code in the page. `Sw.Bleed` (page.js) moves every card whose side is on the page padding line (at most `--sw-page-px` from the window edge) out to the window edge (an inline negative margin) and gives the side that touches the edge the class `sw-edge-l` / `sw-edge-r` (page.css: no border, square corners on that side). One card per row becomes a band from edge to edge; in a row of cards the left most card loses its left border and corners, the right most card its right ones.
 
 - Cards (`Sw.Bleed.Surfaces`): `.sw-card` (so `Sw.Card`, `Sw.Kpi`, `Sw.Facts`, `Sw.ListCard`), `.sw-group` (`Sw.Group`), `.sw-tile`, the data table frame and its cards, the sign in card `form.auth-box`, the explore listing `.ExploreWrap`, the icon tiles, and `.sw-bleed` for an app's own surface. Only the outer most card: a card in a card stays as it is.
-- Rows of cards (`Sw.Bleed.Groups`): `.sw-grid`, `.sw-tiles`, the data table cards, the icon list, and `.sw-bleed-group`. When every visible child is a card (or holds one, `li > .sw-tile`) the row moves as a whole, so its cards keep equal widths.
+- Rows of cards (`Sw.Bleed.Groups`): `.sw-grid`, `.sw-tiles`, the data table cards, the icon list, and `.sw-bleed-group`. When every visible child is a card (or holds one, `li > .sw-tile`; a holder's absolute / fixed children such as a corner handle don't count) the row moves as a whole, so its cards keep equal widths.
 - Frames (`Sw.Bleed.Frames`): a frame without a border around cards, moved as a whole with its scroller and edged (`.sw-table` in card layout, `.sw-bleed-frame`); its bars keep their texts on the page padding line (`explore/table.css`). A card in a moved row or frame is never moved again (only edged when it touches the edge).
 - A moved element has no max width (`max-width: 100%` would move it sideways); in a window wide scroller (a fill page's own scroll area) the right edge is the scroller's inner edge (its scroll bar).
 - Clipping ancestors (any `overflow` other than visible, also `body` / `html`) limit the move: a side whose clipping ancestor ends before the window edge (ex: a tab panel scroller inside the page padding) is neither moved nor edged, since it would be cut off.
@@ -1180,7 +1219,7 @@ On a narrow screen (max-width 599 px, the phone layout of the page anatomy) the 
 - It measures again before the next paint after a change of the window size (also a scroll bar that comes or goes), of the narrow media query, of the elements of the page, or of a `class` / `hidden` attribute; all reads come before all writes, so nothing flickers.
 - Never: `.sw-no-bleed` and everything in it, dialogs / menus / pop-ups, fixed / absolute / sticky elements, a page framed by another page of this site (`html.SwNested`).
 - A card that should grow must not have an explicit width (`width: 100%` moves it sideways instead): use `width: auto` (a block, or a stretched flex / grid item).
-- Apps add selectors (`Sw.Bleed.Surfaces.push(".MyCard")`, `Sw.Bleed.Groups.push(".MyRow")`) and call `Sw.Bleed.Update()` after a layout change that changes no element or class. Wide screens are not observed and every change is undone.
+- Apps add selectors to the arrays `Sw.Bleed.Surfaces` and `Sw.Bleed.Groups` (ex: `".MyCard"`, `".MyRow"`) and call `Sw.Bleed.Update()` after a layout change that changes no element or class. Wide screens are not observed and every change is undone.
 
 ### List / detail (page.js: `Sw.SelectList`, `Sw.ListDetail`)
 A selectable list and the list / detail layout that every inbox, picker and master / detail page uses (the fake email inbox is built on them).

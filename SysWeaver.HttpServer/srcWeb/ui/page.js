@@ -33,7 +33,7 @@
     function iconOf(icon) {
         if (!icon)
             return null;
-        if (icon instanceof Element)
+        if (Sw.IsElement(icon))
             return icon;
         if (typeof icon === "string" && (icon.indexOf("/") >= 0 || icon.endsWith(".svg")) && Sw.IconClass)
             return Sw.IconClass(icon, {});
@@ -49,7 +49,7 @@
         const r = [];
         for (const a of Array.isArray(list) ? list : [list])
             if (a)
-                r.push(a instanceof Element ? a : a.E);
+                r.push(Sw.IsElement(a) ? a : a.E);
         return r.filter(x => x);
     }
 
@@ -123,7 +123,7 @@
     function checkEach(name, list) {
         if (Array.isArray(list) && typeof Sw.DevMode === "function" && Sw.DevMode())
             for (const x of list)
-                if (x && typeof x === "object" && !(x instanceof Element) && !(x.E instanceof Element))
+                if (x && typeof x === "object" && !Sw.IsElement(x) && !Sw.IsElement(x.E))
                     checkOpts(name, x);
     }
 
@@ -329,9 +329,9 @@
             return [];
         if (Array.isArray(v))
             return v.flatMap(nodesOf);
-        if (v instanceof Node)
+        if (Sw.IsNode(v))
             return [v];
-        if (v.E instanceof Node)
+        if (Sw.IsNode(v.E))
             return [v.E];
         return [document.createTextNode(String(v))];
     }
@@ -344,9 +344,9 @@
     function badgeOf(s) {
         if (!s)
             return null;
-        if (s instanceof Element)
+        if (Sw.IsElement(s))
             return s;
-        if (s.E instanceof Element)
+        if (Sw.IsElement(s.E))
             return s.E;
         const o = typeof s === "string" ? { Text: s } : s;
         const b = Sw.Badge ? Sw.Badge(o.Text || "", o.Kind, o.Title) : el("span.sw-badge", { text: o.Text || "" });
@@ -412,7 +412,7 @@
             e.classList.add("sw-card-click");
             bindOpen(openB, { Href: o.Href, OnClick: o.OnClick });
             e.addEventListener("click", ev => {
-                const t = ev.target instanceof Element ? ev.target : null;
+                const t = Sw.IsElement(ev.target) ? ev.target : null;
                 if (!t || openB.contains(t) || t.closest("a[href], button, input, select, textarea, label, summary, [role=button], [role=link], [role=switch], [role=checkbox], [role=radio], [role=tab], [contenteditable]"))
                     return;
                 if (Sw.ModifierClick(ev, openB))
@@ -441,7 +441,7 @@
             //  not when the title opens the card (OnClick / Href), not after a text selection by drag
             if (!openB) {
                 headE.addEventListener("click", ev => {
-                    const t = ev.target instanceof Element ? ev.target : null;
+                    const t = Sw.IsElement(ev.target) ? ev.target : null;
                     if (!t || toggleB.contains(t) || toolsE.contains(t) || t.closest("a[href], button, input, select, textarea, label, [role=button], [role=link], [contenteditable]"))
                         return;
                     if (Sw.ModifierClick(ev, toggleB))
@@ -528,7 +528,7 @@
             },
             /** @param {Array<*>|*} items The tools (nodes, components, or button options {Text, Icon, Kind, OnClick, ...} = a Sw.Button). */
             SetTools(items) {
-                const btn = a => a && typeof a === "object" && !Array.isArray(a) && !(a instanceof Node) && !(a.E instanceof Node) && (a.Text || a.Icon) && Sw.Button ? new Sw.Button(a) : a;
+                const btn = a => a && typeof a === "object" && !Array.isArray(a) && !Sw.IsNode(a) && !Sw.IsNode(a.E) && (a.Text || a.Icon) && Sw.Button ? new Sw.Button(a) : a;
                 toolsE.replaceChildren(...nodesOf((Array.isArray(items) ? items : [items]).map(btn)));
                 c.Sync();
             },
@@ -678,7 +678,7 @@
                 if ("Unit" in x)
                     setText(unitE, x.Unit);
                 if ("Sub" in x) {
-                    if (x.Sub instanceof Node || Array.isArray(x.Sub))
+                    if (Sw.IsNode(x.Sub) || Array.isArray(x.Sub))
                         subE.replaceChildren(...nodesOf(x.Sub));
                     else
                         setText(subE, x.Sub);
@@ -1309,7 +1309,7 @@
     function focusOf(c) {
         if (!c)
             return null;
-        if (c instanceof Element)
+        if (Sw.IsElement(c))
             return c.matches("input, select, textarea, button, [tabindex]") ? c : (c.querySelector("input, select, textarea, button, [tabindex]") || c);
         return c.Input || c.Button || c.Btn || (c.E ? focusOf(c.E) : null);
     }
@@ -1324,7 +1324,7 @@
             return null;
         if (typeof c.Get === "function")
             return c.Get();
-        if (c instanceof HTMLInputElement && (c.type === "checkbox" || c.type === "radio"))
+        if (Sw.IsElement(c) && c.tagName === "INPUT" && (c.type === "checkbox" || c.type === "radio"))
             return c.checked;
         return "value" in c ? c.value : null;
     }
@@ -1436,9 +1436,9 @@
                     addRequiredMark(c, fe);
                 //  LAY-9: a field the form checks has its message line before the first message (typing never moves what follows)
                 if (fd.Required || fd.Validate) {
-                    if (c && c.ErrorE instanceof Element)
+                    if (c && Sw.IsElement(c.ErrorE))
                         Sw.Reserve.Line(c.ErrorE);
-                    else if (fe && !(c && typeof c.SetError === "function" && !(c instanceof Element))) {
+                    else if (fe && !(c && typeof c.SetError === "function" && !Sw.IsElement(c))) {
                         show(fd, null);
                         if (fd.ErrorE)
                             Sw.Reserve.Line(fd.ErrorE);
@@ -1446,7 +1446,7 @@
                 }
                 //  Drafts (SAF-11): the form's Draft context keeps every multi line text field (not secrets) as a draft
                 if (o.Draft && !fd.NoDraft && fe && fe.tagName === "TEXTAREA" && !c.DraftH && Sw.Draft && Sw.Draft.Attach) {
-                    const h = Sw.Draft.Attach(fe, { Context: o.Draft + "." + (fd.Name || f.Fields.length), Notice: c.Field || (c.E instanceof Element ? c.E : fe) });
+                    const h = Sw.Draft.Attach(fe, { Context: o.Draft + "." + (fd.Name || f.Fields.length), Notice: c.Field || (Sw.IsElement(c.E) ? c.E : fe) });
                     if (h)
                         fd.DraftH = h;
                 }
@@ -1482,7 +1482,7 @@
                     fe.addEventListener("click", ev => setTimeout(() => recheck(ev), 0));
                     fe.addEventListener("keyup", ev => setTimeout(() => recheck(ev), 0));
                 }
-                if (c.E instanceof Element && c.E !== fe)
+                if (Sw.IsElement(c.E) && c.E !== fe)
                     c.E.addEventListener("sw-change", ev => setTimeout(() => recheck(ev), 0));
                 gate();
                 return f;
@@ -1609,7 +1609,7 @@
                     return false;
                 }
                 //  Saved: the edited controls around the form that are not its fields are clean too (SAF-10)
-                const sbE = o.Submit ? (o.Submit instanceof Element ? o.Submit : o.Submit.E) : null;
+                const sbE = o.Submit ? (Sw.IsElement(o.Submit) ? o.Submit : o.Submit.E) : null;
                 if (sbE && Sw.Edits && Sw.Edits.Saved)
                     Sw.Edits.Saved(sbE);
                 f.MarkClean();
@@ -1620,7 +1620,7 @@
                         fd.Control.ClearDraft();
                 });
                 //  (and any field drafted by hand inside the form: cleared only now, after the save succeeded; FD R4 F6)
-                if (Sw.Draft && typeof Sw.Draft.Sent === "function" && f.E instanceof Element)
+                if (Sw.Draft && typeof Sw.Draft.Sent === "function" && Sw.IsElement(f.E))
                     Promise.resolve(Sw.Draft.Sent(f.E)).catch(() => { });
                 return true;
             },
@@ -1676,7 +1676,7 @@
                 Sw.Page.ClearDirty(formId);
                 return;
             }
-            const sb0 = o.Submit ? (o.Submit instanceof Element ? o.Submit : o.Submit.E) : null;
+            const sb0 = o.Submit ? (Sw.IsElement(o.Submit) ? o.Submit : o.Submit.E) : null;
             const anchor = sb0 || (f.Fields[0] && focusOf(f.Fields[0].Control));
             if (anchor && anchor.closest && anchor.closest("[aria-modal='true'], .sw-dialog"))
                 return;
@@ -1703,7 +1703,7 @@
                     status.hidden = true;
                 return;
             }
-            const sbE = o.Submit ? (o.Submit instanceof Element ? o.Submit : o.Submit.E) : null;
+            const sbE = o.Submit ? (Sw.IsElement(o.Submit) ? o.Submit : o.Submit.E) : null;
             if (!status) {
                 status = el("div.sw-form-status", { attrs: { role: "alert" } });
                 //  LAY-9: once shown, the line keeps its place (a new save clears it without moving the buttons)
@@ -1713,7 +1713,7 @@
                     row.parentNode.insertBefore(status, row);
                 else if (f.Fields.length) {
                     const last = f.Fields[f.Fields.length - 1].Control;
-                    const le = last && last.E instanceof Element ? last.E : focusOf(last);
+                    const le = last && Sw.IsElement(last.E) ? last.E : focusOf(last);
                     if (le)
                         le.after(status);
                 }
@@ -1790,7 +1790,7 @@
                 msg = typeof fd.Required === "string" ? fd.Required : _T("{0} is required.", labelOf(fd), "Message under an empty required form field.{0} is replaced with the name of the field");
             if (!msg && fd.Validate)
                 msg = fd.Validate(v, values) || null;
-            if (!msg && c && typeof c.Validate === "function" && !(c instanceof Element)) {
+            if (!msg && c && typeof c.Validate === "function" && !Sw.IsElement(c)) {
                 const r = c.Validate();
                 if (typeof r === "string" && r)
                     msg = r;
@@ -1812,7 +1812,7 @@
         const show = (fd, msg) => {
             fd.Error = msg;
             const c = fd.Control;
-            if (c && typeof c.SetError === "function" && !(c instanceof Element)) {
+            if (c && typeof c.SetError === "function" && !Sw.IsElement(c)) {
                 c.SetError(msg);
                 return;
             }
@@ -1821,7 +1821,7 @@
                 return;
             if (!fd.ErrorE) {
                 fd.ErrorE = el("div.sw-text-error.sw-form-error", { id: "sw-fe" + (++pageUid), attrs: { "aria-live": "polite" } });
-                const host = (c && c.E instanceof Element ? c.E : fe);
+                const host = (c && Sw.IsElement(c.E) ? c.E : fe);
                 const field = host.closest(".sw-field");
                 //  inside the field (under the control and its hint, the field gap), else right after the control
                 if (field)
@@ -1849,7 +1849,7 @@
             if (fieldE)
                 fieldE.classList.toggle("sw-invalid", !!msg);
         };
-        const sb = o.Submit ? (o.Submit instanceof Element ? o.Submit : o.Submit.E) : null;
+        const sb = o.Submit ? (Sw.IsElement(o.Submit) ? o.Submit : o.Submit.E) : null;
         /**
          * Gate "required" (opt in): the submit button is disabled (aria-disabled, UX guide INP-12) while a required field is empty; its
          * reason names the empty fields, so an attempt says what is missing (FRM-7: the default keeps the button enabled).
@@ -1901,7 +1901,7 @@
      * @param {?Element} fe Its focusable element.
      */
     function addRequiredMark(c, fe) {
-        let lab = c && c.LabelE instanceof Element ? c.LabelE : null;
+        let lab = c && Sw.IsElement(c.LabelE) ? c.LabelE : null;
         if (!lab && fe && fe.labels && fe.labels[0])
             lab = fe.labels[0];
         if (!lab) {
@@ -2073,7 +2073,7 @@
         };
         //  Enter in a single line field moves on (not in text areas, buttons, selects or menus)
         body.addEventListener("keydown", ev => {
-            if (ev.key === "Enter" && !ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey && ev.target instanceof HTMLInputElement && !/^(checkbox|radio|button|submit)$/.test(ev.target.type) && !ev.defaultPrevented) {
+            if (ev.key === "Enter" && !ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey && (Sw.IsElement(ev.target) && ev.target.tagName === "INPUT") && !/^(checkbox|radio|button|submit)$/.test(ev.target.type) && !ev.defaultPrevented) {
                 ev.preventDefault();
                 //  commit the field first (TextBox commits on Enter too)
                 setTimeout(() => s.Next(), 0);
@@ -2098,7 +2098,7 @@
         add[name] = new Proxy(f, {
             apply(target, self, args) {
                 const r = Reflect.apply(target, self, args);
-                if (r && typeof r === "object" && r.E instanceof Element && !Object.prototype.hasOwnProperty.call(r, "toString"))
+                if (r && typeof r === "object" && Sw.IsElement(r.E) && !Object.prototype.hasOwnProperty.call(r, "toString"))
                     Object.defineProperty(r, "toString", {
                         value: () => {
                             Sw.DevWarn("A Sw." + name + " was turned into text (native append / innerHTML / a template string): it shows nothing. Append its element (x.E), or pass the component to Sw.el / a Sw container (they take components).", "comp-text:" + name);
@@ -2173,7 +2173,18 @@
         return pos !== "fixed" && pos !== "absolute" && pos !== "sticky";
     }
 
-    /** True when every visible child of the group is a surface or holds exactly one (ex: li > button.sw-tile) */
+    /** True when the element is shown and in the flow (not a hidden, absolute or fixed overlay such as a corner handle) */
+    function inFlow(e) {
+        if (!e.getClientRects().length)
+            return false;
+        const pos = getComputedStyle(e).position;
+        return pos !== "absolute" && pos !== "fixed";
+    }
+
+    /**
+     * True when every visible child of the group is a surface or holds exactly one (ex: li > button.sw-tile); children of a holder that
+     * are not in the flow (a corner handle on the card) don't count.
+     */
     function isCardRow(g, surfaceSel) {
         let n = 0;
         for (const c of g.children) {
@@ -2182,7 +2193,8 @@
             ++n;
             if (c.matches(surfaceSel))
                 continue;
-            if (c.children.length === 1 && c.firstElementChild.matches(surfaceSel))
+            const kids = [...c.children].filter(inFlow);
+            if (kids.length === 1 && kids[0].matches(surfaceSel))
                 continue;
             return false;
         }

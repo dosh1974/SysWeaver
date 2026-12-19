@@ -1,0 +1,9 @@
+{
+    "Title": "Web server",
+    "Desc": "Requests, traffic, sessions and cache hits of the web server",
+    "Icon": "speed",
+    "Auth": "Ops,Debug",
+    "Show": true,
+    "Size": { "W": 2, "H": 4, "MinW": 1, "MaxW": 4, "MinH": 2, "MaxH": 8 },
+    "Order": 1000
+}

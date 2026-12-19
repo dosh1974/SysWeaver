@@ -8,6 +8,7 @@
     <title data-translation_context="Browser tab title of the home page of the web application: the start page, not a house">Home</title>
     <script defer src="../sw/core.js"></script>
     <script defer src="../sw/ui.js"></script>
+    <script defer src="homecards.js"></script>
     <script defer src="home.js"></script>
     <link rel="icon" type="image/svg+xml" href="../icon.svg">
     <link rel="icon" type="image/x-icon" href="../favicon.ico" sizes="any">
@@ -30,9 +31,9 @@
                 </p>
             </div>
             <div class="sw-ph-status" hidden></div>
+            <div class="sw-ph-actions"></div>
         </header>
-        <section class="sw-grid HomeKpis"></section>
-        <section class="sw-grid HomeCards" hidden></section>
+        <section class="HomeDash sw-bleed-group"></section>
         <p class="HomeHint"></p>
     </main>
 </body>

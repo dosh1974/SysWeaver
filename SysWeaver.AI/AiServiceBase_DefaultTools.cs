@@ -372,6 +372,8 @@ namespace SysWeaver.AI
             s.AddRegistredTool("StoreLink");
             s.AddRegistredTool("GetStoredFiles");
             s.AddRegistredTool("GetStoredLinks");
+            //  Only registered when the chat service allows it (ChatServiceParams.AiCanDeleteStored)
+            s.AddRegistredTool("DeleteStoredFilesAndLinks");
 
         }
 

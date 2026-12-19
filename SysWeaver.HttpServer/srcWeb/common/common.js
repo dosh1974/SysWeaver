@@ -1445,7 +1445,8 @@ window.Sw.Sources["core/base.js"] = "common/common.js";
                     setTimeout(() => resolve(false), ms);
                     return;
                 }
-                const isSignal = (typeof AbortSignal !== "undefined") && (abort instanceof AbortSignal);
+                //  (tested by shape: a signal of another window, ex: the dialog that the top window shows for a framed page, is no instanceof AbortSignal here)
+                const isSignal = typeof abort === "object" && typeof abort.aborted === "boolean" && typeof abort.addEventListener === "function";
                 if (isSignal && abort.aborted) {
                     resolve(true);
                     return;
@@ -17493,6 +17494,23 @@ window.Sw.Sources["ui/base.js"] = "common/common.js";
     /** @type {object} The global namespace (created by the core, created here if the core is missing). */
     const Sw = window.Sw = window.Sw || {};
 
+    // ------------------------------------------------------------------ node tests of any window
+
+    /**
+     * Test for a DOM node of any window of this origin. Use it instead of "instanceof Node": that is false for a node made in another
+     * window, ex: the content of a framed page's dialog, which the top window shows (ui/overlay.js "Pop-ups of framed pages").
+     * @param {*} x The value.
+     * @returns {boolean} True for a node.
+     */
+    const IsNode = x => !!x && typeof x === "object" && typeof x.nodeType === "number" && typeof x.nodeName === "string";
+
+    /**
+     * Test for a DOM element of any window of this origin (instead of "instanceof Element", see IsNode).
+     * @param {*} x The value.
+     * @returns {boolean} True for an element.
+     */
+    const IsElement = x => IsNode(x) && x.nodeType === 1;
+
     // ------------------------------------------------------------------ element builder
 
     /**
@@ -17511,7 +17529,7 @@ window.Sw.Sources["ui/base.js"] = "common/common.js";
         const e = document.createElement(parts[0] || "div");
         if (parts.length > 1)
             e.className = parts.slice(1).join(" ");
-        if (props && (props instanceof Node || typeof props === "string" || Array.isArray(props) || (props.E instanceof Node))) {
+        if (props && (IsNode(props) || typeof props === "string" || Array.isArray(props) || IsNode(props.E))) {
             children.unshift(props);
             props = null;
         }
@@ -17546,9 +17564,9 @@ window.Sw.Sources["ui/base.js"] = "common/common.js";
                 continue;
             if (Array.isArray(c))
                 appendChildren(e, c);
-            else if (c instanceof Node || typeof c !== "object")
+            else if (IsNode(c) || typeof c !== "object")
                 e.append(c);
-            else if (c.E instanceof Node)
+            else if (IsNode(c.E))
                 e.append(c.E);
             else
                 console.error("Sw.el(\"" + e.tagName.toLowerCase() + "\"): a child must be a Node, a text, an array or a component with an E node, not", c);
@@ -17699,6 +17717,7 @@ window.Sw.Sources["ui/base.js"] = "common/common.js";
         grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>',
         cpu: '<rect x="6" y="6" width="12" height="12" rx="1.5"/><rect x="9.5" y="9.5" width="5" height="5"/><path d="M9 2.5v3M15 2.5v3M9 18.5v3M15 18.5v3M2.5 9h3M2.5 15h3M18.5 9h3M18.5 15h3"/>',
         memory: '<rect x="3" y="7" width="18" height="10" rx="1.5"/><path d="M7.5 7v10M12 7v10M16.5 7v10M6 17v3M18 17v3"/>',
+        resize: '<path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"/>',
         drive: '<rect x="2.5" y="13" width="19" height="7" rx="2"/><path d="M5.5 13 8 5h8l2.5 8"/><path d="M6.5 16.5h.01M10 16.5h.01" stroke-width="2.5"/>',
         list: '<path d="M9 6h12M9 12h12M9 18h12"/><path d="M4 6h.01M4 12h.01M4 18h.01" stroke-width="2.5"/>',
         alert: '<path d="M10.3 4 2.6 17.5A2 2 0 0 0 4.3 20.5h15.4a2 2 0 0 0 1.7-3L13.7 4a2 2 0 0 0-3.4 0Z"/><path d="M12 9.5v4"/><path d="M12 17h.01" stroke-width="2.5"/>',
@@ -18068,7 +18087,7 @@ window.Sw.Sources["ui/base.js"] = "common/common.js";
             t = t.parentElement;
         if (!t || !t.closest)
             return null;
-        const bound = ev.currentTarget instanceof Element ? ev.currentTarget : null;
+        const bound = IsElement(ev.currentTarget) ? ev.currentTarget : null;
         const hit = t.closest(InteractiveSel);
         if (hit && !hit.matches(":disabled"))
             return hit;
@@ -18402,7 +18421,7 @@ window.Sw.Sources["ui/base.js"] = "common/common.js";
      * @returns {?HTMLElement} The button, or null.
      */
     function menuButtonOf(t) {
-        const b = t instanceof Element ? t.closest('[aria-haspopup="menu"], [aria-haspopup="true"]') : null;
+        const b = IsElement(t) ? t.closest('[aria-haspopup="menu"], [aria-haspopup="true"]') : null;
         return b && (b.tagName === "BUTTON" || b.tagName === "A" || b.getAttribute("role") === "button") && !b.disabled ? b : null;
     }
 
@@ -18700,9 +18719,9 @@ window.Sw.Sources["ui/base.js"] = "common/common.js";
         switch (t) {
             case "array": return Array.isArray(v);
             case "object": return typeof v === "object" && !Array.isArray(v);
-            case "element": return typeof Element === "function" && v instanceof Element;
-            case "component": return !!v && typeof v === "object" && typeof Element === "function" && v.E instanceof Element;
-            case "node": return typeof v === "string" || (typeof Node === "function" && v instanceof Node) || (!!v && typeof Element === "function" && v.E instanceof Element);
+            case "element": return IsElement(v);
+            case "component": return !!v && typeof v === "object" && IsElement(v.E);
+            case "node": return typeof v === "string" || IsNode(v) || (!!v && IsElement(v.E));
             case "number": return typeof v === "number" && isFinite(v);
             default: return typeof v === t;
         }
@@ -19340,11 +19359,11 @@ window.Sw.Sources["ui/base.js"] = "common/common.js";
          * @returns {?Promise<boolean>} The outcome to come, or null.
          */
         Current(el, o) {
-            el = el && el.E instanceof Element ? el.E : el;
+            el = el && IsElement(el.E) ? el.E : el;
             if (o && o.Then === true)
                 return workScopes.length ? workScopes[workScopes.length - 1].Done : Work.Running(el);
             /** @param {Element} x An element. @returns {boolean} A button-like element (its work is its own click's). */
-            const isActor = x => x instanceof Element && (x.tagName === "BUTTON" || x.tagName === "A" || /^(button|menuitem|link|switch|option|tab)$/.test(x.getAttribute("role") || ""));
+            const isActor = x => IsElement(x) && (x.tagName === "BUTTON" || x.tagName === "A" || /^(button|menuitem|link|switch|option|tab)$/.test(x.getAttribute("role") || ""));
             const self = () => {
                 DevWarn("Sw.Work.Current was asked for the work of the element that runs it (its own button): awaiting that inside its own work would wait for itself for ever, so it answers null. Await your own request instead; Current is for other code (a draft, a field) (UX guide FBK-4).", "work-current-self");
                 return null;
@@ -19352,11 +19371,11 @@ window.Sw.Sources["ui/base.js"] = "common/common.js";
             if (workScopes.length) {
                 //  (the user's event of this very work: its target is the asked element, or inside it)
                 const ev = typeof window !== "undefined" ? window.event : null;
-                if (isActor(el) && ev && ev.target instanceof Node && el.contains(ev.target))
+                if (isActor(el) && ev && IsNode(ev.target) && el.contains(ev.target))
                     return self();
                 return workScopes[workScopes.length - 1].Done;
             }
-            if (!(el instanceof Element))
+            if (!IsElement(el))
                 return null;
             for (const [e] of busyWorks)
                 if (e.isConnected && isActor(e) && (e === el || e.contains(el)))
@@ -19371,8 +19390,8 @@ window.Sw.Sources["ui/base.js"] = "common/common.js";
          * @returns {?Promise<boolean>} The outcome to come, or null.
          */
         Running(el) {
-            el = el && el.E instanceof Element ? el.E : el;
-            if (!(el instanceof Element))
+            el = el && IsElement(el.E) ? el.E : el;
+            if (!IsElement(el))
                 return null;
             const box = el.closest("form, .sw-card, .sw-group, section, .sw-dialog, [role=dialog], [role=alertdialog]") || el;
             for (const [e, d] of busyWorks)
@@ -19890,8 +19909,8 @@ window.Sw.Sources["ui/base.js"] = "common/common.js";
         //  the key with it, so the page behind never gets it. Only modal dialogs (aria-modal): a popup list may keep the focus in its field
         const top = traps[traps.length - 1];
         const tgt = ev.target;
-        if (top && top.E.isConnected && ev.isTrusted && top.E.getAttribute("aria-modal") === "true" && tgt instanceof Node && !top.E.contains(tgt) &&
-            !(tgt instanceof Element && tgt.closest("[aria-modal='true']"))) {
+        if (top && top.E.isConnected && ev.isTrusted && top.E.getAttribute("aria-modal") === "true" && IsNode(tgt) && !top.E.contains(tgt) &&
+            !(IsElement(tgt) && tgt.closest("[aria-modal='true']"))) {
             ev.preventDefault();
             ev.stopPropagation();
             const ini = top.Initial && top.Initial.isConnected && top.E.contains(top.Initial) && Focus.IsTabbable(top.Initial) ? top.Initial : null;
@@ -19927,7 +19946,7 @@ window.Sw.Sources["ui/base.js"] = "common/common.js";
     let lastFocused = null;
     if (typeof document !== "undefined")
         document.addEventListener("focusin", ev => {
-            if (ev.target instanceof Element && ev.target !== document.body && !(traps.length && traps[traps.length - 1].E.contains(ev.target)))
+            if (IsElement(ev.target) && ev.target !== document.body && !(traps.length && traps[traps.length - 1].E.contains(ev.target)))
                 lastFocused = ev.target;
         }, true);
 
@@ -19956,7 +19975,7 @@ window.Sw.Sources["ui/base.js"] = "common/common.js";
         }, true));
         document.addEventListener("focusin", ev => {
             const t = ev.target;
-            if (!(t instanceof Element) || t === document.body)
+            if (!IsElement(t) || t === document.body)
                 return;
             lastE = t;
             chain = [];
@@ -19975,7 +19994,7 @@ window.Sw.Sources["ui/base.js"] = "common/common.js";
             if (!was || was !== userE || !gone(was) || !lostNow() || !Focus.CanTake() || !document.hasFocus())
                 return;
             //  (dialogs, menus and the shell's own parts place the focus themselves; a kept container too)
-            if (openModals().size || [was].concat(chain).some(p => p instanceof Element && p.matches(".sw-dialog, [aria-modal='true'], [role=dialog], [role=alertdialog], [role=menu], [role=listbox], [role=menubar], nav, .sw-popup, .sw-toasts, .sw-shell-nav, .sw-table, [role=grid], table")))
+            if (openModals().size || [was].concat(chain).some(p => IsElement(p) && p.matches(".sw-dialog, [aria-modal='true'], [role=dialog], [role=alertdialog], [role=menu], [role=listbox], [role=menubar], nav, .sw-popup, .sw-toasts, .sw-shell-nav, .sw-table, [role=grid], table")))
                 return;
             for (const k of focusKeeps)
                 if (k.isConnected && (k.contains(was) || chain.includes(k)))
@@ -20135,7 +20154,7 @@ window.Sw.Sources["ui/base.js"] = "common/common.js";
          */
         Keep(container, work, o) {
             optCheck("Sw.Focus.Keep", o);
-            const c = container && container.E instanceof Element ? container.E : container;
+            const c = container && IsElement(container.E) ? container.E : container;
             if (work !== undefined && work !== null) {
                 const h = Focus.Keep(c, null, o);
                 let p;
@@ -20152,7 +20171,7 @@ window.Sw.Sources["ui/base.js"] = "common/common.js";
                 p.then(end, end);
                 return p;
             }
-            if (!(c instanceof Element))
+            if (!IsElement(c))
                 return { Restore: () => false, Stop: () => { } };
             let last = null, info = null;
             const describe = a => {
@@ -20176,8 +20195,8 @@ window.Sw.Sources["ui/base.js"] = "common/common.js";
             };
             //  From is the place (a row's action button: its result belongs there), before where the focus is now (Ops R4-7: the
             //  focus sat on another row's result when a failed action of this row started, and stayed there)
-            const from = o && o.From && o.From.E instanceof Element ? o.From.E : (o && o.From);
-            if (from instanceof Element)
+            const from = o && o.From && IsElement(o.From.E) ? o.From.E : (o && o.From);
+            if (IsElement(from))
                 note(from);
             if (!last)
                 note(document.activeElement);
@@ -20568,7 +20587,7 @@ window.Sw.Sources["ui/base.js"] = "common/common.js";
             DevOptions('Sw.Keys.Add("' + combo + '")', o, KeysSchema);
             if (typeof fn !== "function")
                 DevWarn('Sw.Keys.Add("' + combo + '"): the handler is not a function; the key does nothing.', "keys-nofn:" + combo);
-            const scope = o.Scope && o.Scope.E instanceof Element ? o.Scope.E : (o.Scope instanceof Element ? o.Scope : null);
+            const scope = o.Scope && IsElement(o.Scope.E) ? o.Scope.E : (IsElement(o.Scope) ? o.Scope : null);
             const s = Object.assign(parseCombo(combo), { Combo: combo, Fn: fn, Title: o.Title || "", InInputs: !!o.InInputs, Global: !!o.Global, Scope: scope });
             if (scope && scopeLive(scope))
                 s.SeenLive = true;
@@ -21970,7 +21989,7 @@ window.Sw.Sources["ui/base.js"] = "common/common.js";
     const Reserve = {
         Line(e, o) {
             optCheck("Sw.Reserve.Line", o);
-            if (!(e instanceof Element))
+            if (!IsElement(e))
                 return e;
             o = o || {};
             e.classList.add("sw-reserve");
@@ -21985,7 +22004,7 @@ window.Sw.Sources["ui/base.js"] = "common/common.js";
             return e;
         },
         Show(e, on) {
-            if (!(e instanceof Element))
+            if (!IsElement(e))
                 return e;
             Reserve.Line(e);
             e.classList.toggle("sw-reserve-off", !on);
@@ -22001,15 +22020,15 @@ window.Sw.Sources["ui/base.js"] = "common/common.js";
             return s;
         },
         SetSizer(stack, sizer, sizerClass) {
-            if (!(stack instanceof Element))
+            if (!IsElement(stack))
                 return;
             stack.querySelectorAll(":scope > .sw-reserve-sizer").forEach(x => x.remove());
             const list = sizer === undefined || sizer === null ? [] : (Array.isArray(sizer) ? sizer : [sizer]);
             for (const x of list) {
                 if (x === null || x === undefined || x === "")
                     continue;
-                const z = x instanceof Node ? x : el("div", { text: String(x) });
-                if (!(z instanceof Element))
+                const z = IsNode(x) ? x : el("div", { text: String(x) });
+                if (!IsElement(z))
                     continue;
                 z.classList.add("sw-reserve-sizer");
                 if (sizerClass)
@@ -22043,7 +22062,7 @@ window.Sw.Sources["ui/base.js"] = "common/common.js";
         document.addEventListener("keydown", acted, true);
         document.addEventListener("submit", acted, true);
         document.addEventListener("input", ev => {
-            if (ev.isTrusted && ev.target instanceof Element)
+            if (ev.isTrusted && IsElement(ev.target))
                 last = { T: ev.timeStamp, E: ev.target };
         }, true);
         const nameOf = e => String(e.getAttribute("aria-label") || (e.labels && e.labels[0] && e.labels[0].textContent) || e.getAttribute("name") || e.getAttribute("placeholder") || e.tagName.toLowerCase()).trim().replace(/\s+/g, " ").slice(0, 40);
@@ -22087,6 +22106,8 @@ window.Sw.Sources["ui/base.js"] = "common/common.js";
     // ------------------------------------------------------------------ exports
 
     Object.assign(Sw, {
+        IsNode,
+        IsElement,
         el,
         clamp,
         snap,
@@ -22150,7 +22171,7 @@ window.Sw.Sources["ui/controls.js"] = "common/common.js";
 /**
  * @file ui/controls.js - SysWeaver UI library (Sw), part 2 of 7: input controls.
  *
- * Button, Group (a card with a header row), Segmented (segmented control), Toggle (switch), Slider, NumberBox, TextBox, Select (drop down, searchable for long lists),
+ * Button, Group (a card with a header row), Segmented (segmented control), SegmentedRange (a range of fixed steps), Toggle (switch), Slider, NumberBox, TextBox, Select (drop down, searchable for long lists),
  * ColorPicker, Badge, Chip, ProgressBar, Spinner, ButtonRow and CopyButton.
  * Needs ui/base.js. Select and ColorPicker open popups from ui/overlay.js (looked up when opened, so the load order of the two files
  * doesn't matter). Documentation: ui/README.md.
@@ -22232,7 +22253,7 @@ window.Sw.Sources["ui/controls.js"] = "common/common.js";
     const Schema = {
         Button: {
             Text: Str, Icon: Str, Title: Str, Label: Str, AriaLabel: Str, Small: "boolean", Block: "boolean",
-            Kind: { Type: Str, Check: v => /^(primary|accent|ghost|danger|danger-solid|error|secondary|link|success|ok|warning)$/.test(v) ? "" : '"' + v + '" is no kind (primary, accent, ghost, danger, danger-solid; default secondary).' },
+            Kind: { Type: Str, Check: v => /^(primary|accent|ghost|danger|danger-solid|error|secondary|link|success|ok|warning)$/.test(v) ? "" : '"' + v + '" is no kind (primary, accent, ghost, link, danger, danger-solid; default secondary).' },
             Pressable: "boolean", Pressed: "boolean", AutoToggle: "boolean", Repeat: "boolean", Disabled: "boolean|string", Class: Str,
             Type: Str, IconRight: "boolean", Menu: "array|function", MenuOptions: "object", Copy: "any", Done: "boolean|string",
             Shortcut: Str, OnClick: "function", Saves: "boolean", Leave: "boolean|string", Working: "boolean", Submit: "boolean", Hidden: "boolean",
@@ -22243,6 +22264,12 @@ window.Sw.Sources["ui/controls.js"] = "common/common.js";
         },
         Segmented: Object.assign({ Items: "array", Options: "array", Value: "any", Label: Str, AriaLabel: Str, Class: Str, Small: "boolean" }, ValueOpts, {
             $Check: o => [o.Items && o.Options ? "Items and Options are the same option (Options is the alias): pass one." : "", notAmong(o.Items || o.Options, o.Value)],
+        }),
+        SegmentedRange: Object.assign({ Items: "array", Options: "array", Value: "object", Label: Str, AriaLabel: Str, MinLabel: Str, MaxLabel: Str, Class: Str, Small: "boolean" }, ValueOpts, {
+            $Check: o => [
+                o.Items && o.Options ? "Items and Options are the same option (Options is the alias): pass one." : "",
+                o.Value && (o.Items || o.Options) ? notAmong(o.Items || o.Options, o.Value.Min) || notAmong(o.Items || o.Options, o.Value.Max) : "",
+            ],
         }),
         Toggle: Object.assign({ Label: Str, Value: "boolean" }, ValueOpts),
         RadioGroup: Object.assign({ Items: "array", Options: "array", Value: "any", Label: LabelCollide, AriaLabel: Str, Inline: "boolean", Class: Str }, ValueOpts, {
@@ -22360,7 +22387,7 @@ window.Sw.Sources["ui/controls.js"] = "common/common.js";
      * @returns {number} The time, 0 when the user changed nothing there.
      */
     function userAt(root) {
-        root = root && root.E instanceof Element ? root.E : root;
+        root = root && Sw.IsElement(root.E) ? root.E : root;
         for (let i = userEdits.length - 1; i >= 0; --i) {
             const x = userEdits[i];
             if (!root || root === x.E || (root.contains && root.contains(x.E)))
@@ -22529,7 +22556,7 @@ window.Sw.Sources["ui/controls.js"] = "common/common.js";
     function codeSet(t, v, opt) {
         const given = opt && typeof opt === "object" && typeof opt.User === "boolean" ? opt.User : null;
         const user = given !== null ? given : !!(Sw.Work && typeof Sw.Work.InUser === "function" && Sw.Work.InUser());
-        if (!user || !(t.E instanceof Element) || !t.E.isConnected || (given === null && t.E.closest(NoDirtySel)) || sameValue(v, t.Base))
+        if (!user || !Sw.IsElement(t.E) || !t.E.isConnected || (given === null && t.E.closest(NoDirtySel)) || sameValue(v, t.Base))
             return false;
         queueMicrotask(() => {
             if (!t.Destroyed && t.E)
@@ -23022,7 +23049,8 @@ window.Sw.Sources["ui/controls.js"] = "common/common.js";
      * A button.
      * Options: Text, Icon (an Sw.Icons name, a SysWeaver icon class like "IconReload", or an icon url), Title (tooltip),
      * Label (the accessible name, say which item it acts on when there are several alike, ex: "Copy the url of Fire"),
-     * Kind ("primary": the one main action | "accent" | "ghost": toolbars | "danger": outline | "danger-solid"; default: secondary), Small, Block (full width), Pressable (toggle button, aria-pressed), Pressed,
+     * Kind ("primary": the one main action | "accent" | "ghost": toolbars | "link": a text link that acts, ex: "Open Problems" in a card head
+     * (UX guide LST-8) | "danger": outline | "danger-solid"; default: secondary), Small, Block (full width), Pressable (toggle button, aria-pressed), Pressed,
      * AutoToggle (default true: a Pressable button flips on click; false = call SetPressed yourself), Repeat (repeat OnClick while held;
      * a click without a press, from assistive technology, acts once), Disabled (true, or the reason: "Select a row first"), Class,
      * Type (the html button type, default "button"), IconRight (the icon after the text), Menu (items or fn(button, event) -> items: a
@@ -23675,6 +23703,233 @@ window.Sw.Sources["ui/controls.js"] = "common/common.js";
         }
     }
 
+    // ------------------------------------------------------------------ segmented range
+
+    /**
+     * A segmented range: a span of a few fixed steps shown side by side (sizes "1 2 4 8 16", levels): the chosen steps from the smallest
+     * to the largest form a band with a grip at each end. It looks like a segmented control (Sw.Segmented), so a range and a single
+     * choice of the same steps sit well together.
+     * Options: Items ([{Value, Text, Title}], in order), Value ({ Min, Max }: two item values, default the whole range), AriaLabel (the
+     *   accessible name of the group), MinLabel / MaxLabel (the names of the two grips, default "Smallest" / "Largest"), Class, Small,
+     *   OnChange({ Min, Max }), Validate(value), Dirty, Disabled.
+     * Pointer: a press on a step moves the nearer end there (a step outside the band moves the end on its side) and a drag carries that
+     *   end along; the grips drag their end. The ends may meet (one step) but not cross.
+     * Keyboard: each grip is a slider (role slider, aria-valuetext): Left / Down and Right / Up move it one step, Home / End to the first /
+     *   last step it may take.
+     * Properties: E (div.sw-segrange), Buttons (the two grips), Items.
+     * Methods: Get() ({ Min, Max }), Set(value, silent), SetDisabled(bool, reason), and the common methods (Focus, SetLabel, SetError,
+     *   Validate, Destroy, Locked).
+     */
+    class SegmentedRange {
+        /**
+         * @param {object} [o] Options (see the class description).
+         */
+        constructor(o) {
+            const t = this;
+            o = o || {};
+            t.O = o;
+            t.Items = canonItems(o.Items || o.Options, "Text");
+            const n = Math.max(1, t.Items.length);
+            t.E = el("div.sw-segrange", {
+                class: [o.Small ? "sw-small" : "", o.Class || ""].join(" ").trim() || null,
+                attrs: { role: "group", "aria-label": o.AriaLabel || o.Label || null },
+            });
+            t.E.style.setProperty("--sw-segrange-n", String(n));
+            //  The band behind the steps (grid columns Lo .. Hi), the steps, the grips at the ends of the band
+            t.Band = el("div.sw-segrange-band", { attrs: { "aria-hidden": "true" } });
+            t.Cells = t.Items.map((it, i) => el("div.sw-segrange-item", {
+                title: it.Title || null, attrs: { "aria-hidden": "true" }, style: { gridColumn: String(i + 1) },
+            }, el("span", { text: it.Text || String(it.Value) })));
+            const grip = (end, label) => el("span.sw-segrange-grip.sw-segrange-" + end, {
+                tabIndex: 0, attrs: { role: "slider", "aria-label": label, "aria-orientation": "horizontal" },
+            });
+            t.Buttons = [
+                grip("min", o.MinLabel || _TF("Smallest", "Accessible name of the grip at the lower end of a range of steps (ex: the smallest width)")),
+                grip("max", o.MaxLabel || _TF("Largest", "Accessible name of the grip at the upper end of a range of steps (ex: the largest width)")),
+            ];
+            t.E.append(t.Band, ...t.Cells, ...t.Buttons);
+            t.Lo = 0;
+            t.Hi = n - 1;
+            t.Buttons.forEach((g, end) => g.addEventListener("keydown", e => t.Key(e, end)));
+            t.E.addEventListener("pointerdown", e => t.Press(e));
+            t.Set(o.Value !== undefined ? o.Value : null, true);
+            applyDisabled(t, o);
+            ctlInit(t, "Sw.SegmentedRange", Schema.SegmentedRange, true);
+        }
+
+        /**
+         * The chosen range.
+         * @returns {{Min: *, Max: *}} The values of the smallest and the largest chosen step (null without items).
+         */
+        Get() {
+            const t = this;
+            return t.Items.length ? { Min: t.Items[t.Lo].Value, Max: t.Items[t.Hi].Value } : { Min: null, Max: null };
+        }
+
+        /**
+         * Choose a range.
+         * @param {{Min: *, Max: *}|null} v The values of the ends (a value that is no item: the first / last step; Min above Max: swapped).
+         * @param {boolean|object} [silent] Don't call OnChange (or { Silent, User }).
+         */
+        Set(v, silent) {
+            const t = this;
+            const n = t.Items.length;
+            let lo = v && n ? t.Items.findIndex(it => it.Value === v.Min) : -1;
+            let hi = v && n ? t.Items.findIndex(it => it.Value === v.Max) : -1;
+            lo = lo < 0 ? 0 : lo;
+            hi = hi < 0 ? Math.max(0, n - 1) : hi;
+            if (lo > hi)
+                [lo, hi] = [hi, lo];
+            const value = n ? { Min: t.Items[lo].Value, Max: t.Items[hi].Value } : { Min: null, Max: null };
+            if (!t.InUser && !codeSet(t, value, silent))
+                setBase(t, value);
+            const changed = lo !== t.Lo || hi !== t.Hi;
+            t.Lo = lo;
+            t.Hi = hi;
+            t.Draw();
+            if (t.Error)
+                t.Validate();
+            if (changed && !silentOf(silent) && t.O.OnChange)
+                t.O.OnChange(t.Get());
+        }
+
+        /** Show the range: the band, the chosen steps, the grips and their slider values. */
+        Draw() {
+            const t = this;
+            t.Band.style.gridColumn = (t.Lo + 1) + " / " + (t.Hi + 2);
+            t.Cells.forEach((c, i) => c.classList.toggle("sw-on", i >= t.Lo && i <= t.Hi));
+            const text = i => t.Items[i] ? (t.Items[i].Title || t.Items[i].Text || String(t.Items[i].Value)) : "";
+            const [gMin, gMax] = t.Buttons;
+            gMin.style.gridColumn = String(t.Lo + 1);
+            gMax.style.gridColumn = String(t.Hi + 1);
+            //  (each grip can go from the first step to the other grip)
+            const attrs = (g, now, min, max) => {
+                g.setAttribute("aria-valuenow", String(now + 1));
+                g.setAttribute("aria-valuemin", String(min + 1));
+                g.setAttribute("aria-valuemax", String(max + 1));
+                g.setAttribute("aria-valuetext", text(now));
+            };
+            attrs(gMin, t.Lo, 0, t.Hi);
+            attrs(gMax, t.Hi, t.Lo, Math.max(0, t.Items.length - 1));
+        }
+
+        /**
+         * Move one end to a step as the user did (OnChange, the dirty state); the ends don't cross.
+         * @param {number} end 0: the lower end, 1: the upper end.
+         * @param {number} i The step.
+         */
+        MoveEnd(end, i) {
+            const t = this;
+            const lo = end === 0 ? Math.max(0, Math.min(i, t.Hi)) : t.Lo;
+            const hi = end === 1 ? Math.min(t.Items.length - 1, Math.max(i, t.Lo)) : t.Hi;
+            if (lo !== t.Lo || hi !== t.Hi)
+                t.Pick({ Min: t.Items[lo].Value, Max: t.Items[hi].Value });
+        }
+
+        /**
+         * The keys of a grip.
+         * @param {KeyboardEvent} e The key.
+         * @param {number} end 0: the lower grip, 1: the upper grip.
+         */
+        Key(e, end) {
+            const t = this;
+            const cur = end === 0 ? t.Lo : t.Hi;
+            const steps = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -1, PageUp: 1 };
+            let i;
+            if (e.key in steps)
+                i = cur + steps[e.key];
+            else if (e.key === "Home")
+                i = end === 0 ? 0 : t.Lo;
+            else if (e.key === "End")
+                i = end === 0 ? t.Hi : t.Items.length - 1;
+            else
+                return;
+            e.preventDefault();
+            if (t.Disabled) {
+                Sw.Disabled.Reject(t.Buttons[end], e);
+                return;
+            }
+            t.MoveEnd(end, i);
+        }
+
+        /**
+         * The step under a horizontal position.
+         * @param {number} x The client x.
+         * @returns {number} The step (the nearest at the sides).
+         */
+        StepAt(x) {
+            const t = this;
+            let best = 0;
+            let dist = Infinity;
+            t.Cells.forEach((c, i) => {
+                const r = c.getBoundingClientRect();
+                const d = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
+                if (d < dist) {
+                    dist = d;
+                    best = i;
+                }
+            });
+            return best;
+        }
+
+        /**
+         * A press: move the end of a grip (or the nearer end) to the step and drag it while the pointer moves.
+         * @param {PointerEvent} e The press.
+         */
+        Press(e) {
+            const t = this;
+            if (e.button !== 0 || Sw.ModifierClick(e) || !t.Items.length)
+                return;
+            if (t.Disabled) {
+                Sw.Disabled.Reject(t.Buttons[0], e);
+                return;
+            }
+            const i = t.StepAt(e.clientX);
+            const g = e.target.closest && e.target.closest(".sw-segrange-grip");
+            //  (a grip moves its end; a step left of the band the lower end, right of it the upper end, inside it the nearer end)
+            const end = g ? t.Buttons.indexOf(g) : i < t.Lo ? 0 : i > t.Hi ? 1 : (i - t.Lo <= t.Hi - i ? 0 : 1);
+            e.preventDefault();
+            t.Buttons[end].focus();
+            t.MoveEnd(end, i);
+            t.E.classList.add("sw-dragging");
+            try {
+                t.E.setPointerCapture(e.pointerId);
+            }
+            catch {
+                //  (the pointer is gone already)
+            }
+            const move = ev => {
+                if (!t.IsLocked && !t.Disabled)
+                    t.MoveEnd(end, t.StepAt(ev.clientX));
+            };
+            const done = () => {
+                t.E.classList.remove("sw-dragging");
+                t.E.removeEventListener("pointermove", move);
+                t.E.removeEventListener("pointerup", done);
+                t.E.removeEventListener("pointercancel", done);
+            };
+            t.E.addEventListener("pointermove", move);
+            t.E.addEventListener("pointerup", done);
+            t.E.addEventListener("pointercancel", done);
+        }
+
+        /**
+         * Enable or disable (aria-disabled grips: they stay focusable and say why, INP-12).
+         * @param {boolean} d Disabled.
+         * @param {string} [reason] Why (the tool tip while disabled).
+         */
+        SetDisabled(d, reason) {
+            const t = this;
+            t.Disabled = !!d;
+            t.E.classList.toggle("sw-disabled", t.Disabled);
+            if (t.Disabled)
+                t.E.setAttribute("aria-disabled", "true");
+            else
+                t.E.removeAttribute("aria-disabled");
+            t.Buttons.forEach(b => Sw.Disabled.Set(b, t.Disabled, t.Disabled ? reason : undefined));
+        }
+    }
+
     // ------------------------------------------------------------------ radio group
 
     /**
@@ -23713,7 +23968,7 @@ window.Sw.Sources["ui/controls.js"] = "common/common.js";
                 const hint = it.Hint ? el("div.sw-radio-hint", { id: uid("sw-radio-h"), text: it.Hint }) : null;
                 if (hint)
                     input.setAttribute("aria-describedby", hint.id);
-                const content = it.Content ? (it.Content instanceof Node ? it.Content : it.Content.E) : null;
+                const content = it.Content ? (Sw.IsNode(it.Content) ? it.Content : it.Content.E) : null;
                 const lab = el("label.sw-radio-label", { title: it.Title || null, attrs: { for: input.id } }, input, el("span.sw-radio-text", { text: it.Text || "" }));
                 const box = content ? el("div.sw-radio-content", null, content) : null;
                 const row = el("div.sw-radio-item", null, el("div.sw-radio-line", null, lab, box), hint);
@@ -24875,12 +25130,12 @@ window.Sw.Sources["ui/controls.js"] = "common/common.js";
             const t = this;
             o = o || {};
             t.Control = o.Control;
-            const comp = o.Control && !(o.Control instanceof Node) ? o.Control : null;
+            const comp = o.Control && !Sw.IsNode(o.Control) ? o.Control : null;
             const c = (comp ? (comp.Input || comp.Button || comp.E) : o.Control) || el("span");
             //  A component's E may wrap the labelled part (ex: a TextBox): the whole E goes in the field
             const f = fieldOf(c, o, comp && comp.E && comp.E.contains(c) ? comp.E : c);
             //  Required: the marker after the label and aria-required on the control (FRM-2)
-            if (o.Required && c instanceof Element)
+            if (o.Required && Sw.IsElement(c))
                 c.setAttribute("aria-required", "true");
             t.E = f.E;
             t.LabelE = f.LabelE;
@@ -26472,7 +26727,7 @@ window.Sw.Sources["ui/controls.js"] = "common/common.js";
      */
     function Badge(text, kind, title) {
         //  also Sw.Badge({ Text, Kind, Title }) (the options form of every other component); Kind "danger" = "error"
-        if (text && typeof text === "object" && !(text instanceof Node)) {
+        if (text && typeof text === "object" && !Sw.IsNode(text)) {
             kind = text.Kind;
             title = text.Title;
             text = text.Text;
@@ -26789,14 +27044,14 @@ window.Sw.Sources["ui/controls.js"] = "common/common.js";
     function focusOf(t) {
         if (t.Input)
             return t.Input;
-        if (t.Button instanceof Element)
+        if (Sw.IsElement(t.Button))
             return t.Button;
         if (t.Buttons)
             return t.Buttons.find(b => b.tabIndex === 0 && !b.disabled) || t.Buttons.find(b => !b.disabled) || null;
-        if (t.Control && !(t.Control instanceof Element) && t.Control !== t)
+        if (t.Control && !Sw.IsElement(t.Control) && t.Control !== t)
             return focusOf(t.Control);
-        const e = t.Control instanceof Element ? t.Control : t.E;
-        if (!(e instanceof Element))
+        const e = Sw.IsElement(t.Control) ? t.Control : t.E;
+        if (!Sw.IsElement(e))
             return null;
         return e.matches(FocusSel) ? e : e.querySelector(FocusSel);
     }
@@ -26895,7 +27150,7 @@ window.Sw.Sources["ui/controls.js"] = "common/common.js";
      * @param {object} t The control.
      */
     function lockGuard(t) {
-        if (t.LockGuard || !(t.E instanceof Element))
+        if (t.LockGuard || !Sw.IsElement(t.E))
             return;
         t.LockGuard = true;
         const root = t.E;
@@ -26946,7 +27201,7 @@ window.Sw.Sources["ui/controls.js"] = "common/common.js";
         t.IsLocked = on;
         lockGuard(t);
         const root = t.E;
-        if (root instanceof Element) {
+        if (Sw.IsElement(root)) {
             root.toggleAttribute("data-sw-locked", on);
             root.classList.toggle("sw-locked", on);
         }
@@ -26964,7 +27219,7 @@ window.Sw.Sources["ui/controls.js"] = "common/common.js";
         }
         const f = i || focusOf(t);
         const ariaTarget = t.Buttons ? t.E : f;
-        if (ariaTarget instanceof Element && !isTextField(ariaTarget) && /^(switch|slider|radiogroup|checkbox|spinbutton|combobox|listbox)$/.test(ariaTarget.getAttribute("role") || "")) {
+        if (Sw.IsElement(ariaTarget) && !isTextField(ariaTarget) && /^(switch|slider|radiogroup|checkbox|spinbutton|combobox|listbox)$/.test(ariaTarget.getAttribute("role") || "")) {
             if (on)
                 ariaTarget.setAttribute("aria-readonly", "true");
             else
@@ -27032,7 +27287,7 @@ window.Sw.Sources["ui/controls.js"] = "common/common.js";
      * @param {boolean} [valued] A value control (sets E.SwControl).
      */
     function ctlInit(t, where, schema, valued) {
-        if (valued && t.E instanceof Element && !t.E.SwControl)
+        if (valued && Sw.IsElement(t.E) && !t.E.SwControl)
             t.E.SwControl = t;
         //  (the options as the page gave them: aliases are normalized after the check)
         const given = t.OGiven || t.O;
@@ -27117,7 +27372,7 @@ window.Sw.Sources["ui/controls.js"] = "common/common.js";
             }
             //  a radio group / progress bar is named on its root, an input / button on itself
             const target = t.Buttons || !focusOf(t) ? t.E : focusOf(t);
-            if (!(target instanceof Element))
+            if (!Sw.IsElement(target))
                 return;
             if (text)
                 target.setAttribute("aria-label", text);
@@ -27131,7 +27386,7 @@ window.Sw.Sources["ui/controls.js"] = "common/common.js";
         SetError(text) {
             const t = this;
             const target = t.Buttons ? t.E : (focusOf(t) || t.E);
-            if (target instanceof Element)
+            if (Sw.IsElement(target))
                 showError(t, target, text);
         },
         /**
@@ -27168,14 +27423,14 @@ window.Sw.Sources["ui/controls.js"] = "common/common.js";
             }
             if (t.ErrorE)
                 (t.ErrorE.parentElement && t.ErrorE.parentElement.classList.contains("sw-text-error-slot") ? t.ErrorE.parentElement : t.ErrorE).remove();
-            if (t.E instanceof Element)
+            if (Sw.IsElement(t.E))
                 t.E.remove();
         },
     };
 
     /** The components that get the common methods: controls all of them (a value control also SetError / Validate), displays fewer. */
     const CommonOf = [
-        [[Button, Segmented, RadioGroup, TimeZoneSelect, Toggle, Slider, NumberBox, Field, TextBox, Select, ColorPicker, Chip], ["Focus", "SetLabel", "SetError", "Validate", "Destroy", "Locked", "toString"]],
+        [[Button, Segmented, SegmentedRange, RadioGroup, TimeZoneSelect, Toggle, Slider, NumberBox, Field, TextBox, Select, ColorPicker, Chip], ["Focus", "SetLabel", "SetError", "Validate", "Destroy", "Locked", "toString"]],
         [[ProgressBar], ["SetLabel", "Destroy", "toString"]],
         [[Group, Spinner], ["Destroy", "toString"]],
     ];
@@ -27211,7 +27466,7 @@ window.Sw.Sources["ui/controls.js"] = "common/common.js";
     Segmented.prototype.ChangeArgs = function (v) {
         return [v, this.Items.find(it => it.Value === v)];
     };
-    for (const cls of [Segmented, RadioGroup, Toggle, Select, TextBox, NumberBox])
+    for (const cls of [Segmented, SegmentedRange, RadioGroup, Toggle, Select, TextBox, NumberBox])
         for (const name of Object.keys(DirtyMethods))
             if (typeof cls.prototype[name] !== "function")
                 Object.defineProperty(cls.prototype, name, { value: DirtyMethods[name], writable: true, configurable: true });
@@ -27250,8 +27505,8 @@ window.Sw.Sources["ui/controls.js"] = "common/common.js";
                 list.push(x);
                 return;
             }
-            const e = x.E instanceof Element ? x.E : x;
-            if (!(e instanceof Element))
+            const e = Sw.IsElement(x.E) ? x.E : x;
+            if (!Sw.IsElement(e))
                 return;
             if (e.SwControl && typeof e.SwControl.Locked === "function")
                 list.push(e.SwControl);
@@ -27284,6 +27539,7 @@ window.Sw.Sources["ui/controls.js"] = "common/common.js";
         ButtonRow,
         Group,
         Segmented,
+        SegmentedRange,
         RadioGroup,
         TimeZoneSelect,
         TimeZone,
@@ -27346,6 +27602,7 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
  *  - Sw.ServerBlock: the dialog shown while the server is paused / restarting / shut down / unreachable (movable, closable; no reload button)
  *  - Sw.FullScreen: full screen helpers (the old FullScreen and Ew.Fullscreen)
  *  - Sw.Overlay: the "covers nothing" geometry check of fixed overlays (toasts, activity lines): developer warnings and Check()
+ *  - Pop-ups of framed pages: shown by the outermost same-origin window above the page (Sw.Popup.FrameHost, ui/README.md)
  * Needs ui/base.js and ui/controls.js. Documentation: ui/README.md.
  */
 
@@ -27365,10 +27622,61 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
     function anchorRect(anchor) {
         const vw = window.innerWidth, vh = window.innerHeight;
         if (anchor && anchor.getBoundingClientRect)
-            return anchor.getBoundingClientRect();
+            return toThisView(anchor.getBoundingClientRect(), viewOf(anchor));
         if (anchor && anchor.X !== undefined)
-            return { left: anchor.X, right: anchor.X, top: anchor.Y, bottom: anchor.Y, width: 0, height: 0 };
+            return toThisView({ left: anchor.X, right: anchor.X, top: anchor.Y, bottom: anchor.Y, width: 0, height: 0 }, anchor.View);
         return { left: vw / 2, right: vw / 2, top: vh / 2, bottom: vh / 2, width: 0, height: 0 };
+    }
+
+    /**
+     * The window whose viewport an anchor's coordinates are in: a point's View, an element's (or a range's) window; null = this one.
+     * @param {*} anchor The anchor.
+     * @returns {Window|null} The window.
+     */
+    function viewOf(anchor) {
+        try {
+            if (anchor.View)
+                return anchor.View;
+            const d = anchor.ownerDocument || (anchor.startContainer && anchor.startContainer.ownerDocument);
+            return d ? d.defaultView : null;
+        }
+        catch {
+            return null;
+        }
+    }
+
+    /**
+     * A rectangle in the viewport of a framed window (a frame of this page, at any depth) in the viewport of this window: the frames'
+     * positions, borders, padding and scale are added, step by step. A window that is not framed by this one keeps its rectangle.
+     * @param {{left: number, right: number, top: number, bottom: number}} r The rectangle.
+     * @param {Window|null} v Its window (null or this window: unchanged).
+     * @returns {{left: number, right: number, top: number, bottom: number, width: number, height: number}} The rectangle here.
+     */
+    function toThisView(r, v) {
+        if (!v || v === window)
+            return r;
+        let x0 = r.left, y0 = r.top, x1 = r.right, y1 = r.bottom;
+        try {
+            for (let w = v; w !== window; w = w.parent) {
+                const fe = w.frameElement;
+                if (!fe || w.parent === w)
+                    return r;
+                const fr = fe.getBoundingClientRect();
+                //  (a frame scaled by a css transform: its rectangle is scaled, its offsetWidth is not)
+                const s = fe.offsetWidth ? fr.width / fe.offsetWidth : 1;
+                const cs = fe.ownerDocument.defaultView.getComputedStyle(fe);
+                const ox = fr.left + (fe.clientLeft + (parseFloat(cs.paddingLeft) || 0)) * s;
+                const oy = fr.top + (fe.clientTop + (parseFloat(cs.paddingTop) || 0)) * s;
+                x0 = ox + x0 * s;
+                x1 = ox + x1 * s;
+                y0 = oy + y0 * s;
+                y1 = oy + y1 * s;
+            }
+        }
+        catch {
+            return r;
+        }
+        return { left: x0, top: y0, right: x1, bottom: y1, width: x1 - x0, height: y1 - y0 };
     }
 
     /**
@@ -27424,7 +27732,8 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
     function Track(anchor, box, o) {
         let target = anchor;
         let rel = null;
-        if (anchor instanceof MouseEvent) {
+        //  (a mouse event of any window: tested by shape, see Sw.IsNode)
+        if (anchor && typeof anchor.clientX === "number" && typeof anchor.preventDefault === "function" && Sw.IsElement(anchor.target)) {
             target = anchor.target;
             const r = target.getBoundingClientRect();
             if (anchor.isTrusted && r.width > 0 && r.height > 0)
@@ -27438,7 +27747,7 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
             }
             if (rel) {
                 const r = target.getBoundingClientRect();
-                Place(box, { X: r.left + rel[0] * r.width, Y: r.top + rel[1] * r.height }, o);
+                Place(box, { X: r.left + rel[0] * r.width, Y: r.top + rel[1] * r.height, View: viewOf(target) }, o);
             }
             else
                 Place(box, target, o);
@@ -28044,6 +28353,10 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
             const o = opts || {};
             if (!o._Menu)
                 checkOpts("Sw.Popup.Show", o);
+            //  a framed page: shown by the top window of this origin (see "Pop-ups of framed pages"); an own Host stays here
+            const ph = o.Host ? null : popupHost();
+            if (ph)
+                return ph.Api.Call(window, () => ph.Sw.Popup.Show(guestAnchor(anchor), guestContent(content), guestOpts(o, ph)));
             const layer = o.NoLayer ? null : el("div.sw-layer" + (o.Dim ? ".sw-dim" : ""));
             const box = el("div.sw-popup.sw-root", {
                 class: o.Class || null, tabIndex: -1,
@@ -28060,7 +28373,7 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
             //  outside layer covers the owner too, so a press on the owner closes the popup and does nothing else, POP-2) and closes
             //  with it (POP-5)
             const owner = o.Owner !== undefined ? resolveOwner(o.Owner) : ownerOf(anchor);
-            const p = { Layer: layer, Box: box, Closed: false, NoEscape: !!o.NoEscape, Owner: owner || null };
+            const p = { Layer: layer, Box: box, Closed: false, NoEscape: !!o.NoEscape, Owner: owner || null, From: curFrom };
             const z = ownerZ(owner);
             if (z) {
                 if (layer)
@@ -28128,19 +28441,25 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
             }
             return p;
         },
-        /** Close all popups and dialogs (from code: no close attempt, dirty or busy dialogs close too). */
-        CloseAll: () => stack.slice().reverse().forEach(p => p.Close()),
+        /** Close all popups and dialogs (from code: no close attempt, dirty or busy dialogs close too), also this page's in the top window. */
+        CloseAll: () => {
+            stack.slice().reverse().forEach(p => p.Close());
+            const ph = guestHost();
+            if (ph)
+                ph.Api.CloseFrom(window);
+        },
         /**
-         * Test if any popup or dialog is open.
+         * Test if any popup or dialog is open (here, or this page's in the top window).
          * @returns {boolean} True if open.
          */
-        IsOpen: () => stack.length > 0,
+        IsOpen: () => stack.length > 0 || guestCount() > 0,
         /**
          * The number of open pop-up levels (menus, submenus, popups, dialogs): this window's, plus in the top window those of the
-         * framed pages (they report it with the message "SwPopupDepth").
+         * framed pages (they report it with the message "SwPopupDepth", or are shown there), plus in a framed page those the top
+         * window shows for it.
          * @returns {number} The depth (0 = none).
          */
-        Depth: () => totalDepth(),
+        Depth: () => totalDepth() + guestCount(),
         /**
          * Call a function whenever the pop-up depth changes (the browser / phone Back closes the top pop-up first, UX-MOB-3: the app
          * shell keeps one history entry while the depth is above 0).
@@ -28167,6 +28486,9 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
                     top.Close();
                 return true;
             }
+            const ph = guestHost();
+            if (ph && ph.Api.CloseTop(window, kind || "back"))
+                return true;
             for (const [w, n] of frameDepth) {
                 if (n <= 0)
                     continue;
@@ -28353,6 +28675,989 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
         }
     }
 
+    // ------------------------------------------------------------------ pop-ups of framed pages in the top window
+
+    /*
+     * A framed page's pop-ups (Sw.Popup, Sw.Menu and its context menus, Sw.Dialog and the framework's dialogs built on it; its toasts
+     * while one of them is open, and the hints of its controls in them) are shown by the outermost window of the same origin above it
+     * that has the Sw UI library with its styles (the app shell, or the page that frames this one): their scrim and inert background
+     * cover that whole window, a dialog moves, resizes and maximizes in all of it, and a menu is never cut by the frame's edges.
+     * Every step up must be same origin (the walk stops at the first window that is not); a frame element with the attribute
+     * data-sw-local-popups keeps the pop-ups of its page, and of the frames inside it, in itself. Sw.Popup.Hosting = false keeps a
+     * page's pop-ups in the page; Sw.Popup.AcceptFrames = false in a page shows none of its frames' pop-ups.
+     * The page's code keeps using its own Sw: a call is passed to the top window (FrameHost.Call), the content nodes move into the top
+     * document and the callbacks run in the page. The top window:
+     *  - marks the page's pop-ups with the class of the page (sw-guest-<n>) and adds the page's own style sheets (those the top window
+     *    doesn't load itself) scoped to them, so the content looks as it does in the page;
+     *  - resolves relative urls in them against the page, and a plain link in them navigates the page, not the top window;
+     *  - closes them when the page goes away (navigation, reload, the frame removed);
+     *  - records the requests the page sends for a dialog's work (the honest Cancel, trackJobRequests).
+     * The page's document answers activeElement, hasFocus(), getElementById(), querySelector() and querySelectorAll() for its pop-ups
+     * too, so page code that looks for its dialog's fields in the document keeps working. Listeners on the page's document or window
+     * don't get the events of its pop-ups (they happen in the top document): listen on the content's elements.
+     */
+
+    /** The version of the contract between a framed page and the window that shows its pop-ups (both run this file). */
+    const HostVersion = 1;
+
+    /** @type {Window|null} Host: the framed page whose call is being shown now (FrameHost.Call); the entries it creates get From. */
+    let curFrom = null;
+
+    /** @type {Map<Window, object>} Host: the framed pages that show pop-ups here: { Class, Sheets, Observer, Later, Timer, Gone }. */
+    const guests = new Map();
+
+    /** @type {number} Host: the number of the last guest class. */
+    let guestSeq = 0;
+
+    /** @type {boolean} Host: the Sw UI styles are loaded here. */
+    let hostStyled = false;
+
+    /** The url attributes resolved against the framed page (guestUrls). */
+    const UrlAttrs = ["src", "href", "srcset", "poster", "action", "formaction", "data"];
+
+    /** Grouping rules whose inner rules are scoped one by one (guestCss). */
+    const GroupRules = /^(CSSMediaRule|CSSSupportsRule|CSSContainerRule|CSSLayerBlockRule|CSSStartingStyleRule)$/;
+
+    /**
+     * Host: test if this window has the Sw UI styles: a page may load sw/ui.js without sw/ui.css (its own UI), it can't show another
+     * page's pop-ups.
+     * @returns {boolean} True when styled.
+     */
+    function isHostStyled() {
+        if (hostStyled)
+            return true;
+        const p = document.createElement("div");
+        p.className = "sw-popup";
+        p.style.visibility = "hidden";
+        p.setAttribute("aria-hidden", "true");
+        //  (on the root element, not the body: the body's observer of an open modal doesn't see it)
+        document.documentElement.append(p);
+        try {
+            hostStyled = getComputedStyle(p).position === "fixed";
+        }
+        finally {
+            p.remove();
+        }
+        return hostStyled;
+    }
+
+    /**
+     * Host: the entries of the open pop-ups of a framed page.
+     * @param {Window} win The page's window.
+     * @returns {Array<object>} The entries, bottom first.
+     */
+    function entriesFrom(win) {
+        return stack.filter(p => p.From === win && !p.Closed);
+    }
+
+    /**
+     * Host: start showing pop-ups of a framed page (once per page): its class, its style sheets (kept in step with its head), the end
+     * when it goes away, the requests of its dialogs' work.
+     * @param {Window} win The page's window.
+     * @returns {object} The guest.
+     */
+    function attachGuest(win) {
+        let g = guests.get(win);
+        if (g)
+            return g;
+        g = { Class: "sw-guest-" + (++guestSeq), Sheets: [], Observer: null, Later: 0, Timer: 0, Gone: null };
+        guests.set(win, g);
+        syncGuestCss(win, g);
+        try {
+            const d = win.document;
+            //  style sheets and style elements the page adds or changes later (a theme, an editor that loads its styles)
+            g.Observer = new MutationObserver(() => {
+                if (!g.Later)
+                    g.Later = setTimeout(() => {
+                        g.Later = 0;
+                        if (guests.get(win) === g)
+                            syncGuestCss(win, g);
+                    }, 50);
+            });
+            g.Observer.observe(d.head || d.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["href", "media", "disabled"] });
+        }
+        catch {
+        }
+        g.Gone = () => detachGuest(win);
+        try {
+            win.addEventListener("pagehide", g.Gone);
+        }
+        catch {
+        }
+        trackJobRequests(win);
+        return g;
+    }
+
+    /**
+     * Host: while a framed page has pop-ups here, check every second that it is still there (a frame removed without a pagehide).
+     * @param {Window} win The page's window.
+     * @param {object} g The guest.
+     */
+    function watchGuest(win, g) {
+        if (g.Timer)
+            return;
+        g.Timer = setInterval(() => {
+            let gone = true;
+            try {
+                gone = win.closed || !win.document;
+            }
+            catch {
+            }
+            if (gone)
+                detachGuest(win);
+            else if (!entriesFrom(win).length) {
+                clearInterval(g.Timer);
+                g.Timer = 0;
+            }
+        }, 1000);
+    }
+
+    /**
+     * Host: a framed page went away: its pop-ups close (from code: no close attempt, there is no page left to keep them for), its
+     * style sheets go after their exit transitions.
+     * @param {Window} win The page's window.
+     */
+    function detachGuest(win) {
+        const g = guests.get(win);
+        if (!g)
+            return;
+        guests.delete(win);
+        clearInterval(g.Timer);
+        clearTimeout(g.Later);
+        if (g.Observer)
+            g.Observer.disconnect();
+        try {
+            win.removeEventListener("pagehide", g.Gone);
+        }
+        catch {
+        }
+        for (const p of stack.slice().reverse())
+            if (p.From === win && !p.Closed)
+                try {
+                    p.Close();
+                }
+                catch (x) {
+                    console.error(x);
+                }
+        setTimeout(() => setGuestSheets(g, []), 1000);
+    }
+
+    /**
+     * Host: copy the style sheets of a framed page that this window doesn't load (same url) as constructed sheets scoped to the page's
+     * pop-ups; unchanged sheets are kept.
+     * @param {Window} win The page's window.
+     * @param {object} g The guest.
+     */
+    function syncGuestCss(win, g) {
+        let parts;
+        try {
+            parts = guestCss(win.document, g.Class);
+        }
+        catch (x) {
+            console.error(x);
+            return;
+        }
+        const next = parts.map(pt => {
+            const old = g.Sheets.find(s => s.Base === pt.Base && s.Text === pt.Text);
+            if (old)
+                return old;
+            //  (the base url of the page's sheet: its relative urls, ex: background images, stay right)
+            const sheet = new CSSStyleSheet({ baseURL: pt.Base });
+            try {
+                sheet.replaceSync(pt.Text);
+            }
+            catch (x) {
+                console.error(x);
+            }
+            return { Base: pt.Base, Text: pt.Text, Sheet: sheet };
+        });
+        setGuestSheets(g, next);
+    }
+
+    /**
+     * Host: replace a guest's constructed sheets in this document (the sheets of other guests and of the page stay).
+     * @param {object} g The guest.
+     * @param {Array<{Sheet: CSSStyleSheet}>} next The new sheets.
+     */
+    function setGuestSheets(g, next) {
+        const old = new Set(g.Sheets.map(s => s.Sheet));
+        g.Sheets = next;
+        try {
+            const keep = Array.from(document.adoptedStyleSheets || []).filter(s => !old.has(s));
+            document.adoptedStyleSheets = keep.concat(next.map(s => s.Sheet));
+        }
+        catch {
+        }
+    }
+
+    /**
+     * Host: the style sheets of a framed page that this window doesn't load, as css texts scoped to the page's pop-ups: every style
+     * rule's selectors match only in them (scopeSelectors), the custom properties of the page's :root / html rules are set on them,
+     * relative urls are resolved against the sheet, imports become sheets of their own (before the sheet that imports them).
+     * @param {Document} doc The page's document.
+     * @param {string} cls The guest class.
+     * @returns {Array<{Base: string, Text: string}>} The sheets in cascade order.
+     */
+    function guestCss(doc, cls) {
+        const own = new Set();
+        for (const s of document.styleSheets)
+            if (s.href)
+                own.add(s.href);
+        const out = [];
+        const add = sheet => {
+            if (!sheet || sheet.disabled || (sheet.href && own.has(sheet.href)))
+                return;
+            let rules;
+            try {
+                rules = sheet.cssRules;
+            }
+            catch {
+                //  (a sheet of another origin can't be read)
+                return;
+            }
+            for (const r of rules)
+                if (ruleKind(r) === "CSSImportRule")
+                    add(r.styleSheet);
+            const base = sheet.href || doc.baseURI;
+            let text = scopedRules(rules, cls, base);
+            if (!text)
+                return;
+            const m = sheet.media && sheet.media.mediaText;
+            if (m && m !== "all")
+                text = "@media " + m + " {\n" + text + "}\n";
+            out.push({ Base: base, Text: text });
+        };
+        for (const s of doc.styleSheets)
+            add(s);
+        for (const s of doc.adoptedStyleSheets || [])
+            add(s);
+        return out;
+    }
+
+    /**
+     * The kind of a css rule of any window (its interface name, ex: "CSSStyleRule").
+     * @param {CSSRule} r The rule.
+     * @returns {string} The name.
+     */
+    function ruleKind(r) {
+        return (r && r.constructor && r.constructor.name) || "";
+    }
+
+    /**
+     * The css text of a framed page's rules scoped to its pop-ups (see guestCss): style rules get scoped selectors, grouping rules
+     * (media, supports ...) are scoped inside, the rules of the whole document (fonts, keyframes ...) stay as they are.
+     * @param {CSSRuleList} rules The rules.
+     * @param {string} cls The guest class.
+     * @param {string} base The base url of the sheet.
+     * @returns {string} The text.
+     */
+    function scopedRules(rules, cls, base) {
+        let s = "";
+        for (const r of rules) {
+            const k = ruleKind(r);
+            if (k === "CSSImportRule")
+                continue;
+            if (k === "CSSStyleRule") {
+                //  the page's own variables (:root { --x }) on its pop-ups; the other properties of the page's root are not theirs
+                if (/^\s*(?::root|html)\s*(?:,\s*(?::root|html)\s*)*$/i.test(r.selectorText)) {
+                    let d = "";
+                    const st = r.style;
+                    for (let i = 0; i < st.length; ++i) {
+                        const n = st[i];
+                        if (n.startsWith("--"))
+                            d += n + ":" + st.getPropertyValue(n) + (st.getPropertyPriority(n) ? " !important" : "") + ";";
+                    }
+                    if (d)
+                        s += cssUrls(":where(." + cls + "){" + d + "}", base) + "\n";
+                    continue;
+                }
+                const t = r.cssText;
+                s += scopeSelectors(r.selectorText, cls) + cssUrls(t.substring(t.indexOf("{", r.selectorText.length - 1)), base) + "\n";
+                continue;
+            }
+            if (GroupRules.test(k) && r.cssRules) {
+                const inner = scopedRules(r.cssRules, cls, base);
+                if (inner)
+                    s += r.cssText.substring(0, r.cssText.indexOf("{")) + "{\n" + inner + "}\n";
+                continue;
+            }
+            s += cssUrls(r.cssText, base) + "\n";
+        }
+        return s;
+    }
+
+    /**
+     * Scope a selector list to a guest's pop-ups: the subject of each selector (its last compound, before a pseudo-element) gets
+     * ":where(.<cls>, .<cls> *)", so it matches a pop-up box itself and the elements in it, its ancestors may be anywhere (a rule like
+     * "html .x" or "body.dark .x" still works), and the specificity stays the page's.
+     * @param {string} list The selector list.
+     * @param {string} cls The guest class.
+     * @returns {string} The scoped list.
+     */
+    function scopeSelectors(list, cls) {
+        const w = ":where(." + cls + ", ." + cls + " *)";
+        return splitSelectors(list).map(sel => {
+            sel = sel.trim();
+            //  the subject compound starts after the last combinator outside brackets, parentheses and strings
+            let start = 0, depth = 0, q = "";
+            for (let i = 0; i < sel.length; ++i) {
+                const c = sel[i];
+                if (q) {
+                    if (c === "\\")
+                        ++i;
+                    else if (c === q)
+                        q = "";
+                }
+                else if (c === "\\")
+                    ++i;
+                else if (c === "\"" || c === "'")
+                    q = c;
+                else if (c === "(" || c === "[")
+                    ++depth;
+                else if (c === ")" || c === "]")
+                    --depth;
+                else if (depth === 0 && (c === " " || c === ">" || c === "+" || c === "~"))
+                    start = i + 1;
+            }
+            //  before its first pseudo-element (::before, the old :before ...)
+            let at = sel.length;
+            depth = 0;
+            for (let i = start; i < sel.length; ++i) {
+                const c = sel[i];
+                if (c === "\\")
+                    ++i;
+                else if (c === "(" || c === "[")
+                    ++depth;
+                else if (c === ")" || c === "]")
+                    --depth;
+                else if (depth === 0 && c === ":" && (sel[i + 1] === ":" || /^:(before|after|first-line|first-letter)(?![\w-])/i.test(sel.substring(i)))) {
+                    at = i;
+                    break;
+                }
+            }
+            return sel.substring(0, at) + w + sel.substring(at);
+        }).join(", ");
+    }
+
+    /**
+     * Split a selector list at its top level commas (not inside parentheses, brackets or strings).
+     * @param {string} list The list.
+     * @returns {Array<string>} The selectors.
+     */
+    function splitSelectors(list) {
+        const out = [];
+        let depth = 0, q = "", from = 0;
+        for (let i = 0; i < list.length; ++i) {
+            const c = list[i];
+            if (q) {
+                if (c === "\\")
+                    ++i;
+                else if (c === q)
+                    q = "";
+            }
+            else if (c === "\\")
+                ++i;
+            else if (c === "\"" || c === "'")
+                q = c;
+            else if (c === "(" || c === "[")
+                ++depth;
+            else if (c === ")" || c === "]")
+                --depth;
+            else if (c === "," && depth === 0) {
+                out.push(list.substring(from, i));
+                from = i + 1;
+            }
+        }
+        out.push(list.substring(from));
+        return out;
+    }
+
+    /**
+     * Resolve the relative urls of a css text against the base url of its sheet (a constructed sheet's own base url is not used by
+     * every browser).
+     * @param {string} text The css text.
+     * @param {string} base The base url.
+     * @returns {string} The text.
+     */
+    function cssUrls(text, base) {
+        return text.indexOf("url(") < 0 ? text : text.replace(/url\(\s*(["']?)([^"')]*)\1\s*\)/g, (m, q, u) => isRelUrl(u) ? "url(\"" + (absUrl(u.trim(), base) || u) + "\")" : m);
+    }
+
+    /**
+     * An url resolved against a base, null when it can't be.
+     * @param {string} u The url.
+     * @param {string} base The base.
+     * @returns {string|null} The absolute url.
+     */
+    function absUrl(u, base) {
+        try {
+            return new URL(u, base).href;
+        }
+        catch {
+            return null;
+        }
+    }
+
+    /**
+     * Test for a relative url (not absolute, not protocol relative, not a link inside the page).
+     * @param {string} u The url.
+     * @returns {boolean} True when relative.
+     */
+    function isRelUrl(u) {
+        const t = String(u || "").trim();
+        return !!t && t[0] !== "#" && !t.startsWith("//") && !/^[a-z][a-z0-9+.-]*:/i.test(t);
+    }
+
+    /**
+     * Resolve the relative urls of an element and its descendants against a framed page: an element that moved into the top document
+     * would resolve them against the top page (images, links ...).
+     * @param {Node} root The element.
+     * @param {string} base The page's base url.
+     */
+    function guestUrls(root, base) {
+        if (!root || root.nodeType !== 1)
+            return;
+        guestUrlsOf(root, base);
+        for (const e of root.querySelectorAll("[src], [href], [srcset], [poster], [action], [formaction], object[data]"))
+            guestUrlsOf(e, base);
+    }
+
+    /**
+     * Resolve the relative url attributes of one element (see guestUrls).
+     * @param {Element} e The element.
+     * @param {string} base The page's base url.
+     */
+    function guestUrlsOf(e, base) {
+        for (const a of UrlAttrs) {
+            const v = e.getAttribute(a);
+            if (!v || (a === "data" && e.tagName !== "OBJECT"))
+                continue;
+            let nv = null;
+            if (a === "srcset") {
+                if (v.indexOf("data:") < 0)
+                    nv = v.split(",").map(c => {
+                        const m = c.trim().match(/^(\S+)(.*)$/);
+                        return m && isRelUrl(m[1]) ? (absUrl(m[1], base) || m[1]) + m[2] : c.trim();
+                    }).join(", ");
+            }
+            else if (isRelUrl(v))
+                nv = absUrl(v.trim(), base);
+            if (nv && nv !== v)
+                e.setAttribute(a, nv);
+        }
+    }
+
+    /**
+     * Host: a click on a plain link in a framed page's pop-up navigates the page, as it did in the page (in the top document the link
+     * would navigate the top window); links with a target, download links and handled clicks are left alone.
+     * @param {MouseEvent} e The click.
+     * @param {Window} win The page's window.
+     */
+    function guestLink(e, win) {
+        if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)
+            return;
+        const a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+        if (!a || !e.currentTarget.contains(a) || a.hasAttribute("download"))
+            return;
+        const t = (a.getAttribute("target") || "").toLowerCase();
+        if (t && t !== "_self")
+            return;
+        const h = a.getAttribute("href").trim();
+        try {
+            const url = h[0] === "#" ? null : absUrl(h, win.document.baseURI);
+            e.preventDefault();
+            if (h[0] === "#")
+                win.location.hash = h;
+            else if (url)
+                win.location.href = url;
+        }
+        catch {
+        }
+    }
+
+    /**
+     * Host: a framed page's pop-up that opened here: its urls follow the page (now and as content is added), its plain links navigate
+     * the page.
+     * @param {object} p The entry.
+     * @param {Window} win The page's window.
+     */
+    function watchGuestBox(p, win) {
+        if (p.GuestWatched || !p.Box)
+            return;
+        p.GuestWatched = true;
+        const base = () => {
+            try {
+                return win.document.baseURI;
+            }
+            catch {
+                return null;
+            }
+        };
+        const b = base();
+        if (b)
+            guestUrls(p.Box, b);
+        new MutationObserver(list => {
+            const bu = base();
+            if (!bu)
+                return;
+            for (const m of list)
+                if (m.type === "attributes")
+                    guestUrlsOf(m.target, bu);
+                else
+                    for (const n of m.addedNodes)
+                        guestUrls(n, bu);
+        }).observe(p.Box, { subtree: true, childList: true, attributes: true, attributeFilter: UrlAttrs });
+        p.Box.addEventListener("click", e => guestLink(e, win));
+    }
+
+    /**
+     * The hosting api of this window (Sw.Popup.FrameHost), used by the framed pages of this origin (see above). Not for pages: they
+     * call Sw.Popup / Sw.Menu / Sw.Dialog as always.
+     */
+    const FrameHost = {
+        /** The contract version. */
+        Version: HostVersion,
+        /**
+         * Test if this window shows the pop-ups of framed pages (not with Sw.Popup.AcceptFrames = false, not without the Sw UI styles).
+         * @returns {boolean} True when it does.
+         */
+        Accepts: () => Popup.AcceptFrames !== false && isHostStyled(),
+        /**
+         * Run a framed page's call of Sw.Popup / Sw.Menu / Sw.Dialog / Sw.Toast here: the entries it opens belong to the page.
+         * @param {Window} win The page's window.
+         * @param {function():*} fn The call.
+         * @returns {*} Its result.
+         */
+        Call(win, fn) {
+            const g = attachGuest(win);
+            const before = new Set(stack);
+            const prev = curFrom;
+            curFrom = win;
+            try {
+                return fn();
+            }
+            finally {
+                curFrom = prev;
+                for (const p of stack)
+                    if (p.From === win && !before.has(p))
+                        watchGuestBox(p, win);
+                if (entriesFrom(win).length)
+                    watchGuest(win, g);
+            }
+        },
+        /**
+         * The class of a framed page's pop-ups (their page style sheets are scoped to it).
+         * @param {Window} win The page's window.
+         * @returns {string} The class.
+         */
+        Guest: win => attachGuest(win).Class,
+        /**
+         * The number of open pop-ups of a framed page here.
+         * @param {Window} win The page's window.
+         * @returns {number} The count.
+         */
+        Count: win => entriesFrom(win).length,
+        /**
+         * The entries of the open pop-ups of a framed page here, bottom first.
+         * @param {Window} win The page's window.
+         * @returns {Array<object>} The entries.
+         */
+        Entries: win => entriesFrom(win),
+        /**
+         * Close every pop-up of a framed page (from code: no close attempt).
+         * @param {Window} win The page's window.
+         */
+        CloseFrom(win) {
+            for (const p of entriesFrom(win).reverse())
+                p.Close();
+        },
+        /**
+         * Close the top pop-up of a framed page as a close attempt (Sw.Popup.CloseTop).
+         * @param {Window} win The page's window.
+         * @param {string} kind The close attempt.
+         * @returns {boolean} True when it had one.
+         */
+        CloseTop(win, kind) {
+            const e = entriesFrom(win).pop();
+            if (!e)
+                return false;
+            if (e.Attempt)
+                e.Attempt(kind);
+            else
+                e.Close();
+            return true;
+        },
+        /**
+         * The top dialog of a framed page here, as Sw.Dialog.Top gives it.
+         * @param {Window} win The page's window.
+         * @returns {object|null} The dialog.
+         */
+        TopDialog(win) {
+            const e = entriesFrom(win).reverse().find(p => p.IsDialog);
+            return e ? { Box: e.Box, Attempt: k => e.Attempt(k || "x"), Handle: e.Handle || null } : null;
+        },
+    };
+
+    /** The hosting api of this window (see FrameHost). */
+    Popup.FrameHost = FrameHost;
+    /** False: this page keeps its pop-ups in itself, also when it is framed (default true: see "Pop-ups of framed pages"). */
+    Popup.Hosting = true;
+    /** False: this window shows none of its framed pages' pop-ups (they stay in their frames; default true). */
+    Popup.AcceptFrames = true;
+
+    /** @type {{Win: Window, Sw: object, Api: object}|null} Guest: the window that showed this page's pop-ups last. */
+    let lastHost = null;
+
+    /** @type {Window|null} Guest: the window this page was set up for (setupGuest). */
+    let guestOf = null;
+
+    /** @type {{X: number, Y: number, T: number}|null} Guest: the last pointer press in the host window (a point anchor taken from it). */
+    let hostPtr = null;
+
+    /**
+     * Guest: the window that shows this page's pop-ups: the outermost window of this origin above it with the Sw UI library and its
+     * styles, below any frame marked data-sw-local-popups; null to show them here (not framed, Sw.Popup.Hosting = false, no such window).
+     * @returns {{Win: Window, Sw: object, Api: object}|null} The host.
+     */
+    function popupHost() {
+        if (!inFrameWindow() || Popup.Hosting === false)
+            return null;
+        let best = null;
+        let w = window;
+        for (let i = 0; i < 32; ++i) {
+            let fe = null, p = null;
+            try {
+                fe = w.frameElement;
+                p = w.parent;
+            }
+            catch {
+                break;
+            }
+            //  (frameElement is null when the parent is of another origin)
+            if (!fe || !p || p === w || fe.hasAttribute("data-sw-local-popups"))
+                break;
+            try {
+                if (p.location.origin !== location.origin)
+                    break;
+                const S = p.Sw;
+                const api = S && S.Popup && S.Popup.FrameHost;
+                if (api && api.Version === HostVersion && api !== FrameHost && api.Accepts())
+                    best = { Win: p, Sw: S, Api: api };
+            }
+            catch {
+                break;
+            }
+            w = p;
+        }
+        if (best) {
+            if (!lastHost || lastHost.Win !== best.Win)
+                lastHost = best;
+            setupGuest(lastHost);
+        }
+        return best ? lastHost : null;
+    }
+
+    /**
+     * Guest: the window that showed this page's pop-ups last, while it is there.
+     * @returns {{Win: Window, Sw: object, Api: object}|null} The host.
+     */
+    function guestHost() {
+        try {
+            return lastHost && !lastHost.Win.closed ? lastHost : null;
+        }
+        catch {
+            return null;
+        }
+    }
+
+    /**
+     * Guest: the entries of this page's open pop-ups in the host window.
+     * @returns {Array<object>} The entries, bottom first.
+     */
+    function guestStack() {
+        const h = guestHost();
+        try {
+            return h ? Array.from(h.Api.Entries(window)) : [];
+        }
+        catch {
+            return [];
+        }
+    }
+
+    /**
+     * Guest: the number of this page's open pop-ups in the host window.
+     * @returns {number} The count.
+     */
+    function guestCount() {
+        const h = guestHost();
+        try {
+            return h ? h.Api.Count(window) : 0;
+        }
+        catch {
+            return 0;
+        }
+    }
+
+    /**
+     * Guest: once per host window: the document answers for this page's pop-ups (installGuestShims), a point anchor of an event in the
+     * host is known (hostPtr), the dialog listeners (Sw.Dialog.OnChange) hear the host's dialogs.
+     * @param {{Win: Window, Sw: object, Api: object}} h The host.
+     */
+    function setupGuest(h) {
+        if (guestOf === h.Win)
+            return;
+        guestOf = h.Win;
+        installGuestShims();
+        const rec = ev => {
+            hostPtr = { X: ev.clientX, Y: ev.clientY, T: Date.now() };
+        };
+        const types = ["pointerdown", "contextmenu"];
+        let off = null;
+        try {
+            types.forEach(t => h.Win.addEventListener(t, rec, true));
+            off = h.Sw.Dialog.OnChange(() => notifyDialogs());
+        }
+        catch {
+        }
+        window.addEventListener("pagehide", () => {
+            try {
+                types.forEach(t => h.Win.removeEventListener(t, rec, true));
+                if (off)
+                    off();
+            }
+            catch {
+            }
+        }, { once: true });
+    }
+
+    /**
+     * Guest: the frame element in the host document that holds this page (the outermost one of nested frames).
+     * @param {Window} hostWin The host window.
+     * @returns {Element|null} The frame.
+     */
+    function frameIn(hostWin) {
+        try {
+            let w = window;
+            while (w.parent !== hostWin && w.parent !== w)
+                w = w.parent;
+            return w.frameElement;
+        }
+        catch {
+            return null;
+        }
+    }
+
+    /**
+     * Guest: an anchor for the host: elements as they are (the host reads their window), a point gets the window it is in (View): this
+     * page's, or the host's when it is the place of the last press there (a point of an event in one of this page's pop-ups).
+     * @param {*} anchor The anchor.
+     * @returns {*} The anchor for the host.
+     */
+    function guestAnchor(anchor) {
+        if (!anchor || anchor.nodeType || anchor.X === undefined || anchor.View)
+            return anchor;
+        const h = guestHost();
+        const q = hostPtr;
+        const there = h && q && q.X === anchor.X && q.Y === anchor.Y && Date.now() - q.T < 5000;
+        return Object.assign({}, anchor, { View: there ? h.Win : window });
+    }
+
+    /**
+     * Guest: an icon option that is a relative url (Sw.Icon: a name, an icon class, or an url with a "." or "/") resolved against this
+     * page (the host builds the icon).
+     * @param {*} v The icon.
+     * @returns {*} The icon for the host.
+     */
+    function guestIcon(v) {
+        if (typeof v !== "string" || (v.indexOf("/") < 0 && v.indexOf(".") < 0) || !isRelUrl(v))
+            return v;
+        const star = v.endsWith("*");
+        const u = absUrl(star ? v.slice(0, -1) : v, document.baseURI);
+        return u ? u + (star ? "*" : "") : v;
+    }
+
+    /**
+     * Guest: resolve the relative urls of content given to the host (nodes, components, arrays, promises of them) against this page,
+     * before it moves into the host document.
+     * @param {*} x The content.
+     * @returns {*} The same content.
+     */
+    function guestContent(x) {
+        if (!x)
+            return x;
+        if (Array.isArray(x))
+            x.forEach(guestContent);
+        else if (Sw.IsElement(x))
+            guestUrls(x, document.baseURI);
+        else if (Sw.IsNode(x) && x.nodeType === 11)
+            x.childNodes.forEach(n => guestUrls(n, document.baseURI));
+        else if (typeof x.then === "function")
+            return x.then(v => guestContent(v));
+        else if (Sw.IsElement(x.E))
+            guestUrls(x.E, document.baseURI);
+        return x;
+    }
+
+    /**
+     * Guest: resolve the icon urls of menu items (in place: the items are the caller's objects, OnClick gets them back).
+     * @param {*} items The items.
+     */
+    function guestItems(items) {
+        if (!Array.isArray(items))
+            return;
+        for (const it of items)
+            if (it && typeof it === "object") {
+                if (it.Icon)
+                    it.Icon = guestIcon(it.Icon);
+                guestItems(it.Items);
+            }
+    }
+
+    /**
+     * Guest: the options of a call passed to the host: the page's class (its style sheets apply), icon and content urls resolved
+     * against the page, and the focus back in the page when the pop-up closes (OnClose).
+     * @param {object} o The options.
+     * @param {{Win: Window, Sw: object, Api: object}} h The host.
+     * @returns {object} The options for the host (a copy).
+     */
+    function guestOpts(o, h) {
+        const c = Object.assign({}, o);
+        c.Class = (o.Class ? o.Class + " " : "") + h.Api.Guest(window);
+        if (o.Icon)
+            c.Icon = guestIcon(o.Icon);
+        if (Array.isArray(o.Buttons))
+            for (const b of o.Buttons)
+                if (b && b.Icon)
+                    b.Icon = guestIcon(b.Icon);
+        if (o.Content !== undefined)
+            c.Content = typeof o.Content === "function" ? function (...a) {
+                return guestContent(o.Content.apply(this, a));
+            } : guestContent(o.Content);
+        //  (the active element of this page: with the shims, an element of one of its pop-ups in the host)
+        const prev = document.activeElement;
+        const onClose = o.OnClose;
+        c.OnClose = function (...a) {
+            guestRestoreFocus(prev, h);
+            return onClose ? onClose.apply(this, a) : undefined;
+        };
+        return c;
+    }
+
+    /**
+     * Guest: after one of this page's pop-ups closed, the focus goes back to the element that had it in the page (the host gives it to
+     * the frame at most): when nothing else took it (the host's body, the frame, a leaving pop-up has it).
+     * @param {Element|null} prev The element.
+     * @param {{Win: Window}} h The host.
+     */
+    function guestRestoreFocus(prev, h) {
+        if (!prev || prev === document.body || prev === document.documentElement)
+            return;
+        setTimeout(() => {
+            try {
+                if (!prev.isConnected || typeof prev.focus !== "function")
+                    return;
+                const hd = h.Win.document;
+                const a = hd.activeElement;
+                if (a && a !== hd.body && a !== frameIn(h.Win) && a.isConnected && !(a.closest && a.closest(".sw-leaving")))
+                    return;
+                //  (not when the user went to another window meanwhile)
+                if (hd.hasFocus())
+                    prev.focus({ preventScroll: true });
+            }
+            catch {
+            }
+        }, 0);
+    }
+
+    /**
+     * Guest: this page's document answers for its pop-ups in the host too (once): activeElement and hasFocus() (the focus is in one of
+     * them), getElementById / querySelector (when the page itself has no match) and querySelectorAll (the page's matches, then
+     * theirs; an array then).
+     */
+    function installGuestShims() {
+        if (installGuestShims.Done)
+            return;
+        installGuestShims.Done = true;
+        const D = Document.prototype;
+        /** @returns {{Win: Window, Api: object}|null} The host while this page has pop-ups there. */
+        const own = () => {
+            const h = guestHost();
+            try {
+                return h && h.Api.Count(window) > 0 ? h : null;
+            }
+            catch {
+                return null;
+            }
+        };
+        /** @returns {Element[]} The boxes of this page's pop-ups. */
+        const boxes = () => {
+            const h = own();
+            try {
+                return h ? Array.from(h.Win.document.querySelectorAll("." + h.Api.Guest(window))) : [];
+            }
+            catch {
+                return [];
+            }
+        };
+        /** @returns {Element|null} The focused element when it is in one of this page's pop-ups. */
+        const ownActive = () => {
+            const h = own();
+            try {
+                const a = h ? h.Win.document.activeElement : null;
+                return a && a.closest && a.closest("." + h.Api.Guest(window)) ? a : null;
+            }
+            catch {
+                return null;
+            }
+        };
+        const act = Object.getOwnPropertyDescriptor(D, "activeElement");
+        if (act && act.get)
+            Object.defineProperty(document, "activeElement", {
+                configurable: true,
+                get() {
+                    return ownActive() || act.get.call(document);
+                },
+            });
+        const hasFocus = D.hasFocus, byId = D.getElementById, qs = D.querySelector, qsa = D.querySelectorAll;
+        document.hasFocus = function () {
+            return hasFocus.call(this) || !!ownActive();
+        };
+        document.getElementById = function (id) {
+            const e = byId.call(this, id);
+            if (e || this !== document)
+                return e;
+            for (const b of boxes()) {
+                const x = b.id === id ? b : b.querySelector("#" + CSS.escape(id));
+                if (x)
+                    return x;
+            }
+            return null;
+        };
+        document.querySelector = function (s) {
+            const e = qs.call(this, s);
+            if (e || this !== document)
+                return e;
+            for (const b of boxes()) {
+                const x = b.matches(s) ? b : b.querySelector(s);
+                if (x)
+                    return x;
+            }
+            return null;
+        };
+        document.querySelectorAll = function (s) {
+            const n = qsa.call(this, s);
+            if (this !== document)
+                return n;
+            const more = [];
+            for (const b of boxes()) {
+                if (b.matches(s))
+                    more.push(b);
+                more.push(...b.querySelectorAll(s));
+            }
+            return more.length ? Array.from(n).concat(more) : n;
+        };
+    }
+
     // ------------------------------------------------------------------ menu
 
     /**
@@ -28393,6 +29698,12 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
         Show(anchor, items, opts) {
             const o = opts || {};
             checkOpts("Sw.Menu.Show", o);
+            //  a framed page: shown by the top window of this origin (see "Pop-ups of framed pages")
+            const ph = o.Host ? null : popupHost();
+            if (ph) {
+                guestItems(items);
+                return ph.Api.Call(window, () => ph.Sw.Menu.Show(guestAnchor(anchor), items, guestOpts(o, ph)));
+            }
             //  One menu per anchor: showing it again (a second press on ⋮, a synthetic click) closes the open one (the anchor toggles)
             const anchorE = anchor && anchor.nodeType === 1 ? anchor : null;
             if (anchorE && anchorE.SwMenu && !anchorE.SwMenu.Closed) {
@@ -28461,7 +29772,8 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
                 const list = typeof items === "function" ? await items(ev) : items;
                 if (!list || !list.length)
                     return;
-                const at = ev.clientX !== undefined && (ev.clientX || ev.clientY) ? { X: ev.clientX, Y: ev.clientY } : (ev.target || target);
+                //  (the point is in the viewport of the event's window: the target may be in a dialog the top window shows for this page)
+                const at = ev.clientX !== undefined && (ev.clientX || ev.clientY) ? { X: ev.clientX, Y: ev.clientY, View: ev.view || viewOf(target) || window } : (ev.target || target);
                 Menu.Show(at, list, opts);
             });
         },
@@ -29184,15 +30496,18 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
      * work can no longer be cancelled, only no longer waited for ("Stop waiting", POP-6). The one write test is Sw.Net.IsWrite: not a
      * write is a Sw.Net.Read / Get, a Send with { ReadOnly: true } (a read api) or { AbortSafe: true } (the server undoes / stops the
      * work when the request is aborted, ex: a job that honours the connection), a GET / HEAD fetch. The inner fetch of a Sw.Net call
-     * (Request.SwNet) is not counted again.
+     * (Request.SwNet) is not counted again. A framed page whose dialogs this window shows has its requests recorded here too (its own
+     * Sw.Net and fetch, see "Pop-ups of framed pages").
+     * @param {Window} [win] The window whose requests are recorded (default this one).
      */
-    function trackJobRequests() {
-        if (trackJobRequests.Done)
+    function trackJobRequests(win) {
+        win = win || window;
+        if (trackedWins.has(win))
             return;
-        trackJobRequests.Done = true;
+        trackedWins.add(win);
         const wrap = (host, name, optsAt, sigName) => {
             const f = host && host[name];
-            if (typeof f !== "function" || f.SwDlgTracked)
+            if (typeof f !== "function" || f.SwDlgTrackedBy === window)
                 return;
             const w = function (...args) {
                 const o = args[optsAt];
@@ -29215,18 +30530,26 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
                 }
                 return p;
             };
-            w.SwDlgTracked = true;
+            w.SwDlgTrackedBy = window;
             //  keep the marks of a wrapper below (ui/base.js tracks requests too)
             if (f.SwTracked)
                 w.SwTracked = true;
             host[name] = w;
         };
-        if (Sw.Net) {
-            wrap(Sw.Net, "Send", 2, "Signal");
-            wrap(Sw.Net, "Get", 1, "Signal");
+        try {
+            const net = win.Sw && win.Sw.Net;
+            if (net) {
+                wrap(net, "Send", 2, "Signal");
+                wrap(net, "Get", 1, "Signal");
+            }
+            wrap(win, "fetch", 1, "signal");
         }
-        wrap(window, "fetch", 1, "signal");
+        catch {
+        }
     }
+
+    /** @type {WeakSet<Window>} The windows whose requests trackJobRequests records. */
+    const trackedWins = new WeakSet();
 
     /**
      * Create the button row of a dialog.
@@ -30688,6 +32011,17 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
          */
         Open(o) {
             o = o || {};
+            //  a framed page: shown by the top window of this origin (see "Pop-ups of framed pages"), with the id of this page (its path)
+            //  and the Sw.Button of this page whose click opened it
+            const ph = popupHost();
+            if (ph)
+                return ph.Api.Call(window, () => {
+                    const g = guestOpts(o, ph);
+                    if (!o.Id)
+                        g._AutoId = defaultDialogId(o);
+                    g._Opener = Sw.Button && Sw.Button.Current && typeof Sw.Button.Current.Abort === "function" ? Sw.Button.Current : null;
+                    return ph.Sw.Dialog.Open(g);
+                });
             //  Every dialog has a title (Dialog rules): it names the dialog for screen readers and a screenshot of it says what it shows
             if (!o.Title && !o.AriaLabel)
                 devWarn("Sw.Dialog: a dialog without a Title (every dialog needs one; it names the dialog for screen readers and screenshots).", "dlg-notitle:" + (new Error().stack || "").split("\n").slice(2, 3).join(""));
@@ -30696,7 +32030,7 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
                 if (b)
                     checkOpts("Sw.Dialog button \"" + (b.Text || "") + "\"", b, "Sw.Dialog button");
             //  Every dialog kind remembers its position (UX-POP-7): without an Id a stable one is derived from the page and the dialog
-            const dlgId = o.Id || defaultDialogId(o);
+            const dlgId = o.Id || o._AutoId || defaultDialogId(o);
             if (o.Id && stack.some(p => p.IsDialog && !p.Closed && p.DlgId === o.Id))
                 devWarn("Sw.Dialog: a second dialog with the Id \"" + o.Id + "\" opened on top of the first one (UX-POP-5); focus the open one, or give each dialog kind its own Id.", "dlg-id2:" + o.Id);
             //  A confirmation (alertdialog) holds no user data: never "Discard changes?" for a typed safety check (POP-6); a dialog that
@@ -30722,10 +32056,10 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
             }
             //  Owner (explicit): a question of a dialog (its "Discard changes?") closes with that dialog, it never stays alone on the page
             const entry = { Box: box, Layer: layer, DimLayer: true, IsDialog: true, Above: !!o.Above, NoEscape: !!o.NoEscape, Closed: false, DlgId: o.Id || null, Opened: Date.now(),
-                Owner: o.Owner ? resolveOwner(o.Owner) : null };
+                Owner: o.Owner ? resolveOwner(o.Owner) : null, From: curFrom };
             //  The Sw.Button whose OnClick opened this dialog (its click scope runs now): cancelling the dialog's work aborts that
-            //  button's work too (Sw.Button.Abort: its AbortSignal and the requests its click started)
-            const opener = Sw.Button && Sw.Button.Current && typeof Sw.Button.Current.Abort === "function" ? Sw.Button.Current : null;
+            //  button's work too (Sw.Button.Abort: its AbortSignal and the requests its click started); _Opener: the framed page's button
+            const opener = o._Opener || (Sw.Button && Sw.Button.Current && typeof Sw.Button.Current.Abort === "function" ? Sw.Button.Current : null);
             //  The element the focus comes from (the opener): it gets the focus back when the dialog closes and the focus would be lost
             //  (ex: a late result closed it under its own question, FOC-1)
             const openerFocus = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
@@ -33057,7 +34391,7 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
                         d = body.querySelector(d);
                     if (!d && o.Describe === undefined)
                         d = o.Role === "alertdialog" ? body : body.querySelector(".sw-dialog-text");
-                    if (d instanceof Element && d.textContent.trim()) {
+                    if (Sw.IsElement(d) && d.textContent.trim()) {
                         if (!d.id)
                             d.id = Sw.Uid("sw-dlg-desc");
                         descId = d.id;
@@ -33426,7 +34760,7 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
                 const r = c(body, close, tools);
                 if (r && typeof r.then === "function")
                     r.then(n => {
-                        if (n instanceof Node)
+                        if (Sw.IsNode(n))
                             body.append(n);
                         finish();
                     }, x => {
@@ -33435,7 +34769,7 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
                         close(null);
                     });
                 else {
-                    if (r instanceof Node)
+                    if (Sw.IsNode(r))
                         body.append(r);
                     finish();
                 }
@@ -33480,7 +34814,11 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
          */
         Top() {
             const e = topDialogEntry();
-            return e ? { Box: e.Box, Attempt: k => e.Attempt(k || "x"), Handle: e.Handle || null } : null;
+            if (e)
+                return { Box: e.Box, Attempt: k => e.Attempt(k || "x"), Handle: e.Handle || null };
+            //  a framed page: its top dialog that the top window shows
+            const ph = guestHost();
+            return ph ? ph.Api.TopDialog(window) : null;
         },
 
         /**
@@ -33502,7 +34840,7 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
          * @param {number} t The time (Date.now()).
          * @returns {boolean} True when such a dialog is open.
          */
-        OpenSince: t => stack.some(p => p.IsDialog && !p.Closed && p.Opened >= t),
+        OpenSince: t => stack.some(p => p.IsDialog && !p.Closed && p.Opened >= t) || guestStack().some(p => p.IsDialog && !p.Closed && p.Opened >= t),
 
         /**
          * Call a function whenever a dialog opens or closes.
@@ -33520,7 +34858,7 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
          * @returns {HTMLElement} The host.
          */
         LiveHost() {
-            const e = topDialogEntry();
+            const e = topDialogEntry() || guestStack().reverse().find(p => p.IsDialog && !p.Closed);
             return e ? e.Box : document.body;
         },
 
@@ -33540,7 +34878,7 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
          * @returns {Promise<boolean>} True if confirmed.
          */
         Confirm(title, text, okText, o) {
-            if (title && typeof title === "object" && !(title instanceof Element) && text === undefined && okText === undefined && o === undefined) {
+            if (title && typeof title === "object" && !Sw.IsElement(title) && text === undefined && okText === undefined && o === undefined) {
                 //  (checked as the options form: an unknown name lists Title, Text and OkText too, FD S5b N2)
                 checkOpts("Sw.Dialog.Confirm", title, "Sw.Dialog.Confirm({...})");
                 const { Title, Text, OkText, ...rest } = title;
@@ -33690,7 +35028,7 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
                     return;
                 list.replaceChildren();
                 for (const it of r) {
-                    if (it instanceof Node) {
+                    if (Sw.IsNode(it)) {
                         list.append(it);
                         continue;
                     }
@@ -34403,6 +35741,11 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
     function Toast(text, o) {
         o = o || {};
         checkOpts("Sw.Toast", o);
+        //  a framed page with a pop-up in the top window (behind its scrim this page is inert): the toast goes there, into the dialog
+        if (guestCount() > 0) {
+            const ph = guestHost();
+            return ph.Api.Call(window, () => ph.Sw.Toast(text, o));
+        }
         text = text === null || text === undefined ? "" : String(text);
         let fresh = false;
         if (!toastHost || !toastHost.isConnected) {
@@ -34714,6 +36057,9 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
     /** @type {{Close: function}|null} The visible hint. */
     let hintShown = null;
 
+    /** @type {object|null} The Sw.Hint of the window that shows the last hint of this page (an element of another window, Hint.Show). */
+    let hintElsewhere = null;
+
     /**
      * Tooltips for users without a mouse: a long press (touch / pen) or keyboard focus shows the element's title in a bubble.
      */
@@ -34726,6 +36072,18 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
          */
         Show(e, text, ms) {
             Hint.Hide();
+            //  an element of another window (a framed page's control in a dialog that the top window shows): that window shows it
+            const v = viewOf(e);
+            if (v && v !== window) {
+                try {
+                    if (v.Sw && v.Sw.Hint && v.Sw.Hint !== Hint) {
+                        hintElsewhere = v.Sw.Hint;
+                        return v.Sw.Hint.Show(e, text, ms);
+                    }
+                }
+                catch {
+                }
+            }
             text = text || e.getAttribute("title") || e.getAttribute("aria-label");
             if (!text)
                 return;
@@ -34750,6 +36108,15 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
         /** Hide the visible hint. */
         Hide() {
             hintShown && hintShown.Close();
+            if (hintElsewhere) {
+                const h = hintElsewhere;
+                hintElsewhere = null;
+                try {
+                    h.Hide();
+                }
+                catch {
+                }
+            }
         },
         /**
          * Test if a hint bubble is visible (it takes the first Escape, UX-TIP-5 / POP-3).
@@ -34796,7 +36163,7 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
                     return;
                 if (e.matches(":focus-visible"))
                     ftimer = setTimeout(() => {
-                        if (document.activeElement === e)
+                        if (e.ownerDocument.activeElement === e)
                             Hint.Show(e, text, 0);
                     }, 700);
             };
@@ -35427,7 +36794,8 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
         //  Sw.Page.Announce puts its live region into the open top dialog (UX-POP-1)
         if (P && !P.AnnounceHost)
             P.AnnounceHost = () => {
-                const e = topDialogEntry();
+                //  (a framed page: its top dialog that the top window shows)
+                const e = topDialogEntry() || guestStack().reverse().find(p => p.IsDialog);
                 return e && !e.Closed ? e.Box : null;
             };
     }
@@ -36249,7 +37617,7 @@ window.Sw.Sources["ui/layout.js"] = "common/common.js";
      */
     function nodes(items) {
         return (Array.isArray(items) ? items : [items]).filter(x => x !== null && x !== undefined && x !== false)
-            .map(x => x.E ? x.E : (x instanceof Node ? x : document.createTextNode(String(x))));
+            .map(x => x.E ? x.E : (Sw.IsNode(x) ? x : document.createTextNode(String(x))));
     }
 
     /**
@@ -36260,7 +37628,7 @@ window.Sw.Sources["ui/layout.js"] = "common/common.js";
     function statusBadge(s) {
         if (!s)
             return null;
-        if (s instanceof Node)
+        if (Sw.IsNode(s))
             return s;
         if (s.E)
             return s.E;
@@ -36517,7 +37885,7 @@ window.Sw.Sources["ui/layout.js"] = "common/common.js";
          */
         Remember(items) {
             (Array.isArray(items) ? items : [items]).forEach(x => {
-                if (x && x.E instanceof Node)
+                if (x && Sw.IsNode(x.E))
                     this.Comps.set(x.E, x);
             });
         }
@@ -40437,7 +41805,7 @@ window.Sw.Sources["ui/cells.js"] = "common/common.js";
         //  A row action's confirmation follows its row (Admin N16 / G22): when the table no longer lists the row while the question is
         //  open (explore/table.js marks the button data-sw-row-gone and sends "sw-row-gone"), the question says so, the action is off
         //  and Cancel becomes Close: nothing is sent for a row that is gone
-        const rowE = o.Row && o.Row.E instanceof Element ? o.Row.E : (o.Row instanceof Element ? o.Row : null);
+        const rowE = o.Row && Sw.IsElement(o.Row.E) ? o.Row.E : (Sw.IsElement(o.Row) ? o.Row : null);
         let rowGone = false;
         const goneShow = rowE ? (close, box) => {
             const gone = ev => {
@@ -40531,8 +41899,8 @@ window.Sw.Sources["ui/cells.js"] = "common/common.js";
     async function prepareDanger(o) {
         //  leave the caller's click scope first: the request is not the click's work (no "returned no promise", no "Delete: done")
         await Promise.resolve();
-        const be = o.Button ? (o.Button.E instanceof Element ? o.Button.E : o.Button) : null;
-        const visible = be instanceof Element && be.isConnected && be.getClientRects().length > 0 && !be.closest("[hidden], [inert]");
+        const be = o.Button ? (Sw.IsElement(o.Button.E) ? o.Button.E : o.Button) : null;
+        const visible = Sw.IsElement(be) && be.isConnected && be.getClientRects().length > 0 && !be.closest("[hidden], [inert]");
         const ac = typeof AbortController === "function" ? new AbortController() : null;
         const name = o.Action || o.OkText || "";
         /** @type {string} What the wait is for: the question without its question mark ("Delete the log file"), else the action. */
@@ -40629,10 +41997,10 @@ window.Sw.Sources["ui/cells.js"] = "common/common.js";
         if (!ok)
             return false;
         const prepared = typeof o.Prepare === "function" ? ok : undefined;
-        const be = o.Button ? (o.Button.E instanceof Element ? o.Button.E : o.Button) : null;
+        const be = o.Button ? (Sw.IsElement(o.Button.E) ? o.Button.E : o.Button) : null;
         //  The work in a click scope: the one result path (Sw.Work.Outcome: a throw, a rejection, a failed request it started or a false
         //  result is not done; an abort is never "done"), shown once (Sw.Work.Report), the focus kept on the page (FOC-1)
-        const keep = Sw.Focus && Sw.Focus.Keep && be instanceof Element ? Sw.Focus.Keep(be.closest("table, [role=grid], [role=list], ul, ol, .sw-card, section, main") || be.parentElement || be) : null;
+        const keep = Sw.Focus && Sw.Focus.Keep && Sw.IsElement(be) ? Sw.Focus.Keep(be.closest("table, [role=grid], [role=list], ul, ol, .sw-card, section, main") || be.parentElement || be) : null;
         const said = Sw.Work.Watch();
         const sc = Sw.Work.Scope(signal => o.Run(signal, prepared));
         const p = sc.Threw ? Promise.reject(sc.Error) : (Sw.Work.Promise(sc) || Promise.resolve(sc.Result));
@@ -40640,7 +42008,7 @@ window.Sw.Sources["ui/cells.js"] = "common/common.js";
         window.addEventListener("pagehide", off);
         let res;
         //  a button that is not on screen (it sat in a "More actions" menu) can't show the busy state: a working dialog does (FBK-2)
-        const shown = be instanceof Element && be.isConnected && be.getClientRects().length > 0 && !be.closest("[hidden], [inert]");
+        const shown = Sw.IsElement(be) && be.isConnected && be.getClientRects().length > 0 && !be.closest("[hidden], [inert]");
         if (!shown && Sw.Dialog && Sw.Dialog.Working) {
             let wclose = null;
             const wt = setTimeout(() => {
@@ -40654,7 +42022,7 @@ window.Sw.Sources["ui/cells.js"] = "common/common.js";
             };
             p.then(end, end);
         }
-        if (be instanceof Element)
+        if (Sw.IsElement(be))
             res = await Sw.Work.Busy(be, p, { Name: o.Action, Kind: o.Kind, Work: o.Target ? (o.Action + " " + o.Target) : undefined });
         else {
             try {
@@ -41046,7 +42414,7 @@ window.Sw.Sources["ui/page.js"] = "common/common.js";
     function iconOf(icon) {
         if (!icon)
             return null;
-        if (icon instanceof Element)
+        if (Sw.IsElement(icon))
             return icon;
         if (typeof icon === "string" && (icon.indexOf("/") >= 0 || icon.endsWith(".svg")) && Sw.IconClass)
             return Sw.IconClass(icon, {});
@@ -41062,7 +42430,7 @@ window.Sw.Sources["ui/page.js"] = "common/common.js";
         const r = [];
         for (const a of Array.isArray(list) ? list : [list])
             if (a)
-                r.push(a instanceof Element ? a : a.E);
+                r.push(Sw.IsElement(a) ? a : a.E);
         return r.filter(x => x);
     }
 
@@ -41136,7 +42504,7 @@ window.Sw.Sources["ui/page.js"] = "common/common.js";
     function checkEach(name, list) {
         if (Array.isArray(list) && typeof Sw.DevMode === "function" && Sw.DevMode())
             for (const x of list)
-                if (x && typeof x === "object" && !(x instanceof Element) && !(x.E instanceof Element))
+                if (x && typeof x === "object" && !Sw.IsElement(x) && !Sw.IsElement(x.E))
                     checkOpts(name, x);
     }
 
@@ -41342,9 +42710,9 @@ window.Sw.Sources["ui/page.js"] = "common/common.js";
             return [];
         if (Array.isArray(v))
             return v.flatMap(nodesOf);
-        if (v instanceof Node)
+        if (Sw.IsNode(v))
             return [v];
-        if (v.E instanceof Node)
+        if (Sw.IsNode(v.E))
             return [v.E];
         return [document.createTextNode(String(v))];
     }
@@ -41357,9 +42725,9 @@ window.Sw.Sources["ui/page.js"] = "common/common.js";
     function badgeOf(s) {
         if (!s)
             return null;
-        if (s instanceof Element)
+        if (Sw.IsElement(s))
             return s;
-        if (s.E instanceof Element)
+        if (Sw.IsElement(s.E))
             return s.E;
         const o = typeof s === "string" ? { Text: s } : s;
         const b = Sw.Badge ? Sw.Badge(o.Text || "", o.Kind, o.Title) : el("span.sw-badge", { text: o.Text || "" });
@@ -41425,7 +42793,7 @@ window.Sw.Sources["ui/page.js"] = "common/common.js";
             e.classList.add("sw-card-click");
             bindOpen(openB, { Href: o.Href, OnClick: o.OnClick });
             e.addEventListener("click", ev => {
-                const t = ev.target instanceof Element ? ev.target : null;
+                const t = Sw.IsElement(ev.target) ? ev.target : null;
                 if (!t || openB.contains(t) || t.closest("a[href], button, input, select, textarea, label, summary, [role=button], [role=link], [role=switch], [role=checkbox], [role=radio], [role=tab], [contenteditable]"))
                     return;
                 if (Sw.ModifierClick(ev, openB))
@@ -41454,7 +42822,7 @@ window.Sw.Sources["ui/page.js"] = "common/common.js";
             //  not when the title opens the card (OnClick / Href), not after a text selection by drag
             if (!openB) {
                 headE.addEventListener("click", ev => {
-                    const t = ev.target instanceof Element ? ev.target : null;
+                    const t = Sw.IsElement(ev.target) ? ev.target : null;
                     if (!t || toggleB.contains(t) || toolsE.contains(t) || t.closest("a[href], button, input, select, textarea, label, [role=button], [role=link], [contenteditable]"))
                         return;
                     if (Sw.ModifierClick(ev, toggleB))
@@ -41541,7 +42909,7 @@ window.Sw.Sources["ui/page.js"] = "common/common.js";
             },
             /** @param {Array<*>|*} items The tools (nodes, components, or button options {Text, Icon, Kind, OnClick, ...} = a Sw.Button). */
             SetTools(items) {
-                const btn = a => a && typeof a === "object" && !Array.isArray(a) && !(a instanceof Node) && !(a.E instanceof Node) && (a.Text || a.Icon) && Sw.Button ? new Sw.Button(a) : a;
+                const btn = a => a && typeof a === "object" && !Array.isArray(a) && !Sw.IsNode(a) && !Sw.IsNode(a.E) && (a.Text || a.Icon) && Sw.Button ? new Sw.Button(a) : a;
                 toolsE.replaceChildren(...nodesOf((Array.isArray(items) ? items : [items]).map(btn)));
                 c.Sync();
             },
@@ -41691,7 +43059,7 @@ window.Sw.Sources["ui/page.js"] = "common/common.js";
                 if ("Unit" in x)
                     setText(unitE, x.Unit);
                 if ("Sub" in x) {
-                    if (x.Sub instanceof Node || Array.isArray(x.Sub))
+                    if (Sw.IsNode(x.Sub) || Array.isArray(x.Sub))
                         subE.replaceChildren(...nodesOf(x.Sub));
                     else
                         setText(subE, x.Sub);
@@ -42322,7 +43690,7 @@ window.Sw.Sources["ui/page.js"] = "common/common.js";
     function focusOf(c) {
         if (!c)
             return null;
-        if (c instanceof Element)
+        if (Sw.IsElement(c))
             return c.matches("input, select, textarea, button, [tabindex]") ? c : (c.querySelector("input, select, textarea, button, [tabindex]") || c);
         return c.Input || c.Button || c.Btn || (c.E ? focusOf(c.E) : null);
     }
@@ -42337,7 +43705,7 @@ window.Sw.Sources["ui/page.js"] = "common/common.js";
             return null;
         if (typeof c.Get === "function")
             return c.Get();
-        if (c instanceof HTMLInputElement && (c.type === "checkbox" || c.type === "radio"))
+        if (Sw.IsElement(c) && c.tagName === "INPUT" && (c.type === "checkbox" || c.type === "radio"))
             return c.checked;
         return "value" in c ? c.value : null;
     }
@@ -42449,9 +43817,9 @@ window.Sw.Sources["ui/page.js"] = "common/common.js";
                     addRequiredMark(c, fe);
                 //  LAY-9: a field the form checks has its message line before the first message (typing never moves what follows)
                 if (fd.Required || fd.Validate) {
-                    if (c && c.ErrorE instanceof Element)
+                    if (c && Sw.IsElement(c.ErrorE))
                         Sw.Reserve.Line(c.ErrorE);
-                    else if (fe && !(c && typeof c.SetError === "function" && !(c instanceof Element))) {
+                    else if (fe && !(c && typeof c.SetError === "function" && !Sw.IsElement(c))) {
                         show(fd, null);
                         if (fd.ErrorE)
                             Sw.Reserve.Line(fd.ErrorE);
@@ -42459,7 +43827,7 @@ window.Sw.Sources["ui/page.js"] = "common/common.js";
                 }
                 //  Drafts (SAF-11): the form's Draft context keeps every multi line text field (not secrets) as a draft
                 if (o.Draft && !fd.NoDraft && fe && fe.tagName === "TEXTAREA" && !c.DraftH && Sw.Draft && Sw.Draft.Attach) {
-                    const h = Sw.Draft.Attach(fe, { Context: o.Draft + "." + (fd.Name || f.Fields.length), Notice: c.Field || (c.E instanceof Element ? c.E : fe) });
+                    const h = Sw.Draft.Attach(fe, { Context: o.Draft + "." + (fd.Name || f.Fields.length), Notice: c.Field || (Sw.IsElement(c.E) ? c.E : fe) });
                     if (h)
                         fd.DraftH = h;
                 }
@@ -42495,7 +43863,7 @@ window.Sw.Sources["ui/page.js"] = "common/common.js";
                     fe.addEventListener("click", ev => setTimeout(() => recheck(ev), 0));
                     fe.addEventListener("keyup", ev => setTimeout(() => recheck(ev), 0));
                 }
-                if (c.E instanceof Element && c.E !== fe)
+                if (Sw.IsElement(c.E) && c.E !== fe)
                     c.E.addEventListener("sw-change", ev => setTimeout(() => recheck(ev), 0));
                 gate();
                 return f;
@@ -42622,7 +43990,7 @@ window.Sw.Sources["ui/page.js"] = "common/common.js";
                     return false;
                 }
                 //  Saved: the edited controls around the form that are not its fields are clean too (SAF-10)
-                const sbE = o.Submit ? (o.Submit instanceof Element ? o.Submit : o.Submit.E) : null;
+                const sbE = o.Submit ? (Sw.IsElement(o.Submit) ? o.Submit : o.Submit.E) : null;
                 if (sbE && Sw.Edits && Sw.Edits.Saved)
                     Sw.Edits.Saved(sbE);
                 f.MarkClean();
@@ -42633,7 +44001,7 @@ window.Sw.Sources["ui/page.js"] = "common/common.js";
                         fd.Control.ClearDraft();
                 });
                 //  (and any field drafted by hand inside the form: cleared only now, after the save succeeded; FD R4 F6)
-                if (Sw.Draft && typeof Sw.Draft.Sent === "function" && f.E instanceof Element)
+                if (Sw.Draft && typeof Sw.Draft.Sent === "function" && Sw.IsElement(f.E))
                     Promise.resolve(Sw.Draft.Sent(f.E)).catch(() => { });
                 return true;
             },
@@ -42689,7 +44057,7 @@ window.Sw.Sources["ui/page.js"] = "common/common.js";
                 Sw.Page.ClearDirty(formId);
                 return;
             }
-            const sb0 = o.Submit ? (o.Submit instanceof Element ? o.Submit : o.Submit.E) : null;
+            const sb0 = o.Submit ? (Sw.IsElement(o.Submit) ? o.Submit : o.Submit.E) : null;
             const anchor = sb0 || (f.Fields[0] && focusOf(f.Fields[0].Control));
             if (anchor && anchor.closest && anchor.closest("[aria-modal='true'], .sw-dialog"))
                 return;
@@ -42716,7 +44084,7 @@ window.Sw.Sources["ui/page.js"] = "common/common.js";
                     status.hidden = true;
                 return;
             }
-            const sbE = o.Submit ? (o.Submit instanceof Element ? o.Submit : o.Submit.E) : null;
+            const sbE = o.Submit ? (Sw.IsElement(o.Submit) ? o.Submit : o.Submit.E) : null;
             if (!status) {
                 status = el("div.sw-form-status", { attrs: { role: "alert" } });
                 //  LAY-9: once shown, the line keeps its place (a new save clears it without moving the buttons)
@@ -42726,7 +44094,7 @@ window.Sw.Sources["ui/page.js"] = "common/common.js";
                     row.parentNode.insertBefore(status, row);
                 else if (f.Fields.length) {
                     const last = f.Fields[f.Fields.length - 1].Control;
-                    const le = last && last.E instanceof Element ? last.E : focusOf(last);
+                    const le = last && Sw.IsElement(last.E) ? last.E : focusOf(last);
                     if (le)
                         le.after(status);
                 }
@@ -42803,7 +44171,7 @@ window.Sw.Sources["ui/page.js"] = "common/common.js";
                 msg = typeof fd.Required === "string" ? fd.Required : _T("{0} is required.", labelOf(fd), "Message under an empty required form field.{0} is replaced with the name of the field");
             if (!msg && fd.Validate)
                 msg = fd.Validate(v, values) || null;
-            if (!msg && c && typeof c.Validate === "function" && !(c instanceof Element)) {
+            if (!msg && c && typeof c.Validate === "function" && !Sw.IsElement(c)) {
                 const r = c.Validate();
                 if (typeof r === "string" && r)
                     msg = r;
@@ -42825,7 +44193,7 @@ window.Sw.Sources["ui/page.js"] = "common/common.js";
         const show = (fd, msg) => {
             fd.Error = msg;
             const c = fd.Control;
-            if (c && typeof c.SetError === "function" && !(c instanceof Element)) {
+            if (c && typeof c.SetError === "function" && !Sw.IsElement(c)) {
                 c.SetError(msg);
                 return;
             }
@@ -42834,7 +44202,7 @@ window.Sw.Sources["ui/page.js"] = "common/common.js";
                 return;
             if (!fd.ErrorE) {
                 fd.ErrorE = el("div.sw-text-error.sw-form-error", { id: "sw-fe" + (++pageUid), attrs: { "aria-live": "polite" } });
-                const host = (c && c.E instanceof Element ? c.E : fe);
+                const host = (c && Sw.IsElement(c.E) ? c.E : fe);
                 const field = host.closest(".sw-field");
                 //  inside the field (under the control and its hint, the field gap), else right after the control
                 if (field)
@@ -42862,7 +44230,7 @@ window.Sw.Sources["ui/page.js"] = "common/common.js";
             if (fieldE)
                 fieldE.classList.toggle("sw-invalid", !!msg);
         };
-        const sb = o.Submit ? (o.Submit instanceof Element ? o.Submit : o.Submit.E) : null;
+        const sb = o.Submit ? (Sw.IsElement(o.Submit) ? o.Submit : o.Submit.E) : null;
         /**
          * Gate "required" (opt in): the submit button is disabled (aria-disabled, UX guide INP-12) while a required field is empty; its
          * reason names the empty fields, so an attempt says what is missing (FRM-7: the default keeps the button enabled).
@@ -42914,7 +44282,7 @@ window.Sw.Sources["ui/page.js"] = "common/common.js";
      * @param {?Element} fe Its focusable element.
      */
     function addRequiredMark(c, fe) {
-        let lab = c && c.LabelE instanceof Element ? c.LabelE : null;
+        let lab = c && Sw.IsElement(c.LabelE) ? c.LabelE : null;
         if (!lab && fe && fe.labels && fe.labels[0])
             lab = fe.labels[0];
         if (!lab) {
@@ -43086,7 +44454,7 @@ window.Sw.Sources["ui/page.js"] = "common/common.js";
         };
         //  Enter in a single line field moves on (not in text areas, buttons, selects or menus)
         body.addEventListener("keydown", ev => {
-            if (ev.key === "Enter" && !ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey && ev.target instanceof HTMLInputElement && !/^(checkbox|radio|button|submit)$/.test(ev.target.type) && !ev.defaultPrevented) {
+            if (ev.key === "Enter" && !ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey && (Sw.IsElement(ev.target) && ev.target.tagName === "INPUT") && !/^(checkbox|radio|button|submit)$/.test(ev.target.type) && !ev.defaultPrevented) {
                 ev.preventDefault();
                 //  commit the field first (TextBox commits on Enter too)
                 setTimeout(() => s.Next(), 0);
@@ -43111,7 +44479,7 @@ window.Sw.Sources["ui/page.js"] = "common/common.js";
         add[name] = new Proxy(f, {
             apply(target, self, args) {
                 const r = Reflect.apply(target, self, args);
-                if (r && typeof r === "object" && r.E instanceof Element && !Object.prototype.hasOwnProperty.call(r, "toString"))
+                if (r && typeof r === "object" && Sw.IsElement(r.E) && !Object.prototype.hasOwnProperty.call(r, "toString"))
                     Object.defineProperty(r, "toString", {
                         value: () => {
                             Sw.DevWarn("A Sw." + name + " was turned into text (native append / innerHTML / a template string): it shows nothing. Append its element (x.E), or pass the component to Sw.el / a Sw container (they take components).", "comp-text:" + name);
@@ -43186,7 +44554,18 @@ window.Sw.Sources["ui/page.js"] = "common/common.js";
         return pos !== "fixed" && pos !== "absolute" && pos !== "sticky";
     }
 
-    /** True when every visible child of the group is a surface or holds exactly one (ex: li > button.sw-tile) */
+    /** True when the element is shown and in the flow (not a hidden, absolute or fixed overlay such as a corner handle) */
+    function inFlow(e) {
+        if (!e.getClientRects().length)
+            return false;
+        const pos = getComputedStyle(e).position;
+        return pos !== "absolute" && pos !== "fixed";
+    }
+
+    /**
+     * True when every visible child of the group is a surface or holds exactly one (ex: li > button.sw-tile); children of a holder that
+     * are not in the flow (a corner handle on the card) don't count.
+     */
     function isCardRow(g, surfaceSel) {
         let n = 0;
         for (const c of g.children) {
@@ -43195,7 +44574,8 @@ window.Sw.Sources["ui/page.js"] = "common/common.js";
             ++n;
             if (c.matches(surfaceSel))
                 continue;
-            if (c.children.length === 1 && c.firstElementChild.matches(surfaceSel))
+            const kids = [...c.children].filter(inFlow);
+            if (kids.length === 1 && kids[0].matches(surfaceSel))
                 continue;
             return false;
         }

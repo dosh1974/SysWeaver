@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using SysWeaver.Net;
 
@@ -180,7 +181,7 @@ namespace SysWeaver.AI
 
         #endregion//Conversation messages
 
-        async Task AiCalls(IReadOnlyList<ChatToolCall> tcs, HttpServerRequest request, AiDebugMessage debugMsg, Action<String> onToolCalls, List<ChatMessage> messages)
+        async Task AiCalls(IReadOnlyList<ChatToolCall> tcs, HttpServerRequest request, AiDebugMessage debugMsg, Action<String> onToolCalls, List<ChatMessage> messages, CancellationToken cancel)
         {
             var tcl = tcs.Count;
             if (tcl <= 0)
@@ -188,7 +189,7 @@ namespace SysWeaver.AI
             var calls = new AiFunctionCall[tcl];
             for (int i = 0; i < tcl; ++i)
                 calls[i] = new AiFunctionCall(tcs[i].FunctionName, tcs[i].FunctionArguments);
-            var res = await AiCalls(calls, request, debugMsg, onToolCalls).ConfigureAwait(false);
+            var res = await AiCalls(calls, request, debugMsg, onToolCalls, cancel).ConfigureAwait(false);
             if (messages == null)
                 return;
             for (int i = 0; i < tcl; ++i)
@@ -196,7 +197,7 @@ namespace SysWeaver.AI
         }
 
         /// <inheritdoc />
-        protected override async Task<String> QueryCore(String text, AiDebugMessage debug, Func<String, long, long, Task> onUsage, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData)
+        protected override async Task<String> QueryCore(String text, AiDebugMessage debug, Func<String, long, long, Task> onUsage, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData, CancellationToken cancel)
         {
             using var _a = Monitor?.Track(nameof(Query));
             List<ChatMessage> messages = new List<ChatMessage>(2);
@@ -208,11 +209,11 @@ namespace SysWeaver.AI
                 foreach (var x in extraData)
                     um.Content.Add(OpenAiModels.ToChatPart(x.Item1));
             messages.Add(um);
-            return await InternalComplete(messages, messages, null, debug, onUsage, false).ConfigureAwait(false);
+            return await InternalComplete(messages, messages, null, debug, onUsage, false, cancel).ConfigureAwait(false);
         }
 
         /// <inheritdoc />
-        public override async Task<String> Complete(String text, HttpServerRequest request, AiDebugMessage debug = null, String from = null, Func<String, long, long, Task> onUsage = null)
+        protected override async Task<String> CompleteCore(String text, HttpServerRequest request, AiDebugMessage debug, String from, Func<String, long, long, Task> onUsage, CancellationToken cancel)
         {
             using var _a = Monitor?.Track(nameof(Complete));
             var messages = ApiMessages;
@@ -220,7 +221,7 @@ namespace SysWeaver.AI
             if (!String.IsNullOrEmpty(from))
                 um.ParticipantName = from;
             messages.Add(um);
-            return await InternalComplete(null, messages, request, debug, onUsage, true).ConfigureAwait(false);
+            return await InternalComplete(null, messages, request, debug, onUsage, true, cancel).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -232,7 +233,8 @@ namespace SysWeaver.AI
         /// <param name="debug">Optional debug tracking</param>
         /// <param name="onUsage">Optional usage callback</param>
         /// <param name="useLock">True to use the chat lock</param>
-        async Task<String> InternalComplete(List<ChatMessage> input, List<ChatMessage> messages, HttpServerRequest request, AiDebugMessage debug, Func<String, long, long, Task> onUsage, bool useLock)
+        /// <param name="cancel">Stops the run: the request to the model is aborted (an <see cref="OperationCanceledException"/> is thrown)</param>
+        async Task<String> InternalComplete(List<ChatMessage> input, List<ChatMessage> messages, HttpServerRequest request, AiDebugMessage debug, Func<String, long, long, Task> onUsage, bool useLock, CancellationToken cancel)
         {
             var options = CreateOptions();
             var session = request?.Session;
@@ -241,6 +243,8 @@ namespace SysWeaver.AI
             var model = Model;
             for (bool first = true; ; first = false)
             {
+                //  (a stopped run sends no more requests, also after its tool results are added)
+                cancel.ThrowIfCancellationRequested();
                 IEnumerable<ChatMessage> mm = input;
                 if (mm == null)
                     mm = EnumMessages(session == null ? null : await BuildSystemPrompt(session).ConfigureAwait(false), first);
@@ -248,7 +252,7 @@ namespace SysWeaver.AI
                 using (var _b = await ((useLock ? ChatLock : null)?.Lock() ?? AsyncLock.NoLock).ConfigureAwait(false))
                 {
                     using var _c = Monitor?.Track(nameof(Client.CompleteChatAsync));
-                    r = await Client.CompleteChatAsync(mm, options).ConfigureAwait(false);
+                    r = await Client.CompleteChatAsync(mm, options, cancel).ConfigureAwait(false);
                 }
                 var v = r.Value;
                 var e = v.Refusal;
@@ -291,7 +295,7 @@ namespace SysWeaver.AI
                         messages.Add(new AssistantChatMessage(r));
                         var tcs = v.ToolCalls;
                         if (tcs != null)
-                            await AiCalls(tcs, request, debug, null, messages).ConfigureAwait(false);
+                            await AiCalls(tcs, request, debug, null, messages, cancel).ConfigureAwait(false);
                         break;
                     case ChatFinishReason.Length:
                         if (onUsage != null)
@@ -319,7 +323,7 @@ namespace SysWeaver.AI
 
 
         /// <inheritdoc />
-        public override async Task<String> CompleteUpdate(String text,
+        protected override async Task<String> CompleteUpdateCore(String text,
             IReadOnlyList<ValueTuple<AiContentPart, String>> extraData,
             HttpServerRequest request,
             Func<String, String, Task> onUpdate,
@@ -328,7 +332,8 @@ namespace SysWeaver.AI
             Action<String> onTools,
             AiDebugMessage debug,
             String from,
-            Func<String, long, long, Task> onUsage
+            Func<String, long, long, Task> onUsage,
+            CancellationToken cancel
             )
         {
             using var _a = Monitor?.Track(nameof(CompleteUpdate));
@@ -355,6 +360,8 @@ namespace SysWeaver.AI
             var model = Model;
             for (bool first = true; ; first = false)
             {
+                //  (a stopped run sends no more requests, also after its tool results are added)
+                cancel.ThrowIfCancellationRequested();
                 StringBuilder e = new StringBuilder();
                 Dictionary<String, Tuple<int, String>> toolCallIndices = new Dictionary<string, Tuple<int, string>>(StringComparer.Ordinal);
                 List<StringBuilder> toolCalls = new List<StringBuilder>();
@@ -365,7 +372,7 @@ namespace SysWeaver.AI
                     using var _b = Monitor?.Track(nameof(Client.CompleteChatStreaming));
                     //                    await foreach (var sp in Client.CompleteChatStreamingAsync(mm, options))
                     ChatTokenUsage usage = null;
-                    foreach (var sp in client.CompleteChatStreaming(mm, options))
+                    foreach (var sp in client.CompleteChatStreaming(mm, options, cancel))
                     {
                         usage = usage ?? sp.Usage;
                         if (!String.IsNullOrEmpty(sp.RefusalUpdate))
@@ -456,7 +463,7 @@ namespace SysWeaver.AI
                     newCalls[index] = ChatToolCall.CreateFunctionToolCall(x.Key, val.Item2, vb.Length > 0 ? BinaryData.FromString(vb.ToString()) : null);
                 }
                 messages.Add(new AssistantChatMessage(newCalls));
-                await AiCalls(newCalls, request, debug, onTools, ApiMessages).ConfigureAwait(false);
+                await AiCalls(newCalls, request, debug, onTools, ApiMessages, cancel).ConfigureAwait(false);
                 var newL = link.Length;
                 if (newL != linkLen)
                 {

@@ -223,10 +223,12 @@ namespace SysWeaver.AI
     {
         /// <summary>
         /// Create parameters, image input is disabled by default (MaxConcurrentImages is 0).
+        /// Local models aren't in the AI model catalog, so their cost is unknown: they are allowed by default (AllowUnknownCost is true).
         /// </summary>
         public LlamaSharpAiParams()
         {
             MaxConcurrentImages = 0;
+            AllowUnknownCost = true;
         }
 
         /// <summary>

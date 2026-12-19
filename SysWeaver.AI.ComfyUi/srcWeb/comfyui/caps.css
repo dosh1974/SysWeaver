@@ -1,0 +1,24 @@
+/*
+ * caps.css - the ComfyUI workflow capabilities page (caps.html): only the page specifics on top of the page parts of sw/ui.css.
+ */
+
+/* A value that an admin override changed: the accent text, the embedded value follows in the secondary text */
+.ComfyCapsChanged {
+    color: var(--sw-text-accent);
+    font-weight: var(--sw-weight-medium);
+}
+
+.ComfyCapsWas {
+    color: var(--sw-text-2);
+    font-size: var(--sw-text-sm);
+    font-weight: var(--sw-sans-weight);
+}
+
+/* The buttons under the override editor */
+.ComfyCapsButtons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sw-space-2);
+    padding: var(--sw-space-3) var(--sw-space-4);
+    border-top: 1px solid var(--sw-border);
+}

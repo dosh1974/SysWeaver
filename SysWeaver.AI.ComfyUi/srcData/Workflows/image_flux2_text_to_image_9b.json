@@ -1,0 +1,17 @@
+{
+  "Workflow": "image_flux2_text_to_image_9b",
+  "MinWidth": 256,
+  "MinHeight": 256,
+  "MaxWidth": 2048,
+  "MaxHeight": 2048,
+  "MaxPixels": 4194304,
+  "Multiple": 16,
+  "MaxAspect": 4,
+  "Sizes": [
+    "1024x1024",
+    "1280x720",
+    "720x1280",
+    "1536x1024",
+    "1024x1536"
+  ]
+}

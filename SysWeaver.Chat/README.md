@@ -31,11 +31,13 @@ flowchart TB
 
 - Pluggable providers (`IChatProvider`): [SysWeaver.Chat.MySql](../SysWeaver.Chat.MySql/README.md) for persisted rooms, the AI services of [SysWeaver.AI](../SysWeaver.AI/README.md) for AI assistants, `SimpleChatService` for configured in-memory rooms
 - Per room permissions (`ChatSessionParams`): join, post, clear, remove own / any message, including anonymous rooms
+- Stopping a running response (an AI answer): a provider that can stop one joins with `ChatJoinResponse.CanStop` and implements `IChatProvider.Stop` (the default refuses), the `StopResponse` api calls it, and the chat page shows a stop button in the place of the send button while an answer runs
 - Text, Markdown and HTML messages (HTML only from the server), message and chat menus, user profiles; AI answers are tagged as such (`ChatMessageFlags.FromAi`)
 - On-demand translation of messages into the user's language (when the server has a translator)
 - Optional continuous speech input with a wake word
 - File and link sharing through the user storage, privately or publicly (`AllowPublicStore`); other services can provide shareable links (`IChatStoreLinkHandler`)
 - AI tools for storing files and links and listing stored ones, used by the AI chat
+- An AI tool that deletes stored files and links of the user (`DeleteStoredFilesAndLinks`, [`ChatStorageDeleteTool`](ChatStorageDeleteTool.cs)): a wild card pattern (`*` any text, `?` one character, case ignored; without `/` the file name, with `/` the whole url), files and / or links; a dry run by default that lists the matches; deleting needs `ConfirmedByUser` and an `ExpectedCount` equal to the matches at that moment, at most 500 items per call, links before files, audited (`UserStorage`). Its description tells the AI that deleting can't be undone and that it may only delete what the user asked for, after the user confirmed the list. The tool is a service of its own that `ChatService` registers when `AiCanDeleteStored` is true and a user storage runs, so no AI (chat or MCP) sees it otherwise
 
 ## Key components
 
@@ -45,7 +47,7 @@ flowchart TB
 - [`ChatDataView`](ChatDataView.cs) — how a message's attached data is shown: `ChatMessage.DataViews` has one `{Raw, Viewer, Source}` per `Data` entry, filled by `ChatService` from the extension viewers / editors (`ChatDataViews.Fill`); providers may set their own
 - [`ChatMenuItem`](ChatMenuItem.cs) — a server menu item; `Checked` / `Radio` make check box / radio items
 - [`ChatSessionParams`](ChatSessionParams.cs) — permissions and options of a room / session
-- [`ChatServiceParams`](ChatServiceParams.cs) — service parameters: `AllowPublicStore` (default true) and the selectable input languages (`InputLanguages`, null: the languages of the HTTP server)
+- [`ChatServiceParams`](ChatServiceParams.cs) — service parameters: `AllowPublicStore` (default true), `AiCanDeleteStored` (default true: the AI tool `DeleteStoredFilesAndLinks` is available) and the selectable input languages (`InputLanguages`, null: the languages of the HTTP server)
 - [`ChatMessage`](ChatMessage.cs) / [`ChatMessageFlags`](ChatMessageFlags.cs) — a message; flags mark unfinished messages, AI answers (shown with an "AI" tag) and messages the user can remove
 
 ## Using it

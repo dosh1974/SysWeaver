@@ -1335,6 +1335,14 @@ namespace SysWeaver.MicroService
         public async Task<StoredLinkInfo[]> GetAllStoredLinks(HttpServerRequest context)
             => (await InternalGetStoredUrls(context).ConfigureAwait(false)).Item1.Select(x => x.Clone()).ToArray();
 
+        /// <inheritdoc/>
+        Task<bool> IUserStorageService.DeleteStoredFile(HttpServerRequest context, String url)
+            => Task.FromResult(LinkedDeleteStoredFile(url, context));
+
+        /// <inheritdoc/>
+        Task<bool> IUserStorageService.DeleteStoredLink(HttpServerRequest context, String url)
+            => Task.FromResult(InternalDeleteStoredUrl(url, context));
+
 
         /// <summary>
         /// Get all stored urls for the logged in user

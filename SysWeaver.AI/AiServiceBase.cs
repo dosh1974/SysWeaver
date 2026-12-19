@@ -56,6 +56,8 @@ namespace SysWeaver.AI
             DefaultChatModel = m;
             DefaultReasoning = p.DefaultReasoning;
             OptimizePrompt = p.OptimizePrompt;
+            MaxAgentsPerChat = p.MaxAgentsPerChat;
+            MaxAgentDepth = p.MaxAgentDepth;
 
             m = p.DefaultImageModel;
             if (String.IsNullOrEmpty(m))
@@ -74,10 +76,10 @@ namespace SysWeaver.AI
             ImageGenLock = p.MaxConcurrentImages > 0 ? new AsyncLock(p.MaxConcurrentImages) : null;
             ChatLock = p.MaxConcurrentChats > 0 ? new AsyncLock(p.MaxConcurrentChats) : null;
 
-            ModelFilter = new AiModelFilter(p.AllowedModels, p.BlockedModels);
+            ModelFilter = new AiModelFilter(p.AllowedModels, p.BlockedModels, p.MaxReferenceCost, p.AllowUnknownCost);
             ImageModelFilter = new AiModelFilter(p.AllowedImageModels, p.BlockedImageModels);
             if (!ModelFilter.IsAllowed(DefaultChatModel))
-                Msg?.AddMessage(MessageLevels.Warning, $"{Name}: The default chat model {DefaultChatModel.ToQuoted()} isn't allowed (AllowedModels / BlockedModels), a model must be given for every session");
+                Msg?.AddMessage(MessageLevels.Warning, $"{Name}: The default chat model {DefaultChatModel.ToQuoted()} isn't allowed (MaxReferenceCost / AllowUnknownCost / AllowedModels / BlockedModels), a model must be given for every session");
 
             Api = sm?.TryGet<ApiHttpServerModule>();
 
@@ -272,7 +274,21 @@ namespace SysWeaver.AI
         protected abstract IAiQuerySession CreateAiQuerySession(AiSessionParams p);
 
         IAiChatSession IAiService.CreateChatSession(bool isPrivate, AiSessionParams p, String joinAuth, String clearAuth, bool defaultTools, IAiMemory memory, bool? optimizePrompt)
-            => RecordUsage(CreateAiChatSession(isPrivate, p, joinAuth, clearAuth, defaultTools, memory, optimizePrompt));
+            => NewChatSession(isPrivate, p, joinAuth, clearAuth, defaultTools, memory, optimizePrompt);
+
+        /// <summary>
+        /// Create a chat session (<see cref="CreateAiChatSession"/>) that records its usage and knows this service and its reasoning effort (used by agents)
+        /// </summary>
+        internal IAiChatSession NewChatSession(bool isPrivate, AiSessionParams p, String joinAuth, String clearAuth, bool defaultTools, IAiMemory memory, bool? optimizePrompt)
+        {
+            var s = RecordUsage(CreateAiChatSession(isPrivate, p, joinAuth, clearAuth, defaultTools, memory, optimizePrompt));
+            if (s is AiChatSessionBase b)
+            {
+                b.OwnerService = this;
+                b.Reasoning = p?.Reasoning;
+            }
+            return s;
+        }
 
         IAiQuerySession IAiService.CreateQuerySession(AiSessionParams p)
             => RecordUsage(CreateAiQuerySession(p));

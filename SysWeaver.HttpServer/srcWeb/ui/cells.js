@@ -2545,7 +2545,7 @@
         //  A row action's confirmation follows its row (Admin N16 / G22): when the table no longer lists the row while the question is
         //  open (explore/table.js marks the button data-sw-row-gone and sends "sw-row-gone"), the question says so, the action is off
         //  and Cancel becomes Close: nothing is sent for a row that is gone
-        const rowE = o.Row && o.Row.E instanceof Element ? o.Row.E : (o.Row instanceof Element ? o.Row : null);
+        const rowE = o.Row && Sw.IsElement(o.Row.E) ? o.Row.E : (Sw.IsElement(o.Row) ? o.Row : null);
         let rowGone = false;
         const goneShow = rowE ? (close, box) => {
             const gone = ev => {
@@ -2639,8 +2639,8 @@
     async function prepareDanger(o) {
         //  leave the caller's click scope first: the request is not the click's work (no "returned no promise", no "Delete: done")
         await Promise.resolve();
-        const be = o.Button ? (o.Button.E instanceof Element ? o.Button.E : o.Button) : null;
-        const visible = be instanceof Element && be.isConnected && be.getClientRects().length > 0 && !be.closest("[hidden], [inert]");
+        const be = o.Button ? (Sw.IsElement(o.Button.E) ? o.Button.E : o.Button) : null;
+        const visible = Sw.IsElement(be) && be.isConnected && be.getClientRects().length > 0 && !be.closest("[hidden], [inert]");
         const ac = typeof AbortController === "function" ? new AbortController() : null;
         const name = o.Action || o.OkText || "";
         /** @type {string} What the wait is for: the question without its question mark ("Delete the log file"), else the action. */
@@ -2737,10 +2737,10 @@
         if (!ok)
             return false;
         const prepared = typeof o.Prepare === "function" ? ok : undefined;
-        const be = o.Button ? (o.Button.E instanceof Element ? o.Button.E : o.Button) : null;
+        const be = o.Button ? (Sw.IsElement(o.Button.E) ? o.Button.E : o.Button) : null;
         //  The work in a click scope: the one result path (Sw.Work.Outcome: a throw, a rejection, a failed request it started or a false
         //  result is not done; an abort is never "done"), shown once (Sw.Work.Report), the focus kept on the page (FOC-1)
-        const keep = Sw.Focus && Sw.Focus.Keep && be instanceof Element ? Sw.Focus.Keep(be.closest("table, [role=grid], [role=list], ul, ol, .sw-card, section, main") || be.parentElement || be) : null;
+        const keep = Sw.Focus && Sw.Focus.Keep && Sw.IsElement(be) ? Sw.Focus.Keep(be.closest("table, [role=grid], [role=list], ul, ol, .sw-card, section, main") || be.parentElement || be) : null;
         const said = Sw.Work.Watch();
         const sc = Sw.Work.Scope(signal => o.Run(signal, prepared));
         const p = sc.Threw ? Promise.reject(sc.Error) : (Sw.Work.Promise(sc) || Promise.resolve(sc.Result));
@@ -2748,7 +2748,7 @@
         window.addEventListener("pagehide", off);
         let res;
         //  a button that is not on screen (it sat in a "More actions" menu) can't show the busy state: a working dialog does (FBK-2)
-        const shown = be instanceof Element && be.isConnected && be.getClientRects().length > 0 && !be.closest("[hidden], [inert]");
+        const shown = Sw.IsElement(be) && be.isConnected && be.getClientRects().length > 0 && !be.closest("[hidden], [inert]");
         if (!shown && Sw.Dialog && Sw.Dialog.Working) {
             let wclose = null;
             const wt = setTimeout(() => {
@@ -2762,7 +2762,7 @@
             };
             p.then(end, end);
         }
-        if (be instanceof Element)
+        if (Sw.IsElement(be))
             res = await Sw.Work.Busy(be, p, { Name: o.Action, Kind: o.Kind, Work: o.Target ? (o.Action + " " + o.Target) : undefined });
         else {
             try {

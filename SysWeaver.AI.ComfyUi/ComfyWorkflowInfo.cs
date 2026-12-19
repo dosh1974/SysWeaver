@@ -131,6 +131,17 @@ namespace SysWeaver.AI
         public DateTime FileChanged;
 
         /// <summary>
+        /// What the workflow can do: the longest audio / video (seconds), the supported resolutions and if it makes a true transparent result
+        /// (a request beyond these is refused). From the configuration embedded for the workflow, or the override of an admin.
+        /// </summary>
+        public ComfyWorkflowCaps Caps;
+
+        /// <summary>
+        /// True if an admin overrides the embedded capabilities of the workflow
+        /// </summary>
+        public bool CapsOverridden;
+
+        /// <summary>
         /// Get the details of a workflow
         /// </summary>
         /// <param name="comfy">The service (to know the default workflow of the task)</param>
@@ -174,6 +185,8 @@ namespace SysWeaver.AI
                 FileName = w.FileName,
                 FileSize = exists ? fi.Length : 0,
                 FileChanged = exists ? fi.LastWriteTimeUtc : default,
+                Caps = ComfyWorkflowCapsStore.GetEffective(w.Name),
+                CapsOverridden = ComfyWorkflowCapsStore.GetOverride(w.Name) != null,
             };
         }
     }

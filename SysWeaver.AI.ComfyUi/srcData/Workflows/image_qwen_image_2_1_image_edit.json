@@ -1,0 +1,19 @@
+{
+  "Workflow": "image_qwen_image_2_1_image_edit",
+  "MinWidth": 256,
+  "MinHeight": 256,
+  "MaxWidth": 2560,
+  "MaxHeight": 2560,
+  "MaxPixels": 3686400,
+  "Multiple": 16,
+  "MaxAspect": 3,
+  "Sizes": [
+    "1328x1328",
+    "1664x928",
+    "928x1664",
+    "1472x1104",
+    "1104x1472"
+  ],
+  "TrueTransparency": true,
+  "Notes": "Makes a true transparent image (an alpha channel) from the prompt. 2560x1440 takes about 11 minutes."
+}

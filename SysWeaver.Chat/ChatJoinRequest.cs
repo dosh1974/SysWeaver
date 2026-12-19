@@ -89,6 +89,11 @@ namespace SysWeaver.Chat
         public bool CanPost;
 
         /// <summary>
+        /// True if this user can stop a running response (ex: the answer of an AI) with the StopResponse API
+        /// </summary>
+        public bool CanStop;
+
+        /// <summary>
         /// If true, the clear operation don't pop-up a confirmation
         /// </summary>
         public bool DoNotConfirmClear;

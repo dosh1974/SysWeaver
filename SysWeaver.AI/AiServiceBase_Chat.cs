@@ -161,7 +161,7 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
-        /// Remove a shared chat session
+        /// Remove a shared chat session, the agents that it created are closed
         /// </summary>
         /// <param name="name">The chat id</param>
         /// <returns>True if the chat was removed</returns>
@@ -173,11 +173,12 @@ namespace SysWeaver.AI
             {
                 chat.ChatId = null;
             }
+            chat.CloseAgents();
             return true;
         }
 
         /// <summary>
-        /// Add a chat session that is stored in the http session of the user
+        /// Add a chat session that is stored in the http session of the user, the chat is disposed when the http session closes
         /// </summary>
         /// <param name="chat">The session (may only be added once)</param>
         /// <param name="name">The chat id</param>
@@ -185,14 +186,31 @@ namespace SysWeaver.AI
         /// <returns>False if a chat with the same name already exists in the http session</returns>
         /// <exception cref="Exception">If the session was already added</exception>
         public bool AddChatSession(IAiChatSession chat, String name, HttpServerRequest request)
+            => AddChatSession(chat, name, request, true);
+
+        /// <summary>
+        /// Add a chat session that is stored in the http session of the user
+        /// </summary>
+        /// <param name="chat">The session (may only be added once)</param>
+        /// <param name="name">The chat id</param>
+        /// <param name="request">The request (holding the http session)</param>
+        /// <param name="disposeOnClose">True to dispose the chat when the http session closes</param>
+        /// <returns>False if a chat with the same name already exists in the http session</returns>
+        /// <exception cref="Exception">If the session was already added</exception>
+        internal bool AddChatSession(IAiChatSession chat, String name, HttpServerRequest request, bool disposeOnClose)
         {
             lock (chat)
             {
                 if (chat.ChatId != null)
                     throw new Exception("A chat session may only be added once to an OpenAi instance!");
                 chat.ChatId = name;
-                if (request.Session.TryAdd(SessionChatPrefix + name, chat))
+                var hs = request.Session;
+                if (hs.TryAdd(SessionChatPrefix + name, chat))
+                {
+                    if (disposeOnClose && (chat is AiChatSessionBase b))
+                        Interlocked.Exchange(ref b.HttpSessionOwner, new AiChatSessionBase.HttpSessionLink(b, hs))?.Unhook();
                     return true;
+                }
                 chat.ChatId = null;
             }
             return false;
@@ -211,7 +229,8 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
-        /// Remove a chat session stored in the http session of the user
+        /// Remove a chat session stored in the http session of the user, the agents that it created are closed (it isn't disposed when the http
+        /// session closes any more)
         /// </summary>
         /// <param name="name">The chat id</param>
         /// <param name="request">The request (holding the http session)</param>
@@ -224,6 +243,9 @@ namespace SysWeaver.AI
             {
                 chat.ChatId = null;
             }
+            if (chat is AiChatSessionBase b)
+                Interlocked.Exchange(ref b.HttpSessionOwner, null)?.Unhook();
+            chat.CloseAgents();
             return chat;
         }
 
@@ -268,6 +290,11 @@ namespace SysWeaver.AI
             return s;
         }
 
+        /// <summary>
+        /// Ends the text of an answer that was stopped
+        /// </summary>
+        const String StoppedMark = "⏹";
+
         static bool IsAuth(HttpServerRequest request, IReadOnlyList<String> tokens)
         {
             var auth = request.Session?.Auth;
@@ -299,8 +326,9 @@ namespace SysWeaver.AI
             var auth = session.Auth;
             if ((auth == null) || (!auth.IsValid(s.ClearAuth)))
                 throw new Exception("Not authorized to clear this chat session");
-            //  (a running answer holds the lock until it ends: stop it)
+            //  (a running answer holds the lock until it ends: stop it; the agents belong to the conversation)
             s.CancelTurn();
+            s.CloseAgents();
             using (await s.ChatQueryLock.Lock().ConfigureAwait(false))
             {
                 lock (s.Messages)
@@ -319,12 +347,25 @@ namespace SysWeaver.AI
         }
 
         /// <inheritdoc />
+        public Task<bool> Stop(String providerChatId, HttpServerRequest request)
+        {
+            var s = GetValidatedSession(out var c, out var scope, providerChatId, request);
+            var turn = s.TurnCancel;
+            var running = turn.CanBeCanceled && (!turn.IsCancellationRequested);
+            s.CancelTurn();
+            //  (the queries of its agents are part of the answer)
+            s.StopAgents();
+            return Task.FromResult(running);
+        }
+
+        /// <inheritdoc />
         public async Task<bool> ForceClear(string providerChatId, HttpServerRequest request)
         {
             var s = GetValidatedSession(out var c, out var scope, providerChatId, request);
             var session = request.Session;
-            //  (a running answer holds the lock until it ends: stop it)
+            //  (a running answer holds the lock until it ends: stop it; the agents belong to the conversation)
             s.CancelTurn();
+            s.CloseAgents();
             using (await s.ChatQueryLock.Lock().ConfigureAwait(false))
             {
                 lock (s.Messages)
@@ -482,6 +523,7 @@ namespace SysWeaver.AI
                 CanClear = a == null ? (ca == null) : a.IsValid(ca),
                 CanRemove = ChatRemoveMessages.None,
                 CanPost = true,
+                CanStop = true,
                 SpeechName = s.SpeechNames?.Select(x => String.Format(x, s.AgentSpeechName))?.ToArray(),
                 Voices = s.Voices?.Select(x => new Chat.ChatVoice
                 {
@@ -1072,6 +1114,7 @@ namespace SysWeaver.AI
                             {
                                 var cached = usageScope.CachedTokens;
                                 AiModelUsage.RecordTokens(Name, s.Model ?? model, inputCount, cached - reportedCached, outputCount, usageScope.User);
+                                (s as AiChatSessionBase)?.AddUsage(inputCount, cached - reportedCached, outputCount);
                                 reportedCached = cached;
                                 await OnUse.RaiseEvents(request, model, inputCount, outputCount).ConfigureAwait(false);
                                 await OnTokenUse.RaiseEvents(request, new AiTokenUse(model, inputCount, usageScope.CachedTokens, outputCount)).ConfigureAwait(false);
@@ -1093,7 +1136,9 @@ namespace SysWeaver.AI
                 }
                 catch (OperationCanceledException) when (s.TurnCancel.IsCancellationRequested)
                 {
-                    //  Stopped (the chat is cleared)
+                    //  Stopped (the user stopped the answer, or the chat is cleared): the answer so far is kept, marked as stopped
+                    var stopped = m.Text?.TrimEnd();
+                    m.Text = String.IsNullOrEmpty(stopped) ? StoppedMark : String.Concat(stopped, "\n\n", StoppedMark);
                     if (m.Data == s.WorkingImageUrl)
                         m.Data = null;
                 }

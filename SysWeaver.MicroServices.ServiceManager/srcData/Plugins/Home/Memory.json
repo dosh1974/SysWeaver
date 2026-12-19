@@ -1,0 +1,9 @@
+{
+    "Title": "Memory",
+    "Desc": "The memory the service process uses, with its trend",
+    "Icon": "memory",
+    "Auth": "Ops,Debug",
+    "Show": false,
+    "Size": { "W": 1, "H": 2, "MinW": 1, "MaxW": 2, "MinH": 2, "MaxH": 4 },
+    "Order": 1100
+}

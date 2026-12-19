@@ -9,7 +9,7 @@ namespace SysWeaver.Net
     /// <summary>
     /// Support for raw API's that returns a <see cref="MemoryFile"/> ([WebApiRaw] without a mime type).
     /// The compiled API delegate wraps the method call with one of these methods, so the existing raw invokers (that returns readonly memory) are used.
-    /// The mime type of the file is set on the request per call, and the name of the file (if any) is sent in a "Content-Disposition: inline" header.
+    /// The mime type of the file is set on the request per call, and the name of the file (if any) is sent in a "Content-Disposition: inline" header ("attachment" for a <see cref="MemoryDownloadFile"/>).
     /// </summary>
     static class ApiMemoryFile
     {
@@ -45,21 +45,22 @@ namespace SysWeaver.Net
             request.SetResMime(mi.Item1);
             if (!(allowCompression && mi.Item2))
                 request.DisableResCompression = true;
-            var disp = GetContentDisposition(file.Name);
+            var disp = GetContentDisposition(file.Name, file is MemoryDownloadFile);
             if (disp != null)
                 request.SetResHeader("Content-Disposition", disp);
             return data;
         }
 
         /// <summary>
-        /// The Content-Disposition header value that names a file without forcing a download ("inline", so a browser still shows it),
+        /// The Content-Disposition header value that names a file: "inline" (a browser still shows it) or "attachment" (a download),
         /// ex: inline; filename="cat.png"; filename*=UTF-8''cat.png.
         /// The plain filename is an ASCII fallback (other characters, quotes and backslashes are replaced with '_'), filename* is the
         /// RFC 5987 encoded UTF-8 name.
         /// </summary>
         /// <param name="name">The file name (any path is removed)</param>
+        /// <param name="download">True for "attachment" (the browser saves the file, see <see cref="MemoryDownloadFile"/>) instead of "inline"</param>
         /// <returns>The header value, null if there is no name</returns>
-        internal static String GetContentDisposition(String name)
+        internal static String GetContentDisposition(String name, bool download = false)
         {
             if (String.IsNullOrWhiteSpace(name))
                 return null;
@@ -76,7 +77,7 @@ namespace SysWeaver.Net
             var sb = new System.Text.StringBuilder(name.Length);
             foreach (var c in name)
                 sb.Append(((c < 32) || (c > 126) || (c == '"') || (c == '\\')) ? '_' : c);
-            return String.Concat("inline; filename=\"", sb.ToString(), "\"; filename*=UTF-8''", Uri.EscapeDataString(name));
+            return String.Concat(download ? "attachment; filename=\"" : "inline; filename=\"", sb.ToString(), "\"; filename*=UTF-8''", Uri.EscapeDataString(name));
         }
 
         /// <summary>

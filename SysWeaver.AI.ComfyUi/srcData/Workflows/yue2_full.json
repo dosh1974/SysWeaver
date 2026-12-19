@@ -1,0 +1,5 @@
+{
+  "Workflow": "yue2_full",
+  "MaxDuration": 360,
+  "Notes": "Duration is a maximum: the song ends when the lyrics end, so set it well above the wanted length."
+}

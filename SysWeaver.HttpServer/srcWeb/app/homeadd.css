@@ -1,0 +1,41 @@
+/*
+ * app/homeadd.css - the "Add to home page" dialog (app/homeadd.js): the size choices of the new card.
+ *
+ * The widths and the heights each have a range of steps (Sw.SegmentedRange) over a default step (Sw.Segmented); both show the steps
+ * 1, 2, 4, 8, 16 in columns of the same width, so a step of the range sits right above the same step of the default.
+ */
+
+/* The size grid: a label column and a control column */
+.HomeAddSizeGrid {
+    display: grid;
+    grid-template-columns: max-content max-content;
+    align-items: center;
+    column-gap: var(--sw-space-3);
+    row-gap: var(--sw-space-2);
+    margin-top: var(--sw-space-1);
+}
+
+/* (a little more room between the widths and the heights) */
+.HomeAddSizeGrid > :nth-child(5),
+.HomeAddSizeGrid > :nth-child(6) {
+    margin-top: var(--sw-space-2);
+}
+
+.HomeAddSizeLabel {
+    color: var(--sw-text-2);
+    font-size: var(--sw-text-sm);
+}
+
+/* The same column width for every step of the range and of the default */
+.sw-segrange.HomeAddSteps {
+    grid-template-columns: repeat(var(--sw-segrange-n, 5), 2.75rem);
+}
+
+.sw-seg.HomeAddSteps .sw-seg-item {
+    width: 2.75rem;
+    padding: 0;
+}
+
+.HomeAddSize > .sw-field-hint {
+    margin-top: var(--sw-space-2);
+}

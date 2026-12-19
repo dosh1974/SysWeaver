@@ -3755,3 +3755,37 @@ html.SwMobile:not([data-density]) .sw-table-rowmenu {
         grid-template-rows: subgrid;
         grid-template-columns: minmax(0, 1fr);
     }
+
+/* ===== Static tables (table.js option Static: a table to look at, ex: a card of the home page) ===== */
+
+/* No frame (the card around it is the frame), no tools, filter chips, filter row or footer: the header row and the rows that fit
+   (table.js StaticFit); the table takes the height of its container and never scrolls */
+.sw-table.sw-table-static {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+    .sw-table-static > :is(.sw-table-toolbar, .sw-table-chips, .sw-table-cardbar, .sw-table-foot),
+    .sw-table-static .sw-table-filters,
+    .sw-table-static .sw-table-edge,
+    .sw-table-static .sw-table-state :is(.sw-button, details) {
+        display: none;
+    }
+
+    .sw-table-static > .sw-table-area {
+        flex: 1 1 0;
+        overflow: hidden;
+    }
+
+    .sw-table-static .sw-table-scroll {
+        overflow: hidden;
+    }
+
+    /* Links read as the text they are: the card opens the table, a link in it does nothing (the table is inert) */
+    .sw-table-static .sw-table-body a {
+        color: inherit;
+        text-decoration: none;
+    }

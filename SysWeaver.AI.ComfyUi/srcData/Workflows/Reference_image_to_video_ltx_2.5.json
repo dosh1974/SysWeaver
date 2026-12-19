@@ -1,0 +1,18 @@
+{
+  "Workflow": "Reference image to video ltx 2.5",
+  "MaxDuration": 20,
+  "MinWidth": 256,
+  "MinHeight": 256,
+  "MaxWidth": 1920,
+  "MaxHeight": 1920,
+  "MaxPixels": 2088960,
+  "Multiple": 32,
+  "MaxAspect": 3,
+  "Sizes": [
+    "1280x704",
+    "1920x1088",
+    "704x1280",
+    "1088x1920"
+  ],
+  "Notes": "A 10 second clip takes about 5 minutes at 1280x704 and about 12 minutes at 1920x1088."
+}

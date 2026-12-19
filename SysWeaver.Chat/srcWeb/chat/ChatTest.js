@@ -1,4 +1,7 @@
-﻿//  (moved out of the page: the script policy allows no inline scripts)
+﻿/**
+ * @file ChatTest.js - the script of the chat test page (ChatTest.html): sends the clicked frame commands to the chat frame and logs its ViewProfile messages.
+ */
+//  (moved out of the page: the script policy allows no inline scripts)
     "use strict";
     /** Post the command of a clicked button to the chat frame; log ViewProfile messages from it. */
     (() => {

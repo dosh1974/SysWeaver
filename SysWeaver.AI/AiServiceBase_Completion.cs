@@ -10,7 +10,7 @@ namespace SysWeaver.AI
         /// Complete a conversation (stateless, the whole conversation is in the request).
         /// The usage is recorded in <see cref="AiModelUsage"/> (begin an <see cref="AiUsageScope"/> with the user name around the call to record the user).
         /// </summary>
-        /// <param name="request">The request</param>
+        /// <param name="request">The request (its <see cref="AiCompletionRequest.Cancel"/> stops it: the request to the AI is aborted and an <see cref="OperationCanceledException"/> is thrown)</param>
         /// <param name="onText">Optional callback with the accumulated text response</param>
         /// <returns>The result</returns>
         public async Task<AiCompletionResult> Complete(AiCompletionRequest request, Func<String, Task> onText = null)
@@ -58,7 +58,7 @@ namespace SysWeaver.AI
                 tin += i;
                 tout += o;
                 return Task.CompletedTask;
-            }).ConfigureAwait(false) ?? "";
+            }, null, request.Cancel).ConfigureAwait(false) ?? "";
             if (onText != null)
                 await onText(text).ConfigureAwait(false);
             return new AiCompletionResult

@@ -30,8 +30,8 @@ namespace SysWeaver.AI
         CancellationTokenSource Turn;
 
         /// <summary>
-        /// The cancellation of the running turn (<see cref="CancellationToken.None"/> when none runs): the turn stops before its next round of
-        /// tool calls and while its text streams
+        /// The cancellation of the running turn (<see cref="CancellationToken.None"/> when none runs): part of the cancellation of the calls made
+        /// during the turn (<see cref="LinkTurn"/>)
         /// </summary>
         public CancellationToken TurnCancel
         {
@@ -52,8 +52,8 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
-        /// Stop the running turn, if any (ex: the chat is cleared): it ends with an <see cref="OperationCanceledException"/> at its next round of
-        /// tool calls or streamed text (a tool that runs finishes first)
+        /// Stop the running turn, if any (ex: the chat is cleared, the user pressed stop): its request to the AI is aborted and no more tools are
+        /// started (a tool that runs finishes first); it ends with an <see cref="OperationCanceledException"/>
         /// </summary>
         public void CancelTurn()
         {
@@ -75,6 +75,30 @@ namespace SysWeaver.AI
             var t = new CancellationTokenSource();
             Interlocked.Exchange(ref Turn, t)?.Dispose();
             return new TurnEnd(this, t);
+        }
+
+        /// <summary>
+        /// The cancellation of a call: the caller's token combined with the running turn's (<see cref="TurnCancel"/>), so either stops it
+        /// </summary>
+        /// <param name="cancel">The caller's token</param>
+        /// <param name="token">The combined token</param>
+        /// <returns>A linked source to dispose when the call ends, null when no source was needed</returns>
+        protected CancellationTokenSource LinkTurn(CancellationToken cancel, out CancellationToken token)
+        {
+            var turn = TurnCancel;
+            if (!cancel.CanBeCanceled)
+            {
+                token = turn;
+                return null;
+            }
+            if (!turn.CanBeCanceled)
+            {
+                token = cancel;
+                return null;
+            }
+            var linked = CancellationTokenSource.CreateLinkedTokenSource(cancel, turn);
+            token = linked.Token;
+            return linked;
         }
 
         sealed class TurnEnd : IDisposable
@@ -131,6 +155,11 @@ namespace SysWeaver.AI
         /// The AI memory used by this session, null if none
         /// </summary>
         protected IAiMemory Memory;
+
+        /// <summary>
+        /// The AI memory used by this session, null if none (given to the agents that it creates)
+        /// </summary>
+        internal IAiMemory AiMemory => Memory;
 
         /// <summary>
         /// Add a memory entry for the current user.
@@ -326,20 +355,32 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
+        /// The result of a tool call that wasn't run because the call was stopped
+        /// </summary>
+        public const String StoppedToolResult = "Not run: the response was stopped";
+
+        /// <summary>
         /// Execute a batch of function calls (in parallel)
         /// </summary>
         /// <param name="calls">The calls to perform</param>
         /// <param name="request">The request</param>
         /// <param name="debugMsg">Optional debug tracking</param>
         /// <param name="onToolCalls">Optional callback with a summary (icons) of the tools being called</param>
+        /// <param name="cancel">The cancellation of the call: no tools are started once it is cancelled (each gets <see cref="StoppedToolResult"/>; a tool that runs finishes first).
+        /// The results are still returned, so the conversation stays valid (every tool call has a result); the next request to the AI then stops the call</param>
         /// <returns>The output for each call (in the same order as the input), to be sent back to the AI</returns>
-        protected async Task<String[]> AiCalls(IReadOnlyList<AiFunctionCall> calls, HttpServerRequest request, AiDebugMessage debugMsg, Action<String> onToolCalls)
+        protected async Task<String[]> AiCalls(IReadOnlyList<AiFunctionCall> calls, HttpServerRequest request, AiDebugMessage debugMsg, Action<String> onToolCalls, CancellationToken cancel)
         {
             var tcl = calls.Count;
             if (tcl <= 0)
                 return [];
-            //  (a stopped turn calls no more tools)
-            TurnCancel.ThrowIfCancellationRequested();
+            //  (a stopped call starts no more tools, but answers every call)
+            if (cancel.IsCancellationRequested)
+            {
+                var stopped = new String[tcl];
+                Array.Fill(stopped, StoppedToolResult);
+                return stopped;
+            }
             //  The chat tools find their session in the request (a turn that didn't stream its answer has no tool context yet)
             if ((request != null) && (this is AiChatSessionBase cs) && (!request.Properties.ContainsKey(OpenAiToolExt.RequestAiToolContext)))
                 request.Properties[OpenAiToolExt.RequestAiToolContext] = new AiToolContext(cs, new StringBuilder(), null, null);
@@ -376,8 +417,6 @@ namespace SysWeaver.AI
             }
             onToolCalls?.Invoke(sb.ToString());
             await Task.WhenAll(tasks).ConfigureAwait(false);
-            //  (a turn stopped while its tools ran doesn't send their results on)
-            TurnCancel.ThrowIfCancellationRequested();
             var ret = new String[tcl];
             for (int i = 0; i < tcl; ++i)
             {
@@ -400,19 +439,20 @@ namespace SysWeaver.AI
         /// <param name="debug">An optional obejct used to track tool calls etc</param>
         /// <param name="onUsage">An optional function to call when token in/out usage is changed</param>
         /// <param name="extraData">optional attachements</param>
+        /// <param name="cancel">Stops the query: the request to the AI is aborted, no more tools are started (a tool that runs finishes first), and an <see cref="OperationCanceledException"/> is thrown</param>
         /// <returns>The Ai response, typically MD encoded text</returns>
-        public Task<String> Query(String text, AiDebugMessage debug = null, Func<String, long, long, Task> onUsage = null, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData = null)
+        public Task<String> Query(String text, AiDebugMessage debug = null, Func<String, long, long, Task> onUsage = null, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData = null, CancellationToken cancel = default)
         {
             var service = UsageService;
             if (service == null)
-                return QueryCore(text, debug, onUsage, extraData);
-            return QueryRecorded(service, text, debug, onUsage, extraData);
+                return QueryCore(text, debug, onUsage, extraData, cancel);
+            return QueryRecorded(service, text, debug, onUsage, extraData, cancel);
         }
 
         /// <summary>
         /// Perform a query and record its usage in <see cref="AiModelUsage"/>
         /// </summary>
-        async Task<String> QueryRecorded(String service, String text, AiDebugMessage debug, Func<String, long, long, Task> onUsage, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData)
+        async Task<String> QueryRecorded(String service, String text, AiDebugMessage debug, Func<String, long, long, Task> onUsage, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData, CancellationToken cancel)
         {
             using var scope = AiUsageScope.BeginRecording();
             long reportedCached = 0;
@@ -423,7 +463,7 @@ namespace SysWeaver.AI
                 reportedCached = cached;
                 if (onUsage != null)
                     await onUsage(model, inputCount, outputCount).ConfigureAwait(false);
-            }, extraData).ConfigureAwait(false);
+            }, extraData, cancel).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -433,8 +473,9 @@ namespace SysWeaver.AI
         /// <param name="debug">An optional obejct used to track tool calls etc</param>
         /// <param name="onUsage">An optional function to call when token in/out usage is changed</param>
         /// <param name="extraData">optional attachements</param>
+        /// <param name="cancel">Stops the query: pass it to the request to the AI and to <see cref="AiCalls"/></param>
         /// <returns>The Ai response, typically MD encoded text</returns>
-        protected abstract Task<String> QueryCore(String text, AiDebugMessage debug, Func<String, long, long, Task> onUsage, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData);
+        protected abstract Task<String> QueryCore(String text, AiDebugMessage debug, Func<String, long, long, Task> onUsage, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData, CancellationToken cancel);
 
         /// <summary>
         /// The name of the AI service whose usage statistics (<see cref="AiModelUsage"/>) the queries of this session are recorded in, null to not record them.

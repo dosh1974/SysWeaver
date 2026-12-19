@@ -154,4 +154,22 @@ namespace SysWeaver
     }
 
 
+    /// <summary>
+    /// A file that a raw API ([WebApiRaw] returning a <see cref="MemoryFile"/>) sends as a download: the browser saves it under its <see cref="MemoryFile.Name"/>
+    /// ("Content-Disposition: attachment") instead of showing it.
+    /// </summary>
+    public sealed class MemoryDownloadFile : MemoryFile
+    {
+        /// <summary>
+        /// Create a file to download (the data array is referenced, not copied)
+        /// </summary>
+        /// <param name="name">The file name the browser saves it as</param>
+        /// <param name="mime">The mime type</param>
+        /// <param name="data">The content of the file</param>
+        public MemoryDownloadFile(string name, string mime, Byte[] data) : base(name, mime, data)
+        {
+        }
+    }
+
+
 }

@@ -4,6 +4,7 @@ using System.ClientModel;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using SysWeaver.Net;
 
@@ -105,9 +106,10 @@ namespace SysWeaver.AI
         /// <param name="debug">An optional obejct used to track tool calls etc</param>
         /// <param name="onUsage">An optional function to call when token in/out usage is changed</param>
         /// <param name="extraData">optional attachements</param>
+        /// <param name="cancel">Stops the query</param>
         /// <returns>The Ai response, typically MD encoded text</returns>
         /// <exception cref="Exception"></exception>
-        protected override async Task<String> QueryCore(String text, AiDebugMessage debug, Func<String, long, long, Task> onUsage, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData)
+        protected override async Task<String> QueryCore(String text, AiDebugMessage debug, Func<String, long, long, Task> onUsage, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData, CancellationToken cancel)
         {
             using var _a = Monitor?.Track(nameof(Query));
             List<ChatMessage> messages = new List<ChatMessage>(2);
@@ -126,9 +128,11 @@ namespace SysWeaver.AI
             var model = Model;
             for (; ; )
             {
+                //  (a stopped run sends no more requests, also after its tool results are added)
+                cancel.ThrowIfCancellationRequested();
                 ClientResult<ChatCompletion> r;
                 using (var _c = Monitor?.Track(nameof(Client.CompleteChatAsync)))
-                    r = await Client.CompleteChatAsync(messages, options).ConfigureAwait(false);
+                    r = await Client.CompleteChatAsync(messages, options, cancel).ConfigureAwait(false);
                 var v = r.Value;
                 var e = v.Refusal;
                 var usage = v.Usage;
@@ -170,7 +174,7 @@ namespace SysWeaver.AI
                         messages.Add(new AssistantChatMessage(r));
                         var tcs = v.ToolCalls;
                         if (tcs != null)
-                            await AiCalls(tcs, null, debug, null, messages).ConfigureAwait(false);
+                            await AiCalls(tcs, null, debug, null, messages, cancel).ConfigureAwait(false);
                         break;
                     case ChatFinishReason.Length:
                         if (onUsage != null)
@@ -199,7 +203,7 @@ namespace SysWeaver.AI
         /// <summary>
         /// Execute tool calls and add the results to the messages (if supplied)
         /// </summary>
-        protected async Task AiCalls(IReadOnlyList<ChatToolCall> tcs, HttpServerRequest request, AiDebugMessage debugMsg, Action<String> onToolCalls, List<ChatMessage> messages)
+        protected async Task AiCalls(IReadOnlyList<ChatToolCall> tcs, HttpServerRequest request, AiDebugMessage debugMsg, Action<String> onToolCalls, List<ChatMessage> messages, CancellationToken cancel)
         {
             var tcl = tcs.Count;
             if (tcl <= 0)
@@ -207,7 +211,7 @@ namespace SysWeaver.AI
             var calls = new AiFunctionCall[tcl];
             for (int i = 0; i < tcl; ++i)
                 calls[i] = new AiFunctionCall(tcs[i].FunctionName, tcs[i].FunctionArguments);
-            var res = await AiCalls(calls, request, debugMsg, onToolCalls).ConfigureAwait(false);
+            var res = await AiCalls(calls, request, debugMsg, onToolCalls, cancel).ConfigureAwait(false);
             if (messages == null)
                 return;
             for (int i = 0; i < tcl; ++i)

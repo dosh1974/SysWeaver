@@ -1,0 +1,4 @@
+{
+  "Workflow": "omnivoice-tts",
+  "Notes": "The length follows the text (Duration 0 is automatic)."
+}

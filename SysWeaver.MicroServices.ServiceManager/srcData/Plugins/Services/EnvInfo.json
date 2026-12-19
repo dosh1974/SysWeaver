@@ -1,0 +1,6 @@
+{
+    "Title": "Environment",
+    "Desc": "The application, machine, operating system and process",
+    "Icon": "server",
+    "Auth": "Ops,Debug"
+}

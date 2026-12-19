@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using SysWeaver.Net;
 
@@ -191,7 +192,7 @@ namespace SysWeaver.AI
 
         #endregion//Conversation messages
 
-        async Task AiCalls(IReadOnlyList<FunctionCallResponseItem> tcs, HttpServerRequest request, AiDebugMessage debugMsg, Action<String> onToolCalls, List<ResponseItem> messages)
+        async Task AiCalls(IReadOnlyList<FunctionCallResponseItem> tcs, HttpServerRequest request, AiDebugMessage debugMsg, Action<String> onToolCalls, List<ResponseItem> messages, CancellationToken cancel)
         {
             var tcl = tcs.Count;
             if (tcl <= 0)
@@ -199,7 +200,7 @@ namespace SysWeaver.AI
             var calls = new AiFunctionCall[tcl];
             for (int i = 0; i < tcl; ++i)
                 calls[i] = new AiFunctionCall(tcs[i].FunctionName, tcs[i].FunctionArguments);
-            var res = await AiCalls(calls, request, debugMsg, onToolCalls).ConfigureAwait(false);
+            var res = await AiCalls(calls, request, debugMsg, onToolCalls, cancel).ConfigureAwait(false);
             if (messages == null)
                 return;
             for (int i = 0; i < tcl; ++i)
@@ -289,9 +290,10 @@ namespace SysWeaver.AI
         /// <param name="debug">An optional obejct used to track tool calls etc</param>
         /// <param name="onUsage">An optional function to call when token in/out usage is changed</param>
         /// <param name="extraData">optional attachements</param>
+        /// <param name="cancel">Stops the query</param>
         /// <returns>The Ai response, typically MD encoded text</returns>
         /// <exception cref="Exception"></exception>
-        protected override async Task<String> QueryCore(String text, AiDebugMessage debug, Func<String, long, long, Task> onUsage, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData)
+        protected override async Task<String> QueryCore(String text, AiDebugMessage debug, Func<String, long, long, Task> onUsage, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData, CancellationToken cancel)
         {
             using var _a = Monitor?.Track(nameof(Query));
             List<ResponseItem> messages = new List<ResponseItem>(2);
@@ -299,13 +301,20 @@ namespace SysWeaver.AI
             if (s != null)
                 messages.Add(s);
             messages.Add(CreateUserMessage(text, extraData, null));
-            return await InternalComplete(messages, messages, null, debug, onUsage, false).ConfigureAwait(false);
+            return await InternalComplete(messages, messages, null, debug, onUsage, false, cancel).ConfigureAwait(false);
         }
 
         /// <summary>
         /// Run requests until the model stops calling tools (non-streaming).
         /// </summary>
-        async Task<String> InternalComplete(IEnumerable<ResponseItem> input, List<ResponseItem> messages, HttpServerRequest request, AiDebugMessage debug, Func<String, long, long, Task> onUsage, bool useLock)
+        /// <param name="input">The input messages, used when there is no session (null for the conversation)</param>
+        /// <param name="messages">The list to add response messages and tool results to</param>
+        /// <param name="request">The request (null for queries)</param>
+        /// <param name="debug">Optional debug tracking</param>
+        /// <param name="onUsage">Optional usage callback</param>
+        /// <param name="useLock">True to use the chat lock</param>
+        /// <param name="cancel">Stops the run: the request to the model is aborted (an <see cref="OperationCanceledException"/> is thrown)</param>
+        async Task<String> InternalComplete(IEnumerable<ResponseItem> input, List<ResponseItem> messages, HttpServerRequest request, AiDebugMessage debug, Func<String, long, long, Task> onUsage, bool useLock, CancellationToken cancel)
         {
             long totalIn = 0;
             long totalOut = 0;
@@ -313,6 +322,8 @@ namespace SysWeaver.AI
             var session = request?.Session;
             for (bool first = true; ; first = false)
             {
+                //  (a stopped run sends no more requests, also after its tool results are added)
+                cancel.ThrowIfCancellationRequested();
                 IEnumerable<ResponseItem> mm = session != null
                     ? EnumMessages(await BuildSystemPrompt(session).ConfigureAwait(false), first)
                     : (input ?? EnumMessages(null, first));
@@ -321,7 +332,7 @@ namespace SysWeaver.AI
                 using (var _b = await ((useLock ? ChatLock : null)?.Lock() ?? AsyncLock.NoLock).ConfigureAwait(false))
                 {
                     using var _c = Monitor?.Track(nameof(Client.CreateResponseAsync));
-                    r = await Client.CreateResponseAsync(options).ConfigureAwait(false);
+                    r = await Client.CreateResponseAsync(options, cancel).ConfigureAwait(false);
                 }
                 var v = r.Value;
                 var usage = v.Usage;
@@ -355,7 +366,7 @@ namespace SysWeaver.AI
                 var tcs = output.OfType<FunctionCallResponseItem>().ToList();
                 if (tcs.Count > 0)
                 {
-                    await AiCalls(tcs, request, debug, null, messages).ConfigureAwait(false);
+                    await AiCalls(tcs, request, debug, null, messages, cancel).ConfigureAwait(false);
                     continue;
                 }
                 if (onUsage != null)
@@ -394,17 +405,17 @@ namespace SysWeaver.AI
 
 
         /// <inheritdoc />
-        public override async Task<String> Complete(String text, HttpServerRequest request, AiDebugMessage debug = null, String from = null, Func<String, long, long, Task> onUsage = null)
+        protected override async Task<String> CompleteCore(String text, HttpServerRequest request, AiDebugMessage debug, String from, Func<String, long, long, Task> onUsage, CancellationToken cancel)
         {
             using var _a = Monitor?.Track(nameof(Complete));
             var messages = ApiMessages;
             messages.Add(CreateUserMessage(UserText(text), null, from));
-            return await InternalComplete(null, messages, request, debug, onUsage, true).ConfigureAwait(false);
+            return await InternalComplete(null, messages, request, debug, onUsage, true, cancel).ConfigureAwait(false);
         }
 
 
         /// <inheritdoc />
-        public override async Task<String> CompleteUpdate(String text,
+        protected override async Task<String> CompleteUpdateCore(String text,
             IReadOnlyList<ValueTuple<AiContentPart, String>> extraData,
             HttpServerRequest request,
             Func<String, String, Task> onUpdate,
@@ -413,7 +424,8 @@ namespace SysWeaver.AI
             Action<String> onTools,
             AiDebugMessage debug,
             String from,
-            Func<String, long, long, Task> onUsage
+            Func<String, long, long, Task> onUsage,
+            CancellationToken cancel
             )
         {
             using var _a = Monitor?.Track(nameof(CompleteUpdate));
@@ -434,6 +446,8 @@ namespace SysWeaver.AI
             String statusError = null;
             for (bool first = true; ; first = false)
             {
+                //  (a stopped run sends no more requests, also after its tool results are added)
+                cancel.ThrowIfCancellationRequested();
                 StringBuilder e = new StringBuilder();
                 SortedDictionary<int, ResponseItem> doneItems = new SortedDictionary<int, ResponseItem>();
                 ResponseResult final = null;
@@ -444,8 +458,8 @@ namespace SysWeaver.AI
                 using (var _ = await (ChatLock?.Lock() ?? AsyncLock.NoLock).ConfigureAwait(false))
                 {
                     using var _b = Monitor?.Track(nameof(Client.CreateResponseStreamingAsync));
-                    //  (Clear stops the turn: the response stops too, also while the model thinks)
-                    await foreach (var sp in (await client.CreateResponseStreamingAsync(options, TurnCancel).ConfigureAwait(false)).ConfigureAwait<StreamingResponseUpdate>(false))
+                    //  (a stopped turn stops the response too, also while the model thinks)
+                    await foreach (var sp in (await client.CreateResponseStreamingAsync(options, cancel).ConfigureAwait(false)).ConfigureAwait<StreamingResponseUpdate>(false))
                     {
                         switch (sp)
                         {
@@ -516,7 +530,7 @@ namespace SysWeaver.AI
                         statusError = GetStatusError(final);
                     break;
                 }
-                await AiCalls(newCalls, request, debug, onTools, messages).ConfigureAwait(false);
+                await AiCalls(newCalls, request, debug, onTools, messages, cancel).ConfigureAwait(false);
                 var newL = link.Length;
                 if (newL != linkLen)
                 {

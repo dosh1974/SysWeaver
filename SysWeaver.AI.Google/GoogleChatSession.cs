@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using SysWeaver.Net;
 
@@ -165,20 +166,20 @@ namespace SysWeaver.AI
             };
 
         /// <inheritdoc />
-        protected override async Task<String> QueryCore(String text, AiDebugMessage debug, Func<String, long, long, Task> onUsage, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData)
+        protected override async Task<String> QueryCore(String text, AiDebugMessage debug, Func<String, long, long, Task> onUsage, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData, CancellationToken cancel)
         {
             using var _a = Monitor?.Track(nameof(Query));
             var history = new List<Content> { GoogleModels.CreateUserContent(text, extraData, null) };
             var sb = new StringBuilder();
             var config = CreateConfig();
             var err = await GoogleModels.Run(Client, Model, () => Task.FromResult(config), GetPrefix(), history,
-                calls => AiCalls(calls, null, debug, null),
-                null, Monitor, debug, onUsage, null, null, sb).ConfigureAwait(false);
+                calls => AiCalls(calls, null, debug, null, cancel),
+                null, Monitor, debug, onUsage, null, null, sb, cancel).ConfigureAwait(false);
             return err ?? sb.ToString();
         }
 
         /// <inheritdoc />
-        public override async Task<String> Complete(String text, HttpServerRequest request, AiDebugMessage debug = null, String from = null, Func<String, long, long, Task> onUsage = null)
+        protected override async Task<String> CompleteCore(String text, HttpServerRequest request, AiDebugMessage debug, String from, Func<String, long, long, Task> onUsage, CancellationToken cancel)
         {
             using var _a = Monitor?.Track(nameof(Complete));
             var messages = ApiMessages;
@@ -186,13 +187,13 @@ namespace SysWeaver.AI
             var sb = new StringBuilder();
             var getConfig = ConfigBuilder(request?.Session);
             var err = await GoogleModels.Run(Client, Model, getConfig, GetPrefix(), messages,
-                calls => AiCalls(calls, request, debug, null),
-                ChatLock, Monitor, debug, onUsage, null, null, sb, MapConversation).ConfigureAwait(false);
+                calls => AiCalls(calls, request, debug, null, cancel),
+                ChatLock, Monitor, debug, onUsage, null, null, sb, cancel, MapConversation).ConfigureAwait(false);
             return err ?? sb.ToString();
         }
 
         /// <inheritdoc />
-        public override async Task<String> CompleteUpdate(String text,
+        protected override async Task<String> CompleteUpdateCore(String text,
             IReadOnlyList<ValueTuple<AiContentPart, String>> extraData,
             HttpServerRequest request,
             Func<String, String, Task> onUpdate,
@@ -201,7 +202,8 @@ namespace SysWeaver.AI
             Action<String> onTools,
             AiDebugMessage debug,
             String from,
-            Func<String, long, long, Task> onUsage
+            Func<String, long, long, Task> onUsage,
+            CancellationToken cancel
             )
         {
             using var _a = Monitor?.Track(nameof(CompleteUpdate));
@@ -216,7 +218,7 @@ namespace SysWeaver.AI
             var sb = new StringBuilder();
             var getConfig = ConfigBuilder(request.Session);
             var err = await GoogleModels.Run(Client, Model, getConfig, GetPrefix(), messages,
-                calls => AiCalls(calls, request, debug, onTools),
+                calls => AiCalls(calls, request, debug, onTools, cancel),
                 ChatLock, Monitor, debug, onUsage,
                 t => onUpdate(t, link.ToString()),
                 async () =>
@@ -229,7 +231,7 @@ namespace SysWeaver.AI
                     }
                     onTools?.Invoke(null);
                 },
-                sb, MapConversation).ConfigureAwait(false);
+                sb, cancel, MapConversation).ConfigureAwait(false);
             //  Remove tool call messages
             if (AutoRemoveToolCalls)
             {

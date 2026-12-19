@@ -3,6 +3,7 @@ using Google.GenAI.Types;
 using System;
 using System.Collections.Generic;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using SysWeaver.Net;
 
@@ -58,9 +59,10 @@ namespace SysWeaver.AI
         /// <param name="debug">An optional obejct used to track tool calls etc</param>
         /// <param name="onUsage">An optional function to call when token in/out usage is changed</param>
         /// <param name="extraData">optional attachements</param>
+        /// <param name="cancel">Stops the query</param>
         /// <returns>The Ai response, typically MD encoded text</returns>
         /// <exception cref="Exception"></exception>
-        protected override async Task<String> QueryCore(String text, AiDebugMessage debug, Func<String, long, long, Task> onUsage, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData)
+        protected override async Task<String> QueryCore(String text, AiDebugMessage debug, Func<String, long, long, Task> onUsage, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData, CancellationToken cancel)
         {
             using var _a = Monitor?.Track(nameof(Query));
             var sp = SystemPrompt;
@@ -69,8 +71,8 @@ namespace SysWeaver.AI
             var sb = new StringBuilder();
             var config = CreateConfig();
             var err = await GoogleModels.Run(Client, Model, () => Task.FromResult(config), prefix, history,
-                calls => AiCalls(calls, null, debug, null),
-                null, Monitor, debug, onUsage, null, null, sb).ConfigureAwait(false);
+                calls => AiCalls(calls, null, debug, null, cancel),
+                null, Monitor, debug, onUsage, null, null, sb, cancel).ConfigureAwait(false);
             return err ?? sb.ToString();
         }
     }

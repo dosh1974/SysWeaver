@@ -33,6 +33,23 @@
     /** @type {object} The global namespace (created by the core, created here if the core is missing). */
     const Sw = window.Sw = window.Sw || {};
 
+    // ------------------------------------------------------------------ node tests of any window
+
+    /**
+     * Test for a DOM node of any window of this origin. Use it instead of "instanceof Node": that is false for a node made in another
+     * window, ex: the content of a framed page's dialog, which the top window shows (ui/overlay.js "Pop-ups of framed pages").
+     * @param {*} x The value.
+     * @returns {boolean} True for a node.
+     */
+    const IsNode = x => !!x && typeof x === "object" && typeof x.nodeType === "number" && typeof x.nodeName === "string";
+
+    /**
+     * Test for a DOM element of any window of this origin (instead of "instanceof Element", see IsNode).
+     * @param {*} x The value.
+     * @returns {boolean} True for an element.
+     */
+    const IsElement = x => IsNode(x) && x.nodeType === 1;
+
     // ------------------------------------------------------------------ element builder
 
     /**
@@ -51,7 +68,7 @@
         const e = document.createElement(parts[0] || "div");
         if (parts.length > 1)
             e.className = parts.slice(1).join(" ");
-        if (props && (props instanceof Node || typeof props === "string" || Array.isArray(props) || (props.E instanceof Node))) {
+        if (props && (IsNode(props) || typeof props === "string" || Array.isArray(props) || IsNode(props.E))) {
             children.unshift(props);
             props = null;
         }
@@ -86,9 +103,9 @@
                 continue;
             if (Array.isArray(c))
                 appendChildren(e, c);
-            else if (c instanceof Node || typeof c !== "object")
+            else if (IsNode(c) || typeof c !== "object")
                 e.append(c);
-            else if (c.E instanceof Node)
+            else if (IsNode(c.E))
                 e.append(c.E);
             else
                 console.error("Sw.el(\"" + e.tagName.toLowerCase() + "\"): a child must be a Node, a text, an array or a component with an E node, not", c);
@@ -239,6 +256,7 @@
         grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>',
         cpu: '<rect x="6" y="6" width="12" height="12" rx="1.5"/><rect x="9.5" y="9.5" width="5" height="5"/><path d="M9 2.5v3M15 2.5v3M9 18.5v3M15 18.5v3M2.5 9h3M2.5 15h3M18.5 9h3M18.5 15h3"/>',
         memory: '<rect x="3" y="7" width="18" height="10" rx="1.5"/><path d="M7.5 7v10M12 7v10M16.5 7v10M6 17v3M18 17v3"/>',
+        resize: '<path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"/>',
         drive: '<rect x="2.5" y="13" width="19" height="7" rx="2"/><path d="M5.5 13 8 5h8l2.5 8"/><path d="M6.5 16.5h.01M10 16.5h.01" stroke-width="2.5"/>',
         list: '<path d="M9 6h12M9 12h12M9 18h12"/><path d="M4 6h.01M4 12h.01M4 18h.01" stroke-width="2.5"/>',
         alert: '<path d="M10.3 4 2.6 17.5A2 2 0 0 0 4.3 20.5h15.4a2 2 0 0 0 1.7-3L13.7 4a2 2 0 0 0-3.4 0Z"/><path d="M12 9.5v4"/><path d="M12 17h.01" stroke-width="2.5"/>',
@@ -608,7 +626,7 @@
             t = t.parentElement;
         if (!t || !t.closest)
             return null;
-        const bound = ev.currentTarget instanceof Element ? ev.currentTarget : null;
+        const bound = IsElement(ev.currentTarget) ? ev.currentTarget : null;
         const hit = t.closest(InteractiveSel);
         if (hit && !hit.matches(":disabled"))
             return hit;
@@ -942,7 +960,7 @@
      * @returns {?HTMLElement} The button, or null.
      */
     function menuButtonOf(t) {
-        const b = t instanceof Element ? t.closest('[aria-haspopup="menu"], [aria-haspopup="true"]') : null;
+        const b = IsElement(t) ? t.closest('[aria-haspopup="menu"], [aria-haspopup="true"]') : null;
         return b && (b.tagName === "BUTTON" || b.tagName === "A" || b.getAttribute("role") === "button") && !b.disabled ? b : null;
     }
 
@@ -1240,9 +1258,9 @@
         switch (t) {
             case "array": return Array.isArray(v);
             case "object": return typeof v === "object" && !Array.isArray(v);
-            case "element": return typeof Element === "function" && v instanceof Element;
-            case "component": return !!v && typeof v === "object" && typeof Element === "function" && v.E instanceof Element;
-            case "node": return typeof v === "string" || (typeof Node === "function" && v instanceof Node) || (!!v && typeof Element === "function" && v.E instanceof Element);
+            case "element": return IsElement(v);
+            case "component": return !!v && typeof v === "object" && IsElement(v.E);
+            case "node": return typeof v === "string" || IsNode(v) || (!!v && IsElement(v.E));
             case "number": return typeof v === "number" && isFinite(v);
             default: return typeof v === t;
         }
@@ -1880,11 +1898,11 @@
          * @returns {?Promise<boolean>} The outcome to come, or null.
          */
         Current(el, o) {
-            el = el && el.E instanceof Element ? el.E : el;
+            el = el && IsElement(el.E) ? el.E : el;
             if (o && o.Then === true)
                 return workScopes.length ? workScopes[workScopes.length - 1].Done : Work.Running(el);
             /** @param {Element} x An element. @returns {boolean} A button-like element (its work is its own click's). */
-            const isActor = x => x instanceof Element && (x.tagName === "BUTTON" || x.tagName === "A" || /^(button|menuitem|link|switch|option|tab)$/.test(x.getAttribute("role") || ""));
+            const isActor = x => IsElement(x) && (x.tagName === "BUTTON" || x.tagName === "A" || /^(button|menuitem|link|switch|option|tab)$/.test(x.getAttribute("role") || ""));
             const self = () => {
                 DevWarn("Sw.Work.Current was asked for the work of the element that runs it (its own button): awaiting that inside its own work would wait for itself for ever, so it answers null. Await your own request instead; Current is for other code (a draft, a field) (UX guide FBK-4).", "work-current-self");
                 return null;
@@ -1892,11 +1910,11 @@
             if (workScopes.length) {
                 //  (the user's event of this very work: its target is the asked element, or inside it)
                 const ev = typeof window !== "undefined" ? window.event : null;
-                if (isActor(el) && ev && ev.target instanceof Node && el.contains(ev.target))
+                if (isActor(el) && ev && IsNode(ev.target) && el.contains(ev.target))
                     return self();
                 return workScopes[workScopes.length - 1].Done;
             }
-            if (!(el instanceof Element))
+            if (!IsElement(el))
                 return null;
             for (const [e] of busyWorks)
                 if (e.isConnected && isActor(e) && (e === el || e.contains(el)))
@@ -1911,8 +1929,8 @@
          * @returns {?Promise<boolean>} The outcome to come, or null.
          */
         Running(el) {
-            el = el && el.E instanceof Element ? el.E : el;
-            if (!(el instanceof Element))
+            el = el && IsElement(el.E) ? el.E : el;
+            if (!IsElement(el))
                 return null;
             const box = el.closest("form, .sw-card, .sw-group, section, .sw-dialog, [role=dialog], [role=alertdialog]") || el;
             for (const [e, d] of busyWorks)
@@ -2430,8 +2448,8 @@
         //  the key with it, so the page behind never gets it. Only modal dialogs (aria-modal): a popup list may keep the focus in its field
         const top = traps[traps.length - 1];
         const tgt = ev.target;
-        if (top && top.E.isConnected && ev.isTrusted && top.E.getAttribute("aria-modal") === "true" && tgt instanceof Node && !top.E.contains(tgt) &&
-            !(tgt instanceof Element && tgt.closest("[aria-modal='true']"))) {
+        if (top && top.E.isConnected && ev.isTrusted && top.E.getAttribute("aria-modal") === "true" && IsNode(tgt) && !top.E.contains(tgt) &&
+            !(IsElement(tgt) && tgt.closest("[aria-modal='true']"))) {
             ev.preventDefault();
             ev.stopPropagation();
             const ini = top.Initial && top.Initial.isConnected && top.E.contains(top.Initial) && Focus.IsTabbable(top.Initial) ? top.Initial : null;
@@ -2467,7 +2485,7 @@
     let lastFocused = null;
     if (typeof document !== "undefined")
         document.addEventListener("focusin", ev => {
-            if (ev.target instanceof Element && ev.target !== document.body && !(traps.length && traps[traps.length - 1].E.contains(ev.target)))
+            if (IsElement(ev.target) && ev.target !== document.body && !(traps.length && traps[traps.length - 1].E.contains(ev.target)))
                 lastFocused = ev.target;
         }, true);
 
@@ -2496,7 +2514,7 @@
         }, true));
         document.addEventListener("focusin", ev => {
             const t = ev.target;
-            if (!(t instanceof Element) || t === document.body)
+            if (!IsElement(t) || t === document.body)
                 return;
             lastE = t;
             chain = [];
@@ -2515,7 +2533,7 @@
             if (!was || was !== userE || !gone(was) || !lostNow() || !Focus.CanTake() || !document.hasFocus())
                 return;
             //  (dialogs, menus and the shell's own parts place the focus themselves; a kept container too)
-            if (openModals().size || [was].concat(chain).some(p => p instanceof Element && p.matches(".sw-dialog, [aria-modal='true'], [role=dialog], [role=alertdialog], [role=menu], [role=listbox], [role=menubar], nav, .sw-popup, .sw-toasts, .sw-shell-nav, .sw-table, [role=grid], table")))
+            if (openModals().size || [was].concat(chain).some(p => IsElement(p) && p.matches(".sw-dialog, [aria-modal='true'], [role=dialog], [role=alertdialog], [role=menu], [role=listbox], [role=menubar], nav, .sw-popup, .sw-toasts, .sw-shell-nav, .sw-table, [role=grid], table")))
                 return;
             for (const k of focusKeeps)
                 if (k.isConnected && (k.contains(was) || chain.includes(k)))
@@ -2675,7 +2693,7 @@
          */
         Keep(container, work, o) {
             optCheck("Sw.Focus.Keep", o);
-            const c = container && container.E instanceof Element ? container.E : container;
+            const c = container && IsElement(container.E) ? container.E : container;
             if (work !== undefined && work !== null) {
                 const h = Focus.Keep(c, null, o);
                 let p;
@@ -2692,7 +2710,7 @@
                 p.then(end, end);
                 return p;
             }
-            if (!(c instanceof Element))
+            if (!IsElement(c))
                 return { Restore: () => false, Stop: () => { } };
             let last = null, info = null;
             const describe = a => {
@@ -2716,8 +2734,8 @@
             };
             //  From is the place (a row's action button: its result belongs there), before where the focus is now (Ops R4-7: the
             //  focus sat on another row's result when a failed action of this row started, and stayed there)
-            const from = o && o.From && o.From.E instanceof Element ? o.From.E : (o && o.From);
-            if (from instanceof Element)
+            const from = o && o.From && IsElement(o.From.E) ? o.From.E : (o && o.From);
+            if (IsElement(from))
                 note(from);
             if (!last)
                 note(document.activeElement);
@@ -3108,7 +3126,7 @@
             DevOptions('Sw.Keys.Add("' + combo + '")', o, KeysSchema);
             if (typeof fn !== "function")
                 DevWarn('Sw.Keys.Add("' + combo + '"): the handler is not a function; the key does nothing.', "keys-nofn:" + combo);
-            const scope = o.Scope && o.Scope.E instanceof Element ? o.Scope.E : (o.Scope instanceof Element ? o.Scope : null);
+            const scope = o.Scope && IsElement(o.Scope.E) ? o.Scope.E : (IsElement(o.Scope) ? o.Scope : null);
             const s = Object.assign(parseCombo(combo), { Combo: combo, Fn: fn, Title: o.Title || "", InInputs: !!o.InInputs, Global: !!o.Global, Scope: scope });
             if (scope && scopeLive(scope))
                 s.SeenLive = true;
@@ -4510,7 +4528,7 @@
     const Reserve = {
         Line(e, o) {
             optCheck("Sw.Reserve.Line", o);
-            if (!(e instanceof Element))
+            if (!IsElement(e))
                 return e;
             o = o || {};
             e.classList.add("sw-reserve");
@@ -4525,7 +4543,7 @@
             return e;
         },
         Show(e, on) {
-            if (!(e instanceof Element))
+            if (!IsElement(e))
                 return e;
             Reserve.Line(e);
             e.classList.toggle("sw-reserve-off", !on);
@@ -4541,15 +4559,15 @@
             return s;
         },
         SetSizer(stack, sizer, sizerClass) {
-            if (!(stack instanceof Element))
+            if (!IsElement(stack))
                 return;
             stack.querySelectorAll(":scope > .sw-reserve-sizer").forEach(x => x.remove());
             const list = sizer === undefined || sizer === null ? [] : (Array.isArray(sizer) ? sizer : [sizer]);
             for (const x of list) {
                 if (x === null || x === undefined || x === "")
                     continue;
-                const z = x instanceof Node ? x : el("div", { text: String(x) });
-                if (!(z instanceof Element))
+                const z = IsNode(x) ? x : el("div", { text: String(x) });
+                if (!IsElement(z))
                     continue;
                 z.classList.add("sw-reserve-sizer");
                 if (sizerClass)
@@ -4583,7 +4601,7 @@
         document.addEventListener("keydown", acted, true);
         document.addEventListener("submit", acted, true);
         document.addEventListener("input", ev => {
-            if (ev.isTrusted && ev.target instanceof Element)
+            if (ev.isTrusted && IsElement(ev.target))
                 last = { T: ev.timeStamp, E: ev.target };
         }, true);
         const nameOf = e => String(e.getAttribute("aria-label") || (e.labels && e.labels[0] && e.labels[0].textContent) || e.getAttribute("name") || e.getAttribute("placeholder") || e.tagName.toLowerCase()).trim().replace(/\s+/g, " ").slice(0, 40);
@@ -4627,6 +4645,8 @@
     // ------------------------------------------------------------------ exports
 
     Object.assign(Sw, {
+        IsNode,
+        IsElement,
         el,
         clamp,
         snap,

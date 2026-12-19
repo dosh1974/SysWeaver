@@ -109,6 +109,7 @@ sequenceDiagram
 - **Diagnostics:** tables of APIs, sessions, users, caches, MIME types, template variables and transformer caches.
 - **Audit:** services implementing `IApiAuditService` receive the calls to methods marked `[WebApiAudit]`, services implementing `IApiAuditReportService` make them searchable in the audit browser ([`srcWeb/audit`](srcWeb/audit/README.md)).
 - **In-process API invocation** (`IApiHttpServerEndPoint.InvokeAsync`) for AI tools and other services. It performs no auth, rate limit or cache checks, so callers must check `Auth` themselves.
+- **Auth of a url without running it:** `HttpServerBase.GetUrlAuth(String url)` returns an [`HttpUrlAuth`](HttpUrlAuth.cs) `(bool Found, IReadOnlyList<String> Auth)`: the auth of the handler that serves a url of this server (the query is ignored), without running it. `Auth` null = public, empty = any signed in user, else the tokens (any one is enough). `HttpUrlAuth.IsAllowed(HttpSession)` is true when a handler was found and the url is public or the session meets the auth. Found urls are cached per url for the life of the process (up to 4096 entries; a url that no handler serves is looked up again). Used by the custom home cards of the service manager, which store urls and check the current auth of each one on every read.
 
 ## App icon, logo and banner
 
@@ -141,8 +142,9 @@ The rendered bitmaps are cached in memory. The server checks the source svg for 
 ## Key components
 
 - [`HttpServerBase`](HttpServerBase.cs) — the abstract pipeline (partial, split over `HttpServerBase*.cs`), configured by [`HttpServerBaseParams`](HttpServerBaseParams.cs)
-- [`ApiHttpServerModule`](ApiHttpServerModule.cs) — the Web API engine, with [`ApiHttpEntry`](ApiHttpEntry.cs) as a compiled API method; a `[WebApiRaw]` method without a mime type returns a `MemoryFile` (`ApiMemoryFile`: the mime type is taken from the file per call, or derived from its name, and a name is sent as an `inline` `Content-Disposition`)
+- [`ApiHttpServerModule`](ApiHttpServerModule.cs) — the Web API engine, with [`ApiHttpEntry`](ApiHttpEntry.cs) as a compiled API method; a `[WebApiRaw]` method without a mime type returns a `MemoryFile` (`ApiMemoryFile`: the mime type is taken from the file per call, or derived from its name, and a name is sent as an `inline` `Content-Disposition`, as an `attachment` for a `MemoryDownloadFile`: the browser saves it)
 - [`HttpServerRequest`](HttpServerRequest.cs) — the abstract request that the listeners implement: method, url, headers, body, session, client address
+- [`HttpUrlAuth`](HttpUrlAuth.cs) — the result of `HttpServerBase.GetUrlAuth`: whether a handler serves a url and the auth it needs (`IsAllowed(session)`)
 - [`HttpSession`](HttpSession.cs) — per client session state, user and push message queue; `TokenHash` is the safe session id
 - [`IntrusionDetection`](IntrusionDetection.cs) — per client address tracking of error responses and key API calls (`IntrusionDetectionParams`)
 - [`HttpIpRateLimiters`](HttpIpRateLimiters.cs) — the per client address rate limiters of `[WebApiIpRateLimit]`
@@ -272,7 +274,7 @@ The result is serialized by the serializer the `Accept` header asks for (the def
 | [`CachedTransformer/`](CachedTransformer/README.md) | Base class and contracts of the disc-cached file transformers |
 | [`Security/`](Security/README.md) | Firewall handlers for Windows (netsh) and Linux (ufw, firewalld, nftables) |
 | [`Services/`](Services/README.md) | Service contracts for user images and user storage |
-| [`srcData/`](srcData/ProbeUrls.txt) | Embedded data files (compressed into `data/` by the build): `ProbeUrls.txt`, the built-in probe urls of the probe trap |
+| [`srcData/`](srcData/README.md) | Embedded data files (compressed into `data/` by the build): `ProbeUrls.txt`, the built-in probe urls of the probe trap, and `Plugins/Services/HttpServer.js`, the `HttpServer` tab of the statistics page of the service manager |
 | [`trapData/`](trapData) | The pre-compressed decompression bombs of the probe trap (`GetAJob.txt.br` / `.gz` / `.deflate` / `.zst`, written once, embedded as is) |
 | [`srcWeb/`](srcWeb/README.md) | Source of the embedded web client: the start page `index.html`, the client core, UI library and application shell (`core/`, `ui/`, `shell/`, bundled into `sw/`), file viewers (`view/`), start pages (`app/`), the audit browser (`audit/`), the theme and the `common/common.js` bundle (`common/`), brand fonts (`brand/`) and template help (`help/`) |
 

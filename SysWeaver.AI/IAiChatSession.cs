@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Reflection;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using SysWeaver.Net;
 
@@ -95,15 +96,17 @@ namespace SysWeaver.AI
         /// <param name="debug">An optional obejct used to track tool calls etc</param>
         /// <param name="onUsage">An optional function to call when token in/out usage is changed</param>
         /// <param name="extraData">optional attachements</param>
+        /// <param name="cancel">Stops the query: the request to the AI is aborted, no more tools are started (a tool that runs finishes first), and an <see cref="OperationCanceledException"/> is thrown</param>
         /// <returns>The Ai response, typically MD encoded text</returns>
-        Task<String> Query(String text, AiDebugMessage debug = null, Func<String, long, long, Task> onUsage = null, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData = null);
+        Task<String> Query(String text, AiDebugMessage debug = null, Func<String, long, long, Task> onUsage = null, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData = null, CancellationToken cancel = default);
     }
 
 
     /// <summary>
-    /// A chat session (a conversation), supporting a system prompt, tools, menus, commands etc
+    /// A chat session (a conversation), supporting a system prompt, tools, menus, commands, agents etc.
+    /// Dispose it when it isn't used any more: its agents are closed.
     /// </summary>
-    public interface IAiChatSession : IAiQuerySession
+    public interface IAiChatSession : IAiQuerySession, IDisposable
     {
         /// <summary>
         /// Raised when a user message is received (session, message text, request), before it is sent to the AI
@@ -327,14 +330,15 @@ namespace SysWeaver.AI
         IReadOnlyList<String> ClearAuth { get; }
 
         /// <summary>
-        /// Stop the running turn (the answer to a user message), if any: it ends at its next round of tool calls or streamed text
+        /// Stop the running turn (the answer to a user message), if any: its request to the AI is aborted and no more tools are started
+        /// (a tool that runs finishes first)
         /// </summary>
         void CancelTurn();
 
         /// <summary>
         /// The cancellation of the running turn, <see cref="System.Threading.CancellationToken.None"/> when none runs
         /// </summary>
-        System.Threading.CancellationToken TurnCancel { get; }
+        CancellationToken TurnCancel { get; }
 
         /// <summary>
         /// The messages of the chat, in order
@@ -370,12 +374,26 @@ namespace SysWeaver.AI
         /// <param name="debug">An optional obejct used to track tool calls etc</param>
         /// <param name="from">Optional name of the user</param>
         /// <param name="onUsage">An optional function to call when token in/out usage is changed</param>
+        /// <param name="cancel">Stops the response (as does <see cref="CancelTurn"/> while a turn runs): the request to the AI is aborted, no more tools are started
+        /// (a tool that runs finishes first), and an <see cref="OperationCanceledException"/> is thrown</param>
         /// <returns>The AI response</returns>
-        Task<String> Complete(String text, HttpServerRequest request, AiDebugMessage debug = null, String from = null, Func<String, long, long, Task> onUsage = null);
+        Task<String> Complete(String text, HttpServerRequest request, AiDebugMessage debug = null, String from = null, Func<String, long, long, Task> onUsage = null, CancellationToken cancel = default);
 
         /// <summary>
         /// Add a user message to the conversation and stream the AI response (tools are executed as needed).
         /// </summary>
+        /// <param name="text">The user message</param>
+        /// <param name="extraData">Optional attachments</param>
+        /// <param name="request">The request</param>
+        /// <param name="onUpdate">Called with the accumulated text and links whenever they change</param>
+        /// <param name="saveFile">Function used by tools to save a file (mime type, data, file name), returns the url</param>
+        /// <param name="saveData">Function used by tools to save data, returns the url</param>
+        /// <param name="onTools">Optional callback with a summary (icons) of the tools being called, null when a batch ends</param>
+        /// <param name="debug">An optional obejct used to track tool calls etc</param>
+        /// <param name="from">Optional name of the user</param>
+        /// <param name="onUsage">An optional function to call when token in/out usage is changed</param>
+        /// <param name="cancel">Stops the response (as does <see cref="CancelTurn"/> while a turn runs): the request to the AI is aborted, no more tools are started
+        /// (a tool that runs finishes first), and an <see cref="OperationCanceledException"/> is thrown</param>
         /// <returns>null if successful, else an error message</returns>
         Task<String> CompleteUpdate(String text,
             IReadOnlyList<ValueTuple<AiContentPart, String>> extraData,
@@ -386,10 +404,49 @@ namespace SysWeaver.AI
             Action<String> onTools,
             AiDebugMessage debug,
             String from,
-            Func<String, long, long, Task> onUsage
+            Func<String, long, long, Task> onUsage,
+            CancellationToken cancel = default
             );
 
         #endregion//Chat
+
+        #region Agents
+
+        /// <summary>
+        /// Add an agent template that this chat can create agents from (with the agent tools, <see cref="AiServiceBase.AddTool_AddAgentSupport"/>),
+        /// in addition to the templates of its AI service (<see cref="AiServiceBase.AddAgentTemplate{T}"/>; a template of the chat replaces one of the
+        /// service with the same id)
+        /// </summary>
+        /// <typeparam name="T">The agent type, created for each agent</typeparam>
+        /// <param name="template">The template (copied)</param>
+        /// <returns>False if the chat has a template with the same id</returns>
+        bool AddAgentTemplate<T>(AiAgentTemplate template) where T : BaseAiAgent, new();
+
+        /// <summary>
+        /// Remove the agent templates of an agent type from this chat (open agents stay open)
+        /// </summary>
+        /// <typeparam name="T">The agent type</typeparam>
+        /// <returns>True if any template was removed</returns>
+        bool RemoveAgentTemplate<T>() where T : BaseAiAgent, new();
+
+        /// <summary>
+        /// Remove an agent template from this chat (open agents stay open)
+        /// </summary>
+        /// <param name="id">The template id</param>
+        /// <returns>True if it was removed</returns>
+        bool RemoveAgentTemplate(String id);
+
+        /// <summary>
+        /// Close the agents that this chat created (and their agents), done when the chat is cleared, removed or disposed
+        /// </summary>
+        void CloseAgents();
+
+        /// <summary>
+        /// Stop the running queries of the agents that this chat created (and of their agents), done when the running answer of the chat is stopped
+        /// </summary>
+        void StopAgents();
+
+        #endregion//Agents
 
         #region Internal
 

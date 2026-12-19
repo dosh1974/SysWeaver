@@ -490,6 +490,7 @@ flowchart LR
 |---|---|
 | [SysWeaver.AI](SysWeaver.AI/README.md) | API agnostic AI (LLM) functionality for SysWeaver: the chat provider, tool calling of service methods, AI memory, default tools and the service/session base classes that the AI provider projects build on. |
 | [SysWeaver.AI.Anthropic](SysWeaver.AI.Anthropic/README.md) | LLM integration for SysWeaver using the Anthropic Claude API: an AI service and chat provider that can call methods of your services as tools and keep an AI memory. |
+| [SysWeaver.AI.Blender](SysWeaver.AI.Blender/README.md) | AI tools (and web API's) that model, render and export 3D scenes with headless Blender processes, run in a pool with a configurable number of concurrent operations. |
 | [SysWeaver.AI.ChatMcp](SysWeaver.AI.ChatMcp/README.md) | Lets MCP clients use the language models of all registered SysWeaver AI services: list the models and complete a single prompt. |
 | [SysWeaver.AI.ComfyUi](SysWeaver.AI.ComfyUi/README.md) | Run ComfyUI workflows with typed inputs and outputs through the ComfyUI-Connect REST API, workflows loaded from disc with compiled and cached mappings. |
 | [SysWeaver.AI.Google](SysWeaver.AI.Google/README.md) | LLM integration for SysWeaver using the Google Gemini API (or Vertex AI): an AI service and chat provider that can call methods of your services as tools, generate and edit images and keep an AI memory. |
@@ -497,6 +498,7 @@ flowchart LR
 | [SysWeaver.AI.McpService](SysWeaver.AI.McpService/README.md) | An MCP (Model Context Protocol) server for SysWeaver: exposes the AI tools of the registered services to MCP clients (agents, IDEs, desktop assistants) over the Streamable HTTP transport. |
 | [SysWeaver.AI.LlamaSharp](SysWeaver.AI.LlamaSharp/README.md) | Local LLM integration for SysWeaver using LLamaSharp (llama.cpp): an AI service and chat provider that runs GGUF models in process and can call methods of your services as tools. |
 | [SysWeaver.AI.OpenAI](SysWeaver.AI.OpenAI/README.md) | LLM integration for SysWeaver using the OpenAI API (or any compatible endpoint): an AI service and chat provider that can call methods of your services as tools, generate and edit images, tokenize text and keep an AI memory. |
+| [SysWeaver.AI.UserChat](SysWeaver.AI.UserChat/README.md) | A private AI chat for every logged in user, with the tools of the registered services, created when the user logs in. |
 | [SysWeaver.AI.LlmTranslator](SysWeaver.AI.LlmTranslator/README.md) | A translation back-end that uses a large language model through a SysWeaver AI service. |
 | [SysWeaver.AI.Tools](SysWeaver.AI.Tools/README.md) | Describe service methods as AI tools (name, description, JSON schema of the argument) and invoke them, without depending on an AI provider, chat or sessions. |
 | [SysWeaver.Chat](SysWeaver.Chat/README.md) | A chat framework: rooms/sessions with pluggable providers (simple in-memory rooms, MySQL-persisted rooms, AI assistants), real-time delivery, translation, file and link sharing and a web chat UI. |

@@ -2169,6 +2169,23 @@
         Shadow = false;
         /** @type {boolean} Start with the table view (url table=true): the data as an html table instead of the chart (toggled with d / the menu). */
         TableView = false;
+        /**
+         * @type {?string|undefined} Initial color mode (url color: a ColorMode name, "Fixed..." gradient names, "theme" = the theme
+         * palette); undefined = the default (the server colors with an app theme, else the theme palette).
+         */
+        Color = undefined;
+        /** @type {?number[]} The seed of the random color modes (url colorseed: four numbers), null = a new one. */
+        ColorSeed = null;
+        /** @type {boolean} Initial colored labels (url colorlabels=true). */
+        ColorLabels = false;
+        /** @type {boolean} Initial colored data labels (url colorvalues=true). */
+        ColorValues = false;
+        /**
+         * @type {boolean} A chart inside a card of another page (ex: the home page): it never changes the page title, shows no error
+         * toasts (a failed refresh keeps the last chart, a refused one shows the "not allowed" state in the chart and stops), and
+         * never reloads the page.
+         */
+        Embedded = false;
     }
 
     /**
@@ -2625,13 +2642,13 @@
             /** @type {boolean} The automatic log scale decision is still to be made (ChartOptions.AutoLogScale, Apply). */
             this.AutoLog = !!options.AutoLogScale && !options.LogScale;
             /** @type {?string} Forced color mode (null = the theme palette, "Original" = the server colors; the default with an app theme). */
-            this.Color = appTheme() ? ColorMode.Original : null;
+            this.Color = options.Color !== undefined ? options.Color : (appTheme() ? ColorMode.Original : null);
             /** @type {number[]} Seed of the random color modes. */
-            this.ColorSeed = Rng.Seed();
+            this.ColorSeed = Array.isArray(options.ColorSeed) && options.ColorSeed.length === 4 ? options.ColorSeed.map(x => x | 0) : Rng.Seed();
             /** @type {boolean} Colored labels (legend / ticks). */
-            this.ColorLabels = false;
+            this.ColorLabels = !!options.ColorLabels;
             /** @type {boolean} Colored data labels. */
-            this.ColorValues = false;
+            this.ColorValues = !!options.ColorValues;
             /** @type {number} Order: 0 original, +-1 labels, +-(n+2) dataset n; negative = descending. */
             this.Order = options.Order || 0;
             /** @type {number} Export font scale (png exports). */
@@ -2652,6 +2669,12 @@
             this.TableE = null;
             /** @type {HTMLElement} The container (SysWeaver-Chart). */
             this.E = Sw.el("SysWeaver-Chart", { class: options.Transparent ? "Transparent" : null });
+            /** @type {Array<function():void>} Clean up of the listeners (Destroy). */
+            this.Offs = [];
+            /** @type {boolean} Destroyed (Destroy): no more polls. */
+            this.Dead = false;
+            /** @type {number} The timer of the next poll. */
+            this.PollTimer = 0;
             /** @type {HTMLCanvasElement} The canvas (replaced on rebuilds). */
             this.Canvas = ChartView.NewCanvas();
             this.E.append(this.Canvas);
@@ -2663,7 +2686,12 @@
             /** @type {?string} The theme signature (themeSignature) the chart colors were last read with (Theme). */
             this.ThemeSig = null;
             this.Theme();
-            Sw.Theme.OnChange(() => setTimeout(() => this.Theme(), 10));
+            const offTheme = Sw.Theme.OnChange(() => setTimeout(() => {
+                if (!this.Dead)
+                    this.Theme();
+            }, 10));
+            if (typeof offTheme === "function")
+                this.Offs.push(offTheme);
             //  OWN4-Chart-1: the colors are right from the first paint and stay right. They are read from the computed theme tokens;
             //  whenever those differ from what the chart was drawn with (a theme or brand style sheet applied after the first read, a
             //  style sheet still loading, a frame that was hidden, a bfcache restore) or the text size step (--sw-scale) changed, the
@@ -2674,6 +2702,8 @@
             let pending = 0;
             const check = () => {
                 pending = 0;
+                if (this.Dead)
+                    return;
                 if (screenScale() !== fontScale || themeSignature() !== this.ThemeSig)
                     this.Theme();
             };
@@ -2681,15 +2711,26 @@
                 if (!pending)
                     pending = requestAnimationFrame(check);
             };
+            const visible = () => {
+                if (document.visibilityState === "visible")
+                    soon();
+            };
             window.addEventListener("resize", soon);
             window.addEventListener("load", soon);
             window.addEventListener("pageshow", soon);
-            document.addEventListener("visibilitychange", () => {
-                if (document.visibilityState === "visible")
-                    soon();
+            document.addEventListener("visibilitychange", visible);
+            this.Offs.push(() => {
+                cancelAnimationFrame(pending);
+                window.removeEventListener("resize", soon);
+                window.removeEventListener("load", soon);
+                window.removeEventListener("pageshow", soon);
+                document.removeEventListener("visibilitychange", visible);
             });
             if (Sw.Theme.BrandReady && typeof Sw.Theme.BrandReady.then === "function")
-                Sw.Theme.BrandReady.then(soon, () => { });
+                Sw.Theme.BrandReady.then(() => {
+                    if (!this.Dead)
+                        soon();
+                }, () => { });
         }
 
         /**
@@ -2976,6 +3017,17 @@
         // ------------------------------------------------------------------ render
 
         /**
+         * The name of the chart for people (the table view caption, the accessible description): the page title, for an embedded chart
+         * (the page is another one) the chart title.
+         * @returns {string} The name.
+         */
+        Name() {
+            if (this.Options.Embedded)
+                return this.Main && this.Main.Data ? ChartView.Title(this.Main.Data) : _TF("Chart");
+            return document.title || _TF("Chart");
+        }
+
+        /**
          * Create the live Chart instance on the current canvas.
          * @param {object} data Render config.
          */
@@ -3021,7 +3073,7 @@
             const f = this.Fmt;
             const val = v => (v && typeof v === "object") ? (v.y ?? v.x ?? v.r ?? null) : v;
             const name = l => String(Array.isArray(l) ? l.join(" ") : (l ?? "")).split("\n")[0].trim();
-            const title = document.title || _TF("Chart");
+            const title = this.Name();
             const head = Sw.el("tr", null, Sw.el("th", { attrs: { scope: "col" }, text: _TF("Label", "Header of the first column of the chart table view (the category / time of each row)") }),
                 ...sets.map((s, i) => Sw.el("th", { attrs: { scope: "col" }, text: s.label || (sets.length > 1 ? _T("Series {0}", i + 1) : _TF("Value", "Header of the value column of the chart table view")) })));
             const body = Sw.el("tbody");
@@ -3061,7 +3113,7 @@
             if (!ch || !this.Canvas)
                 return;
             const d = ch.data || {};
-            let text = document.title || _TF("Chart");
+            let text = this.Name();
             const ds = d.datasets && d.datasets[0];
             if (NoAxisTypes.has(ch.config.type) && ds && Array.isArray(ds.data)) {
                 const labels = d.labels || [];
@@ -3173,8 +3225,13 @@
          * @returns {Promise<void>}
          */
         async Poll() {
+            if (this.Dead)
+                return;
+            const embedded = this.Options.Embedded;
             try {
                 const data = await this.Fetch();
+                if (this.Dead)
+                    return;
                 if (this.Denied) {
                     location.reload();
                     return;
@@ -3183,20 +3240,158 @@
                     await this.OnData(data);
             }
             catch (e) {
+                if (this.Dead)
+                    return;
                 if (Sw.Access && Sw.Access.IsDenied(e)) {
                     if (!this.Denied) {
-                        /** @type {boolean} The chart was refused (403): the "not allowed" state is shown, the polls go on. */
+                        /** @type {boolean} The chart was refused (403): the "not allowed" state is shown, the polls go on (embedded: they stop). */
                         this.Denied = true;
                         this.ShowDenied(e);
                     }
-                    setTimeout(() => this.Poll(), 3000);
+                    if (!embedded)
+                        this.PollTimer = setTimeout(() => this.Poll(), 3000);
                     return;
                 }
-                Sw.Fail(_T("Failed to fetch data: {0}", Sw.ErrorMessage(e)));
+                //  (an embedded chart keeps the last data quietly: the card it is in is not the page the user works with)
+                if (embedded)
+                    console.warn("Chart " + this.Url + ": the refresh failed: " + Sw.ErrorMessage(e));
+                else
+                    Sw.Fail(_T("Failed to fetch data: {0}", Sw.ErrorMessage(e)));
                 this.FirstLoaded();
                 await Sw.Util.Delay(3000);
             }
-            setTimeout(() => this.Poll(), this.RefreshRate);
+            if (!this.Dead)
+                this.PollTimer = setTimeout(() => this.Poll(), this.RefreshRate);
+        }
+
+        /** Stop the chart for good (ex: its home card was hidden): no more polls, the listeners and the Chart instance go, the element is removed. */
+        Destroy() {
+            if (this.Dead)
+                return;
+            this.Dead = true;
+            clearTimeout(this.PollTimer);
+            this.Offs.forEach(f => {
+                try {
+                    f();
+                }
+                catch {
+                }
+            });
+            this.Offs = [];
+            if (this.Main) {
+                this.Main.destroy();
+                this.Main = null;
+            }
+            this.E.remove();
+        }
+
+        /**
+         * The view as shown (type, axis, order, the bars shown, colors, log scale, table view; also what the page chose, ex: the method
+         * graph's busiest functions as horizontal bars) as chart.html url parameters, only those that differ from the defaults: a link with
+         * them (ex: a home card) shows the chart the same way.
+         * @returns {Object<string, string>} The parameters.
+         */
+        ViewParams() {
+            const r = {};
+            if (this.Type)
+                r.type = this.Type;
+            if (this.IndexAxis)
+                r.axis = this.IndexAxis;
+            const o = this.Options;
+            if (Number.isFinite(o.MaxCount) && o.MaxCount > 0)
+                r.maxcount = String(o.MaxCount);
+            if (this.Order)
+                r.order = String(this.Order);
+            if (this.LogScale)
+                r.log = "true";
+            if (this.TableOn)
+                r.table = "true";
+            const def = appTheme() ? ColorMode.Original : null;
+            if (this.Color !== def) {
+                r.color = this.Color === null ? "theme" : String(this.Color);
+                r.colorseed = this.ColorSeed.join(",");
+            }
+            if (this.ColorLabels)
+                r.colorlabels = "true";
+            if (this.ColorValues)
+                r.colorvalues = "true";
+            return r;
+        }
+
+        /**
+         * The data urls of the chart (absolute): its own url, and for a chart of a table (Api/TableChart) the table api it reads.
+         * @returns {string[]} The urls.
+         */
+        DataUrls() {
+            const res = [new URL(this.Url, window.location.href).href];
+            try {
+                const u = new URL(this.Url, window.location.href);
+                if (/\/Api\/TableChart$/i.test(u.pathname) && u.search.length > 1) {
+                    const q = JSON.parse(decodeURIComponent(u.search.substring(1)));
+                    if (q && typeof q.TableApi === "string" && q.TableApi)
+                        res.push(new URL(q.TableApi, Sw.Url.Root).href);
+                }
+            }
+            catch {
+            }
+            return res;
+        }
+
+        /**
+         * The suggested sizes of a home page card of this chart, in cells of the home page (app/homecards.js; each size 1, 2, 4, 8 or 16):
+         * a pie, doughnut or polar chart is round (2 x 4); a chart with axes is 4 x 4, wider for many bars or points along x, taller for
+         * many bars along y. At least 2 columns and 4 rows (smaller is not readable), at most 16 each way.
+         * @returns {{W: number, H: number, MinW: number, MaxW: number, MinH: number, MaxH: number}} The sizes.
+         */
+        HomeCardSize() {
+            const ch = this.Main;
+            const type = (ch && ch.config && ch.config.type) || this.Type || "bar";
+            if (NoAxisTypes.has(type))
+                return { W: 2, H: 4, MinW: 2, MaxW: 8, MinH: 4, MaxH: 8 };
+            const labels = ch && ch.data && Array.isArray(ch.data.labels) ? ch.data.labels.length : 0;
+            const sets = ch && ch.data && Array.isArray(ch.data.datasets) ? ch.data.datasets.length : 1;
+            //  (bars: every label needs room, more with several data sets side by side; lines and points get dense before they are unreadable)
+            const bars = type === "bar";
+            const n = bars ? labels * Math.max(1, Math.min(sets, 4)) : labels / 4;
+            const along = n <= 12 ? 4 : n <= 32 ? 8 : 16;
+            const vertical = bars && ch && ch.options && ch.options.indexAxis === "y";
+            const W = vertical ? 4 : along;
+            const H = vertical ? along : 4;
+            return { W, H, MinW: 2, MaxW: 16, MinH: 4, MaxH: 16 };
+        }
+
+        /**
+         * Add the chart as a card of the home page (app/homeadd.js, loaded now): the card shows the live chart with the current view
+         * (type, order, colors, log scale), and the link in its head opens this chart with the same view.
+         * @returns {Promise<void>}
+         */
+        async AddToHome() {
+            const inc = await Sw.Net.IncludeJs(null, new URL("app/homeadd.js", Sw.Url.Root).href, true);
+            if (!Sw.HomeAdd) {
+                Sw.Fail(_TF("Cards can't be added to the home page here.", "Message when the dialog that adds a card to the home page could not be loaded"));
+                console.warn("Chart: app/homeadd.js was not loaded: " + (inc && inc.error));
+                return;
+            }
+            const urls = this.DataUrls();
+            const path = Sw.HomeAdd.RootPath(urls[0]);
+            if (!path) {
+                Sw.Fail(_TF("This view can't be added to the home page.", "Message when a page offers Add to home page for data that is not on this site"));
+                return;
+            }
+            const view = this.ViewParams();
+            const q = new URLSearchParams();
+            q.set("q", "../" + path);
+            if (this.Params !== null)
+                q.set("p", JSON.stringify(this.Params));
+            for (const [k, v] of Object.entries(view))
+                q.set(k, v);
+            const open = new URL("chart/chart.html?" + q.toString(), Sw.Url.Root).href;
+            const data = this.Main && this.Main.Data;
+            const title = (data && data.Title) || (data ? ChartView.Title(data) : "") || document.title || _TF("Chart");
+            await Sw.HomeAdd.Show({
+                Kind: "Chart", Title: title, Icon: "chart", Data: urls, Open: open, Size: this.HomeCardSize(),
+                Config: { Params: this.Params, View: view },
+            });
         }
 
         /**
@@ -3233,7 +3428,8 @@
                 await o.OnFixedData(data);
             const tt = data.options.plugins.title && data.options.plugins.title.text;
             const title = Array.isArray(tt) ? tt[0] : tt;
-            if (title && document.title !== title)
+            //  (an embedded chart never names the page it is in)
+            if (title && !o.Embedded && document.title !== title)
                 document.title = title;
             if (!this.Main) {
                 this.Create(data);
@@ -3372,6 +3568,8 @@
             if (Sw.Popup.IsOpen())
                 return;
             const exporters = await getExporters();
+            /** @type {boolean} The user may add the chart to the home page (asked once). */
+            this.HomeAddOk = await this.CanAddHome();
             if (Sw.Popup.IsOpen())
                 return;
             const b = this.MenuButton;
@@ -3413,6 +3611,12 @@
             });
             items.push({ Text: _TF("Color"), Icon: "IconColors", Title: _TF("Options for modifying the chart colors"), Items: this.ColorItems(data) });
             items.push({ Text: _TF("Export"), Icon: "IconChartExport", Title: _TF("Options for exporting the chart"), Items: this.ExportItems(exporters) });
+            if (this.HomeAddOk)
+                items.push("-", {
+                    Text: _TF("Add to home page", "Chart menu item that adds the chart as a card to the home page"), Icon: "home",
+                    Title: _TF("Add this chart to the home page (with the current type, order and colors)", "Tool tip of the chart menu item that adds the chart as a card to the home page"),
+                    OnClick: () => this.AddToHome(),
+                });
             return items;
         }
 
@@ -3599,6 +3803,19 @@
             return items;
         }
 
+        /**
+         * May the user add home cards (ServiceManager Api/AddHomeCustomCard)? Asked once per chart; never for an embedded chart.
+         * @returns {Promise<boolean>}
+         */
+        CanAddHome() {
+            if (this.Options.Embedded)
+                return Promise.resolve(false);
+            if (!this.HomeAddP)
+                /** @type {Promise<boolean>} The answer of CanAddHome. */
+                this.HomeAddP = Promise.resolve(Sw.Access.CanCall(new URL("Api/AddHomeCustomCard", Sw.Url.Root).href)).then(x => x === true, () => false);
+            return this.HomeAddP;
+        }
+
         // ------------------------------------------------------------------ keyboard
 
         /**
@@ -3749,6 +3966,198 @@
     // ================================================================== page entry
 
     /**
+     * Chain two optional hooks (both run, in order; an async first one is awaited).
+     * @param {?function(*):*} a The first hook.
+     * @param {?function(*):*} b The second hook.
+     * @returns {?function(*):*} The hook that runs both.
+     */
+    function chain(a, b) {
+        if (!a || !b)
+            return a || b;
+        return async x => {
+            await a(x);
+            return b(x);
+        };
+    }
+
+    /**
+     * The chart options of chart.html url parameters (see chartMain; the page parts, the page header and the method graph, are added
+     * by chartMain): the options, and the OnServerData / OnFixedData / OnDefaults hooks of the parameters that change the config (type,
+     * title, fonts, colors, legend ...). Also used by the charts of the home page cards (Sw.Chart.AddFromParams).
+     * @param {URLSearchParams|{get: function(string): ?string}} ps The parameters (keys lower case).
+     * @returns {ChartOptions} The options.
+     */
+    function urlOptions(ps) {
+        /**
+         * A float url parameter.
+         * @param {string} n Name.
+         * @returns {?number} The value (null if missing).
+         */
+        const num = n => {
+            const v = ps.get(n);
+            return v ? parseFloat(v) : null;
+        };
+        const o = new ChartOptions();
+        o.DisableMenu = ps.get("m") === "false";
+        o.DisableOrderMenu = ps.get("mo") === "false";
+        o.DisableColorMenu = ps.get("mc") === "false";
+        o.Transparent = ps.get("transparent") === "true";
+        if (ps.get("l") === "true")
+            o.ValueLabel = 1;
+        if (ps.get("novalues") === "true")
+            o.ValueLabel = 2;
+        if (ps.get("nolabels") === "true")
+            o.ValueLabel = 4;
+        if (ps.get("valuelabel"))
+            o.ValueLabel = parseInt(ps.get("valuelabel"));
+        o.MinValue = num("minvalue");
+        o.MaxValue = num("maxvalue");
+        o.MaxCount = ps.get("maxcount") ? parseInt(ps.get("maxcount")) : null;
+        o.Order = parseInt(ps.get("order") || "0") || 0;
+        o.Solid = ps.get("solid") === "true";
+        const tz = ps.get("timeoffset");
+        if (tz)
+            o.TimeOffset = tz === "local" ? "local" : (Number.isFinite(+tz) ? +tz : null);
+        o.AxisTitles = ps.get("m") !== "false" && ps.get("axistitles") !== "false";
+        const vh = ps.get("vhist");
+        if (vh && Sw.Url.SafeSameOrigin(vh)) {
+            o.ValueHistory = vh;
+            o.ValueHistoryCount = parseInt(ps.get("vhistn") || "3") || 3;
+        }
+        o.LogScale = ps.get("log") === "true";
+        o.Shadow = ps.get("shadow") === "true";
+        o.TableView = ps.get("table") === "true";
+        //  The view of a link (ChartView.ViewParams, ex: a home card): axis, colors
+        const axis = ps.get("axis");
+        if (axis === "x" || axis === "y")
+            o.IndexAxis = axis;
+        const color = ps.get("color");
+        if (color)
+            o.Color = color === "theme" ? null : color;
+        const seed = (ps.get("colorseed") || "").split(",").map(x => parseInt(x, 10));
+        if (seed.length === 4 && seed.every(Number.isFinite))
+            o.ColorSeed = seed;
+        o.ColorLabels = ps.get("colorlabels") === "true";
+        o.ColorValues = ps.get("colorvalues") === "true";
+        o.OnServerData = config => {
+            const type = ps.get("type");
+            if (type !== null)
+                config.type = type;
+            //  title=false: no title inside the chart (the embedding card shows it, Design v2 cards: "CPU use · last 3 minutes")
+            if (ps.get("title") === "false") {
+                const pl = config.options && config.options.plugins;
+                if (pl && pl.title)
+                    pl.title.display = false;
+            }
+        };
+
+        o.OnFixedData = config => {
+            const ds0 = config.data.datasets[0];
+            if (ds0) {
+                if (ps.get("bordersize") !== null)
+                    ds0.borderWidth = parseFloat(ps.get("bordersize"));
+                if (ps.get("bordercol") !== null)
+                    ds0.borderColor = parseCol(ps.get("bordercol"));
+            }
+            /**
+             * Set a tick font property on the existing x, x2, y and r scales.
+             * @param {string} prop Font property.
+             * @param {*} v Value.
+             */
+            const tickFont = (prop, v) => ["x", "x2", "y", "r"].forEach(a => setPath(config, "options.scales.*" + a + ".ticks.font." + prop, v));
+            let v = ps.get("scale-font-size") ?? ps.get("font-size");
+            if (v !== null)
+                tickFont("size", parseFloat(v));
+            v = ps.get("scale-font") ?? ps.get("font");
+            if (v !== null)
+                tickFont("family", v);
+            v = ps.get("scale-font-style") ?? ps.get("font-style");
+            if (v !== null)
+                tickFont("style", v);
+            v = ps.get("scale-font-weight") ?? ps.get("font-weight");
+            if (v !== null)
+                tickFont("weight", parseFloat(v));
+            v = ps.get("aspect");
+            if (v !== null)
+                config.options.maintainAspectRatio = v === "true";
+        };
+
+        o.OnDefaults = def => {
+            const dl = def.plugins.datalabels;
+            if (ps.get("legend") === "false")
+                def.plugins.legend.display = false;
+            let v = ps.get("textcol");
+            if (v !== null)
+                def.color = dl.color = parseCol(v);
+            v = ps.get("backgroundcol");
+            if (v !== null)
+                def.backgroundColor = dl.backgroundColor = parseCol(v);
+            v = ps.get("bordercol");
+            if (v !== null)
+                def.borderColor = dl.borderColor = parseCol(v);
+            v = ps.get("font");
+            if (v !== null)
+                dl.font.family = def.font.family = v;
+            v = ps.get("font-style");
+            if (v !== null)
+                dl.font.style = def.font.style = v;
+            v = ps.get("font-size");
+            if (v !== null) {
+                v = parseFloat(v);
+                dl.font.size = def.font.size = v;
+                dl.borderRadius = 8 * v / 11;
+                dl.padding = 4 * v / 11;
+            }
+            v = ps.get("label-padding");
+            if (v !== null)
+                dl.padding = parseFloat(v);
+            v = ps.get("label-radius");
+            if (v !== null)
+                dl.borderRadius = parseFloat(v);
+            v = ps.get("font-weight");
+            if (v !== null)
+                dl.font.weight = def.font.weight = v;
+            v = ps.get("line-height");
+            if (v !== null)
+                def.font.lineHeight = parseFloat(v);
+        };
+        return o;
+    }
+
+    /**
+     * The compact legend (small color boxes and text) of a chart with little room: phones, low screens, home page cards.
+     * @param {object} def The Chart.js defaults (Chart.defaults).
+     * @param {boolean} [right] True: the legend goes to the right of the chart (low screens: the plot keeps the height).
+     */
+    function compactLegend(def, right) {
+        const ll = def.plugins.legend.labels;
+        ll.boxWidth = 12;
+        ll.boxHeight = 12;
+        ll.padding = 6;
+        ll.font = Object.assign({}, ll.font, { size: 12 });
+        def.plugins.legend.position = right ? "right" : "top";
+    }
+
+    /**
+     * Add a live chart from chart.html url parameters (urlOptions), as a chart inside another page (ChartOptions.Embedded: no menu, no
+     * page title, no error toasts), ex: a card of the home page.
+     * @param {string} url The data url (absolute, or relative to the page).
+     * @param {HTMLElement} parent The element to add it to.
+     * @param {*} params The POST argument (null: GET).
+     * @param {Object<string, string>} view The url parameters (ChartView.ViewParams and any other chart.html parameter).
+     * @returns {Promise<HTMLElement>} The chart element (its ChartView is element.SwChart).
+     */
+    function addFromParams(url, parent, params, view) {
+        const m = new Map(Object.entries(view || {}).map(([k, v]) => [String(k).toLowerCase(), v === null || v === undefined ? null : String(v)]));
+        const o = urlOptions({ get: k => m.has(k) ? m.get(k) : null });
+        o.Embedded = true;
+        o.DisableMenu = true;
+        //  (little room: the compact legend; the url parameters can still change it)
+        o.OnDefaults = chain(def => compactLegend(def, false), o.OnDefaults);
+        return addChart(url, parent, params ?? null, null, o);
+    }
+
+    /**
      * Normalize a color url parameter: 3 or 6 characters not starting with "r" are hex without "#".
      * @param {string} t Parameter value.
      * @returns {string} Css color.
@@ -3766,7 +4175,9 @@
      * order (initial order: 0 original, +-1 labels, +-(n+2) by dataset n, negative = descending), solid = true (solid theme
      * colors on axis charts), timeoffset = minutes / local (UTC time labels shown in another time zone, see shiftTimeLabels),
      * axistitles = false (no automatic axis titles; also off with m=false), vhist (same site url of a history chart: a two value gauge
-     * shows the mean of its last vhistn (default 3) values, see ChartView.ApplyValueHistory), log = true (logarithmic value axis);
+     * shows the mean of its last vhistn (default 3) values, see ChartView.ApplyValueHistory), log = true (logarithmic value axis),
+     * table = true (the table view), axis = x / y (the index axis), color (a color mode name, "theme" = the theme palette), colorseed
+     * (four numbers: the seed of the random color modes), colorlabels / colorvalues = true (ChartView.ViewParams writes these);
      * the method graph (Api/PerformanceChart) gets an explanation line, busiest first and on phones the 10 busiest as horizontal bars
      * (fillscreen and the other core flags are handled by the core). Without q an in-page
      * "No chart selected" explanation is shown.
@@ -3820,46 +4231,9 @@
             }
             const p = ps.get("p");
             const params = p ? JSON.parse(p) : null;
-            /**
-             * A float url parameter.
-             * @param {string} n Name.
-             * @returns {?number} The value (null if missing).
-             */
-            const num = n => {
-                const v = ps.get(n);
-                return v ? parseFloat(v) : null;
-            };
-            const o = new ChartOptions();
-            o.DisableMenu = ps.get("m") === "false";
-            o.DisableOrderMenu = ps.get("mo") === "false";
-            o.DisableColorMenu = ps.get("mc") === "false";
-            o.Transparent = ps.get("transparent") === "true";
-            if (ps.get("l") === "true")
-                o.ValueLabel = 1;
-            if (ps.get("novalues") === "true")
-                o.ValueLabel = 2;
-            if (ps.get("nolabels") === "true")
-                o.ValueLabel = 4;
-            if (ps.get("valuelabel"))
-                o.ValueLabel = parseInt(ps.get("valuelabel"));
-            o.MinValue = num("minvalue");
-            o.MaxValue = num("maxvalue");
-            o.MaxCount = ps.get("maxcount") ? parseInt(ps.get("maxcount")) : null;
-            o.Order = parseInt(ps.get("order") || "0") || 0;
-            o.Solid = ps.get("solid") === "true";
-            const tz = ps.get("timeoffset");
-            if (tz)
-                o.TimeOffset = tz === "local" ? "local" : (Number.isFinite(+tz) ? +tz : null);
-            o.AxisTitles = ps.get("m") !== "false" && ps.get("axistitles") !== "false";
-            const vh = ps.get("vhist");
-            if (vh && Sw.Url.SafeSameOrigin(vh)) {
-                o.ValueHistory = vh;
-                o.ValueHistoryCount = parseInt(ps.get("vhistn") || "3") || 3;
-            }
-            o.LogScale = ps.get("log") === "true";
-            o.Shadow = ps.get("shadow") === "true";
-            o.TableView = ps.get("table") === "true";
-            let compactLegend = false;
+            const o = urlOptions(ps);
+            /** @type {boolean} The compact legend (method graph on phones and low screens). */
+            let compact = false;
             /** @type {boolean} The legend goes to the right of the chart (method graph on low screens: the plot keeps the height). */
             let legendRight = false;
             /** @type {?ChartView} The live chart (set once added; the method graph "Show all" button rebuilds it). */
@@ -3880,7 +4254,7 @@
                 o.LabelAll = true;
                 if (phone || low) {
                     //  A compact legend (nine colors took a third of the phone screen; OnDefaults below); beside the chart on low screens
-                    compactLegend = true;
+                    compact = true;
                     legendRight = low;
                 }
                 //  The busiest functions only by default (10 on phones, 25 else: about 65 of 99 bars were identical boxes at 1 on a
@@ -3957,16 +4331,8 @@
                 };
             }
 
-            o.OnServerData = config => {
-                const type = ps.get("type");
-                if (type !== null)
-                    config.type = type;
-                //  title=false: no title inside the chart (the embedding card shows it, Design v2 cards: "CPU use · last 3 minutes")
-                if (ps.get("title") === "false") {
-                    const pl = config.options && config.options.plugins;
-                    if (pl && pl.title)
-                        pl.title.display = false;
-                }
+            //  The page parts of the url options (urlOptions): the page header follows the chart title, the method graph's compact legend
+            o.OnServerData = chain(o.OnServerData, config => {
                 //  The page header shows the menu name (Sw.MenuTitle) when the page is a menu item; else the chart title
                 if (pageHead && pageHead.FromMenu)
                     return;
@@ -3974,87 +4340,11 @@
                     document.title = config.Title;
                 if (pageHead && config.Title != null)
                     pageHead.SetTitle(config.Title);
-            };
-
-            o.OnFixedData = config => {
-                const ds0 = config.data.datasets[0];
-                if (ds0) {
-                    if (ps.get("bordersize") !== null)
-                        ds0.borderWidth = parseFloat(ps.get("bordersize"));
-                    if (ps.get("bordercol") !== null)
-                        ds0.borderColor = parseCol(ps.get("bordercol"));
-                }
-                /**
-                 * Set a tick font property on the existing x, x2, y and r scales.
-                 * @param {string} prop Font property.
-                 * @param {*} v Value.
-                 */
-                const tickFont = (prop, v) => ["x", "x2", "y", "r"].forEach(a => setPath(config, "options.scales.*" + a + ".ticks.font." + prop, v));
-                let v = ps.get("scale-font-size") ?? ps.get("font-size");
-                if (v !== null)
-                    tickFont("size", parseFloat(v));
-                v = ps.get("scale-font") ?? ps.get("font");
-                if (v !== null)
-                    tickFont("family", v);
-                v = ps.get("scale-font-style") ?? ps.get("font-style");
-                if (v !== null)
-                    tickFont("style", v);
-                v = ps.get("scale-font-weight") ?? ps.get("font-weight");
-                if (v !== null)
-                    tickFont("weight", parseFloat(v));
-                v = ps.get("aspect");
-                if (v !== null)
-                    config.options.maintainAspectRatio = v === "true";
-            };
-
-            o.OnDefaults = def => {
-                const dl = def.plugins.datalabels;
-                if (compactLegend) {
-                    const ll = def.plugins.legend.labels;
-                    ll.boxWidth = 12;
-                    ll.boxHeight = 12;
-                    ll.padding = 6;
-                    ll.font = Object.assign({}, ll.font, { size: 12 });
-                    if (legendRight)
-                        def.plugins.legend.position = "right";
-                }
-                if (ps.get("legend") === "false")
-                    def.plugins.legend.display = false;
-                let v = ps.get("textcol");
-                if (v !== null)
-                    def.color = dl.color = parseCol(v);
-                v = ps.get("backgroundcol");
-                if (v !== null)
-                    def.backgroundColor = dl.backgroundColor = parseCol(v);
-                v = ps.get("bordercol");
-                if (v !== null)
-                    def.borderColor = dl.borderColor = parseCol(v);
-                v = ps.get("font");
-                if (v !== null)
-                    dl.font.family = def.font.family = v;
-                v = ps.get("font-style");
-                if (v !== null)
-                    dl.font.style = def.font.style = v;
-                v = ps.get("font-size");
-                if (v !== null) {
-                    v = parseFloat(v);
-                    dl.font.size = def.font.size = v;
-                    dl.borderRadius = 8 * v / 11;
-                    dl.padding = 4 * v / 11;
-                }
-                v = ps.get("label-padding");
-                if (v !== null)
-                    dl.padding = parseFloat(v);
-                v = ps.get("label-radius");
-                if (v !== null)
-                    dl.borderRadius = parseFloat(v);
-                v = ps.get("font-weight");
-                if (v !== null)
-                    dl.font.weight = def.font.weight = v;
-                v = ps.get("line-height");
-                if (v !== null)
-                    def.font.lineHeight = parseFloat(v);
-            };
+            });
+            o.OnDefaults = chain(def => {
+                if (compact)
+                    compactLegend(def, legendRight);
+            }, o.OnDefaults);
 
             //  ChartClick to the parent window (same origin, as before; at top level the window itself)
             o.OnClick = (label, value, datasetIndex, dataIndex) => {
@@ -4082,6 +4372,8 @@
     Sw.Chart = {
         /** Add a live chart (see addChart). */
         Add: addChart,
+        /** Add an embedded live chart from chart.html url parameters (see addFromParams). */
+        AddFromParams: addFromParams,
         /** The options class. */
         Options: ChartOptions,
         /** The live chart class. */

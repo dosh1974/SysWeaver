@@ -1,0 +1,6 @@
+{
+    "Title": "Web server",
+    "Desc": "Requests, traffic, sessions, failures and security of the web server",
+    "Icon": "speed",
+    "Auth": "Ops,Debug"
+}

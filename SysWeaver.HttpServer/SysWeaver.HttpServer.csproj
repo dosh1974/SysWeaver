@@ -26,8 +26,10 @@
 	<Target Name="EmbedLocal" BeforeTargets="BeforeBuild" DependsOnTargets="EmbedLocalInputs" Inputs="$(EmbedLocalInputsFile)" Outputs="$(EmbedLocalStamp)">
     <Exec Command="..\_tools\compress\Compress.exe -Methods br .\srcWeb\*+ .\web" />
     <Exec Command="copy /Y .\web\index.html.br .\web\debug.html.br" />
-    <!-- Data files (ex: the probe urls of the probe trap) -->
-    <Exec Command="..\_tools\compress\Compress.exe -OptimizeWebFiles false -Methods br .\srcData\*+ .\data" />
+    <!-- Data files (ex: the probe urls of the probe trap), not minified -->
+    <Exec Command="..\_tools\compress\Compress.exe -OptimizeWebFiles false -Methods br .\srcData\* .\data" />
+    <!-- The statistics page plugins (srcData/Plugins/Services/*.js, found by the ServiceManager), minified -->
+    <Exec Command="..\_tools\compress\Compress.exe -Methods br .\srcData\Plugins\*+ .\data\Plugins" />
     <ItemGroup>
 			<EmbeddedResource Include="web\**\*.br" Visible="false" />
 			<EmbeddedResource Include="web\**\*.png" Visible="false" />

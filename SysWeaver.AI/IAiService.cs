@@ -46,7 +46,7 @@ namespace SysWeaver.AI
         /// Complete a conversation (stateless, the whole conversation is in the request).
         /// Tools in the request are defined by the caller, tool calls are returned (not executed).
         /// </summary>
-        /// <param name="request">The request</param>
+        /// <param name="request">The request (its <see cref="AiCompletionRequest.Cancel"/> stops it: the request to the AI is aborted and an <see cref="OperationCanceledException"/> is thrown)</param>
         /// <param name="onText">Optional callback with the accumulated text response whenever it changes (streaming), not all services stream</param>
         /// <returns>The result</returns>
         Task<AiCompletionResult> Complete(AiCompletionRequest request, Func<String, Task> onText = null);
@@ -132,6 +132,29 @@ namespace SysWeaver.AI
         /// Unregister tools from an instance
         /// </summary>
         void RemoveTools(IHaveAiTools a);
+
+        /// <summary>
+        /// Add an agent template that every chat of this service with the agent tools (<see cref="AiServiceBase.AddTool_AddAgentSupport"/>) can
+        /// create agents from (a chat's own templates, <see cref="IAiChatSession.AddAgentTemplate{T}"/>, replace the ones here with the same id)
+        /// </summary>
+        /// <typeparam name="T">The agent type, created for each agent</typeparam>
+        /// <param name="template">The template (copied)</param>
+        /// <returns>False if a template with the same id exists</returns>
+        bool AddAgentTemplate<T>(AiAgentTemplate template) where T : BaseAiAgent, new();
+
+        /// <summary>
+        /// Remove the agent templates of an agent type (open agents stay open)
+        /// </summary>
+        /// <typeparam name="T">The agent type</typeparam>
+        /// <returns>True if any template was removed</returns>
+        bool RemoveAgentTemplate<T>() where T : BaseAiAgent, new();
+
+        /// <summary>
+        /// Remove an agent template (open agents stay open)
+        /// </summary>
+        /// <param name="id">The template id</param>
+        /// <returns>True if it was removed</returns>
+        bool RemoveAgentTemplate(String id);
 
         /// <summary>
         /// Callback with usage stats, args are: the request, model, number of input tokens, number of output tokens

@@ -108,6 +108,23 @@ namespace SysWeaver.AI
                         return new ComfyResult($"The workflow {tw.Name.ToQuoted()} is a {tw.Type} workflow, not a {type} workflow! Available {type} workflows: {Available(tasks, type)}", tw.Name, seed);
                 }
                 wfName = tw.Name;
+                //  The capabilities of the workflow (embedded configuration or admin override): a request beyond them is refused before it runs
+                var caps = ComfyWorkflowCapsStore.GetEffective(wfName);
+                var capsKnown = (ComfyWorkflowCapsStore.GetOverride(wfName) ?? ComfyWorkflowCapsStore.GetEmbedded(wfName)) != null;
+                if (p is IVisualComfyParams cv)
+                {
+                    var capsError = caps.CheckSize(cv.Width, cv.Height);
+                    if (capsError != null)
+                        return new ComfyResult(capsError, wfName, seed);
+                    if (cv.Transparent && capsKnown && !caps.TrueTransparency && !tw.Parameters.Contains(ComfyTaskWorkflow.PTransparent))
+                        return new ComfyResult($"The workflow {wfName.ToQuoted()} can't make a transparent result! {type} workflows that can: {Transparent(tasks, type)}", wfName, seed);
+                }
+                if (p is IDurationComfyParams cd)
+                {
+                    var capsError = caps.CheckDuration(cd.Duration);
+                    if (capsError != null)
+                        return new ComfyResult(capsError, wfName, seed);
+                }
                 var values = new List<(String Tag, String Input, Object Value)>();
                 void Set(String param, Func<ComfyTaskWorkflow.Target, Object> value)
                 {
@@ -158,8 +175,9 @@ namespace SysWeaver.AI
                         if (tw.Targets.ContainsKey(ComfyTaskWorkflow.PWidth))
                         {
                             wf = tw.SizedWorkflow ?? wf;
-                            Set(ComfyTaskWorkflow.PWidth, t => RoundTo(v.Width, t.Multiple));
-                            Set(ComfyTaskWorkflow.PHeight, t => RoundTo(v.Height, t.Multiple));
+                            //  The multiple of the capabilities wins over the one found in the workflow
+                            Set(ComfyTaskWorkflow.PWidth, t => RoundTo(v.Width, caps.Multiple > 0 ? caps.Multiple : t.Multiple));
+                            Set(ComfyTaskWorkflow.PHeight, t => RoundTo(v.Height, caps.Multiple > 0 ? caps.Multiple : t.Multiple));
                         }
                     }
                 }
@@ -307,6 +325,16 @@ namespace SysWeaver.AI
         volatile TaskSet Tasks = TaskSet.Empty;
         readonly Object TaskLock = new();
         readonly String[] TaskDefaults = new String[Enum.GetValues<ComfyTaskTypes>().Length];
+
+        /// <summary>
+        /// The workflows of a task type that make a transparent result (true transparency, a transparency made from the prompt or a Transparent parameter)
+        /// </summary>
+        static String Transparent(TaskSet tasks, ComfyTaskTypes type)
+        {
+            var l = tasks.ByType[(int)type].Where(x => tasks.ByName.TryGetValue(x, out var w)
+                && (ComfyWorkflowCapsStore.GetEffective(x).TrueTransparency || w.Parameters.Contains(ComfyTaskWorkflow.PTransparent))).ToList();
+            return l.Count == 0 ? "none" : String.Join(", ", l.Select(x => x.ToQuoted()));
+        }
 
         static String Available(TaskSet tasks, ComfyTaskTypes type)
         {

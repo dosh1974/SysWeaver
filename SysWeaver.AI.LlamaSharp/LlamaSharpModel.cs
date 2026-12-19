@@ -780,11 +780,13 @@ namespace SysWeaver.AI
         /// <param name="onText">If non null, this is called with the accumulated text whenever it changes</param>
         /// <param name="afterTools">Optional callback after each batch of tool calls</param>
         /// <param name="text">The accumulated text output (from all requests) is appended to this</param>
+        /// <param name="cancel">Stops the run: the inference is aborted (an <see cref="OperationCanceledException"/> is thrown)</param>
+        /// <param name="map">Optional function that maps the history to the messages processed (the history, true for the first request of the run)</param>
         /// <returns>null if successful, else an error message</returns>
         internal async Task<String> Run(Func<Task<String>> getSystemPrompt, List<LlamaSharpMessage> history, Func<AiTool[]> getTools, float temperature,
             Func<IReadOnlyList<AiFunctionCall>, Task<String[]>> exec,
             AsyncLock chatLock, PerfMonitor monitor, AiDebugMessage debug, Func<String, long, long, Task> onUsage,
-            Func<String, Task> onText, Func<Task> afterTools, StringBuilder text,
+            Func<String, Task> onText, Func<Task> afterTools, StringBuilder text, CancellationToken cancel,
             Func<List<LlamaSharpMessage>, bool, List<LlamaSharpMessage>> map = null)
         {
             long totalIn = 0;
@@ -798,6 +800,8 @@ namespace SysWeaver.AI
             {
                 for (; ; )
                 {
+                    //  (a stopped run infers no more, also after its tool results are added)
+                    cancel.ThrowIfCancellationRequested();
                     var tools = llm.SupportTools ? getTools() : null;
                     var systemPrompt = await getSystemPrompt().ConfigureAwait(false);
                     var textStart = text.Length;
@@ -810,7 +814,7 @@ namespace SysWeaver.AI
                     //  (a chat's conversation as it is processed: ids inline, hidden messages replaced)
                     var sent = map == null ? history : map(history, first);
                     first = false;
-                    var r = await Infer(systemPrompt, tools, sent, temperature, llm.MaxTokens, chatLock, monitor, onVisible, default).ConfigureAwait(false);
+                    var r = await Infer(systemPrompt, tools, sent, temperature, llm.MaxTokens, chatLock, monitor, onVisible, cancel).ConfigureAwait(false);
                     if (r.Error != null)
                         return r.Error;
                     totalIn += r.PromptTokens;

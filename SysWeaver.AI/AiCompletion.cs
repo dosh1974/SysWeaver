@@ -180,7 +180,7 @@ namespace SysWeaver.AI
         public AiReasoning? Reasoning;
 
         /// <summary>
-        /// Can be used to cancel the request
+        /// Stops the request: the request to the AI is aborted and <see cref="IAiService.Complete"/> throws an <see cref="OperationCanceledException"/>
         /// </summary>
         public CancellationToken Cancel;
     }

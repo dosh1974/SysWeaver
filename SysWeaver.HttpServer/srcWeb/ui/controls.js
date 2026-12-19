@@ -1,7 +1,7 @@
 ﻿/**
  * @file ui/controls.js - SysWeaver UI library (Sw), part 2 of 7: input controls.
  *
- * Button, Group (a card with a header row), Segmented (segmented control), Toggle (switch), Slider, NumberBox, TextBox, Select (drop down, searchable for long lists),
+ * Button, Group (a card with a header row), Segmented (segmented control), SegmentedRange (a range of fixed steps), Toggle (switch), Slider, NumberBox, TextBox, Select (drop down, searchable for long lists),
  * ColorPicker, Badge, Chip, ProgressBar, Spinner, ButtonRow and CopyButton.
  * Needs ui/base.js. Select and ColorPicker open popups from ui/overlay.js (looked up when opened, so the load order of the two files
  * doesn't matter). Documentation: ui/README.md.
@@ -83,7 +83,7 @@
     const Schema = {
         Button: {
             Text: Str, Icon: Str, Title: Str, Label: Str, AriaLabel: Str, Small: "boolean", Block: "boolean",
-            Kind: { Type: Str, Check: v => /^(primary|accent|ghost|danger|danger-solid|error|secondary|link|success|ok|warning)$/.test(v) ? "" : '"' + v + '" is no kind (primary, accent, ghost, danger, danger-solid; default secondary).' },
+            Kind: { Type: Str, Check: v => /^(primary|accent|ghost|danger|danger-solid|error|secondary|link|success|ok|warning)$/.test(v) ? "" : '"' + v + '" is no kind (primary, accent, ghost, link, danger, danger-solid; default secondary).' },
             Pressable: "boolean", Pressed: "boolean", AutoToggle: "boolean", Repeat: "boolean", Disabled: "boolean|string", Class: Str,
             Type: Str, IconRight: "boolean", Menu: "array|function", MenuOptions: "object", Copy: "any", Done: "boolean|string",
             Shortcut: Str, OnClick: "function", Saves: "boolean", Leave: "boolean|string", Working: "boolean", Submit: "boolean", Hidden: "boolean",
@@ -94,6 +94,12 @@
         },
         Segmented: Object.assign({ Items: "array", Options: "array", Value: "any", Label: Str, AriaLabel: Str, Class: Str, Small: "boolean" }, ValueOpts, {
             $Check: o => [o.Items && o.Options ? "Items and Options are the same option (Options is the alias): pass one." : "", notAmong(o.Items || o.Options, o.Value)],
+        }),
+        SegmentedRange: Object.assign({ Items: "array", Options: "array", Value: "object", Label: Str, AriaLabel: Str, MinLabel: Str, MaxLabel: Str, Class: Str, Small: "boolean" }, ValueOpts, {
+            $Check: o => [
+                o.Items && o.Options ? "Items and Options are the same option (Options is the alias): pass one." : "",
+                o.Value && (o.Items || o.Options) ? notAmong(o.Items || o.Options, o.Value.Min) || notAmong(o.Items || o.Options, o.Value.Max) : "",
+            ],
         }),
         Toggle: Object.assign({ Label: Str, Value: "boolean" }, ValueOpts),
         RadioGroup: Object.assign({ Items: "array", Options: "array", Value: "any", Label: LabelCollide, AriaLabel: Str, Inline: "boolean", Class: Str }, ValueOpts, {
@@ -211,7 +217,7 @@
      * @returns {number} The time, 0 when the user changed nothing there.
      */
     function userAt(root) {
-        root = root && root.E instanceof Element ? root.E : root;
+        root = root && Sw.IsElement(root.E) ? root.E : root;
         for (let i = userEdits.length - 1; i >= 0; --i) {
             const x = userEdits[i];
             if (!root || root === x.E || (root.contains && root.contains(x.E)))
@@ -380,7 +386,7 @@
     function codeSet(t, v, opt) {
         const given = opt && typeof opt === "object" && typeof opt.User === "boolean" ? opt.User : null;
         const user = given !== null ? given : !!(Sw.Work && typeof Sw.Work.InUser === "function" && Sw.Work.InUser());
-        if (!user || !(t.E instanceof Element) || !t.E.isConnected || (given === null && t.E.closest(NoDirtySel)) || sameValue(v, t.Base))
+        if (!user || !Sw.IsElement(t.E) || !t.E.isConnected || (given === null && t.E.closest(NoDirtySel)) || sameValue(v, t.Base))
             return false;
         queueMicrotask(() => {
             if (!t.Destroyed && t.E)
@@ -873,7 +879,8 @@
      * A button.
      * Options: Text, Icon (an Sw.Icons name, a SysWeaver icon class like "IconReload", or an icon url), Title (tooltip),
      * Label (the accessible name, say which item it acts on when there are several alike, ex: "Copy the url of Fire"),
-     * Kind ("primary": the one main action | "accent" | "ghost": toolbars | "danger": outline | "danger-solid"; default: secondary), Small, Block (full width), Pressable (toggle button, aria-pressed), Pressed,
+     * Kind ("primary": the one main action | "accent" | "ghost": toolbars | "link": a text link that acts, ex: "Open Problems" in a card head
+     * (UX guide LST-8) | "danger": outline | "danger-solid"; default: secondary), Small, Block (full width), Pressable (toggle button, aria-pressed), Pressed,
      * AutoToggle (default true: a Pressable button flips on click; false = call SetPressed yourself), Repeat (repeat OnClick while held;
      * a click without a press, from assistive technology, acts once), Disabled (true, or the reason: "Select a row first"), Class,
      * Type (the html button type, default "button"), IconRight (the icon after the text), Menu (items or fn(button, event) -> items: a
@@ -1526,6 +1533,233 @@
         }
     }
 
+    // ------------------------------------------------------------------ segmented range
+
+    /**
+     * A segmented range: a span of a few fixed steps shown side by side (sizes "1 2 4 8 16", levels): the chosen steps from the smallest
+     * to the largest form a band with a grip at each end. It looks like a segmented control (Sw.Segmented), so a range and a single
+     * choice of the same steps sit well together.
+     * Options: Items ([{Value, Text, Title}], in order), Value ({ Min, Max }: two item values, default the whole range), AriaLabel (the
+     *   accessible name of the group), MinLabel / MaxLabel (the names of the two grips, default "Smallest" / "Largest"), Class, Small,
+     *   OnChange({ Min, Max }), Validate(value), Dirty, Disabled.
+     * Pointer: a press on a step moves the nearer end there (a step outside the band moves the end on its side) and a drag carries that
+     *   end along; the grips drag their end. The ends may meet (one step) but not cross.
+     * Keyboard: each grip is a slider (role slider, aria-valuetext): Left / Down and Right / Up move it one step, Home / End to the first /
+     *   last step it may take.
+     * Properties: E (div.sw-segrange), Buttons (the two grips), Items.
+     * Methods: Get() ({ Min, Max }), Set(value, silent), SetDisabled(bool, reason), and the common methods (Focus, SetLabel, SetError,
+     *   Validate, Destroy, Locked).
+     */
+    class SegmentedRange {
+        /**
+         * @param {object} [o] Options (see the class description).
+         */
+        constructor(o) {
+            const t = this;
+            o = o || {};
+            t.O = o;
+            t.Items = canonItems(o.Items || o.Options, "Text");
+            const n = Math.max(1, t.Items.length);
+            t.E = el("div.sw-segrange", {
+                class: [o.Small ? "sw-small" : "", o.Class || ""].join(" ").trim() || null,
+                attrs: { role: "group", "aria-label": o.AriaLabel || o.Label || null },
+            });
+            t.E.style.setProperty("--sw-segrange-n", String(n));
+            //  The band behind the steps (grid columns Lo .. Hi), the steps, the grips at the ends of the band
+            t.Band = el("div.sw-segrange-band", { attrs: { "aria-hidden": "true" } });
+            t.Cells = t.Items.map((it, i) => el("div.sw-segrange-item", {
+                title: it.Title || null, attrs: { "aria-hidden": "true" }, style: { gridColumn: String(i + 1) },
+            }, el("span", { text: it.Text || String(it.Value) })));
+            const grip = (end, label) => el("span.sw-segrange-grip.sw-segrange-" + end, {
+                tabIndex: 0, attrs: { role: "slider", "aria-label": label, "aria-orientation": "horizontal" },
+            });
+            t.Buttons = [
+                grip("min", o.MinLabel || _TF("Smallest", "Accessible name of the grip at the lower end of a range of steps (ex: the smallest width)")),
+                grip("max", o.MaxLabel || _TF("Largest", "Accessible name of the grip at the upper end of a range of steps (ex: the largest width)")),
+            ];
+            t.E.append(t.Band, ...t.Cells, ...t.Buttons);
+            t.Lo = 0;
+            t.Hi = n - 1;
+            t.Buttons.forEach((g, end) => g.addEventListener("keydown", e => t.Key(e, end)));
+            t.E.addEventListener("pointerdown", e => t.Press(e));
+            t.Set(o.Value !== undefined ? o.Value : null, true);
+            applyDisabled(t, o);
+            ctlInit(t, "Sw.SegmentedRange", Schema.SegmentedRange, true);
+        }
+
+        /**
+         * The chosen range.
+         * @returns {{Min: *, Max: *}} The values of the smallest and the largest chosen step (null without items).
+         */
+        Get() {
+            const t = this;
+            return t.Items.length ? { Min: t.Items[t.Lo].Value, Max: t.Items[t.Hi].Value } : { Min: null, Max: null };
+        }
+
+        /**
+         * Choose a range.
+         * @param {{Min: *, Max: *}|null} v The values of the ends (a value that is no item: the first / last step; Min above Max: swapped).
+         * @param {boolean|object} [silent] Don't call OnChange (or { Silent, User }).
+         */
+        Set(v, silent) {
+            const t = this;
+            const n = t.Items.length;
+            let lo = v && n ? t.Items.findIndex(it => it.Value === v.Min) : -1;
+            let hi = v && n ? t.Items.findIndex(it => it.Value === v.Max) : -1;
+            lo = lo < 0 ? 0 : lo;
+            hi = hi < 0 ? Math.max(0, n - 1) : hi;
+            if (lo > hi)
+                [lo, hi] = [hi, lo];
+            const value = n ? { Min: t.Items[lo].Value, Max: t.Items[hi].Value } : { Min: null, Max: null };
+            if (!t.InUser && !codeSet(t, value, silent))
+                setBase(t, value);
+            const changed = lo !== t.Lo || hi !== t.Hi;
+            t.Lo = lo;
+            t.Hi = hi;
+            t.Draw();
+            if (t.Error)
+                t.Validate();
+            if (changed && !silentOf(silent) && t.O.OnChange)
+                t.O.OnChange(t.Get());
+        }
+
+        /** Show the range: the band, the chosen steps, the grips and their slider values. */
+        Draw() {
+            const t = this;
+            t.Band.style.gridColumn = (t.Lo + 1) + " / " + (t.Hi + 2);
+            t.Cells.forEach((c, i) => c.classList.toggle("sw-on", i >= t.Lo && i <= t.Hi));
+            const text = i => t.Items[i] ? (t.Items[i].Title || t.Items[i].Text || String(t.Items[i].Value)) : "";
+            const [gMin, gMax] = t.Buttons;
+            gMin.style.gridColumn = String(t.Lo + 1);
+            gMax.style.gridColumn = String(t.Hi + 1);
+            //  (each grip can go from the first step to the other grip)
+            const attrs = (g, now, min, max) => {
+                g.setAttribute("aria-valuenow", String(now + 1));
+                g.setAttribute("aria-valuemin", String(min + 1));
+                g.setAttribute("aria-valuemax", String(max + 1));
+                g.setAttribute("aria-valuetext", text(now));
+            };
+            attrs(gMin, t.Lo, 0, t.Hi);
+            attrs(gMax, t.Hi, t.Lo, Math.max(0, t.Items.length - 1));
+        }
+
+        /**
+         * Move one end to a step as the user did (OnChange, the dirty state); the ends don't cross.
+         * @param {number} end 0: the lower end, 1: the upper end.
+         * @param {number} i The step.
+         */
+        MoveEnd(end, i) {
+            const t = this;
+            const lo = end === 0 ? Math.max(0, Math.min(i, t.Hi)) : t.Lo;
+            const hi = end === 1 ? Math.min(t.Items.length - 1, Math.max(i, t.Lo)) : t.Hi;
+            if (lo !== t.Lo || hi !== t.Hi)
+                t.Pick({ Min: t.Items[lo].Value, Max: t.Items[hi].Value });
+        }
+
+        /**
+         * The keys of a grip.
+         * @param {KeyboardEvent} e The key.
+         * @param {number} end 0: the lower grip, 1: the upper grip.
+         */
+        Key(e, end) {
+            const t = this;
+            const cur = end === 0 ? t.Lo : t.Hi;
+            const steps = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -1, PageUp: 1 };
+            let i;
+            if (e.key in steps)
+                i = cur + steps[e.key];
+            else if (e.key === "Home")
+                i = end === 0 ? 0 : t.Lo;
+            else if (e.key === "End")
+                i = end === 0 ? t.Hi : t.Items.length - 1;
+            else
+                return;
+            e.preventDefault();
+            if (t.Disabled) {
+                Sw.Disabled.Reject(t.Buttons[end], e);
+                return;
+            }
+            t.MoveEnd(end, i);
+        }
+
+        /**
+         * The step under a horizontal position.
+         * @param {number} x The client x.
+         * @returns {number} The step (the nearest at the sides).
+         */
+        StepAt(x) {
+            const t = this;
+            let best = 0;
+            let dist = Infinity;
+            t.Cells.forEach((c, i) => {
+                const r = c.getBoundingClientRect();
+                const d = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
+                if (d < dist) {
+                    dist = d;
+                    best = i;
+                }
+            });
+            return best;
+        }
+
+        /**
+         * A press: move the end of a grip (or the nearer end) to the step and drag it while the pointer moves.
+         * @param {PointerEvent} e The press.
+         */
+        Press(e) {
+            const t = this;
+            if (e.button !== 0 || Sw.ModifierClick(e) || !t.Items.length)
+                return;
+            if (t.Disabled) {
+                Sw.Disabled.Reject(t.Buttons[0], e);
+                return;
+            }
+            const i = t.StepAt(e.clientX);
+            const g = e.target.closest && e.target.closest(".sw-segrange-grip");
+            //  (a grip moves its end; a step left of the band the lower end, right of it the upper end, inside it the nearer end)
+            const end = g ? t.Buttons.indexOf(g) : i < t.Lo ? 0 : i > t.Hi ? 1 : (i - t.Lo <= t.Hi - i ? 0 : 1);
+            e.preventDefault();
+            t.Buttons[end].focus();
+            t.MoveEnd(end, i);
+            t.E.classList.add("sw-dragging");
+            try {
+                t.E.setPointerCapture(e.pointerId);
+            }
+            catch {
+                //  (the pointer is gone already)
+            }
+            const move = ev => {
+                if (!t.IsLocked && !t.Disabled)
+                    t.MoveEnd(end, t.StepAt(ev.clientX));
+            };
+            const done = () => {
+                t.E.classList.remove("sw-dragging");
+                t.E.removeEventListener("pointermove", move);
+                t.E.removeEventListener("pointerup", done);
+                t.E.removeEventListener("pointercancel", done);
+            };
+            t.E.addEventListener("pointermove", move);
+            t.E.addEventListener("pointerup", done);
+            t.E.addEventListener("pointercancel", done);
+        }
+
+        /**
+         * Enable or disable (aria-disabled grips: they stay focusable and say why, INP-12).
+         * @param {boolean} d Disabled.
+         * @param {string} [reason] Why (the tool tip while disabled).
+         */
+        SetDisabled(d, reason) {
+            const t = this;
+            t.Disabled = !!d;
+            t.E.classList.toggle("sw-disabled", t.Disabled);
+            if (t.Disabled)
+                t.E.setAttribute("aria-disabled", "true");
+            else
+                t.E.removeAttribute("aria-disabled");
+            t.Buttons.forEach(b => Sw.Disabled.Set(b, t.Disabled, t.Disabled ? reason : undefined));
+        }
+    }
+
     // ------------------------------------------------------------------ radio group
 
     /**
@@ -1564,7 +1798,7 @@
                 const hint = it.Hint ? el("div.sw-radio-hint", { id: uid("sw-radio-h"), text: it.Hint }) : null;
                 if (hint)
                     input.setAttribute("aria-describedby", hint.id);
-                const content = it.Content ? (it.Content instanceof Node ? it.Content : it.Content.E) : null;
+                const content = it.Content ? (Sw.IsNode(it.Content) ? it.Content : it.Content.E) : null;
                 const lab = el("label.sw-radio-label", { title: it.Title || null, attrs: { for: input.id } }, input, el("span.sw-radio-text", { text: it.Text || "" }));
                 const box = content ? el("div.sw-radio-content", null, content) : null;
                 const row = el("div.sw-radio-item", null, el("div.sw-radio-line", null, lab, box), hint);
@@ -2726,12 +2960,12 @@
             const t = this;
             o = o || {};
             t.Control = o.Control;
-            const comp = o.Control && !(o.Control instanceof Node) ? o.Control : null;
+            const comp = o.Control && !Sw.IsNode(o.Control) ? o.Control : null;
             const c = (comp ? (comp.Input || comp.Button || comp.E) : o.Control) || el("span");
             //  A component's E may wrap the labelled part (ex: a TextBox): the whole E goes in the field
             const f = fieldOf(c, o, comp && comp.E && comp.E.contains(c) ? comp.E : c);
             //  Required: the marker after the label and aria-required on the control (FRM-2)
-            if (o.Required && c instanceof Element)
+            if (o.Required && Sw.IsElement(c))
                 c.setAttribute("aria-required", "true");
             t.E = f.E;
             t.LabelE = f.LabelE;
@@ -4323,7 +4557,7 @@
      */
     function Badge(text, kind, title) {
         //  also Sw.Badge({ Text, Kind, Title }) (the options form of every other component); Kind "danger" = "error"
-        if (text && typeof text === "object" && !(text instanceof Node)) {
+        if (text && typeof text === "object" && !Sw.IsNode(text)) {
             kind = text.Kind;
             title = text.Title;
             text = text.Text;
@@ -4640,14 +4874,14 @@
     function focusOf(t) {
         if (t.Input)
             return t.Input;
-        if (t.Button instanceof Element)
+        if (Sw.IsElement(t.Button))
             return t.Button;
         if (t.Buttons)
             return t.Buttons.find(b => b.tabIndex === 0 && !b.disabled) || t.Buttons.find(b => !b.disabled) || null;
-        if (t.Control && !(t.Control instanceof Element) && t.Control !== t)
+        if (t.Control && !Sw.IsElement(t.Control) && t.Control !== t)
             return focusOf(t.Control);
-        const e = t.Control instanceof Element ? t.Control : t.E;
-        if (!(e instanceof Element))
+        const e = Sw.IsElement(t.Control) ? t.Control : t.E;
+        if (!Sw.IsElement(e))
             return null;
         return e.matches(FocusSel) ? e : e.querySelector(FocusSel);
     }
@@ -4746,7 +4980,7 @@
      * @param {object} t The control.
      */
     function lockGuard(t) {
-        if (t.LockGuard || !(t.E instanceof Element))
+        if (t.LockGuard || !Sw.IsElement(t.E))
             return;
         t.LockGuard = true;
         const root = t.E;
@@ -4797,7 +5031,7 @@
         t.IsLocked = on;
         lockGuard(t);
         const root = t.E;
-        if (root instanceof Element) {
+        if (Sw.IsElement(root)) {
             root.toggleAttribute("data-sw-locked", on);
             root.classList.toggle("sw-locked", on);
         }
@@ -4815,7 +5049,7 @@
         }
         const f = i || focusOf(t);
         const ariaTarget = t.Buttons ? t.E : f;
-        if (ariaTarget instanceof Element && !isTextField(ariaTarget) && /^(switch|slider|radiogroup|checkbox|spinbutton|combobox|listbox)$/.test(ariaTarget.getAttribute("role") || "")) {
+        if (Sw.IsElement(ariaTarget) && !isTextField(ariaTarget) && /^(switch|slider|radiogroup|checkbox|spinbutton|combobox|listbox)$/.test(ariaTarget.getAttribute("role") || "")) {
             if (on)
                 ariaTarget.setAttribute("aria-readonly", "true");
             else
@@ -4883,7 +5117,7 @@
      * @param {boolean} [valued] A value control (sets E.SwControl).
      */
     function ctlInit(t, where, schema, valued) {
-        if (valued && t.E instanceof Element && !t.E.SwControl)
+        if (valued && Sw.IsElement(t.E) && !t.E.SwControl)
             t.E.SwControl = t;
         //  (the options as the page gave them: aliases are normalized after the check)
         const given = t.OGiven || t.O;
@@ -4968,7 +5202,7 @@
             }
             //  a radio group / progress bar is named on its root, an input / button on itself
             const target = t.Buttons || !focusOf(t) ? t.E : focusOf(t);
-            if (!(target instanceof Element))
+            if (!Sw.IsElement(target))
                 return;
             if (text)
                 target.setAttribute("aria-label", text);
@@ -4982,7 +5216,7 @@
         SetError(text) {
             const t = this;
             const target = t.Buttons ? t.E : (focusOf(t) || t.E);
-            if (target instanceof Element)
+            if (Sw.IsElement(target))
                 showError(t, target, text);
         },
         /**
@@ -5019,14 +5253,14 @@
             }
             if (t.ErrorE)
                 (t.ErrorE.parentElement && t.ErrorE.parentElement.classList.contains("sw-text-error-slot") ? t.ErrorE.parentElement : t.ErrorE).remove();
-            if (t.E instanceof Element)
+            if (Sw.IsElement(t.E))
                 t.E.remove();
         },
     };
 
     /** The components that get the common methods: controls all of them (a value control also SetError / Validate), displays fewer. */
     const CommonOf = [
-        [[Button, Segmented, RadioGroup, TimeZoneSelect, Toggle, Slider, NumberBox, Field, TextBox, Select, ColorPicker, Chip], ["Focus", "SetLabel", "SetError", "Validate", "Destroy", "Locked", "toString"]],
+        [[Button, Segmented, SegmentedRange, RadioGroup, TimeZoneSelect, Toggle, Slider, NumberBox, Field, TextBox, Select, ColorPicker, Chip], ["Focus", "SetLabel", "SetError", "Validate", "Destroy", "Locked", "toString"]],
         [[ProgressBar], ["SetLabel", "Destroy", "toString"]],
         [[Group, Spinner], ["Destroy", "toString"]],
     ];
@@ -5062,7 +5296,7 @@
     Segmented.prototype.ChangeArgs = function (v) {
         return [v, this.Items.find(it => it.Value === v)];
     };
-    for (const cls of [Segmented, RadioGroup, Toggle, Select, TextBox, NumberBox])
+    for (const cls of [Segmented, SegmentedRange, RadioGroup, Toggle, Select, TextBox, NumberBox])
         for (const name of Object.keys(DirtyMethods))
             if (typeof cls.prototype[name] !== "function")
                 Object.defineProperty(cls.prototype, name, { value: DirtyMethods[name], writable: true, configurable: true });
@@ -5101,8 +5335,8 @@
                 list.push(x);
                 return;
             }
-            const e = x.E instanceof Element ? x.E : x;
-            if (!(e instanceof Element))
+            const e = Sw.IsElement(x.E) ? x.E : x;
+            if (!Sw.IsElement(e))
                 return;
             if (e.SwControl && typeof e.SwControl.Locked === "function")
                 list.push(e.SwControl);
@@ -5135,6 +5369,7 @@
         ButtonRow,
         Group,
         Segmented,
+        SegmentedRange,
         RadioGroup,
         TimeZoneSelect,
         TimeZone,

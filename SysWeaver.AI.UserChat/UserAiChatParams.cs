@@ -1,0 +1,67 @@
+using System;
+
+namespace SysWeaver.AI
+{
+    /// <summary>
+    /// Parameters for <see cref="UserAiChatService"/>.
+    /// </summary>
+    public sealed class UserAiChatParams
+    {
+        /// <summary>
+        /// The instance name of the AI service (<see cref="IAiService"/>) to use, null or empty for the first one.
+        /// </summary>
+        public String AiInstance;
+
+        /// <summary>
+        /// The name of the chat (in the http session of the user), the chat page is "chat/Chat.html?id=[AI service chat name].[ChatName]".
+        /// The menu item of the service links to "Ai.AiChat", the default chat name of the AI service and this.
+        /// </summary>
+        public String ChatName = "AiChat";
+
+        /// <summary>
+        /// The model to use, null or empty for the default model of the AI service.
+        /// </summary>
+        public String Model;
+
+        /// <summary>
+        /// The reasoning effort, null for the default of the AI service.
+        /// </summary>
+        public AiReasoning? Reasoning;
+
+        /// <summary>
+        /// The temperature (0 to 2), negative for the default of the AI service.
+        /// </summary>
+        public float Temperature = -1;
+
+        /// <summary>
+        /// The name of the AI agent, as shown in the chat.
+        /// </summary>
+        public String AgentName = "AI";
+
+        /// <summary>
+        /// The image (url) of the AI agent, as shown in the chat, null for the default.
+        /// </summary>
+        public String AgentImageUrl;
+
+        /// <summary>
+        /// The system prompt (instructions for the AI).
+        /// </summary>
+        public String SystemPrompt = "You are a helpful assistant. Use markdown in your answers. Show images using markdown image syntax (![description](url)) and give the user links to created files.";
+
+        /// <summary>
+        /// The welcome message (markdown) posted in a new chat, "${User}" is replaced with the name of the user. Null or empty for none.
+        /// </summary>
+        public String Welcome = "Hi ${User}, this is your **private** chat with the AI.";
+
+        /// <summary>
+        /// If true, the default tools of the AI service (tables, charts, maps, QR codes, storing files etc) are added to the chat.
+        /// </summary>
+        public bool DefaultTools = true;
+
+        /// <summary>
+        /// The services whose tools (methods marked with [AiTool] or [AiUse]) are added to the chat, by type name (ex: "BlenderService") or full type name.
+        /// Null to add the tools of all services that implements <see cref="IHaveAiTools"/>, empty for none.
+        /// </summary>
+        public String[] ToolServices;
+    }
+}
