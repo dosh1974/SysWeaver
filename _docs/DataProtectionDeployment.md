@@ -49,6 +49,8 @@ SwSeal -Info
 
 It should say `TPM: available`, followed by the version, manufacturer and firmware, and `Fallback: … (not used, the TPM is available)`. If it reports the software fallback in use, fix the TPM before you go on: without one, anyone with a disc image can unseal everything.
 
+A machine key made without a TPM moves to the TPM by itself once one is turned on later (a virtual TPM added to the VM, or the TPM enabled in the BIOS / UEFI): the next service start (or any administrator / root process that loads the key) re-seals the key file with the TPM. The key stays the same, so nothing that is already encrypted on disc or in a database is re-encrypted, and the secrets backup stays valid. `SwSeal -Info` then shows `Sealed by: Tpm`.
+
 **Linux:** check that the device exists with `ls -l /dev/tpmrm0`. The services run as root, so they can open it. The `backup_tpm` and `restore_tpm` verbs start with a one-line TPM summary, so you'll see there if the software fallback is in use.
 
 **Also turn on disc encryption** (BitLocker or LUKS). SysWeaver doesn't encrypt uploaded user files, logs or audit files.

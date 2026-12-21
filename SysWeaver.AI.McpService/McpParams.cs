@@ -44,10 +44,17 @@ namespace SysWeaver.AI
         public bool ServiceTools;
 
         /// <summary>
-        /// Files attached by tools (images, maps etc) are stored in the user storage (IUserStorageService) if available, as private files of the user.
-        /// Else (or if there is no logged in user) they are available at "{Url}/files/{id}/{name}" (without auth, the id is unguessable) for this many minutes
+        /// Files that tools make (images, maps, renders etc) are kept in an AI file store when an AI service is registered (at
+        /// "aifiles/x/mcp_{url}/{random}_{name}", without auth, the name is unguessable), else in the user storage (IUserStorageService) of a
+        /// logged in user, else at "{Url}/files/{id}/{name}" (without auth). A file of the store, or at "{Url}/files/", is removed when it hasn't
+        /// been used for this many minutes.
         /// </summary>
         public int FileLifetimeMinutes = 5 * 60;
+
+        /// <summary>
+        /// The most disc space the files of the AI file store use (MB), the files that were used the longest time ago are removed to make room
+        /// </summary>
+        public double FileStoreDiscMB = 1024;
 
         /// <summary>
         /// Data returned by WebApiRaw methods of a WebApi instance with McpWebApiInstance.ProxyData set is kept in memory at "{Url}/data/{id}/{name}" (without auth, the id is unguessable) for this many minutes

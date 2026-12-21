@@ -482,6 +482,7 @@ namespace SysWeaver.AI
                 AllowedOrigins = p.AllowedOrigins,
                 ServiceTools = false,
                 FileLifetimeMinutes = p.FileLifetimeMinutes,
+                FileStoreDiscMB = p.FileStoreDiscMB,
                 DataLifetimeMinutes = p.DataLifetimeMinutes,
                 StreamToolCalls = p.StreamToolCalls,
                 KeepAliveSeconds = p.KeepAliveSeconds,

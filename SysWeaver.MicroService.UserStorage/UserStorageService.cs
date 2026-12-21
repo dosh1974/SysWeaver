@@ -485,7 +485,7 @@ namespace SysWeaver.MicroService
         /// <param name="userDeletable">If true, the user can delete this file</param>
         /// <returns>The url to the file</returns>
         public Task<String> StorePrivateFile(HttpServerRequest context, String filename, ReadOnlyMemory<Byte> data, bool userDeletable = true)
-            => InternalStoreFile(filename, data, GetBasePath(false, context), userDeletable);
+            => StoreAndInvalidate(context, InternalStoreFile(filename, data, GetBasePath(false, context), userDeletable));
 
         /// <summary>
         /// Store some public data, accessible to anyone that have the specified auth
@@ -500,7 +500,17 @@ namespace SysWeaver.MicroService
         /// <param name="userDeletable">If true, the user can delete this file</param>
         /// <returns>The url to the file</returns>
         public Task<String> StorePublicFile(HttpServerRequest context, String filename, ReadOnlyMemory<Byte> data, String requireAuthTokens = null, bool userDeletable = true)
-            => InternalStoreFile(filename, data, GetBasePath(true, context, requireAuthTokens), userDeletable);
+            => StoreAndInvalidate(context, InternalStoreFile(filename, data, GetBasePath(true, context, requireAuthTokens), userDeletable));
+
+        /// <summary>
+        /// Wait for a store, then invalidate the session's cached lists (a file or link stored a moment ago is listed and can be deleted at once)
+        /// </summary>
+        static async Task<String> StoreAndInvalidate(HttpServerRequest context, Task<String> store)
+        {
+            var url = await store.ConfigureAwait(false);
+            context?.Session?.InvalidateCache();
+            return url;
+        }
 
 
         /// <summary>
@@ -542,7 +552,7 @@ namespace SysWeaver.MicroService
                 bytes = r.GetBytes(18);
             var bc = Convert.ToBase64String(bytes);
             var filename = String.Join(".", ToSafeString(bc), ser.Extension);
-            filename = await InternalStoreFile(filename, data, basePath, false, "l").ConfigureAwait(false);
+            filename = await StoreAndInvalidate(context, InternalStoreFile(filename, data, basePath, false, "l")).ConfigureAwait(false);
             return filename.Substring(0, filename.Length - ser.Extension.Length - 1) + ".html";
         }
 
@@ -824,9 +834,13 @@ namespace SysWeaver.MicroService
                     var view = Manager.GetExtensionViewer("../" + newUrl);
                     if (view != null)
                     {
-                        //  Use extension viewer f
+                        //  Use the extension viewer
                         newUrl = view;
                         supportTheme = true;
+                        //  A stored page: the html viewer frames it without a sandbox of its own ("sandbox=0"), as the response of the file
+                        //  decides (this site's origin for the user who stored it, the CSP sandbox for anyone else, see SandboxPolicy)
+                        if (IsActiveContent(mime.Item1))
+                            newUrl += (newUrl.Contains('?') ? "&" : "?") + "sandbox=0";
                     }
                 }
                 newUrl = baseUrl + newUrl;
@@ -848,18 +862,45 @@ namespace SysWeaver.MicroService
                 //return HttpServerTools.AlreadyHandled;
             }
             if (IsActiveContent(mime.Item1))
-                SetSandbox(context);
+            {
+                //  (a stored page, ex: one an AI made, is often a single file: its scripts are inline)
+                context.AllowInlineScripts();
+                if (!IsOwnFile(context, l))
+                    SetSandbox(context);
+            }
             return new FileHttpRequestHandler(mime, fi, Opt, true, compType);
         }
 
         /// <summary>
-        /// The Content-Security-Policy sandbox of stored files that can run scripts (html, svg, xml, see <see cref="IsActiveContent"/>).
-        /// Stored files are user content (uploads) or generated content (ex: html written by an LLM), so they are shown in a sandbox WITHOUT "allow-same-origin":
-        /// scripts, forms, popups and downloads still work (interactive LLM pages stay useful), but the document gets a unique (opaque) origin, so it can't read
-        /// the cookies, storage or pages of this site, can't call its APIs as the signed in user and can't reach the page that shows it.
-        /// This applies to a file opened directly in a tab too (the chat also shows html attachments in an iframe sandbox without "allow-same-origin").
-        /// Trade-off: the page can't use localStorage / sessionStorage / IndexedDB / cookies, and requests it makes to this site are cross site (no session cookie),
-        /// so it can only use public resources (a relative image in a private or protected folder doesn't load).
+        /// True if a stored file (a validated site root relative url) is in the folder of the signed in user of a request: the reader is the one who stored it.
+        /// </summary>
+        /// <param name="context">The request</param>
+        /// <param name="l">The site root relative url of the file</param>
+        /// <returns>True if the session's user stored the file</returns>
+        bool IsOwnFile(HttpServerRequest context, String l)
+        {
+            var guid = context.Session?.Auth?.Guid;
+            if (String.IsNullOrEmpty(guid))
+                return false;
+            var bp = BaseUrlPrefix;
+            if (bp.Length > 0)
+            {
+                if (!l.FastStartsWith(bp))
+                    return false;
+                l = l.Substring(bp.Length);
+            }
+            var e = l.IndexOf('/');
+            return (e > 0) && l.AsSpan(0, e).SequenceEqual(GetUserPath(guid));
+        }
+
+        /// <summary>
+        /// The Content-Security-Policy sandbox of stored files that can run scripts (html, svg, xml, see <see cref="IsActiveContent"/>) when someone else than the
+        /// user who stored them reads them. Stored files are user content (uploads) or generated content (ex: html written by an LLM, which writes what its user
+        /// asks for), so for other readers they run in a sandbox WITHOUT "allow-same-origin": scripts, forms, popups and downloads still work, but the document gets
+        /// a unique (opaque) origin, so it can't read the cookies, storage or pages of this site, can't call its APIs as the reader and can't reach the page that
+        /// shows it. Their requests to this site are cross site (no session cookie), so they only get public resources.
+        /// The user who stored a file reads it with this site's origin (a page the AI made for the user, opened in the chat or in a tab, uses the apis of the site
+        /// as the user): a stored page can't act as anyone but the one who stored it.
         /// </summary>
         public const String SandboxPolicy = "sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-presentation";
 

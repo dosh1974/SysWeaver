@@ -557,6 +557,53 @@ namespace SysWeaver.Net
         /// <param name="header">The header name</param>
         /// <param name="value">The value (implementations may remove the header for null or empty values)</param>
         public abstract void SetResHeader(String header, String value);
+
+        /// <summary>
+        /// Let the document of this response run its inline scripts (script elements and event handler attributes): adds 'unsafe-inline' to the script-src
+        /// directive of the script policy headers that are set (Content-Security-Policy and Content-Security-Policy-Report-Only).
+        /// For documents that a user or an AI wrote (ex: a generated dashboard), not for the pages of the site: the author of such a document can
+        /// store a script file of this site anyway, so blocking inline scripts doesn't protect it, it only breaks single file pages.
+        /// </summary>
+        public void AllowInlineScripts()
+        {
+            AllowInlineScripts("Content-Security-Policy");
+            AllowInlineScripts("Content-Security-Policy-Report-Only");
+        }
+
+        void AllowInlineScripts(String header)
+        {
+            var v = GetResHeader(header);
+            if (String.IsNullOrEmpty(v))
+                return;
+            var n = AddUnsafeInline(v);
+            if (!ReferenceEquals(n, v))
+                SetResHeader(header, n);
+        }
+
+        /// <summary>
+        /// Add 'unsafe-inline' to the script-src directive of a policy
+        /// </summary>
+        /// <param name="policy">The policy (Content-Security-Policy value)</param>
+        /// <returns>The policy with inline scripts allowed, the same instance if it has no script-src directive or already allows them</returns>
+        public static String AddUnsafeInline(String policy)
+        {
+            if (String.IsNullOrEmpty(policy))
+                return policy;
+            var d = policy.Split(';');
+            for (int i = 0; i < d.Length; ++i)
+            {
+                var x = d[i].Trim();
+                if (!x.StartsWith("script-src", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if ((x.Length > 10) && !Char.IsWhiteSpace(x[10]))
+                    continue;
+                if (x.Contains("'unsafe-inline'", StringComparison.OrdinalIgnoreCase))
+                    return policy;
+                d[i] = String.Concat(d[i].TrimEnd(), " 'unsafe-inline'");
+                return String.Join(';', d);
+            }
+            return policy;
+        }
         
         /// <summary>
         /// Write data to the response body.
@@ -1037,9 +1084,9 @@ namespace SysWeaver.Net
         #endregion//Data References
 
         /// <summary>
-        /// Get the translator to use if any translation is to be done (null if auto translation isn't enabled).
+        /// Get the translator to use if any translation is to be done (null if auto translation isn't enabled, or the request has no server, ex: a tool call of an AI agent).
         /// </summary>
-        public ITranslator Translator => Server.Translator;
+        public ITranslator Translator => Server?.Translator;
 
         /// <summary>
         /// The language to use (the session language, "en" if there is no session).

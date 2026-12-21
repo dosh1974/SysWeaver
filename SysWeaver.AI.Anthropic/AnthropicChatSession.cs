@@ -37,9 +37,6 @@ namespace SysWeaver.AI
         readonly AnthropicModels.Settings Settings;
         readonly bool PromptCaching;
 
-        /// <inheritdoc />
-        public override String SystemPrompt { get; set; }
-
         /// <summary>
         /// The conversation history (excluding the system prompt), sent on every request.
         /// </summary>
@@ -250,12 +247,16 @@ namespace SysWeaver.AI
                             await onUpdate(sb.ToString(), newL > 0 ? link.ToString() : null).ConfigureAwait(false);
                         }
                         onTools?.Invoke(null);
+                        //  User messages sent while the model works: a user message after the tool results (the API combines consecutive user messages)
+                        foreach (var x in TakeInjectedMessages(sb.ToString(), link.ToString()))
+                            messages.Add(AnthropicModels.CreateUserMessage(AppendAttachmentUrls(x.Text, x.ExtraData), x.ExtraData, x.From));
                     },
                     sb, cancel).ConfigureAwait(false);
             }
             finally
             {
-                //  Remove tool call messages (assistant messages with tool use and the user messages with the tool results)
+                //  Remove tool call messages (assistant messages with tool use and the user messages with the tool results),
+                //  user messages sent during the turn stay
                 if (AutoRemoveToolCalls)
                 {
                     int output = firstMessage;
@@ -263,9 +264,7 @@ namespace SysWeaver.AI
                     for (int i = firstMessage; i < ml; ++i)
                     {
                         var m = messages[i];
-                        if (!AnthropicModels.IsAssistant(m))
-                            continue;
-                        if (AnthropicModels.HaveToolUse(m))
+                        if (AnthropicModels.IsAssistant(m) ? AnthropicModels.HaveToolUse(m) : (ResultsOf(AnthropicModels.GetBlocks(m)).Count > 0))
                             continue;
                         messages[output] = m;
                         ++output;

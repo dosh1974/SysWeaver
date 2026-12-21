@@ -45,6 +45,7 @@ flowchart LR
 - [`SvgCanvas`](SvgCanvas.cs) — XDocument based SVG editing
 - [`SvgSceneBrandExt`](SvgSceneBrandExt.cs), [`MarkDesign`](MarkDesign.cs), [`BrandPalette`](BrandPalette.cs), [`BrandText`](BrandText.cs) — the generated brand icons, logos and banners
 - [`SvgBitmapRenderer`](SvgBitmapRenderer.cs) — SVG to PNG/JPEG via Skia
+- [`SvgFormatConverter`](SvgFormatConverter.cs) — the same as an `IFormatConverter` (svg to png, jpg), so the service manager offers it: add `SysWeaver.Media.SvgFormatConverter, SysWeaver.Media.Svg` to a `*_Services.json` manifest (options: `ImageConvertOptions`; only the width or the height keeps the aspect ratio, `Checker` draws it on a gray checker)
 - [`SvgBarcodeCode128`](SvgBarcodeCode128.cs), [`SvgBarcodeCode39`](SvgBarcodeCode39.cs), [`SvgBarcodeItf14`](SvgBarcodeItf14.cs) — barcodes as SVG paths
 - [`SvgCompositionTemplate`](SvgCompositionTemplate.cs), [`SvgCompositionTemplateCache`](SvgCompositionTemplateCache.cs) — layered composition templates and their cache
 

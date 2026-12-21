@@ -480,8 +480,8 @@
 
     /** Raw html tags allowed in markdown (formatting only). */
     const mdAllowed = new Set(["hr", "br", "img", "figure", "figcaption", "b", "strong", "i", "em", "mark", "small", "del", "ins", "sub", "sup", "blockquote", "q", "abbr", "address", "cite", "bdo", "u", "s", "kbd", "code",
-        //  Folded sections (ex: a privacy notice in a welcome message): each tag on its own line between blank lines, no attributes (so
-        //  they start closed, "open" is removed)
+        //  Folded sections (ex: a privacy notice in a welcome message, the tree of an AI answer's tool calls): each tag on its own line
+        //  between blank lines; closed unless written <details open>
         "details", "summary"]);
 
     /**
@@ -608,6 +608,7 @@
         code: ["class"],
         input: ["type", "checked", "disabled"],
         bdo: ["dir"],
+        details: ["open"],
     };
 
     /**
@@ -637,6 +638,8 @@
                 return value === "checkbox";
             case "dir":
                 return /^(ltr|rtl)$/.test(value);
+            case "open":
+                return value === "" || value === "open";
         }
         return true;
     }

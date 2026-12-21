@@ -1087,14 +1087,19 @@ namespace SysWeaver.Net
         /// <summary>
         /// Invoke the method directly, as a POST with the supplied body.
         /// </summary>
-        /// <param name="request">The request context, its <see cref="HttpServerRequest.Custom"/> is overwritten with the input. Its headers select the input deserializer, decompression and output serializer.</param>
-        /// <param name="data">The serialized input (compressed only if the request has a <c>Content-Encoding</c> header), empty for no input (default value).</param>
+        /// <param name="request">The request context (its session and its output serializer), its <see cref="HttpServerRequest.Custom"/> is overwritten with the input.
+        /// Its body headers are ignored: it is often the request of another api (a chat message posted compressed runs the chat's tools).</param>
+        /// <param name="data">The input, uncompressed and serialized with the default input serializer (json), empty for no input (default value).</param>
         /// <returns>The serialized result, empty for methods without a return value.</returns>
         /// <remarks>No authorization, rate limiting or caching is performed, the caller is responsible for that. Used by AI tools, the API explorer and chart services.
         /// A value task: await it exactly once (use <see cref="ValueTask{TResult}.AsTask"/> to get a task).</remarks>
         public ValueTask<ReadOnlyMemory<Byte>> InvokeAsync(HttpServerRequest request, ReadOnlyMemory<Byte> data)
         {
             request.Custom = UnmanagedMemory.Create(data);
+            //  The data is never compressed and always in the default format, whatever the request's own body was sent as
+            request.ApiContentEncoding = null;
+            request.ApiContentType = null;
+            request.ApiContentRead = true;
             //  The caller owns the result: never serialized into a pooled buffer (if the server is invoking this api with the same request, its response isn't pooled either)
             if (ReferenceEquals(request.ApiPooledEntry, this))
                 request.ApiPooledEntry = null;

@@ -198,11 +198,24 @@ namespace SysWeaver.AI
             s.AddTool(this, Method_EditImage, null, PerfMon, "Debug,Content");
 
         /// <inheritdoc />
+        public override void AddTool_ImageGeneration(IAiChatSession s)
+        {
+            AddTool_GenerateImage(s);
+            AddTool_EditImage(s);
+        }
+
+        /// <inheritdoc />
+        public override void RemoveTool_ImageGeneration(IAiChatSession s)
+        {
+            s.RemoveTool(GetToolName(Method_GenerateImage));
+            s.RemoveTool(GetToolName(Method_EditImage));
+        }
+
+        /// <inheritdoc />
         protected override void AddDefaultTools(IAiChatSession s)
         {
             base.AddDefaultTools(s);
-            AddTool_GenerateImage(s);
-            AddTool_EditImage(s);
+            AddTool_ImageGeneration(s);
         }
 
         #endregion//Image tools

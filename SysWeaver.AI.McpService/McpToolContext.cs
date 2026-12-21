@@ -28,11 +28,17 @@ namespace SysWeaver.AI
     /// </summary>
     sealed class McpToolContext : IAiToolContext
     {
-        public McpToolContext(HttpServerRequest request, Func<String, ReadOnlyMemory<Byte>, String, String> storeFile)
+        public McpToolContext(HttpServerRequest request, Func<String, ReadOnlyMemory<Byte>, String, String> storeFile, IAiFileStore fileStore)
         {
             Request = request;
             StoreFile = storeFile;
+            FileStore = fileStore;
         }
+
+        /// <summary>
+        /// The file store of the MCP server (files expire when they aren't used, the urls are absolute), null if there is none
+        /// </summary>
+        public IAiFileStore FileStore { get; }
 
         readonly HttpServerRequest Request;
         readonly Func<String, ReadOnlyMemory<Byte>, String, String> StoreFile;

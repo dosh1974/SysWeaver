@@ -2946,11 +2946,16 @@
     const ChromeHideMs = 2500;
 
     /**
-     * A play position as text: m:ss, h:mm:ss from one hour.
+     * A play position as text: m:ss, h:mm:ss from one hour; m:ss.t (tenths) for a short media, so a sound under a second doesn't read 0:00.
      * @param {number} s Seconds.
+     * @param {boolean} [tenths] Show tenths of a second (a media shorter than 10 seconds).
      * @returns {string} The text.
      */
-    function FormatTime(s) {
+    function FormatTime(s, tenths) {
+        if (tenths) {
+            const t = Math.max(0, Math.floor((s || 0) * 10)) / 10;
+            return Math.floor(t / 60) + ":" + (t % 60).toFixed(1).padStart(4, "0");
+        }
         s = Math.max(0, Math.floor(s || 0));
         const h = Math.floor(s / 3600);
         const m = Math.floor(s / 60) % 60;
@@ -4301,7 +4306,9 @@
                 if (!timeS.Dragging)
                     timeS.Set(Math.min(len, pos), true);
                 const shown = timeS.Dragging ? timeS.Get() : pos;
-                put("time", FormatTime(shown) + " / " + (open ? "∞" : FormatTime(dur)), v => timeE.textContent = v);
+                //  (a media shorter than 10 s shows tenths: a 0.7 s sound reads 0:00.0 / 0:00.7)
+                const fine = !open && dur > 0 && dur < 10;
+                put("time", FormatTime(shown, fine) + " / " + (open ? "∞" : FormatTime(dur, fine)), v => timeE.textContent = v);
                 put("open", open, v => timeE.title = v ? _TF("The media has no end (∞): the time line grows while it plays", "Tool tip of the time of the media viewer for a media without an end, ex: an effect") : "");
                 if (p.HaveAudio) {
                     const vol = p.Muted ? 0 : p.Volume;

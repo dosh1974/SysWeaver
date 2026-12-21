@@ -22,6 +22,7 @@ Implements `IBrowserService` from [SysWeaver.WebBrowser](../../SysWeaver.WebBrow
 
 - Off-screen Chromium windows with JavaScript execution, .NET objects exposed to JavaScript and PNG/JPEG capture
 - Pool of reusable windows (`MaxFreeWindows`)
+- An html to png / jpeg converter, html validator and html beautifier of the service manager (`BrowserService`, see [SysWeaver.WebBrowser](../../SysWeaver.WebBrowser/README.md)); `MaxHtmlWindows` (2) html documents at the same time
 - All CEF calls are marshalled to a dedicated thread
 - Optional disc cache (`CachePath`, empty for the default location, null for memory only) and CEF log file `<executable>_cef.log`
 - Initialization at construction or on first use (`Init`)

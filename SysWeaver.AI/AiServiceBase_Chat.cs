@@ -19,6 +19,12 @@ namespace SysWeaver.AI
 {
     public abstract partial class AiServiceBase
     {
+        /// <summary>
+        /// The most characters a user can write in one chat message (the chat's text box takes no more): text made to be pasted into a chat
+        /// fits in this
+        /// </summary>
+        public const int MaxChatTextLength = 8192;
+
         #region Tools
 
         readonly ConcurrentDictionary<String, AiTool> ApiTools = new ConcurrentDictionary<string, AiTool>(StringComparer.OrdinalIgnoreCase);
@@ -35,7 +41,10 @@ namespace SysWeaver.AI
             return GetTool(fn, a);
         }
 
-        static String GetToolName(MethodInfo method)
+        /// <summary>
+        /// The name of a method's tool (as seen by the AI)
+        /// </summary>
+        protected static String GetToolName(MethodInfo method)
             => AiTool.GetToolName(method);
 
         /// <inheritdoc />
@@ -105,6 +114,9 @@ namespace SysWeaver.AI
                 throw new Exception("The API " + url.ToQuoted() + " changes an account or other sensitive data (it is audited): a model may not call it, use the page it belongs to");
             var inp = data.PostJsonData;
             api.GetDesc(out var arg, out var ret, out var _, out var _, out var _, out var _);
+            //  A table data reference lives a few minutes, in the conversation only: code and pages call an api that answers the data
+            if (UsesDataReference(arg, ret))
+                throw new Exception("The API " + url.ToQuoted() + " uses a table data reference, which is only valid for a few minutes in this conversation: code and pages can't use it. Call an API that answers the data itself (rows); if you don't know one, say so in your answer");
             ReadOnlyMemory<Byte> indata = ReadOnlyMemory<Byte>.Empty;
             if (arg == null)
             {
@@ -129,6 +141,21 @@ namespace SysWeaver.AI
             {
                 throw new Exception("API " + url.ToQuoted() + " threw error: " + ex.Message.ToQuoted() + ", expected Json POST data using the schema: " + JsonSchema.Get(arg, true), ex);
             }
+        }
+
+        /// <summary>
+        /// True if an api answers a data reference (ex: a table data reference) or takes one (ex: GetTableData)
+        /// </summary>
+        /// <param name="arg">The input type, null for none</param>
+        /// <param name="ret">The result type, null for none</param>
+        internal static bool UsesDataReference(Type arg, Type ret)
+        {
+            if ((ret != null) && ret.IsGenericType && ((ret.GetGenericTypeDefinition() == typeof(Task<>)) || (ret.GetGenericTypeDefinition() == typeof(ValueTask<>))))
+                ret = ret.GetGenericArguments()[0];
+            if ((ret != null) && typeof(SysWeaver.Data.DataReference).IsAssignableFrom(ret))
+                return true;
+            const BindingFlags f = BindingFlags.Public | BindingFlags.Instance;
+            return (arg != null) && ((arg.GetField("TableDataRef", f) != null) || (arg.GetProperty("TableDataRef", f) != null));
         }
 
         static readonly MethodInfo Method_ValidateRestApiCall = typeof(AiServiceBase).GetMethod(nameof(ValidateRestApiCall), BindingFlags.NonPublic | BindingFlags.Instance);
@@ -326,7 +353,9 @@ namespace SysWeaver.AI
             var auth = session.Auth;
             if ((auth == null) || (!auth.IsValid(s.ClearAuth)))
                 throw new Exception("Not authorized to clear this chat session");
-            //  (a running answer holds the lock until it ends: stop it; the agents belong to the conversation)
+            //  (a running answer holds the lock until it ends: stop it; the agents belong to the conversation; waiting messages are dropped,
+            //  their senders get their drafts back)
+            s.DropPendingInput();
             s.CancelTurn();
             s.CloseAgents();
             using (await s.ChatQueryLock.Lock().ConfigureAwait(false))
@@ -363,7 +392,9 @@ namespace SysWeaver.AI
         {
             var s = GetValidatedSession(out var c, out var scope, providerChatId, request);
             var session = request.Session;
-            //  (a running answer holds the lock until it ends: stop it; the agents belong to the conversation)
+            //  (a running answer holds the lock until it ends: stop it; the agents belong to the conversation; waiting messages are dropped,
+            //  their senders get their drafts back)
+            s.DropPendingInput();
             s.CancelTurn();
             s.CloseAgents();
             using (await s.ChatQueryLock.Lock().ConfigureAwait(false))
@@ -517,7 +548,7 @@ namespace SysWeaver.AI
             {
                 UserName = ChatTools.GetUsername(session),
                 Lang = session.Language,
-                MaxTextLength = 8192,
+                MaxTextLength = MaxChatTextLength,
                 MaxDataCount = 5,
                 Messages = msgs,
                 CanClear = a == null ? (ca == null) : a.IsValid(ca),
@@ -825,7 +856,8 @@ namespace SysWeaver.AI
             if (d == null)
                 return null;
             var us = UserStorage;
-            if (us == null)
+            var stores = AiFileStoreService.Get(Manager);
+            if ((us == null) && (stores == null))
                 return null;
             var dd = d.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
             var dl = dd.Length;
@@ -843,6 +875,15 @@ namespace SysWeaver.AI
                     if (!exts.TryGetValue(ext.FastToLower(), out var mime))
                         continue;
                     BinaryData bd;
+                    //  (a file of a chat's file store, ex: an image that an agent made)
+                    var sf = stores == null ? null : await stores.TryRead(fn, request).ConfigureAwait(false);
+                    if (sf != null)
+                    {
+                        images.Add(ValueTuple.Create(AiContentPart.CreateImagePart(BinaryData.FromBytes(sf.Data), mime, true), fn));
+                        continue;
+                    }
+                    if (us == null)
+                        continue;
                     using var t = await us.ReadFile(request, x, false).ConfigureAwait(false);
                     if (t == null)
                         continue;
@@ -868,13 +909,15 @@ namespace SysWeaver.AI
             var from = ChatTools.GetUsername(session);
             Chat.ChatMessage m;
             var body = message.Text?.Trim() ?? "";
-            bool noResponse = String.IsNullOrEmpty(body) || body.FastStartsWith("-");
-            bool isCommand = (!noResponse) && (body[0] == '/');
+            //  (a message with only attachments is answered: the AI gets the files)
+            var hasData = !String.IsNullOrWhiteSpace(message.Data);
+            bool noResponse = body.FastStartsWith("-") || (body.Length == 0 && !hasData);
+            bool isCommand = (!noResponse) && body.Length > 0 && (body[0] == '/');
             var auth = session?.Auth;
             var currentUserGuid = auth?.Guid;
             if (noResponse || isCommand)
             {
-                if (!isCommand)
+                if (!isCommand && body.Length > 0)
                     body = body.Substring(1).TrimStart();
                 m = new Chat.ChatMessage
                 {
@@ -937,7 +980,7 @@ namespace SysWeaver.AI
                                 new AiFileSaver(
                                     (mime, data, filename) => m.AddFileData(mime, data, Name, providerChatId, s.JoinAuth, request, filename),
                                     (mime, data, filename) => m.AddFileData(mime, data, Name, providerChatId, s.JoinAuth, request, filename)).Save,
-                                data => m.AddData(data, Name, providerChatId, request));
+                                data => m.AddData(data, Name, providerChatId, request), request);
                         }
                         try
                         {
@@ -973,159 +1016,269 @@ namespace SysWeaver.AI
                 return true;
             }
             s.InvokeOnUserMessageBegin(body, request);
-            using (await s.ChatQueryLock.Lock().ConfigureAwait(false))
+            //  The text the model gets: minimized (OptimizePrompt, the chat shows it as written), the attachments that aren't images listed
+            //  before FormatUserMessage (so the formatter sees them, and what it appends comes last)
+            var modelText = s.UserText(body);
+            if (modelText.Length == 0)
+                modelText = "(The user sent only the attached files.)";
+            modelText = AppendOtherAttachments(modelText, message);
+            var f = s.FormatUserMessage;
+            if (f != null)
+                modelText = f(session, from, modelText);
+            var extraData = await GetData(message, request).ConfigureAwait(false);
+            //  The chat message, posted when the model gets the message (PostUserMessage)
+            m = new Chat.ChatMessage
             {
-                //  (Clear stops the answer: CancelTurn)
-                using var turn = s.BeginTurn();
-                AiDebugMessage debug = new AiDebugMessage();
-                m = new Chat.ChatMessage
+                From = from,
+                FromImage = auth?.GetUserImage(),
+                Text = body,
+                Data = message.Data,
+                Format = message.Format,
+                Lang = session?.Language,
+            };
+            //  (a message is only added to an answer to the same user: the tools of an answer run with the auth of its request)
+            var input = new AiPendingUserMessage((Object)currentUserGuid ?? session, modelText, extraData, from, new TurnInput(request, m));
+            if (!s.QueueOrStartAnswer(input))
+            {
+                //  An answer runs: the message waits, the model gets it with the results of its next tool calls (it is posted then),
+                //  else it starts the next answer, run here (with this request)
+                var r = await input.Result.ConfigureAwait(false);
+                if (r != AiPendingResults.Answer)
+                    return r == AiPendingResults.Delivered;
+            }
+            try
+            {
+                using (await s.ChatQueryLock.Lock().ConfigureAwait(false))
+                    await AnswerUserMessage(s, c, scope, providerChatId, input).ConfigureAwait(false);
+            }
+            finally
+            {
+                //  (a message that still waits starts the next answer, run by its sender)
+                s.EndAnswerTurn();
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// The request and the chat message of a user message (<see cref="AiPendingUserMessage.State"/>)
+        /// </summary>
+        /// <param name="Request">The request that sent the message</param>
+        /// <param name="Message">The chat message, its id and time are set when it is posted</param>
+        sealed record TurnInput(HttpServerRequest Request, Chat.ChatMessage Message);
+
+        /// <summary>
+        /// Post a user message to the chat (when the model gets it)
+        /// </summary>
+        /// <param name="s">The chat session</param>
+        /// <param name="c">The chat controller</param>
+        /// <param name="scope">The scope of the chat</param>
+        /// <param name="providerChatId">The chat id</param>
+        /// <param name="input">The message</param>
+        static void PostUserMessage(IAiChatSession s, IChatController c, ChatScopes scope, String providerChatId, AiPendingUserMessage input)
+        {
+            var ti = (TurnInput)input.State;
+            var m = ti.Message;
+            m.Id = s.NextMsgId();
+            m.Time = DateTime.UtcNow;
+            lock (s.Messages)
+            {
+                s.Messages.Add(m);
+                s.MessageLookup[m.Id] = m;
+            }
+            c.PostMessage(providerChatId, m, ti.Request.Session, scope);
+        }
+
+        /// <summary>
+        /// Answer a user message (a turn): post it, then stream the answer to a new AI message.
+        /// A user message from the same user that comes in meanwhile is added at the next tool results (TakeInjectedMessages):
+        /// it is posted then, and the AI message moves below it (the answer goes on in a new AI message with the same content).
+        /// </summary>
+        /// <param name="s">The chat session</param>
+        /// <param name="c">The chat controller</param>
+        /// <param name="scope">The scope of the chat</param>
+        /// <param name="providerChatId">The chat id</param>
+        /// <param name="input">The message (its request is used for the whole answer)</param>
+        async Task AnswerUserMessage(IAiChatSession s, IChatController c, ChatScopes scope, String providerChatId, AiPendingUserMessage input)
+        {
+            var request = ((TurnInput)input.State).Request;
+            var session = request.Session;
+            //  (Clear stops the answer: CancelTurn)
+            using var turn = s.BeginTurn();
+            //  (an agent's answer fills the one of the query that started it, see AiDebugAgentQuery)
+            var debug = (s as AiChatSessionBase)?.TakeTurnDebug() ?? new AiDebugMessage();
+            PostUserMessage(s, c, scope, providerChatId, input);
+            var loadingData = s.WorkingImageUrl;
+            var start = DateTime.UtcNow;
+            //  Guards the AI message being written (m): it is replaced when user messages are added during the answer
+            var gate = new Object();
+            bool didChange = false;
+            DateTime sendNext = DateTime.MinValue;
+
+            //  A new AI message, working
+            Chat.ChatMessage NewAiMessage()
+            {
+                var n = new Chat.ChatMessage
                 {
                     Id = s.NextMsgId(),
-                    From = from,
-                    FromImage = session?.Auth?.GetUserImage(),
-                    Text = body,
-                    Data = message.Data,
-                    Format = message.Format,
+                    From = s.AgentName,
+                    FromImage = s.AgentImageUrl,
+                    Text = s.ThinkMessage,
+                    Data = loadingData,
                     Lang = session?.Language,
                     Time = DateTime.UtcNow,
+                    Flags = ChatMessageFlags.IsWorking | ChatMessageFlags.FromAi,
                 };
+                n.AddNamedData(AiTools.DebugKey, debug);
                 lock (s.Messages)
                 {
-                    s.Messages.Add(m);
-                    s.MessageLookup[m.Id] = m;
+                    s.Messages.Add(n);
+                    s.MessageLookup[n.Id] = n;
                 }
-                c.PostMessage(providerChatId, m, session, scope);
-                var loadingData = s.WorkingImageUrl;
-                var start = DateTime.UtcNow;
-                try
+                c.PostMessage(providerChatId, n, session, scope);
+                return n;
+            }
+
+            var m = NewAiMessage();
+
+            //  Show the answer so far in the AI message (gate held)
+            void Show(String text, String link)
+            {
+                m.Text = ReplaceSandbox(text);
+                m.Data = ReplaceSandbox(link?.TrimStart(';'));
+                didChange = true;
+            }
+
+            //  An AI message is done (gate held)
+            void Finish(Chat.ChatMessage x)
+            {
+                x.Format = ChatMessageFormats.MarkDown;
+                x.Flags &= ~ChatMessageFlags.IsWorking;
+                x.MenuItems = s.GetMenu(session, true, AiTools.EmptyStringSet);
+                c.ReplaceMessage(providerChatId, x, session, scope);
+            }
+
+            //  User messages are added while the answer runs (the model gets them with the results of its next tool calls, the answer isn't
+            //  stopped): the AI message moves below them, its message so far is removed and the answer goes on in a new one with the same
+            //  text, links and tool icons
+            s.BeginAnswerTurn(input.Owner, (taken, text, link) =>
+            {
+                lock (gate)
                 {
-                    m = new Chat.ChatMessage
-                    {
-                        Id = s.NextMsgId(),
-                        From = s.AgentName,
-                        FromImage = s.AgentImageUrl,
-                        Text = s.ThinkMessage,
-                        Data = loadingData,
-                        Lang = session?.Language,
-                        Time = start,
-                        Flags = ChatMessageFlags.IsWorking | ChatMessageFlags.FromAi,
-                    };
-                    m.AddNamedData(AiTools.DebugKey, debug);
+                    var old = m;
                     lock (s.Messages)
                     {
-                        s.Messages.Add(m);
-                        s.MessageLookup[m.Id] = m;
+                        s.Messages.Remove(old);
+                        s.MessageLookup.Remove(old.Id);
                     }
-                    
-                    c.PostMessage(providerChatId, m, session, scope);
-
-                    //  The text the user wrote is minimized (OptimizePrompt), the chat shows it as written
-                    body = s.UserText(body);
-                    //  The attachments are listed before FormatUserMessage, so the formatter sees them (and what it appends comes last)
-                    body = AppendOtherAttachments(body, message);
-                    var f = s.FormatUserMessage;
-                    if (f != null)
-                        body = f(session, from, body);
-                    var extraData = await GetData(message, request).ConfigureAwait(false);
-
-                    DateTime sendNext = DateTime.MinValue;
-                    bool didChange = false;
-                    String error;
-
-                    using (var t = new PeriodicTask(() =>
+                    c.RemoveMessage(providerChatId, old.Id, session, scope);
+                    foreach (var x in taken)
+                        PostUserMessage(s, c, scope, providerChatId, x);
+                    m = NewAiMessage();
+                    m.Text = old.Text;
+                    m.Data = old.Data;
+                    didChange = false;
+                    c.ReplaceMessage(providerChatId, m, session, scope);
+                }
+            });
+            try
+            {
+                String error;
+                using (var t = new PeriodicTask(() =>
+                {
+                    lock (gate)
                     {
-                        lock (m)
+                        if (!didChange)
+                            return true;
+                        var now = DateTime.UtcNow;
+                        if (sendNext > DateTime.MinValue)
                         {
-                            if (!didChange)
+                            if (now < sendNext)
                                 return true;
-                            var now = DateTime.UtcNow;
-                            if (sendNext > DateTime.MinValue)
-                            {
-                                if (now < sendNext)
-                                    return true;
-                            }
-                            sendNext = now.AddMilliseconds(200);
-                            c.ReplaceMessage(providerChatId, m, session, scope);
-                            didChange = false;
                         }
-                        return true;
-                    }, 50))
+                        sendNext = now.AddMilliseconds(200);
+                        c.ReplaceMessage(providerChatId, m, session, scope);
+                        didChange = false;
+                    }
+                    return true;
+                }, 50))
+                {
+                    //  The providers add the cached input tokens of their responses to this scope, the usage is recorded here (not again by queries made in it)
+                    using var usageScope = AiUsageScope.BeginRecording(session?.Auth?.Username);
+                    long reportedCached = 0;
+                    error = await s.CompleteUpdate(input.Text, input.ExtraData, request, (text, link) =>
                     {
-                        //  The providers add the cached input tokens of their responses to this scope, the usage is recorded here (not again by queries made in it)
-                        using var usageScope = AiUsageScope.BeginRecording(session?.Auth?.Username);
-                        long reportedCached = 0;
-                        error = await s.CompleteUpdate(body, extraData, request, (text, link) =>
-                        {
-                            //  (a stopped turn stops streaming its text)
-                            s.TurnCancel.ThrowIfCancellationRequested();
-                            text = ReplaceSandbox(text);
-                            link = ReplaceSandbox(link);
-                            lock (m)
+                        //  (a stopped turn stops streaming its text)
+                        s.TurnCancel.ThrowIfCancellationRequested();
+                        lock (gate)
+                            Show(text, link);
+                        return Task.CompletedTask;
+                    },
+                        new AiFileSaver(
+                            (mime, data, filename) =>
                             {
-                                m.Text = text;
-                                m.Data = link;
-                                didChange = true;
-                            }
-                            return Task.CompletedTask;
-                        },
-                            new AiFileSaver(
-                                (mime, data, filename) =>
-                                {
-                                    lock (m)
-                                    {
-                                        if (m.Data == loadingData)
-                                        {
-                                            m.Text += "💾 ";
-                                            didChange = true;
-                                        }
-                                        return m.AddFileData(mime, data, Name, providerChatId, s.JoinAuth, request, filename);
-                                    }
-                                },
-                                (mime, data, filename) =>
-                                {
-                                    lock (m)
-                                    {
-                                        if (m.Data == loadingData)
-                                        {
-                                            m.Text += "💾 ";
-                                            didChange = true;
-                                        }
-                                        return m.AddFileData(mime, data, Name, providerChatId, s.JoinAuth, request, filename);
-                                    }
-                                }).Save,
-                            data => m.AddData(data, Name, providerChatId, request),
-                            (toolCode) =>
-                            {
-                                lock (m)
+                                lock (gate)
                                 {
                                     if (m.Data == loadingData)
                                     {
-                                        if (toolCode == null)
-                                            m.Text += "] ";
-                                        else
-                                            m.Text += "[" + toolCode;
+                                        m.Text += "💾 ";
                                         didChange = true;
                                     }
+                                    return m.AddFileData(mime, data, Name, providerChatId, s.JoinAuth, request, filename);
                                 }
-
                             },
-                            debug, from,
-                            async (model, inputCount, outputCount) =>
+                            (mime, data, filename) =>
                             {
-                                var cached = usageScope.CachedTokens;
-                                AiModelUsage.RecordTokens(Name, s.Model ?? model, inputCount, cached - reportedCached, outputCount, usageScope.User);
-                                (s as AiChatSessionBase)?.AddUsage(inputCount, cached - reportedCached, outputCount);
-                                reportedCached = cached;
-                                await OnUse.RaiseEvents(request, model, inputCount, outputCount).ConfigureAwait(false);
-                                await OnTokenUse.RaiseEvents(request, new AiTokenUse(model, inputCount, usageScope.CachedTokens, outputCount)).ConfigureAwait(false);
-                            }
-                        ).ConfigureAwait(false);
-                        lock (m)
+                                lock (gate)
+                                {
+                                    if (m.Data == loadingData)
+                                    {
+                                        m.Text += "💾 ";
+                                        didChange = true;
+                                    }
+                                    return m.AddFileData(mime, data, Name, providerChatId, s.JoinAuth, request, filename);
+                                }
+                            }).Save,
+                        data =>
                         {
-                            didChange = false;
+                            Chat.ChatMessage x;
+                            lock (gate)
+                                x = m;
+                            return x.AddData(data, Name, providerChatId, request);
+                        },
+                        (toolCode) =>
+                        {
+                            lock (gate)
+                            {
+                                if (m.Data == loadingData)
+                                {
+                                    if (toolCode == null)
+                                        m.Text += "] ";
+                                    else
+                                        m.Text += "[" + toolCode;
+                                    didChange = true;
+                                }
+                            }
+
+                        },
+                        debug, input.From,
+                        async (model, inputCount, outputCount) =>
+                        {
+                            var cached = usageScope.CachedTokens;
+                            AiModelUsage.RecordTokens(Name, s.Model ?? model, inputCount, cached - reportedCached, outputCount, usageScope.User);
+                            (s as AiChatSessionBase)?.AddUsage(inputCount, cached - reportedCached, outputCount);
+                            reportedCached = cached;
+                            await OnUse.RaiseEvents(request, model, inputCount, outputCount).ConfigureAwait(false);
+                            await OnTokenUse.RaiseEvents(request, new AiTokenUse(model, inputCount, usageScope.CachedTokens, outputCount)).ConfigureAwait(false);
                         }
+                    ).ConfigureAwait(false);
+                    lock (gate)
+                    {
+                        didChange = false;
                     }
-                    if (error != null)
+                }
+                if (error != null)
+                {
+                    lock (gate)
                     {
                         m.From = s.ErrorName;
                         m.FromImage = s.ErrorImageUrl;
@@ -1134,15 +1287,21 @@ namespace SysWeaver.AI
                             m.Data = null;
                     }
                 }
-                catch (OperationCanceledException) when (s.TurnCancel.IsCancellationRequested)
+            }
+            catch (OperationCanceledException) when (s.TurnCancel.IsCancellationRequested)
+            {
+                //  Stopped (the user stopped the answer, or the chat is cleared): the answer so far is kept, marked as stopped
+                lock (gate)
                 {
-                    //  Stopped (the user stopped the answer, or the chat is cleared): the answer so far is kept, marked as stopped
                     var stopped = m.Text?.TrimEnd();
                     m.Text = String.IsNullOrEmpty(stopped) ? StoppedMark : String.Concat(stopped, "\n\n", StoppedMark);
                     if (m.Data == s.WorkingImageUrl)
                         m.Data = null;
                 }
-                catch (Exception ex)
+            }
+            catch (Exception ex)
+            {
+                lock (gate)
                 {
                     m.From = s.ErrorName;
                     m.FromImage = s.ErrorImageUrl;
@@ -1150,18 +1309,17 @@ namespace SysWeaver.AI
                     if (m.Data == s.WorkingImageUrl)
                         m.Data = null;
                 }
-                m.Format = ChatMessageFormats.MarkDown;
-                m.Flags &= ~ChatMessageFlags.IsWorking;
-                m.MenuItems = s.GetMenu(session, true, debug.HaveInfo ? AiTools.EmptyStringSet : AiTools.NoDebugSet);
-                c.ReplaceMessage(providerChatId, m, session, scope);
-                s.InvokeAiResponseCompleted(m.Text, request);
-                debug.Took = DateTime.UtcNow - start;
             }
-            return true;
-
+            String answer;
+            lock (gate)
+            {
+                didChange = false;
+                Finish(m);
+                answer = m.Text;
+            }
+            s.InvokeAiResponseCompleted(answer, request);
+            debug.Took = DateTime.UtcNow - start;
         }
-
-        
 
         /// <inheritdoc />
         public Task<Chat.ChatMessage> GetChatMessage(String providerChatId, long messageId, HttpServerRequest request)

@@ -37,6 +37,17 @@
             are saved in that folder and their paths are in the message, nothing is written otherwise</exception>
             <exception cref="T:System.ArgumentNullException"><paramref name="svgText"/> is null, or <paramref name="opt"/> is null (DEBUG builds only)</exception>
         </member>
+        <member name="F:SysWeaver.Minifier.SvgMinifier.CompactSaveSettings">
+            <summary>
+            The settings of <see cref="M:System.Xml.Linq.XDocument.Save(System.IO.TextWriter,System.Xml.Linq.SaveOptions)"/> with <see cref="F:System.Xml.Linq.SaveOptions.OmitDuplicateNamespaces"/> and
+            <see cref="F:System.Xml.Linq.SaveOptions.DisableFormatting"/>, without the xml declaration
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.FinishSaved(System.String,SysWeaver.Minifier.SvgMinifierParams)">
+            <summary>
+            Remove the xml declaration (or the text before it) and the spaces before "/>" of a saved document, according to the options
+            </summary>
+        </member>
         <member name="T:SysWeaver.Minifier.SvgMinifier.OptContext">
             <summary>
             The state of one <see cref="M:SysWeaver.Minifier.SvgMinifier.Optimize(System.String,SysWeaver.IMessageHost,SysWeaver.Minifier.SvgMinifierParams)"/> call, shared by the steps
@@ -184,6 +195,16 @@
             A StringWriter that reports UTF-8 as its encoding, so that a saved xml declaration says encoding="utf-8" (svg-cov-30)
             </summary>
         </member>
+        <member name="T:SysWeaver.Minifier.SvgMinifier.PooledCharWriter">
+            <summary>
+            A text writer that writes to a pooled char buffer and reports UTF-8 as its encoding (like <see cref="T:SysWeaver.Minifier.SvgMinifier.Utf8StringWriter"/>)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.PooledCharWriter.ToString(System.Boolean)">
+            <summary>
+            The text, optionally with every " /&gt;" replaced by "/&gt;" (like <see cref="M:System.String.Replace(System.String,System.String)"/>: non overlapping, left to right)
+            </summary>
+        </member>
         <member name="T:SysWeaver.Minifier.SvgMinifier.IdData">
             <summary>
             The ids and id references of a document
@@ -321,6 +342,68 @@
             If isPath is true, the value is path data: the large-arc-flag and sweep-flag of arcs are single chars ("a5 5 0 0110 10") and are kept as is.
             </summary>
         </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.IsNumberOrDot(System.Char)">
+            <summary>
+            True for '0' - '9' and '.'
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Minifier.SvgMinifier.NotCommands">
+            <summary>
+            Chars of path data that are never a command letter (an 'e' or 'E' is an exponent)
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Minifier.SvgMinifier.TextBuffers">
+            <summary>
+            A char buffer from the shared array pool, for the text transforms below (that write at most as many chars as they read)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.TextBuffers.#ctor(System.Int32)">
+            <summary>
+            Two buffers of the size (the result of one transform is the input of the next)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.TextBuffers.Get">
+            <summary>
+            The buffer that doesn't hold the current text (the buffers are used in turns)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.TextOrValue(System.ReadOnlySpan{System.Char},System.String)">
+            <summary>
+            The text (the value itself if they are equal)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.OptimizePathArcs(System.String)">
+            <summary>
+            Remove the space after the large-arc-flag and the sweep-flag of all arcs (written without separators, "a5 5 0 0 1 10 10" =&gt; "a5 5 0 0110 10").
+            The value has no repeated spaces.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.OptimizePathArcs(System.ReadOnlySpan{System.Char},System.Span{System.Char})">
+            <summary>
+            <see cref="M:SysWeaver.Minifier.SvgMinifier.OptimizePathArcs(System.String)"/>
+            </summary>
+            <returns>The number of chars written to dest, -1 if nothing changed (nothing written)</returns>
+        </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.TrimDoubleZeros(System.ReadOnlySpan{System.Char},System.Boolean,System.Span{System.Char})">
+            <summary>
+            Remove leading zeros that are followed by a digit or a '.' (and not preceded by a digit or a '.', "00.5" =&gt; ".5", "007" =&gt; "7"),
+            if isArc is true not in the arguments of arc commands (their flags can be "0" followed by a number)
+            </summary>
+            <returns>The number of chars written to dest, -1 if nothing changed (nothing written)</returns>
+        </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.TrimZeroBeforeDot(System.ReadOnlySpan{System.Char},System.Span{System.Char})">
+            <summary>
+            Remove the zero before a '.' if it isn't preceded by a digit ("0.5" =&gt; ".5", "1 0.5" =&gt; "1 .5"), and a space before it
+            if the space isn't preceded by a digit (and isn't one of the first two chars, "a 0.5" =&gt; "a .5", "aa 0.5" =&gt; "aa.5")
+            </summary>
+            <returns>The number of chars written to dest, -1 if nothing changed (nothing written)</returns>
+        </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.NegZeroToZero(System.ReadOnlySpan{System.Char},System.Span{System.Char})">
+            <summary>
+            Remove the '-' of "-0" (not "-0.", and not if the '-' follows a digit or a '.')
+            </summary>
+            <returns>The number of chars written to dest, -1 if nothing changed (nothing written)</returns>
+        </member>
         <member name="M:SysWeaver.Minifier.SvgMinifier.TrimTrailingZerosStyle(System.String)">
             <summary>
             Apply <see cref="M:SysWeaver.Minifier.SvgMinifier.TrimTrailingZeros(System.String)"/> to the values of the numerical css properties (<see cref="F:SysWeaver.Minifier.SvgMinifier.NumericAttributes"/>) of a style attribute value (svg-cov-29)
@@ -333,10 +416,339 @@
             </summary>
             <returns>The new value, or the value itself if nothing changed</returns>
         </member>
+        <member name="F:SysWeaver.Minifier.SvgMinifier.PathOther">
+            <summary>
+            Shorten path data: separators (',', tab, line breaks) become spaces, repeated L / l / A / a commands are joined, repeated spaces are removed,
+            spaces are only kept between two numbers, and the arc flags are written without separators (see <see cref="M:SysWeaver.Minifier.SvgMinifier.OptimizePathArcs(System.String)"/>)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Minifier.SvgMinifier.PathCharClasses">
+            <summary>
+            The class of the ASCII chars in path data: <see cref="F:SysWeaver.Minifier.SvgMinifier.PathSpace"/> for separators (' ', ',', tab and line breaks),
+            <see cref="F:SysWeaver.Minifier.SvgMinifier.PathLetter"/> for letters, else <see cref="F:SysWeaver.Minifier.SvgMinifier.PathOther"/>
+            </summary>
+        </member>
         <member name="M:SysWeaver.Minifier.SvgMinifier.GenShort(System.Int32)">
             <summary>
             Generate a unique short name: index 0 - 25 => "a" - "z", the following indices use all two char names ("aa", "ba" .. "z9"), then three chars and so on.
             The first char is a lower case letter, the others are lower case letters, '_' or digits (bijective numeration, every index gives a different name).
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Minifier.SvgMinifier.RuleRemover">
+            <summary>
+            The rendering based attribute removal of the Rules step (clip-rule / fill-rule, <see cref="F:SysWeaver.Minifier.SvgMinifierParams.TryRemoveAttributes"/>).
+            An attribute is removed if the document renders identically without it (compared with the reference image, rendered before the first test).
+            Every render records the fills (path object, owner element and graphics state) through a <see cref="T:SysWeaver.Minifier.SvgMinifier.RecordingRenderer"/>, so that most
+            removals can be proven without rendering the document again (see <see cref="M:SysWeaver.Minifier.SvgMinifier.RuleRemover.TryProve(System.Xml.Linq.XElement,System.String,System.Drawing.Rectangle@)"/>), and the other fill-rule removals only need to render
+            the pixels that the element's fills can change. The decisions are the same as rendering the whole document for every test.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.RuleRemover.#ctor(System.Xml.Linq.XDocument,System.Boolean)">
+            <param name="doc">The document</param>
+            <param name="tryRemoveAll">True if any attribute is tested (<see cref="F:SysWeaver.Minifier.SvgMinifierParams.TryRemoveAttributes"/>), not only clip-rule and fill-rule</param>
+        </member>
+        <member name="F:SysWeaver.Minifier.SvgMinifier.RuleRemover.Ref">
+            <summary>
+            The reference image (null until rendered, or if rendering failed).
+            If the fill-rule removals can be proven, the reference isn't rendered: the document is rendered once with a one pixel clip to record the fills
+            (and verify that it can be rendered), the reference pixels of the region a test needs are rendered from the current document (that renders like the reference).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Minifier.SvgMinifier.RuleRemover.RefPart">
+            <summary>
+            A bitmap of the reference size with the reference pixels of the last tested region (if <see cref="F:SysWeaver.Minifier.SvgMinifier.RuleRemover.Ref"/> is null)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Minifier.SvgMinifier.RuleRemover.Failed">
+            <summary>
+            True if the reference image couldn't be rendered (nothing can be verified)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Minifier.SvgMinifier.RuleRemover.Scratch">
+            <summary>
+            A bitmap of the reference size to render the tests into (reused)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Minifier.SvgMinifier.RuleRemover.Current">
+            <summary>
+            The render that matches the current document (the reference or the last accepted test render, the current document renders identically),
+            null if the reference wasn't rendered by <see cref="M:SysWeaver.Minifier.SvgMinifier.RenderRecorded(System.Xml.Linq.XDocument,System.Drawing.Bitmap,System.Drawing.Rectangle)"/>
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Minifier.SvgMinifier.RuleRemover.FillProofs">
+            <summary>
+            0 = not checked, 1 = fill-rule removals can be proven, -1 = they can't (the document uses features that render off screen)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Minifier.SvgMinifier.RuleRemover.ClipProofs">
+            <summary>
+            0 = not checked, 1 = the document has no clipPath element (clip-rule is never used), -1 = it has
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Minifier.SvgMinifier.RuleRemover.CovBitmap">
+            <summary>
+            The bitmap the proofs render into (transparent outside of a running proof)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Minifier.SvgMinifier.RuleRemover.RenderedRemoval">
+            <summary>
+            Set if an attribute was removed after rendering the document (not proven), cleared by the caller
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Minifier.SvgMinifier.RuleRemover.OnePixel">
+            <summary>
+            The clip of the render that only records the fills
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.RuleRemover.EnsureRendered">
+            <summary>
+            Render the document (when the first attribute is tested): only record the fills if the fill-rule removals can be proven
+            and the fills can be rendered (see <see cref="F:SysWeaver.Minifier.SvgMinifier.RenderRecord.Safe"/>), else render the reference image
+            </summary>
+            <returns>False if the document can't be rendered</returns>
+        </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.RuleRemover.EnsureRef">
+            <summary>
+            Render the reference image if not done already (the current document renders like the reference)
+            </summary>
+            <returns>False if the document can't be rendered</returns>
+        </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.RuleRemover.GetRef(System.Drawing.Rectangle)">
+            <summary>
+            Get the reference pixels of a region (if it isn't empty and the reference isn't rendered), else the reference
+            </summary>
+            <returns>The bitmap with the reference pixels, null if the document can't be rendered</returns>
+        </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.RuleRemover.TryRemove(System.Xml.Linq.XElement,System.String)">
+            <summary>
+            Try to remove an attribute of a shape element: removed if the document renders identically without it.
+            If it can't be removed it's added again (as the last attribute).
+            </summary>
+            <returns>True if the attribute was removed</returns>
+        </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.RuleRemover.TryProve(System.Xml.Linq.XElement,System.String,System.Drawing.Rectangle@)">
+            <summary>
+            True if removing the attribute provably doesn't change the rendering of the current document (that renders like the reference image).
+            clip-rule: only read by clip paths, a document without a clipPath element never uses it.
+            fill-rule: only read when the element's own path is filled (the element has no child elements that could inherit it, and the document
+            has no markers, filters, masks, patterns, opacity or style elements that could render it off screen, where the fills aren't recorded).
+            If the coverage of every recorded fill of the element is the same with the nonzero and the evenodd rule, the rendering can't change.
+            </summary>
+            <param name="element">The element</param>
+            <param name="name">The attribute name</param>
+            <param name="region">If the removal isn't proven: the region outside of which the removal can't change any pixel (if known, else empty)</param>
+        </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.RuleRemover.TryGetBounds(SysWeaver.Minifier.SvgMinifier.FillRecord,System.Int32,System.Int32,System.Drawing.Rectangle@,System.Drawing.Rectangle@)">
+            <summary>
+            Get the pixels that a fill can change (the device bounds of the path plus a margin for anti aliasing)
+            </summary>
+            <param name="f">The fill</param>
+            <param name="w">The image width</param>
+            <param name="h">The image height</param>
+            <param name="rect">The pixels in the image (may be empty)</param>
+            <param name="raw">The pixels, not clamped to the image (but to the positive coordinates)</param>
+            <returns>False if the bounds can't be computed</returns>
+        </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.RuleRemover.TryCompareCoverage(SysWeaver.Minifier.SvgMinifier.FillRecord,System.Drawing.Rectangle,System.Int32,System.Int32,System.Drawing.Rectangle@)">
+            <summary>
+            Render the path of a fill with the nonzero and the evenodd rule (same transform and graphics state) and compare the coverage
+            </summary>
+            <param name="f">The fill</param>
+            <param name="rect">The pixels the fill can change, not clamped to the image (see <see cref="M:SysWeaver.Minifier.SvgMinifier.RuleRemover.TryGetBounds(SysWeaver.Minifier.SvgMinifier.FillRecord,System.Int32,System.Int32,System.Drawing.Rectangle@,System.Drawing.Rectangle@)"/>), intersects the image</param>
+            <param name="w">The image width</param>
+            <param name="h">The image height</param>
+            <param name="diff">The bounds of the pixels where the coverage differs (empty if none, may be outside of the image)</param>
+            <returns>False if the coverage couldn't be rendered</returns>
+        </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.RuleRemover.ReadAndClear(System.Drawing.Bitmap,System.Drawing.Rectangle,System.Byte[],System.Boolean)">
+            <summary>
+            Copy (or compare) the pixels of the rectangle (which contains everything drawn since the last clear) and clear them to transparent
+            </summary>
+            <param name="bm">The bitmap</param>
+            <param name="rect">The rectangle</param>
+            <param name="buffer">The pixels (rows of rect.Width * 4 bytes)</param>
+            <param name="compare">False to copy the pixels to the buffer, true to compare them with the buffer</param>
+            <returns>The bounds of the pixels that differ from the buffer (empty if none or not compared)</returns>
+        </member>
+        <member name="F:SysWeaver.Minifier.SvgMinifier.RuleRemover.NoFillProofElements">
+            <summary>
+            Element names of features that render elements off screen (with another renderer, the fills aren't recorded),
+            a fill-rule removal can't be proven in a document that has any of these
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.RuleRemover.HasCssOpacity(System.String)">
+            <summary>
+            True if the css text has an "opacity" property (not fill-opacity or stroke-opacity)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.RuleRemover.CanProveFills(System.Xml.Linq.XDocument)">
+            <summary>
+            True if no element of the document renders off screen (see <see cref="F:SysWeaver.Minifier.SvgMinifier.RuleRemover.NoFillProofElements"/>), and no opacity is less than one.
+            Style elements are allowed if their css has no opacity, fill-rule or import (css can only render off screen with an opacity,
+            filters, masks and markers need elements, and a css fill-rule would be removed with the attribute from a parsed element).
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.MapFillRuleElements(System.Xml.Linq.XElement,Svg.SvgElement,System.Collections.Generic.List{SysWeaver.Minifier.SvgMinifier.FillOwner})">
+            <summary>
+            Map the xml elements with a fill-rule attribute to their parsed svg elements (walking both trees in parallel).
+            Returns false if the trees don't match.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Minifier.SvgMinifier.PathGetters">
+            <summary>
+            Getters of the cached path field ("_path") of the svg element types, null if a type has none
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Minifier.SvgMinifier.GetSvgAttributes">
+            <summary>
+            An element whose fills are recorded (the fills of its own cached path)
+            </summary>
+            <summary>
+            Get the attributes of an svg element (a protected property)
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Minifier.SvgMinifier.FillRecord">
+            <summary>
+            A fill of a render: the path object, the element that owned the path when it was filled (null if none of the recorded elements) and the graphics state
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Minifier.SvgMinifier.FillRecord.Bounds">
+            <summary>
+            The bounds of the path with the transform (valid if <see cref="F:SysWeaver.Minifier.SvgMinifier.FillRecord.HaveBounds"/> is true)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Minifier.SvgMinifier.FillRecord.HaveBounds">
+            <summary>
+            False if the bounds can't be computed or aren't finite
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.TryGetDeviceBounds(System.Drawing.Drawing2D.GraphicsPath,System.Drawing.Drawing2D.Matrix,System.Drawing.RectangleF@)">
+            <summary>
+            Get the bounds of a path with a transform
+            </summary>
+            <returns>False if the bounds can't be computed or aren't finite</returns>
+        </member>
+        <member name="F:SysWeaver.Minifier.SvgMinifier.SafeCoordinate">
+            <summary>
+            The largest device coordinate of a path that is considered safe to render (see <see cref="F:SysWeaver.Minifier.SvgMinifier.RenderRecord.Safe"/>)
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Minifier.SvgMinifier.RenderRecord">
+            <summary>
+            A recorded render: the image, the parsed document and its fills
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Minifier.SvgMinifier.RenderRecord.Owners">
+            <summary>
+            The elements with a fill-rule attribute whose fills were recorded (null if the xml and svg trees didn't match)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Minifier.SvgMinifier.RenderRecord.OwnerList">
+            <summary>
+            The elements whose fills are attributed (null if the xml and svg trees didn't match)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Minifier.SvgMinifier.RenderRecord.Safe">
+            <summary>
+            True if everything that was drawn are fills and solid strokes of paths with finite device coordinates within +/- <see cref="F:SysWeaver.Minifier.SvgMinifier.SafeCoordinate"/>
+            (no images, dashes or very wide pens), so a render clipped to a region throws if and only if a render of everything throws
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.Redraw(SysWeaver.Minifier.SvgMinifier.RenderRecord,System.Drawing.Bitmap,System.Drawing.Rectangle,System.Boolean)">
+            <summary>
+            Render a recorded document again (it may have been changed)
+            </summary>
+            <param name="rec">The recorded render</param>
+            <param name="reuse">A bitmap to render into if it has the right size (disposed otherwise), may be null</param>
+            <param name="clip">If not empty only these pixels are rendered (the others are undefined)</param>
+            <param name="record">True to record the fills (the render gets the document and its owners), false for an image only</param>
+            <returns>The render, null if the document can't be rendered</returns>
+        </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.Draw(Svg.SvgDocument,System.Drawing.Bitmap,System.Int32,System.Int32,System.Drawing.Rectangle,System.Collections.Generic.List{SysWeaver.Minifier.SvgMinifier.FillRecord},System.Collections.Generic.List{SysWeaver.Minifier.SvgMinifier.FillOwner})">
+            <summary>
+            Draw a document like <see cref="M:SysWeaver.Minifier.SvgMinifier.GetValidationRef(System.Xml.Linq.XDocument)"/> (same image)
+            </summary>
+            <param name="svg">The document</param>
+            <param name="bm">The bitmap to draw to</param>
+            <param name="w">The width of the render</param>
+            <param name="h">The height of the render</param>
+            <param name="clip">If not empty only these pixels are rendered (the others are undefined)</param>
+            <param name="fills">The fills are added to this list, may be null</param>
+            <param name="owners">The elements whose fills are attributed, may be null</param>
+            <returns>True if the render is safe (see <see cref="F:SysWeaver.Minifier.SvgMinifier.RenderRecord.Safe"/>)</returns>
+        </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.RenderRecorded(System.Xml.Linq.XDocument,System.Drawing.Bitmap,System.Drawing.Rectangle)">
+            <summary>
+            Render the document like <see cref="M:SysWeaver.Minifier.SvgMinifier.GetValidationRef(System.Xml.Linq.XDocument)"/> (same image), recording the fills
+            </summary>
+            <param name="doc">The document</param>
+            <param name="reuse">A bitmap to render into if it has the right size (disposed otherwise), may be null</param>
+            <param name="clip">If not empty only these pixels are rendered (the others are undefined)</param>
+            <returns>The render, null if the document can't be rendered</returns>
+        </member>
+        <member name="F:SysWeaver.Minifier.SvgMinifier.CleanFormat">
+            <summary>
+            A small pool of 32 bit ARGB bitmaps for the renders, shared by all calls (rendering allocates bitmaps of up to 2048 x 2048 pixels).
+            The pool holds at most <see cref="F:SysWeaver.Minifier.SvgMinifier.BitmapPool.MaxClean"/> clean and <see cref="F:SysWeaver.Minifier.SvgMinifier.BitmapPool.MaxDirty"/> other bitmaps, they are disposed when the pool
+            hasn't been used for <see cref="F:SysWeaver.Minifier.SvgMinifier.BitmapPool.IdleMs"/> milliseconds.
+            Clean bitmaps are fully transparent, the pixels of the others are undefined.
+            </summary>
+            <summary>
+            The pixel format of the clean bitmaps (they are only used for coverage, drawing to the native format of GDI+ is faster,
+            a black fill on a transparent bitmap writes the same alpha as with <see cref="F:System.Drawing.Imaging.PixelFormat.Format32bppArgb"/>)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.BitmapPool.Rent(System.Int32,System.Int32,System.Boolean,System.Boolean)">
+            <summary>
+            Get a bitmap of a size
+            </summary>
+            <param name="w">The width</param>
+            <param name="h">The height</param>
+            <param name="clean">True to get a fully transparent bitmap</param>
+            <param name="larger">True to accept a larger bitmap (a new bitmap is also large enough for the pooled bitmaps of the kind, that it will replace)</param>
+        </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.BitmapPool.Return(System.Drawing.Bitmap,System.Boolean)">
+            <summary>
+            Give a bitmap back to the pool (if the pool is full the oldest bitmap of the kind is disposed)
+            </summary>
+            <param name="bm">The bitmap, may be null</param>
+            <param name="clean">True if the bitmap is fully transparent</param>
+        </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.AreEqual(System.Drawing.Bitmap,System.Drawing.Bitmap,System.Drawing.Rectangle)">
+            <summary>
+            Compare the pixels of a region of two bitmaps of the same size
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Minifier.SvgMinifier.SizeBoundable">
+            <summary>
+            The boundable that <see cref="M:Svg.SvgDocument.Draw(System.Drawing.Graphics,System.Nullable{System.Drawing.SizeF})"/> uses (a rectangle at 0, 0 of the render size)
+            </summary>
+        </member>
+        <member name="T:SysWeaver.Minifier.SvgMinifier.RecordingRenderer">
+            <summary>
+            A renderer that forwards everything to a <see cref="T:Svg.SvgRenderer"/> and records the fills.
+            The first boundable (the document, set by <see cref="M:Svg.SvgDocument.Draw(Svg.ISvgRenderer)"/>) is replaced with the render size,
+            like <see cref="M:Svg.SvgDocument.Draw(System.Drawing.Graphics,System.Nullable{System.Drawing.SizeF})"/> does.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Minifier.SvgMinifier.RecordingRenderer.NextOwner">
+            <summary>
+            The index in <see cref="F:SysWeaver.Minifier.SvgMinifier.RecordingRenderer.Owners"/> to start the next owner search at (fills are usually in document order)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Minifier.SvgMinifier.RecordingRenderer.Safe">
+            <summary>
+            See <see cref="F:SysWeaver.Minifier.SvgMinifier.RenderRecord.Safe"/>
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Minifier.SvgMinifier.RecordingRenderer.SafePenWidth">
+            <summary>
+            The widest pen (in user units) that is considered safe
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Minifier.SvgMinifier.RecordingRenderer.FindOwner(System.Drawing.Drawing2D.GraphicsPath)">
+            <summary>
+            The recorded element that owns the path (its cached path is the path), null if none
             </summary>
         </member>
         <member name="T:SysWeaver.Minifier.SvgMinifierParams">

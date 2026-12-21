@@ -3170,6 +3170,31 @@
             <param name="cancellationToken">The cancellation token (passed to the chunk streams)</param>
             <returns>The number of bytes read, less than requested only at the end of the data (0 if no more data)</returns>
         </member>
+        <member name="T:SysWeaver.CoarseClock">
+            <summary>
+            A cheap UTC clock for times that don't need a high resolution (expiry times, last activity): about 1 ns per read instead of about 18 ns for <see cref="P:System.DateTime.UtcNow"/>.
+            </summary>
+            <remarks>
+            The time is <see cref="P:System.DateTime.UtcNow"/> read at most once per <see cref="F:SysWeaver.CoarseClock.RebaseMs"/> plus the <see cref="P:System.Environment.TickCount64"/> time since then.
+            The value is at most the tick count resolution (about 16 ms on Windows) behind <see cref="P:System.DateTime.UtcNow"/>, and a change of the system clock is seen within <see cref="F:SysWeaver.CoarseClock.RebaseMs"/>.
+            Thread safe.
+            </remarks>
+        </member>
+        <member name="F:SysWeaver.CoarseClock.RebaseMs">
+            <summary>
+            The real clock is read again after this many milliseconds
+            </summary>
+        </member>
+        <member name="P:SysWeaver.CoarseClock.UtcNowTicks">
+            <summary>
+            The current UTC time in ticks (same as <c>DateTime.UtcNow.Ticks</c> with a lower resolution)
+            </summary>
+        </member>
+        <member name="P:SysWeaver.CoarseClock.UtcNow">
+            <summary>
+            The current UTC time (same as <see cref="P:System.DateTime.UtcNow"/> with a lower resolution)
+            </summary>
+        </member>
         <member name="T:SysWeaver.ICodeGenerator">
             <summary>
             Converts an integer in the [0, MaxInput) interval to a short human friendly code (and back).
@@ -5839,12 +5864,36 @@
             Format values as an auth requirement.
             </summary>
         </member>
+        <member name="T:SysWeaver.Data.TableDataBooleanAttribute">
+            <summary>
+            Show a boolean (read only) with its own words and / or icons instead of the default checked "True" / unchecked "False", ex:
+            [TableDataBoolean("Yes", "No")] or [TableDataBoolean("Enabled", "Disabled", "check", "-")].
+            The words are translated to the language of the request (see <see cref="F:SysWeaver.Data.TableDataColumn.Texts"/>); the icons are Sw icon names.
+            </summary>
+            <remarks>
+            The value still filters and sorts as a boolean; a null value (a nullable column) shows nothing.
+            For an editable boolean (a click toggles it) use <see cref="T:SysWeaver.Data.TableDataBooleanToggleAttribute"/>.
+            </remarks>
+        </member>
+        <member name="M:SysWeaver.Data.TableDataBooleanAttribute.#ctor(System.String,System.String,System.String,System.String,System.String,System.String,System.String)">
+            <summary>
+            Show a boolean (read only) with its own words and / or icons.
+            </summary>
+            <param name="trueText">The text when the value is true (null: the default translated "True"). {0} is the value, {1} the next value.</param>
+            <param name="falseText">The text when the value is false (null: the default translated "False"). {0} is the value, {1} the next value.</param>
+            <param name="trueIcon">The icon when the value is true: a Sw icon name (ex: "check"), null for the default check box mark, "-" for no icon.</param>
+            <param name="falseIcon">The icon when the value is false: a Sw icon name (ex: "close"), null for the default empty check box, "-" for no icon.</param>
+            <param name="trueTitle">The title (tool tip) when the value is true (null: none). {0} is the value, {1} the next value.</param>
+            <param name="falseTitle">The title (tool tip) when the value is false (null: none). {0} is the value, {1} the next value.</param>
+            <param name="context">What the value is, for the translator of the texts (ex: "If the phone number can receive SMS"), null: none.
+            Can't contain ';'.</param>
+        </member>
         <member name="T:SysWeaver.Data.TableDataBooleanToggleAttribute">
             <summary>
             Add a boolean toggle button.
             </summary>
         </member>
-        <member name="M:SysWeaver.Data.TableDataBooleanToggleAttribute.#ctor(System.String,System.String,System.String,System.String,System.String,System.String)">
+        <member name="M:SysWeaver.Data.TableDataBooleanToggleAttribute.#ctor(System.String,System.String,System.String,System.String,System.String,System.String,System.String)">
             <summary>
             Add a boolean toggle button.
             </summary>
@@ -5852,6 +5901,7 @@
             {0} is the current value.
             {1} is the next value.
             Optionally {2} to {x} is populated from the value if it's a comma separated string.
+            Starting with "!" it is a client action of the page instead ("!name:arg", the page registers Sw.Cells.ClientActions[name]), ex: "!myToggle:{0},{2}".
             </param>
             <param name="trueText">The text to display when the value is true.
             {0} is the current value.
@@ -5874,6 +5924,9 @@
             Optionally {2} to {x} is populated from the value if it's a comma separated string.
             </param>
             <param name="confirmOff">Ask this question before switching off (null: no question). Optionally "question\nexplanation". Can't contain ';'.</param>
+            <param name="disabledReason">Opt in to disabled rows: a row whose value starts with '!' ("!true" or "!false", ex: "!false,code") shows its state
+            but can't be switched; this is the reason shown as its tool tip and when it is clicked (ex: "{2} has one outlet, so it is always out").
+            {0} is the current value (without the '!'), {1} the next value, {2} to {x} from the value. Null: no disabled rows (a '!' is not read). Can't contain ';'.</param>
         </member>
         <member name="T:SysWeaver.Data.TableDataByteSizeAttribute">
             <summary>
@@ -5993,6 +6046,13 @@
         <member name="F:SysWeaver.Data.TableDataColumn.Props">
             <summary>
             Column properties (flags)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Data.TableDataColumn.Texts">
+            <summary>
+            The translatable texts of the <see cref="F:SysWeaver.Data.TableDataColumn.Format"/> (null: none): the web client replaces every format part equal to a
+            <see cref="F:SysWeaver.Data.TableDataColumnText.Source"/> with its (translated) <see cref="F:SysWeaver.Data.TableDataColumnText.Text"/>.
+            Set from <see cref="P:SysWeaver.Data.TableDataRawFormatAttribute.Texts"/>.
             </summary>
         </member>
         <member name="M:SysWeaver.Data.TableDataColumn.CopyFrom(SysWeaver.Data.TableDataColumn)">
@@ -6149,6 +6209,43 @@
             Mask of all key flags (primary key index bits and <see cref="F:SysWeaver.Data.TableDataColumnProps.IsKey"/>)
             </summary>
         </member>
+        <member name="T:SysWeaver.Data.TableDataColumnText">
+            <summary>
+            A text of a column format (ex: the words of a <see cref="T:SysWeaver.Data.TableDataBooleanAttribute"/>) that is translated to the language of the request.
+            The web client replaces every format part equal to <see cref="F:SysWeaver.Data.TableDataColumnText.Source"/> with <see cref="F:SysWeaver.Data.TableDataColumnText.Text"/> before it renders the column.
+            </summary>
+            <remarks>
+            Set by the format attributes (<see cref="P:SysWeaver.Data.TableDataRawFormatAttribute.Texts"/>), copied to <see cref="F:SysWeaver.Data.TableDataColumn.Texts"/>.
+            The API translates a copy of the result, so the shared column objects are never changed.
+            </remarks>
+        </member>
+        <member name="M:SysWeaver.Data.TableDataColumnText.#ctor">
+            <summary>
+            A text of a column format
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Data.TableDataColumnText.#ctor(System.String,System.String)">
+            <summary>
+            A text of a column format
+            </summary>
+            <param name="text">The text, as it is written in the format (english, it can contain {0} style placeholders)</param>
+            <param name="context">What the text is, for the translator (ex: "The text of a table cell when the phone number is enabled")</param>
+        </member>
+        <member name="F:SysWeaver.Data.TableDataColumnText.Source">
+            <summary>
+            The text as it is written in the format (not translated): the key the web client looks for
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Data.TableDataColumnText.Text">
+            <summary>
+            The text to show (translated to the language of the request)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Data.TableDataColumnText.Context">
+            <summary>
+            What the text is, for the translator
+            </summary>
+        </member>
         <member name="T:SysWeaver.Data.TableDataConsts">
             <summary>
             Helpers and constants for table data
@@ -6224,6 +6321,25 @@
             <summary>
             Absolute root path for external information
             </summary>
+        </member>
+        <member name="T:SysWeaver.Data.TableDataCountdownAttribute">
+            <summary>
+            Show a date (a DateTime value) as the time left until it, kept up to date: "9 hours", "2 days" (one unit, as the Uptime format), ex:
+            [TableDataCountdown("in {0}", "Due now")] for a next run. The tool tip is the date in the time zone of the user.
+            The texts are translated to the language of the request (see <see cref="F:SysWeaver.Data.TableDataColumn.Texts"/>).
+            </summary>
+            <remarks>
+            The value still sorts and filters as a date. The minimum date shows a dimmed "-" (not set), the maximum "∞" (never).
+            For the time elapsed since a date use <see cref="T:SysWeaver.Data.TableDataUptimeAttribute"/>.
+            </remarks>
+        </member>
+        <member name="M:SysWeaver.Data.TableDataCountdownAttribute.#ctor(System.String,System.String,System.String)">
+            <summary>
+            Show a date as the time left until it.
+            </summary>
+            <param name="template">The text, {0} is the time left (ex: "in {0}" gives "in 9 hours"); null: the time left alone. Can't contain ';'.</param>
+            <param name="pastText">The text when the date has passed (ex: "Due now"); null: the default translated "Now". Can't contain ';'.</param>
+            <param name="context">What the date is, for the translator of the texts (ex: "The next draw of a raffle"), null: none.</param>
         </member>
         <member name="T:SysWeaver.Data.TableDataDefaultOrderAttribute">
             <summary>
@@ -6997,6 +7113,9 @@
             {0} is the current value.
             {1} is the next value.
             Optionally {2} to {x} is populated from the value if it's a comma separated string.
+            Sixth argument (optional) is the question asked before switching off (empty: none).
+            Seventh argument (optional, opt in) is the reason of a disabled row: a value that starts with '!' ("!true", "!false") shows its state but
+            can't be switched, see <see cref="T:SysWeaver.Data.TableDataBooleanToggleAttribute"/>.
             </summary>
         </member>
         <member name="F:SysWeaver.Data.TableDataFormats.Actions">
@@ -7065,6 +7184,29 @@
         <member name="F:SysWeaver.Data.TableDataFormats.WebColor">
             <summary>
             Format a string value as a web color
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Data.TableDataFormats.HashColor">
+            <summary>
+            A colored mark (a dot, a ring or a double ring) whose color is a hash of a text (Sw.Color.Hash: the same text always has the same
+            color), before an optional text; see <see cref="T:SysWeaver.Data.TableDataHashColorAttribute"/>
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Data.TableDataFormats.Boolean">
+            <summary>
+            A read only boolean with its own words and icons, see <see cref="T:SysWeaver.Data.TableDataBooleanAttribute"/>.
+            The first argument is the text when true, the second the text when false (empty: the default translated "True" / "False").
+            The third argument is the icon when true, the fourth the icon when false (a Sw icon name; empty: the default check box mark, "-": no icon).
+            The fifth argument is the title (tool tip) when true, the sixth the title when false (empty: none).
+            In the texts and titles: {0} = The value, {1} = Next value (must exist).
+            </summary>
+        </member>
+        <member name="F:SysWeaver.Data.TableDataFormats.Countdown">
+            <summary>
+            The time left until a date (a DateTime value), kept up to date, ex: "9 hours", "2 days", see <see cref="T:SysWeaver.Data.TableDataCountdownAttribute"/>.
+            The first argument is the text template ({0} = the time left, ex: "in {0}"; empty: "{0}").
+            The second argument is the text when the date has passed (empty: the default translated "Now").
+            The tool tip is the date (the time zone of the user).
             </summary>
         </member>
         <member name="T:SysWeaver.Data.TableDataHideAttribute">
@@ -7627,6 +7769,28 @@
             The format string, ex: "Number;2;{0};Raw: {2};True"
             </summary>
         </member>
+        <member name="P:SysWeaver.Data.TableDataRawFormatAttribute.Texts">
+            <summary>
+            The texts of the format that are translated to the language of the request (null: none), copied to <see cref="F:SysWeaver.Data.TableDataColumn.Texts"/>.
+            Set by the derived attributes that show words (ex: <see cref="T:SysWeaver.Data.TableDataBooleanAttribute"/>).
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Data.TableDataRawFormatAttribute.MakeTexts(System.String[])">
+            <summary>
+            The translatable texts of a format: the non empty texts that are not null, with their translator context.
+            </summary>
+            <param name="textAndContext">Pairs of a text and its context (what it is, for the translator)</param>
+            <returns>The texts, null if there are none</returns>
+        </member>
+        <member name="M:SysWeaver.Data.TableDataRawFormatAttribute.ActionTexts(System.String[],System.Int32)">
+            <summary>
+            The translatable texts of action buttons (<see cref="F:SysWeaver.Data.TableDataFormats.Actions"/>): the text, the title (tool tip) and, when the
+            buttons have them, the confirmation question and the done text of every button.
+            </summary>
+            <param name="buttons">The button strings, <paramref name="stride"/> strings per button: "text", "title", "url", "icon" [, "confirm", "visible" [, "done"]]</param>
+            <param name="stride">The number of strings per button (4, 6 or 7)</param>
+            <returns>The texts, null if there are none</returns>
+        </member>
         <member name="T:SysWeaver.Data.TableDataSortAndFilterRequest">
             <summary>
             Used when requesting data as a data table
@@ -7946,6 +8110,22 @@
             {1} = Next value (must exist). 
             {2} = Formatted value.
             </param>
+        </member>
+        <member name="T:SysWeaver.Data.TableDataHashColorAttribute">
+            <summary>
+            Show a colored mark (a dot, a ring or a double ring) whose color is a hash of a text (Sw.Color.Hash in the browser: the same text
+            always gets the same color, so a thing is recognized by its color in tables, cards and other views), before an optional text.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.Data.TableDataHashColorAttribute.#ctor(System.String,System.String,System.String,System.String)">
+            <summary>
+            A hash colored mark.
+            </summary>
+            <param name="hashFormat">The text whose hash is the color: {0} = This value, {1} = Next value (must exist).</param>
+            <param name="textFormat">The text after the mark ("": only the mark): {0} = This value, {1} = Next value (must exist).</param>
+            <param name="titleFormat">The tool tip: {0} = This value, {1} = Next value (must exist), {2} = The hashed text.</param>
+            <param name="shapeFormat">The shape: "dot" (default), "ring" or "double"; {0} = This value, {1} = Next value (must exist), ex:
+            "{1}" with the shape in the next field.</param>
         </member>
         <member name="T:SysWeaver.DateTimeExt">
             <summary>
@@ -17353,6 +17533,20 @@
             <exception cref="T:System.FormatException">The base64 data is invalid</exception>
             <remarks>Only a single parameter after the mime type is supported, so ex: "data:text/plain;charset=utf-8;base64,..." is not decoded as base64</remarks>
         </member>
+        <member name="T:SysWeaver.MemoryDownloadFile">
+            <summary>
+            A file that a raw API ([WebApiRaw] returning a <see cref="T:SysWeaver.MemoryFile"/>) sends as a download: the browser saves it under its <see cref="F:SysWeaver.MemoryFile.Name"/>
+            ("Content-Disposition: attachment") instead of showing it.
+            </summary>
+        </member>
+        <member name="M:SysWeaver.MemoryDownloadFile.#ctor(System.String,System.String,System.Byte[])">
+            <summary>
+            Create a file to download (the data array is referenced, not copied)
+            </summary>
+            <param name="name">The file name the browser saves it as</param>
+            <param name="mime">The mime type</param>
+            <param name="data">The content of the file</param>
+        </member>
         <member name="T:SysWeaver.Message">
             <summary>
             Represents a single log message, created by <see cref="M:SysWeaver.MessageHost.AddMessage(System.String,SysWeaver.MessageLevels)"/> and dispatched to <see cref="T:SysWeaver.MessageHandler"/> instances.
@@ -18173,6 +18367,11 @@
             <param name="valueDesc">Description of the average value stats, null = use default, set to "" to exclude average value stats</param>
             <param name="volumeDesc">Description of the volume stats, null = use default, set to "" to exclude volume stats</param>
             <returns>The stats</returns>
+        </member>
+        <member name="M:SysWeaver.MovingAverage.GetStats(System.Decimal,System.Int32,System.Int64,System.String,System.String,System.String,System.String,System.String,System.String,System.String,System.String)">
+            <summary>
+            The stats of <see cref="M:SysWeaver.MovingAverage.GetStats(System.String,System.String,System.String,System.String,System.String,System.String,System.String,System.String)"/> for some data (see <see cref="M:SysWeaver.MovingAverage.GetData(System.Decimal@,System.Int32@,System.Int64@)"/>), used by <see cref="T:SysWeaver.StripedMovingAverage"/> for the sum of its parts
+            </summary>
         </member>
         <member name="T:SysWeaver.MovingAverage.StatsList">
             <summary>
@@ -20785,6 +20984,14 @@
             Globally enable/disable all performance monitors (process wide), when false no measurements are made and enumerating returns nothing
             </summary>
         </member>
+        <member name="F:SysWeaver.PerfMonitor.StripedConcurrency">
+            <summary>
+            On by default (process wide, set it at start up: an entry keeps the mode it was created with): count the measurements in progress per processor slot instead of in one counter shared by all threads.
+            A shared counter is written twice by every measurement on every core (a contended cache line: 16 threads in the api pipeline benchmark, 7.5M req/s shared, 10.2M striped, 13.0M without monitoring).
+            <see cref="P:SysWeaver.IPerfEntry.InProgress"/> is exact in both modes, but when striped <see cref="P:SysWeaver.IPerfEntry.MaxConcurrency"/> is the highest value seen when the statistics were read (a sample, not the exact peak).
+            Set to false before the entries are created to get the exact peak.
+            </summary>
+        </member>
         <member name="P:SysWeaver.PerfMonitor.Enabled">
             <summary>
             Enable/disable performance tracking for this instance, changing the value resets all counters
@@ -21074,9 +21281,56 @@
             The mutable statistics of one named operation, raw counters are updated atomically by <see cref="T:SysWeaver.PerfMesurement"/> and the computed values are refreshed by <see cref="M:SysWeaver.PerfTrackerEntry.Update(System.Int64)"/>
             </summary>
         </member>
-        <member name="F:SysWeaver.PerfTrackerEntry.Last">
+        <member name="T:SysWeaver.PerfTrackerEntry.Slot">
             <summary>
-            The <see cref="T:System.Diagnostics.Stopwatch"/> time stamp of the end of the last measurement, 0 if there is none (converted to <see cref="P:SysWeaver.PerfTrackerEntry.LastExecution"/> by <see cref="M:SysWeaver.PerfTrackerEntry.Update(System.Int64)"/>)
+            The statistics of the measurements that ended on one processor (padded to 128 bytes: a slot never shares a cache line with another slot)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.PerfTrackerEntry.Slot.Last">
+            <summary>
+            The stopwatch time stamp of the end of the last measurement of the slot, 0 if none
+            </summary>
+        </member>
+        <member name="F:SysWeaver.PerfTrackerEntry.Slot.InProgress">
+            <summary>
+            The measurements started (minus the ones that ended) on this slot when <see cref="F:SysWeaver.PerfTrackerEntry.Striped"/> (a measurement may end on another slot, only the sum is meaningful)
+            </summary>
+        </member>
+        <member name="T:SysWeaver.PerfTrackerEntry.ConcurrencyCounter">
+            <summary>
+            The number of measurements in progress and the max of it, in an object of their own (not on the cache line of the other fields that every measurement reads)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.PerfTrackerEntry.Striped">
+            <summary>
+            True if the measurements in progress are counted per slot (see <see cref="F:SysWeaver.PerfMonitor.StripedConcurrency"/>, read when the entry is created)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.PerfTrackerEntry.Slots">
+            <summary>
+            <see cref="F:SysWeaver.PerfTrackerEntry.SlotCount"/> owned slots, each written by one thread only (<see cref="P:SysWeaver.ThreadStripe.Owned"/>, no locked instruction for the sums),
+            then <see cref="F:SysWeaver.PerfTrackerEntry.SlotCount"/> shared slots (picked per thread with <see cref="M:SysWeaver.ThreadStripe.Get"/>, updated with locked instructions) for the threads without an owned slot.
+            </summary>
+        </member>
+        <member name="F:SysWeaver.PerfTrackerEntry.UseOwnedSlots">
+            <summary>
+            True if a thread may update its owned slot without locked instructions (a 64 bit process: a long is read and written in one go)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.PerfTrackerEntry.GetSlot">
+            <summary>
+            The slot of the current thread (see <see cref="T:SysWeaver.ThreadStripe"/>: threads that run at the same time use different slots, the sums are the same)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.PerfTrackerEntry.GetSlot(System.Boolean@)">
+            <summary>
+            The slot of the current thread (see <see cref="T:SysWeaver.ThreadStripe"/>: threads that run at the same time use different slots, the sums are the same)
+            </summary>
+            <param name="owned">True if only the current thread writes the Count, Total, Last, LastDuration, Min and Max of the slot (InProgress is always updated with locked instructions: a measurement may end on another thread)</param>
+        </member>
+        <member name="M:SysWeaver.PerfTrackerEntry.ReadSlots(System.Int64@,System.Int64@,System.Int64@,System.Int64@,System.Int64@,System.Int64@)">
+            <summary>
+            The sums of all slots
             </summary>
         </member>
         <member name="M:SysWeaver.PerfTrackerEntry.Update(System.Int64)">
@@ -23414,6 +23668,11 @@
             Get 64 random bits
             </summary>
             <returns>A random value (all values are equally likely)</returns>
+        </member>
+        <member name="F:SysWeaver.SecureRng.ThreadInstance">
+            <summary>
+            The last instance returned on this thread (taken first by <see cref="M:SysWeaver.SecureRng.Get"/>), null if none
+            </summary>
         </member>
         <member name="T:SysWeaver.Security.CertificateTools">
             <summary>
@@ -27361,6 +27620,110 @@
             <exception cref="T:System.Exception">The string is null, empty, contains a non hex digit or is out of range</exception>
             <exception cref="T:System.OverflowException">The value doesn't fit in 32 bits (more than 8 significant digits), values with 8 digits and the top bit set are parsed as negative numbers</exception>
         </member>
+        <member name="T:SysWeaver.StripedCounter">
+            <summary>
+            A counter that many threads change at once (ex: once per http request): one padded cell per processor, picked per thread (see <see cref="T:SysWeaver.ThreadStripe"/>),
+            so that concurrent changes on different cores don't write the same cache line. The value is the sum of the cells.
+            </summary>
+            <remarks>
+            Thread safe. Reading <see cref="P:SysWeaver.StripedCounter.Value"/> while the counter changes isn't an atomic snapshot of all cells, but every change that ended before the read started is included
+            (ex: with only decrements going on, the value read is never less than the true value when the read ends).
+            </remarks>
+        </member>
+        <member name="M:SysWeaver.StripedCounter.#ctor(System.Int32)">
+            <summary>
+            Create a counter with one cell per processor (a power of two), at most <paramref name="maxCells"/> (128 bytes per cell: use fewer for counters that exist in many instances)
+            </summary>
+            <param name="maxCells">The max number of cells (rounded down to a power of two, at least 1)</param>
+        </member>
+        <member name="M:SysWeaver.StripedCounter.Increment">
+            <summary>
+            Add one
+            </summary>
+        </member>
+        <member name="M:SysWeaver.StripedCounter.Decrement">
+            <summary>
+            Subtract one
+            </summary>
+        </member>
+        <member name="M:SysWeaver.StripedCounter.Add(System.Int64)">
+            <summary>
+            Add a value
+            </summary>
+            <param name="value">The value to add (may be negative)</param>
+        </member>
+        <member name="M:SysWeaver.StripedCounter.Reset">
+            <summary>
+            Set the value to zero (an increment made while resetting may be kept or lost, the same as with one counter)
+            </summary>
+        </member>
+        <member name="P:SysWeaver.StripedCounter.Value">
+            <summary>
+            The value (the sum of the cells)
+            </summary>
+        </member>
+        <member name="T:SysWeaver.StripedMovingAverage">
+            <summary>
+            A <see cref="T:SysWeaver.MovingAverage"/> for values that are added by many threads at once (ex: one value per http request): one moving average per processor (at most 16, picked per thread),
+            summed when read, so that concurrent adds on different cores don't wait for the same lock (or write the same cache line).
+            </summary>
+            <remarks>
+            The stats are the same as the stats of one <see cref="T:SysWeaver.MovingAverage"/> that got all the values (sum, count and time window are added up / shared),
+            up to the time resolution of the parts. Thread safe.
+            </remarks>
+        </member>
+        <member name="M:SysWeaver.StripedMovingAverage.#ctor(System.TimeSpan)">
+            <summary>
+            Create a moving average
+            </summary>
+            <param name="averageOverDuration">The duration of the time window, must be positive</param>
+        </member>
+        <member name="F:SysWeaver.StripedMovingAverage.Pad">
+            <summary>
+            Keeps the spacer arrays alive (see the constructor)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.StripedMovingAverage.CacheLinePad">
+            <summary>
+            The size of a spacer array, two 64 byte cache lines plus the array header (the adjacent line prefetcher fetches pairs of lines)
+            </summary>
+        </member>
+        <member name="T:SysWeaver.StripedMovingAverage.MilliSecondClock">
+            <summary>
+            The time stamps of the parts: <see cref="P:System.Environment.TickCount64"/> (ms, a cheap read) instead of the stop watch (a QueryPerformanceCounter per add).
+            Enough for a moving average: the values are merged in <see cref="F:SysWeaver.MovingAverage.Resolution"/> steps per window (ex: 15 ms for 15 s).
+            </summary>
+        </member>
+        <member name="P:SysWeaver.StripedMovingAverage.Duration">
+            <summary>
+            The duration of the time window
+            </summary>
+        </member>
+        <member name="M:SysWeaver.StripedMovingAverage.Add(System.Decimal)">
+            <summary>
+            Add a value (to the part of the current thread, see <see cref="T:SysWeaver.ThreadStripe"/>)
+            </summary>
+            <param name="value">The value</param>
+        </member>
+        <member name="M:SysWeaver.StripedMovingAverage.GetData(System.Decimal@,System.Int32@,System.Int64@)">
+            <summary>
+            Get the sum and count of the values in the time window, and the duration of the window in ticks (shorter than the duration right after the creation)
+            </summary>
+        </member>
+        <member name="M:SysWeaver.StripedMovingAverage.GetStats(System.String,System.String,System.String,System.String,System.String,System.String,System.String,System.String)">
+            <summary>
+            Get stats, the same as <see cref="M:SysWeaver.MovingAverage.GetStats(System.String,System.String,System.String,System.String,System.String,System.String,System.String,System.String)"/>
+            </summary>
+            <param name="system">Name of the system</param>
+            <param name="prefix">Optional prefix for this moving average</param>
+            <param name="countName">Name of the values per second stats, null = use default, set to "" to exclude count stats</param>
+            <param name="avgName">Name of the average value stats, null = use default, set to "" to exclude average value stats</param>
+            <param name="volumeName">Name of the volume stats, null = use default, set to "" to exclude volume stats</param>
+            <param name="countDesc">Description of the values per second stats, null = use default, set to "" to exclude count stats</param>
+            <param name="valueDesc">Description of the average value stats, null = use default, set to "" to exclude average value stats</param>
+            <param name="volumeDesc">Description of the volume stats, null = use default, set to "" to exclude volume stats</param>
+            <returns>The stats</returns>
+        </member>
         <member name="T:SysWeaver.SystemHelper">
             <summary>
             Helpers for running external programs from a single command line string (no shell is used).
@@ -28907,6 +29270,28 @@
             Called once per variable name (every occurrence of the variable gets that value).</param>
             <returns>A string with the specified replacements done</returns>
         </member>
+        <member name="M:SysWeaver.TextTemplate.GetUtf8``1(``0,System.Func{``0,System.String,System.String})">
+            <summary>
+            Get the UTF-8 encoding of the text from the template with the specified replacements (the same bytes as <c>Encoding.UTF8.GetBytes(Get(state, getVars))</c>, without the string).
+            </summary>
+            <typeparam name="TState">The type of the state</typeparam>
+            <param name="state">The state passed to <paramref name="getVars"/></param>
+            <param name="getVars">A function that returns the value for the given state and key, if not found return null.
+            Called once per variable name (every occurrence of the variable gets that value), use a static lambda to avoid allocating a closure per call.</param>
+            <returns>The UTF-8 encoded text (a new array of the exact size)</returns>
+        </member>
+        <member name="M:SysWeaver.TextTemplate.GetUtf8Rented``1(``0,System.Func{``0,System.String,System.String},System.Int32@)">
+            <summary>
+            The same bytes as <see cref="M:SysWeaver.TextTemplate.GetUtf8``1(``0,System.Func{``0,System.String,System.String})"/>, in a buffer rented with <see cref="M:SysWeaver.ArrayPoolStream.Rent(System.Int32)"/>
+            (no new array per call): the caller returns it with <see cref="M:SysWeaver.ArrayPoolStream.Return(System.Byte[])"/> when the bytes are no longer used.
+            </summary>
+            <typeparam name="TState">The type of the state</typeparam>
+            <param name="state">The state passed to <paramref name="getVars"/></param>
+            <param name="getVars">A function that returns the value for the given state and key, if not found return null.
+            Called once per variable name (every occurrence of the variable gets that value), use a static lambda to avoid allocating a closure per call.</param>
+            <param name="length">The number of bytes written to the start of the buffer</param>
+            <returns>The rented buffer (may be longer than <paramref name="length"/>)</returns>
+        </member>
         <member name="M:SysWeaver.TextTemplate.AppendTo``1(System.Text.StringBuilder,``0,System.Func{``0,System.String,System.String})">
             <summary>
             Append the text from the template with the specified replacements to a string builder (the same text as <see cref="M:SysWeaver.TextTemplate.Get``1(``0,System.Func{``0,System.String,System.String})"/>, without creating a string).
@@ -29141,6 +29526,35 @@
         <member name="F:SysWeaver.TextTemplate.BuildState.Values">
             <summary>
             The values computed by <see cref="M:SysWeaver.TextTemplate.Resolve``1(System.String[],``0,System.Func{``0,System.String,System.String})"/> (null if there are no variables)
+            </summary>
+        </member>
+        <member name="T:SysWeaver.ThreadStripe">
+            <summary>
+            A per thread number for striped counters (pick a slot with <c>Get() &amp; (slots - 1)</c>): every thread gets the next number the first time it asks,
+            so threads that run at the same time (ex: the thread pool threads serving requests) use different slots, without an OS call
+            (<see cref="M:System.Threading.Thread.GetCurrentProcessorId"/> calls the OS now and then, and was 2-3 % of a request under load).
+            </summary>
+        </member>
+        <member name="M:SysWeaver.ThreadStripe.Get">
+            <summary>
+            The number of the current thread (never 0)
+            </summary>
+        </member>
+        <member name="F:SysWeaver.ThreadStripe.MaxOwned">
+            <summary>
+            The max number of owned indices (see <see cref="P:SysWeaver.ThreadStripe.Owned"/>)
+            </summary>
+        </member>
+        <member name="P:SysWeaver.ThreadStripe.Owned">
+            <summary>
+            An index in [0, <see cref="F:SysWeaver.ThreadStripe.MaxOwned"/>) that no other live thread has (the lowest free one when the thread first asks), or -1 if all are taken.
+            A slot picked with it is written by this thread only (no locked instruction needed, in a 64 bit process).
+            The index is given back when the thread ends (when the thread's holder is finalized), so threads that come and go (the thread pool) don't use them up.
+            </summary>
+        </member>
+        <member name="T:SysWeaver.ThreadStripe.Holder">
+            <summary>
+            Keeps the owned index of a thread (only referenced by the thread static field): finalized after the thread ended, the index is then free again
             </summary>
         </member>
         <member name="T:SysWeaver.TorService">

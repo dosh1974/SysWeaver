@@ -29,9 +29,6 @@ namespace SysWeaver.AI
         /// </summary>
         protected readonly LlamaSharpModel LlmModel;
 
-        /// <inheritdoc />
-        public override String SystemPrompt { get; set; }
-
         /// <summary>
         /// Perform a query
         /// </summary>

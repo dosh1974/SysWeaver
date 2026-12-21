@@ -22,6 +22,7 @@ Implements `IBrowserService` from [SysWeaver.WebBrowser](../../SysWeaver.WebBrow
 
 - Off-screen WebView2 windows with JavaScript execution, .NET objects exposed to JavaScript and PNG/JPEG capture
 - Pool of reusable windows (`MaxFreeWindows`)
+- An html to png / jpeg converter, html validator and html beautifier of the service manager (`BrowserService`, see [SysWeaver.WebBrowser](../../SysWeaver.WebBrowser/README.md)); `MaxHtmlWindows` (2) html documents at the same time
 - WebView2 calls run on a dedicated UI thread with its own synchronization context
 - Options to disable the GPU (`DisableGPU`, process wide) and to ignore certificate errors (`IgnoreCertErrors`, dangerous)
 - `IWebViewBrowserWindow` gives direct access to the WebView2 core objects

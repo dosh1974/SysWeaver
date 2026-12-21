@@ -20,6 +20,11 @@
         /// If true, gpu is disabled, note that this is a global setting, multiple instances with different values can't be created within the same process.
         /// </summary>
         public bool DisableGPU;
+
+        /// <summary>
+        /// The most html documents that are rendered, validated or beautified at the same time (each uses a window, the others wait), at least 1
+        /// </summary>
+        public int MaxHtmlWindows = BrowserService.DefaultMaxHtmlWindows;
     }
 
 }

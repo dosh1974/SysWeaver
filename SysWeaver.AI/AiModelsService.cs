@@ -231,6 +231,21 @@ namespace SysWeaver.AI
             return TableDataTools.GetTyped(req, rows, "AI model catalog");
         }
 
+        /// <summary>
+        /// Get a table with every agent template that has been registered in this process (by an AI service or by a chat): the agent type,
+        /// where it was added, its models, how many agents were created from it and how many are open now.
+        /// </summary>
+        /// <param name="req">The table request</param>
+        /// <returns>The table</returns>
+        [WebApi]
+        [WebApiAuth(Roles.DevAdminOps)]
+        [WebMenuTable(null, "Data/AiModels/Agents", "AI agent templates", "The agent templates that have been registered by the AI services and chats, and how many agents were created from them", null, 4)]
+        public Task<TypedTableData<AiAgentTemplateEntry>> GetAgentTemplateTable(TableDataRequest req)
+        {
+            var rows = AiAgentTemplateRegistry.Items.Select(AiAgentTemplateEntry.From).ToList();
+            return Task.FromResult(TableDataTools.GetTyped(req, rows, "AI agent templates"));
+        }
+
         #endregion//Tables
 
         #region Catalog

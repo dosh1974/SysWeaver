@@ -2,8 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using SysWeaver.Chat;
+using SysWeaver.Data;
 using SysWeaver.Net;
 
 namespace SysWeaver.AI
@@ -35,7 +38,7 @@ namespace SysWeaver.AI
         /// <param name="template">The template (copied)</param>
         /// <returns>False if a template with the same id exists</returns>
         public bool AddAgentTemplate<T>(AiAgentTemplate template) where T : BaseAiAgent, new()
-            => AgentTemplates.Add<T>(template);
+            => AgentTemplates.Add<T>(template, Name);
 
         /// <summary>
         /// Remove the agent templates of an agent type (open agents stay open)
@@ -65,12 +68,19 @@ namespace SysWeaver.AI
                 yield return x;
             }
             foreach (var x in AgentTemplates.All)
-                if (!ids.Contains(x.Template.Id))
+                if (!ids.Contains(x.Template.Id) && !s.IsHidden(x))
                     yield return x;
         }
 
         bool TryGetAgentTemplate(AiChatSessionBase s, String id, out AiAgentTemplates.Entry entry)
-            => s.AgentTemplates.TryGet(id, out entry) || AgentTemplates.TryGet(id, out entry);
+        {
+            if (s.AgentTemplates.TryGet(id, out entry))
+                return true;
+            if (AgentTemplates.TryGet(id, out entry) && !s.IsHidden(entry))
+                return true;
+            entry = null;
+            return false;
+        }
 
         /// <summary>
         /// The AI service that runs the models of a provider: this service if it matches (or if no provider is given), else another AI service
@@ -78,7 +88,7 @@ namespace SysWeaver.AI
         /// </summary>
         /// <param name="provider">The name of an AI service or a catalog provider (<see cref="AiModelProviders"/>), null for this service</param>
         /// <returns>The service, null if none is found</returns>
-        AiServiceBase FindAgentService(String provider)
+        public AiServiceBase FindAgentService(String provider)
         {
             static bool matches(AiServiceBase x, String p)
                 => String.Equals(x.Name, p, StringComparison.OrdinalIgnoreCase) || String.Equals(x.ModelCatalogProvider, p, StringComparison.OrdinalIgnoreCase);
@@ -130,7 +140,7 @@ namespace SysWeaver.AI
                 else
                     ok = ((provider == null) || (provider == cs)) && cs.IsModelAllowed(cm);
                 if (ok)
-                    return (cs, cm, reasoning ?? s.Reasoning);
+                    return (cs, cm, (hasList ? usable.First(x => String.Equals(x.Id, cm, StringComparison.OrdinalIgnoreCase)).Reasoning : null) ?? reasoning ?? s.Reasoning);
                 modelId = null;
             }
             if (modelId == null)
@@ -138,7 +148,7 @@ namespace SysWeaver.AI
                 if (!hasList)
                     return (provider ?? this, null, reasoning);
                 var d = usable[0];
-                return (FindAgentService(d.Provider), d.Id, reasoning);
+                return (FindAgentService(d.Provider), d.Id, d.Reasoning ?? reasoning);
             }
             if (!hasList)
             {
@@ -150,13 +160,92 @@ namespace SysWeaver.AI
             var m = usable.FirstOrDefault(x => String.Equals(x.Id, modelId, StringComparison.OrdinalIgnoreCase));
             if (m == null)
                 throw new Exception("The agent " + t.Id.ToQuoted() + " can't use the model " + modelId.ToQuoted() + ", it can use: " + String.Join(", ", usable.Select(x => x.Id.ToQuoted())));
-            return (FindAgentService(m.Provider), m.Id, reasoning);
+            return (FindAgentService(m.Provider), m.Id, m.Reasoning ?? reasoning);
         }
 
         /// <summary>
-        /// The user storage tools (<see cref="AddTool_Store"/>), an agent gets the ones that the creating chat has
+        /// Make the chat session of an agent (not registered anywhere): the model of the template, the join and clear auth and AI memory of the
+        /// creating chat, the file tools (and the document tools when the template edits documents)
         /// </summary>
-        static readonly String[] AgentStorageTools = ["StoreFile", "StoreLink", "GetStoredFiles", "GetStoredLinks", "DeleteStoredFilesAndLinks"];
+        /// <param name="s">The chat that creates the agent</param>
+        /// <param name="entry">The template</param>
+        /// <param name="options">The agent options</param>
+        /// <returns>The AI service, the new chat session (dispose it when done) and the options with the model, provider and reasoning effort that the agent got</returns>
+        /// <exception cref="Exception">The model or the AI service isn't available</exception>
+        (AiServiceBase Service, AiChatSessionBase Chat, AiAgentOptions Options) NewAgentChat(AiChatSessionBase s, AiAgentTemplates.Entry entry, AiAgentOptions options)
+        {
+            var t = entry.Template;
+            var (service, model, reasoning) = GetAgentModel(s, t, options);
+            if (service == null)
+                throw new Exception("The AI service of the model isn't available");
+            if (service.ChatController == null)
+                throw new Exception("Agents need the AI service " + service.Name.ToQuoted() + " to be registered with a chat service");
+
+            var join = s.JoinAuth;
+            var clear = s.ClearAuth;
+            var chat = service.NewChatSession(true, new AiSessionParams
+            {
+                Model = model,
+                Reasoning = reasoning,
+            }, join == null ? null : String.Join(',', join), clear == null ? null : String.Join(',', clear), false, s.AiMemory, false) as AiChatSessionBase;
+            if (chat == null)
+                throw new Exception("The AI service " + service.Name.ToQuoted() + " can't create agent chats");
+            chat.AgentDepth = s.AgentDepth + 1;
+            chat.ParentChat = s;
+            chat.AgentName = t.Id;
+            //  The agents share the file store of the root chat: their files go there (not to the user's storage), the creating chat saves what
+            //  the user keeps
+            if (t.EditsDocuments)
+                service.AddTool_AddDocumentEditing(chat);
+            service.AddTool_AddFileSupport(chat);
+            var opts = options.Clone();
+            opts.ModelId = chat.Model;
+            opts.Provider = service.Name;
+            opts.ReasoningLevel = reasoning;
+            return (service, chat, opts);
+        }
+
+        /// <summary>
+        /// Create the agent object of a template and initialize it on its chat session: it adds its tools and sets the system prompt
+        /// (the template's role, then the agent's own prompt)
+        /// </summary>
+        /// <param name="entry">The template</param>
+        /// <param name="id">The agent id</param>
+        /// <param name="service">The AI service of the agent's chat</param>
+        /// <param name="chat">The agent's chat session</param>
+        /// <param name="opts">The options (<see cref="NewAgentChat"/>)</param>
+        /// <param name="created">Called with the agent object before it is initialized, null if not needed</param>
+        /// <returns>The agent object</returns>
+        /// <exception cref="Exception">The agent couldn't be initialized</exception>
+        static BaseAiAgent InitAgent(AiAgentTemplates.Entry entry, String id, AiServiceBase service, AiChatSessionBase chat, AiAgentOptions opts, Action<BaseAiAgent> created)
+        {
+            var t = entry.Template;
+            var a = entry.Create();
+            a.Id = id;
+            a.Template = t;
+            created?.Invoke(a);
+            if (!a.Init(t, service, chat, opts.Clone()))
+                throw new Exception("The agent " + t.Id.ToQuoted() + " couldn't be created");
+            //  An agent answers urls, the chat that queried it decides what to show (an agent's own messages are never seen by the user)
+            chat.RemoveTool(GetToolName(Method_DisplayUrl));
+            //  The agents it can create: its sub agents and the AI service's templates (the generic agent), less the ones it opts out of
+            if (t.RemovedAgents != null)
+                foreach (var x in t.RemovedAgents)
+                    chat.RemoveAgentTemplate(x);
+            if (chat.AgentDepth < service.MaxAgentDepth)
+            {
+                var subs = t.SubAgents?.Where(x => x?.Template != null).ToList();
+                if (subs != null)
+                    foreach (var x in subs)
+                        chat.AgentTemplates.Add(x);
+                if (service.GetAgentTemplates(chat).Any())
+                    service.AddTool_AddAgentSupport(chat);
+            }
+            //  Every agent is told that it is one (the template's role), before its own system prompt
+            var role = String.IsNullOrEmpty(t.Role) ? null : AiTools.MinimizePrompt(t.Role);
+            chat.GetSystemPrompt = role == null ? a.GetSystemPrompt : hs => String.Concat(role, "\n\n", a.GetSystemPrompt(hs));
+            return a;
+        }
 
         /// <summary>
         /// True if a model of a template can be used: its AI service is found and allows it
@@ -186,31 +275,78 @@ namespace SysWeaver.AI
         /// <summary>
         /// List the agents that you can create (with CreateAgent): what each does, its options and the models it can use (the default model first).
         /// An agent is an AI with its own conversation and tools: give it a task (QueryAgent) and get its response (GetAgentResponse) when it's done.
+        /// The agents are also listed (id and summary) in the AGENTS section of your instructions: filter on the id to get the details of one,
+        /// ex: { "Filters": [{ "ColName": "Id", "Op": "Equals", "Value": "html" }] }, or several with "Op": "AnyOf" and "Value": "html,svg".
         /// </summary>
+        /// <param name="r">Optional filters and order, ex: a filter on the "Id" column</param>
         /// <param name="request"></param>
         /// <returns>The agent templates</returns>
         [AiTool("🤖📋")]
         [AiHideMcp]
-        AiAgentTemplate[] ListAgentTemplates(HttpServerRequest request)
+        TypedTableData<AiAgentTemplateInfo> ListAgentTemplates(TableDataRequest r, HttpServerRequest request)
+            => ChatTools.TrimDataTable(TableDataTools.GetTyped(r, GetUsableAgentTemplates(GetAgentChat(request), true), "Agent templates"));
+
+        /// <summary>
+        /// The agent templates that a chat can create agents from (the ones with at least one usable model)
+        /// </summary>
+        /// <param name="s">The chat</param>
+        /// <param name="models">True to include the usable models (filled from the catalog), false for none</param>
+        /// <returns>The templates: the chat's own first, then the ones of this service</returns>
+        List<AiAgentTemplateInfo> GetUsableAgentTemplates(AiChatSessionBase s, bool models)
         {
-            var s = GetAgentChat(request);
-            var res = new List<AiAgentTemplate>();
+            var res = new List<AiAgentTemplateInfo>();
             foreach (var x in GetAgentTemplates(s))
             {
-                var t = x.Template.Clone();
-                var models = t.Models;
-                if ((models != null) && (models.Length > 0))
+                var t = x.Template;
+                var usable = t.Models;
+                if ((usable != null) && (usable.Length > 0))
                 {
-                    t.Models = models.Where(IsUsable).ToArray();
-                    if (t.Models.Length <= 0)
+                    usable = usable.Where(IsUsable).ToArray();
+                    if (usable.Length <= 0)
                         continue;
-                    foreach (var m in t.Models)
-                        FillFromCatalog(m);
+                    if (models)
+                    {
+                        //  Copies: the catalog values are filled in, the template stays as it is
+                        usable = usable.Select(m => m.Clone()).ToArray();
+                        foreach (var m in usable)
+                            FillFromCatalog(m);
+                    }
                 }
-                res.Add(t);
+                res.Add(new AiAgentTemplateInfo { Id = t.Id, Summary = t.GetSummary(), Description = t.Description, Models = models ? usable : null });
             }
-            return res.ToArray();
+            return res;
         }
+
+        /// <summary>
+        /// The AGENTS section of the system prompt of a chat that can create agents (it has the ListAgentTemplates tool): one line per agent
+        /// template (id and summary), so the model knows what to delegate without listing the templates first
+        /// </summary>
+        /// <param name="s">The chat</param>
+        /// <returns>The section, null if the chat can't create agents</returns>
+        internal String GetAgentsPrompt(AiChatSessionBase s)
+        {
+            if (!s.Tools.ContainsKey(GetToolName(Method_ListAgentTemplates)))
+                return null;
+            var templates = GetUsableAgentTemplates(s, false);
+            if (templates.Count <= 0)
+                return null;
+            var sb = new StringBuilder(AgentsPromptHeader);
+            foreach (var t in templates)
+            {
+                sb.Append("\n- ").Append(t.Id);
+                if (!String.IsNullOrEmpty(t.Summary))
+                    sb.Append(": ").Append(t.Summary);
+            }
+            return sb.ToString();
+        }
+
+        const String AgentsPromptHeader =
+            "### AGENTS\n" +
+            "These are the agents you can create (id: what it does).\n" +
+            "When a task, or a part of it, is what an agent does (ex: an html page, a chart, a document, an image), create that agent with CreateAgent (TypeId = the id) and give it the task with QueryAgent, instead of doing it yourself.\n" +
+            "For the details of an agent (its options and models) call ListAgentTemplates with a filter on its id.\n" +
+            "An agent checks its own work: don't open or read the files it answers (that fills your context), show them with DisplayUrl, once each. " +
+            "Its urls are temporary (gone when the chat closes), a stored link is permanent: to save a file (StoreLink), store it FIRST, then display only the link it answers (the same file), never the temporary url.";
 
         static void FillFromCatalog(AiAgentModel m)
         {
@@ -247,46 +383,16 @@ namespace SysWeaver.AI
             if (!TryGetAgentTemplate(s, options.TypeId, out var entry))
                 throw new Exception("There is no agent template " + options.TypeId.ToQuoted() + ", use one listed by ListAgentTemplates");
             var t = entry.Template;
-            var (service, model, reasoning) = GetAgentModel(s, t, options);
-            if (service == null)
-                throw new Exception("The AI service of the model isn't available");
-            if (service.ChatController == null)
-                throw new Exception("Agents need the AI service " + service.Name.ToQuoted() + " to be registered with a chat service");
-
-            var join = s.JoinAuth;
-            var clear = s.ClearAuth;
-            var chat = service.NewChatSession(true, new AiSessionParams
-            {
-                Model = model,
-                Reasoning = reasoning,
-            }, join == null ? null : String.Join(',', join), clear == null ? null : String.Join(',', clear), false, s.AiMemory, false) as AiChatSessionBase;
-            if (chat == null)
-                throw new Exception("The AI service " + service.Name.ToQuoted() + " can't create agent chats");
-            chat.AgentDepth = s.AgentDepth + 1;
-            chat.AgentName = t.Id;
-            //  (the memory tools come with the memory)
-            var parentTools = s.ALlTools.Select(x => x.Key).ToHashSet(StringComparer.Ordinal);
-            foreach (var x in AgentStorageTools)
-                if (parentTools.Contains(x))
-                    chat.AddRegistredTool(x);
-            var opts = options.Clone();
-            opts.ModelId = chat.Model;
-            opts.Provider = service.Name;
-            opts.ReasoningLevel = reasoning;
+            var (service, chat, opts) = NewAgentChat(s, entry, options);
 
             var id = s.Agents.NextId(t.Id);
             var chatId = String.Concat(String.IsNullOrEmpty(s.ChatId) ? "Chat" : s.ChatId, "/", id);
-            var agent = new AiAgentInstance(id, chatId, t, opts, service, chat, s.Agents, request, UserStorage);
+            var agent = new AiAgentInstance(id, chatId, t, opts, service, chat, s.Agents, request);
+            agent.Stats = entry.Stats;
             try
             {
                 agent.Register(request);
-                var a = entry.Create();
-                a.Id = id;
-                a.Template = t;
-                agent.Agent = a;
-                if (!a.Init(service, chat, opts.Clone()))
-                    throw new Exception("The agent " + t.Id.ToQuoted() + " couldn't be created");
-                chat.GetSystemPrompt = a.GetSystemPrompt;
+                InitAgent(entry, id, service, chat, opts, a => agent.Agent = a);
                 if (!s.Agents.TryAdd(agent))
                     throw new Exception("An agent with the id " + id.ToQuoted() + " already exists");
             }
@@ -307,12 +413,12 @@ namespace SysWeaver.AI
         /// <returns>null (nothing) when the query started, else the reason why it couldn't start (ex: the agent is busy with a query)</returns>
         [AiTool("🤖💬")]
         [AiHideMcp]
-        Task<String> QueryAgent(AiAgentQuery query, HttpServerRequest request)
+        String QueryAgent(AiAgentQuery query, HttpServerRequest request)
         {
             var s = GetAgentChat(request);
             ArgumentNullException.ThrowIfNull(query);
             if (!s.Agents.TryGet(query.AgentId, out var agent))
-                return Task.FromResult("There is no agent " + query.AgentId.ToQuoted() + " (create one with CreateAgent)");
+                return "There is no agent " + query.AgentId.ToQuoted() + " (create one with CreateAgent)";
             return agent.Start(query);
         }
 
@@ -362,6 +468,8 @@ namespace SysWeaver.AI
             var end = DateTime.UtcNow.AddSeconds(Math.Max(0, wait));
             //  (the answer of the chat that waits is stopped: stop waiting too)
             var cancel = s.TurnCancel;
+            //  (a user message waits for the answer: stop waiting, so that the model gets it with this result)
+            var userInput = s.UserInputPending;
             for (; ; )
             {
                 foreach (var a in found)
@@ -370,13 +478,15 @@ namespace SysWeaver.AI
                     if (r != null)
                         return r;
                 }
+                if (userInput.IsCompleted)
+                    break;
                 var left = end - DateTime.UtcNow;
                 var running = found.Select(x => x.RunningTask).Where(x => x != null).ToArray();
                 if ((left <= TimeSpan.Zero) || (running.Length <= 0))
                     break;
                 try
                 {
-                    await Task.WhenAny(Task.WhenAny(running), Task.Delay(left, cancel)).ConfigureAwait(false);
+                    await Task.WhenAny(Task.WhenAny(running), Task.Delay(left, cancel), userInput).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
@@ -385,11 +495,13 @@ namespace SysWeaver.AI
                     return new AiAgentResponse { Response = "Stopped" };
             }
             var busy = found.Where(x => x.IsRunning).Select(x => x.Id.ToQuoted()).ToArray();
+            if (busy.Length <= 0)
+                return new AiAgentResponse { Response = "No response" };
             return new AiAgentResponse
             {
-                Response = busy.Length > 0
-                    ? "No response yet, still working: " + String.Join(", ", busy) + " (wait longer or get the response later)"
-                    : "No response",
+                Response = userInput.IsCompleted
+                    ? "No response yet, still working: " + String.Join(", ", busy) + " (stopped waiting: the user sent a message, read it first, then get the response)"
+                    : "No response yet, still working: " + String.Join(", ", busy) + " (wait longer or get the response later)",
             };
         }
 

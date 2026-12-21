@@ -2842,7 +2842,8 @@
                 delete opt.scales.x;
                 delete opt.scales.y;
                 const lg = ensure(plugins, "legend");
-                lg.position = this.LegendSide();
+                if (!data.KeepDesign || !lg.position)
+                    lg.position = this.LegendSide();
                 lg.reverse = false;
             }
             else if (dd.datasets.length === 1)
@@ -2888,10 +2889,14 @@
                 if (!t.backdropColor)
                     t.backdropColor = "rgba(" + getComputedStyle(document.body).getPropertyValue("--ThemeBackgroundRGB") + ",0.65)";
             }
-            ensure(plugins, "datalabels").rotation = (!noAxis) && (opt.indexAxis !== "y") ? -80 : 0;
+            //  (a chart with its own design (KeepDesign) keeps its label rotation)
+            const dlo = ensure(plugins, "datalabels");
+            if (!data.KeepDesign || dlo.rotation === undefined)
+                dlo.rotation = (!noAxis) && (opt.indexAxis !== "y") ? -80 : 0;
             if (!noAxis) {
                 applyDensity(data, o.LabelAll ? (o.MaxCount || Infinity) : 0);
-                if (o.AxisTitles)
+                //  (a chart with its own design (KeepDesign) has the axis titles it sets, no automatic ones)
+                if (o.AxisTitles && !data.KeepDesign)
                     applyAxisTitles(data, this.Url, f);
                 //  A log value axis says so in its title (or gets the title "Log scale"), so the bar lengths are read right
                 if (this.LogScale) {
@@ -2925,14 +2930,16 @@
                     });
                 });
 
-            //  Default colors: the theme palette ("Original" in the color menu keeps the server's colors; so does a chart that disables the color menu)
-            if (!this.Color && !this.ColorDisabled && !o.Solid)
+            //  Default colors: the theme palette ("Original" in the color menu keeps the server's colors; so does a chart that disables the color
+            //  menu or has its own design: KeepDesign)
+            if (!this.Color && !this.ColorDisabled && !o.Solid && !data.KeepDesign)
                 applyThemePalette(data);
 
             orderData(data, this.Order);
 
-            //  An app theme (the app's own look): the server's design is drawn as it is (bars, borders, shadow, grid), as the original chart
-            const design = !appTheme();
+            //  An app theme (the app's own look) or a chart with its own design (KeepDesign, ex: made by the chart agent): the server's design
+            //  is drawn as it is (bars, borders, shadow, grid), as the original chart
+            const design = !appTheme() && !data.KeepDesign;
             if (this.Color && this.Color !== ColorMode.Original) {
                 applyColorScheme(data, this.Color, this.ColorSeed);
                 if (design)
@@ -3238,8 +3245,11 @@
                 }
                 if (data)
                     await this.OnData(data);
+                /** @type {?string} Why the last load or draw failed, null when it worked (a server side render waits for this or the data). */
+                this.LastError = null;
             }
             catch (e) {
+                this.LastError = Sw.ErrorMessage(e);
                 if (this.Dead)
                     return;
                 if (Sw.Access && Sw.Access.IsDenied(e)) {
@@ -4358,6 +4368,7 @@
 
             const el = await addChart(url, document.body, params, removeLoader, o);
             chartView = el.SwChart || null;
+            Sw.Chart.Current = chartView;
             if (ps.get("center") === "true")
                 el.classList.add("ChartCenter");
         }
@@ -4392,6 +4403,12 @@
         A4,
         /** The page entry. */
         Main: chartMain,
+        /**
+         * The live chart of the chart page (a ChartView, null until it's added). A server side render (the chart agent) waits for its data
+         * (OrgStr) or its LastError and draws its Fresh() config with RenderImage.
+         * @type {?ChartView}
+         */
+        Current: null,
     };
 
     /**

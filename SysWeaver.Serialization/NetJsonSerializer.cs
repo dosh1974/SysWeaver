@@ -97,6 +97,10 @@ namespace SysWeaver.Serialization
             },
         ];
 
+        /// <summary>
+        /// The options of all reads: an enum value is read from its number or its name (case insensitive, "A, B" for flags), the names are what
+        /// the JSON schemas of the apis and AI tools list (enums are still written as numbers)
+        /// </summary>
         static readonly JsonSerializerOptions DeSerOptions =
             new JsonSerializerOptions
             {
@@ -106,6 +110,7 @@ namespace SysWeaver.Serialization
                 AllowTrailingCommas = true,
                 NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
                 ReadCommentHandling = JsonCommentHandling.Skip,
+                Converters = { new JsonStringEnumConverter() },
             };
 
 

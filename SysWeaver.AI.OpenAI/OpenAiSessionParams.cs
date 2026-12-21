@@ -23,6 +23,12 @@ namespace SysWeaver.AI
         public OpenAiChatApi? ChatApi;
 
         /// <summary>
+        /// True to keep the cached prompt prefixes of a Responses chat for up to 24 hours (prompt_cache_retention "24h", only some models
+        /// accept it), false for the default in memory caching (minutes), null for the service's <see cref="OpenAiParams.ExtendedPromptCache"/>
+        /// </summary>
+        public bool? ExtendedPromptCache;
+
+        /// <summary>
         /// Get OpenAI session parameters from some (possibly API agnostic) session parameters
         /// </summary>
         /// <param name="p">The parameters, can be null</param>

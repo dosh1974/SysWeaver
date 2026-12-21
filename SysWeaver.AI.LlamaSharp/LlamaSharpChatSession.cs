@@ -23,9 +23,6 @@ namespace SysWeaver.AI
 
         readonly LlamaSharpModel LlmModel;
 
-        /// <inheritdoc />
-        public override String SystemPrompt { get; set; }
-
         /// <summary>
         /// The conversation history (excluding the system prompt), processed on every request.
         /// </summary>
@@ -146,9 +143,12 @@ namespace SysWeaver.AI
                         await onUpdate(sb.ToString(), newL > 0 ? link.ToString() : null).ConfigureAwait(false);
                     }
                     onTools?.Invoke(null);
+                    //  User messages sent while the model works: a user message after the tool responses
+                    foreach (var x in TakeInjectedMessages(sb.ToString(), link.ToString()))
+                        messages.Add(LlamaSharpModel.CreateUserMessage(AppendAttachmentUrls(x.Text, x.ExtraData), x.ExtraData, x.From));
                 },
                 sb, cancel, MapConversation).ConfigureAwait(false);
-            //  Remove tool call messages
+            //  Remove tool call messages (user messages sent during the turn stay)
             if (AutoRemoveToolCalls)
             {
                 int output = firstMessage;

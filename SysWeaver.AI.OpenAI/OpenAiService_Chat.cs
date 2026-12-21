@@ -25,6 +25,11 @@ namespace SysWeaver.AI
         public readonly OpenAiServiceTier DefaultTier;
 
         /// <summary>
+        /// True to keep the cached prompt prefixes of Responses chats for up to 24 hours (see <see cref="OpenAiParams.ExtendedPromptCache"/>)
+        /// </summary>
+        public readonly bool ExtendedPromptCache;
+
+        /// <summary>
         /// The API used to implement chat sessions when not specified in the session parameters (can be configured)
         /// </summary>
         public readonly OpenAiChatApi DefaultChatApi;
@@ -73,6 +78,7 @@ namespace SysWeaver.AI
             p.Tier = p.Tier ?? DefaultTier;
             p.Reasoning = p.Reasoning ?? DefaultReasoning;
             p.ChatApi = p.ChatApi ?? DefaultChatApi;
+            p.ExtendedPromptCache = p.ExtendedPromptCache ?? ExtendedPromptCache;
 
             var mon = PerfMon;
             IOpenAiChatSession s = p.ChatApi == OpenAiChatApi.Responses

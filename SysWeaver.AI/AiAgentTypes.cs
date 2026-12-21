@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using SysWeaver.Data;
 
@@ -7,7 +8,7 @@ namespace SysWeaver.AI
     /// <summary>
     /// An agent that a chat can create (with the CreateAgent tool), registered with <see cref="AiServiceBase.AddAgentTemplate{T}"/> (every chat of the
     /// service) or <see cref="IAiChatSession.AddAgentTemplate{T}"/> (one chat).
-    /// Returned by the ListAgentTemplates tool, so the texts are written for the model that picks an agent.
+    /// The ListAgentTemplates tool returns its id, description and models (<see cref="AiAgentTemplateInfo"/>), so those texts are written for the model that picks an agent.
     /// </summary>
     public class AiAgentTemplate
     {
@@ -27,10 +28,84 @@ namespace SysWeaver.AI
         public String Description;
 
         /// <summary>
+        /// One line on what the agent does (ex: "Expert at creating html pages"), listed in the system prompt of the chats that can create it, so their
+        /// model knows the agent without listing the templates first. Null: the first sentence of the <see cref="Description"/>.
+        /// </summary>
+        public String Summary;
+
+        /// <summary>
+        /// The <see cref="Summary"/>, or the first sentence of the <see cref="Description"/> (one line, at most <see cref="MaxSummaryLength"/> characters)
+        /// </summary>
+        /// <returns>The summary, empty if the template has no description</returns>
+        public String GetSummary()
+        {
+            var text = String.IsNullOrWhiteSpace(Summary) ? Description : Summary;
+            if (String.IsNullOrWhiteSpace(text))
+                return "";
+            text = text.Trim();
+            var nl = text.IndexOfAny(['\r', '\n']);
+            if (nl >= 0)
+                text = text.Substring(0, nl).TrimEnd();
+            if (String.IsNullOrWhiteSpace(Summary))
+            {
+                var dot = text.IndexOf(". ", StringComparison.Ordinal);
+                if (dot > 0)
+                    text = text.Substring(0, dot + 1);
+            }
+            return text.Length <= MaxSummaryLength ? text : String.Concat(text.AsSpan(0, MaxSummaryLength - 3).TrimEnd(), "...");
+        }
+
+        /// <summary>
+        /// The longest text that <see cref="GetSummary"/> returns
+        /// </summary>
+        public const int MaxSummaryLength = 240;
+
+        /// <summary>
         /// The models that the agent may use, the default model first.
         /// Null or empty: any model of the AI service of the chat that creates the agent (the default is the default chat model of that service).
         /// </summary>
         public AiAgentModel[] Models;
+
+        /// <summary>
+        /// The answers of the agent are minimized (<see cref="AiTools.MinimizePrompt(string)"/>: code, json, urls and identifiers are kept as they are)
+        /// before the chat that queried it gets them: they are input tokens of that chat for the rest of its conversation
+        /// </summary>
+        public bool MinimizeResponse = true;
+
+        /// <summary>
+        /// The text put before the agent's system prompt (<see cref="BaseAiAgent.GetSystemPrompt"/>): that it is an agent whose answers are read by
+        /// another AI, so it answers with what is useful to act on only. Null or empty for none
+        /// </summary>
+        public String Role = DefaultRole;
+
+        /// <summary>
+        /// True if the agent builds or changes text documents (svg, json, scripts ...): its chat gets the document tools
+        /// (<see cref="AiServiceBase.AddTool_AddDocumentEditing"/>: CreateDocument, UpdateDocument, GetDocument, OpenDocument, CopyDocument, RevertDocument,
+        /// ValidateDocument, BeautifyDocument, ConvertDocument). Every agent gets ListFiles and DeleteFiles.
+        /// </summary>
+        public bool EditsDocuments;
+
+        /// <summary>
+        /// The agents that this agent can create besides the AI service's templates (its sub agents, ex: an image generating agent that hands the
+        /// clean up to an image editing agent), as templates of its chat. While the agent depth allows it (<see cref="AiServiceBase.MaxAgentDepth"/>)
+        /// an agent's chat gets the agent tools (<see cref="AiServiceBase.AddTool_AddAgentSupport"/>) with these templates and the templates of the
+        /// AI service (<see cref="AiServiceBase.AddAgentTemplate{T}"/>: at least the generic agent), less <see cref="RemovedAgents"/>. Null or empty
+        /// for none. The app binds agents together: a generic agent library doesn't reference another one, the app gives one's template to the other.
+        /// </summary>
+        public IReadOnlyList<AiSubAgent> SubAgents;
+
+        /// <summary>
+        /// The ids of the AI service's agent templates that this agent can't create (<see cref="IAiChatSession.RemoveAgentTemplate(String)"/> on
+        /// its chat), ex: <c>["generic"]</c> to opt out of the generic agent. Null or empty for none.
+        /// </summary>
+        public IReadOnlyList<String> RemovedAgents;
+
+        /// <summary>
+        /// The default <see cref="Role"/>
+        /// </summary>
+        public const String DefaultRole =
+            "You are an agent: your answers are read by another AI, not by a person. Answer with only what it needs to act on: results, values, " +
+            "file urls, problems that remain. No explanations, preamble, restating the task, summary of the steps you took, pleasantries or offers of more help.\n\n";
 
         /// <summary>
         /// A copy of the template (the models are copied too)
@@ -42,6 +117,86 @@ namespace SysWeaver.AI
             c.Models = Models?.Where(x => x != null).Select(x => x.Clone()).ToArray();
             return c;
         }
+    }
+
+    /// <summary>
+    /// An agent that another agent can create (<see cref="AiAgentTemplate.SubAgents"/>): its template and agent type
+    /// </summary>
+    public sealed class AiSubAgent
+    {
+        /// <inheritdoc />
+        public override string ToString() => Template?.Id;
+
+        /// <summary>
+        /// The template of the sub agent
+        /// </summary>
+        public readonly AiAgentTemplate Template;
+
+        /// <summary>
+        /// The agent type, created for each agent
+        /// </summary>
+        public readonly Type AgentType;
+
+        /// <summary>
+        /// Creates an agent of <see cref="AgentType"/>
+        /// </summary>
+        internal readonly Func<BaseAiAgent> Create;
+
+        AiSubAgent(AiAgentTemplate template, Type agentType, Func<BaseAiAgent> create)
+        {
+            Template = template;
+            AgentType = agentType;
+            Create = create;
+        }
+
+        /// <summary>
+        /// A sub agent of an agent type
+        /// </summary>
+        /// <typeparam name="T">The agent type</typeparam>
+        /// <param name="template">The template</param>
+        /// <returns>The sub agent, null if the template is null (an agent that isn't available, ex: no ComfyUI)</returns>
+        public static AiSubAgent Of<T>(AiAgentTemplate template) where T : BaseAiAgent, new()
+            => template == null ? null : new AiSubAgent(template, typeof(T), () => new T());
+
+        /// <summary>
+        /// The same sub agent with another template (ex: a copy with other models)
+        /// </summary>
+        /// <param name="template">The template</param>
+        /// <returns>A new instance</returns>
+        public AiSubAgent With(AiAgentTemplate template)
+            => new AiSubAgent(template, AgentType, Create);
+    }
+
+    /// <summary>
+    /// An agent template as the ListAgentTemplates tool returns it (<see cref="AiAgentTemplate"/>: what the model that picks an agent needs, not how the
+    /// agent is run)
+    /// </summary>
+    public class AiAgentTemplateInfo
+    {
+        /// <inheritdoc />
+        public override string ToString() => Id;
+
+        /// <summary>
+        /// The id of the agent template, unique among the templates of a chat, ex: "researcher".
+        /// The value to use as the TypeId when creating an agent.
+        /// </summary>
+        public String Id;
+
+        /// <summary>
+        /// One line on what the agent does
+        /// </summary>
+        public String Summary;
+
+        /// <summary>
+        /// What the agent does, what to ask it and what it answers, as markdown.
+        /// Also describes the agent specific options (AgentOptions when creating an agent), if the agent has any.
+        /// </summary>
+        public String Description;
+
+        /// <summary>
+        /// The models that the agent may use, the default model first; null or empty: any model of the AI service of the chat
+        /// </summary>
+        public AiAgentModel[] Models;
     }
 
     /// <summary>
@@ -95,6 +250,12 @@ namespace SysWeaver.AI
         /// </summary>
         [TableDataReferenceCost]
         public double? ReferenceCost;
+
+        /// <summary>
+        /// The reasoning effort an agent on this model always uses (the host's choice, ex: the user's setting for agents), null to use the one
+        /// the creating chat asks for
+        /// </summary>
+        public AiReasoning? Reasoning;
 
         /// <summary>
         /// A copy of the model
@@ -270,10 +431,10 @@ namespace SysWeaver.AI
         public String Query;
 
         /// <summary>
-        /// Optional files for the agent: a file with a Name only (no Mime and no Data) is a link to a file (prefer this: give the url of a file),
-        /// else the file content (stored for the user, and given to the agent by url).
+        /// Optional urls of files for the agent (the agent gets them as urls, a tool of the agent reads or looks at them).
         /// </summary>
-        public MemoryFile[] Files;
+        [AiOptional]
+        public String[] Files;
     }
 
     /// <summary>
@@ -315,8 +476,8 @@ namespace SysWeaver.AI
         public String Response;
 
         /// <summary>
-        /// The files that the agent attached to its response (links: the Name is the url of the file), null if none
+        /// The urls of the files that the agent attached to its response, null if none
         /// </summary>
-        public MemoryFile[] Files;
+        public String[] Files;
     }
 }

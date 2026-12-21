@@ -1,5 +1,8 @@
 ﻿using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Text;
+using SysWeaver.Net;
 
 namespace SysWeaver.AI
 {
@@ -46,10 +49,92 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
+        /// Add a link that shows a copy of another url (ex: a file of the file store copied to the message), so that a link stored of that url
+        /// replaces it (<see cref="ReplaceLink(String, String)"/>)
+        /// </summary>
+        /// <param name="url">The url of the copy, that is displayed</param>
+        /// <param name="source">The url that the AI displayed</param>
+        internal void AddLink(String url, String source)
+        {
+            var link = Link;
+            lock (link)
+            {
+                Sources.GetOrCreateValue(link)[LinkKey(url)] = LinkKey(source);
+                if (link.Length > 0)
+                    link.Append(';');
+                link.Append(url);
+            }
+        }
+
+        /// <summary>
+        /// The urls that the displayed copies show (by the link builder of a message: the tool calls of an answer share it), by site local url
+        /// </summary>
+        static readonly ConditionalWeakTable<StringBuilder, Dictionary<String, String>> Sources = new();
+
+        /// <summary>
+        /// Replace a displayed url by another one (ex: a stored link of the url), so that the message shows the file once
+        /// </summary>
+        /// <param name="url">The displayed url, or the url that a displayed copy shows (relative or absolute, escaped or not)</param>
+        /// <param name="with">The url to show instead</param>
+        /// <returns>True if the url was displayed (and is replaced)</returns>
+        internal bool ReplaceLink(String url, String with)
+        {
+            var key = LinkKey(url);
+            var withKey = LinkKey(with);
+            if ((key.Length <= 0) || (withKey.Length <= 0))
+                return false;
+            var link = Link;
+            lock (link)
+            {
+                var parts = link.ToString().Split(';', StringSplitOptions.RemoveEmptyEntries);
+                Sources.TryGetValue(link, out var sources);
+                bool found = false;
+                for (int i = 0; i < parts.Length; ++i)
+                {
+                    var partKey = LinkKey(parts[i]);
+                    //  (the url itself, or a copy of it)
+                    if ((partKey != key) && ((sources == null) || !sources.TryGetValue(partKey, out var source) || (source != key)))
+                        continue;
+                    parts[i] = with;
+                    found = true;
+                }
+                if (!found)
+                    return false;
+                //  (shown once, also when it was displayed already)
+                var seen = new HashSet<String>(StringComparer.Ordinal);
+                link.Clear();
+                foreach (var x in parts)
+                {
+                    if (!seen.Add(LinkKey(x)))
+                        continue;
+                    if (link.Length > 0)
+                        link.Append(';');
+                    link.Append(x);
+                }
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// The site local, unescaped form of an url (to compare urls)
+        /// </summary>
+        String LinkKey(String url)
+        {
+            var u = Uri.UnescapeDataString(url?.Trim() ?? "");
+            var prefix = Request?.Prefix;
+            if (!String.IsNullOrEmpty(prefix) && u.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                u = u.Substring(prefix.Length);
+            while (u.StartsWith("../", StringComparison.Ordinal))
+                u = u.Substring(3);
+            return u.TrimStart('/');
+        }
+
+        /// <summary>
         /// Attach some data as a file to a message
         /// </summary>
         /// <param name="mime">The mimetype of the file</param>
-        /// <param name="data">The data of the file</param>
+        /// <param name="data">The file as a data url ("data:" + mime + ";base64," + base64 data); for the bytes of a file (a text too) use
+        /// <see cref="AddMessageFile(String, ReadOnlyMemory{Byte}, String)"/></param>
         /// <param name="filename">The name of the file</param>
         /// <returns>The local url to the file</returns>
         public String AddMessageFile(String mime, String data, String filename)
@@ -108,17 +193,28 @@ namespace SysWeaver.AI
         public String AddMessageData(Object data)
             => SaveData(data);
 
+        /// <summary>
+        /// The temporary file store of the chat (the store of the chat that its agents belong to), null if there is none
+        /// </summary>
+        public IAiFileStore FileStore => (Session as AiChatSessionBase)?.GetFileStore(Request?.Session);
+
+        /// <summary>
+        /// The request of the tool call, may be null
+        /// </summary>
+        readonly HttpServerRequest Request;
+
         readonly StringBuilder Link;
         readonly Func<String, String, String, String> SaveFile;
         readonly Func<String, ReadOnlyMemory<Byte>, String, String> SaveBytes;
         readonly Func<Object, String> SaveData;
-        internal AiToolContext(IAiChatSession session, StringBuilder link, Func<String, String, String, String> saveFile, Func<Object, String> saveData)
+        internal AiToolContext(IAiChatSession session, StringBuilder link, Func<String, String, String, String> saveFile, Func<Object, String> saveData, HttpServerRequest request)
         {
             Session = session;
             Link = link;
             SaveFile = saveFile;
             SaveBytes = (saveFile?.Target as AiFileSaver)?.SaveBytes;
             SaveData = saveData;
+            Request = request;
         }
 
     }

@@ -77,6 +77,48 @@ namespace SysWeaver.Media
             static readonly Lazy<SKData> Fallback = new Lazy<SKData>(() => SKData.CreateCopy(SvgFont.GetEmbeddedData("Barlow-Regular")));
         }
 
+        /// <summary>
+        /// Render an svg document to an image file, keeping the aspect ratio when only the width or the height is given
+        /// </summary>
+        /// <param name="svg">The svg document</param>
+        /// <param name="options">The size, the checker and the jpeg quality</param>
+        /// <param name="format">The image format (png or jpeg)</param>
+        /// <returns>The image file's data</returns>
+        /// <exception cref="InvalidDataException">The svg can't be loaded (ex: the root element isn't an svg element)</exception>
+        /// <exception cref="System.Xml.XmlException">The data is not valid xml</exception>
+        internal static Byte[] CreateImage(String svg, ImageConvertOptions options, SKEncodedImageFormat format)
+        {
+            using var s = new SKSvg();
+            using (var ms = new MemoryStream(Encoding.UTF8.GetBytes(svg)))
+                Load(s, ms);
+            var c = s.Picture.CullRect;
+            var (width, height) = options.SizeOf(c.Width, c.Height);
+            //  (a jpeg has no transparency: it goes on the checker or on white)
+            var opaque = options.Checker || (format == SKEncodedImageFormat.Jpeg);
+            using var bmp = new SKBitmap(new SKImageInfo(width, height, SKColorType.Rgba8888, opaque ? SKAlphaType.Opaque : SKAlphaType.Unpremul, Cs));
+            using (var canvas = new SKCanvas(bmp))
+            {
+                canvas.Clear(opaque ? SKColors.White : SKColors.Empty);
+                if (options.Checker)
+                {
+                    using var paint = new SKPaint();
+                    for (int y = 0; y < height; y += 16)
+                        for (int x = 0; x < width; x += 16)
+                        {
+                            var g = ImageConvertOptions.CheckerGray(x, y);
+                            paint.Color = new SKColor(g, g, g);
+                            canvas.DrawRect(x, y, 16, 16, paint);
+                        }
+                }
+                if (c.Width > 0 && c.Height > 0)
+                    canvas.Scale(width / c.Width, height / c.Height);
+                canvas.Translate(-c.Left, -c.Top);
+                canvas.DrawPicture(s.Picture);
+            }
+            using var data = bmp.Encode(format, Math.Clamp(options.Quality, 1, 100));
+            return data.ToArray();
+        }
+
         static void Load(SKSvg s, Stream data)
         {
             s.Settings.TypefaceProviders?.Add(FallbackTypefaceProvider.Instance);

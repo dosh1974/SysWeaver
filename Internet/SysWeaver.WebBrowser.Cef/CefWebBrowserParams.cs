@@ -28,6 +28,11 @@ namespace SysWeaver.WebBrowser
         /// Cache at most this many free (unused) windows
         /// </summary>
         public int MaxFreeWindows = 16;
+
+        /// <summary>
+        /// The most html documents that are rendered, validated or beautified at the same time (each uses a window, the others wait), at least 1
+        /// </summary>
+        public int MaxHtmlWindows = BrowserService.DefaultMaxHtmlWindows;
     }
 
 }

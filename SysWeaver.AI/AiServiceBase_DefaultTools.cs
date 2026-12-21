@@ -207,20 +207,90 @@ namespace SysWeaver.AI
         /// Use this function to display data to the user.
         /// ALWAYS use this method to display ANY url's returned by a tool.
         /// Do not output the url or link to the url or in your text output.
+        /// The urls of tools and agents are temporary (gone when the chat closes), stored links stay: to save a file (StoreLink), store it
+        /// FIRST and display only the link it answers, never the temporary url.
         /// </summary>
         /// <param name="url">The url to display</param>
         /// <param name="request"></param>
         /// <returns>True when successful</returns>
         [AiTool("🔗🖥️")]
         [AiHideMcp]
-        bool DisplayUrl(String url, HttpServerRequest request)
+        async Task<bool> DisplayUrl(String url, HttpServerRequest request)
         {
             var c = request.Properties[RequestAiToolContext] as IAiToolContext;
             if (c == null)
                 return false;
+            //  An agent never shows anything: it answers the urls, the chat that queried it decides what the user sees
+            if (((c as AiToolContext)?.Session as AiChatSessionBase)?.ParentChat != null)
+                throw new Exception("An agent doesn't display files: answer the urls, the chat that queried you decides what to show");
+            //  A file of the chat's file store is copied to the message: every user that views the chat can see it, and it stays with the message
+            if ((c.FileStore is AiFileStore store) && (store.Find(url) is AiFileEntry e) && (e.Location != AiFileLocations.Folder) && (e.Size <= MaxDisplayCopyBytes))
+            {
+                var f = await store.TryRead(url).ConfigureAwait(false);
+                if (f != null)
+                {
+                    var u = c.AddMessageFile(e.Mime, f.Data, f.Name);
+                    if (u != null)
+                    {
+                        if (c is AiToolContext ac)
+                            ac.AddLink(u, url);
+                        else
+                            c.AddLink(u);
+                        return true;
+                    }
+                }
+            }
+            //  A model may garble an url while copying it (drop or change characters): an url of this site must exist, so the model gets an
+            //  error and can retry instead of the user getting a page that isn't found
+            if ((request?.Server != null) && !await OwnUrlExists(url, request).ConfigureAwait(false))
+                throw new Exception("The url " + url.ToQuoted() + " doesn't exist or can't be read: copy the url exactly as the tool answered it");
             c.AddLink(url);
             return true;
         }
+
+        /// <summary>
+        /// Check that an url of this site exists (can be read with the session of the request)
+        /// </summary>
+        /// <param name="url">An absolute url or an url relative to the site root (ex: "../storage/...", "storage/...")</param>
+        /// <param name="request">The request</param>
+        /// <returns>False if it's an url of this site that doesn't exist or that the session can't read, true for an url of another site</returns>
+        static async Task<bool> OwnUrlExists(String url, HttpServerRequest request)
+        {
+            if (String.IsNullOrEmpty(url))
+                return false;
+            var own = request.Prefix;
+            if (!String.IsNullOrEmpty(own) && !own.EndsWith('/'))
+                own += '/';
+            String local;
+            if (!String.IsNullOrEmpty(own) && url.StartsWith(own, StringComparison.OrdinalIgnoreCase))
+                local = url;
+            else if (url.Contains(':') || url.StartsWith("//", StringComparison.Ordinal))
+                return true;
+            else
+            {
+                //  (the chat and the AI use urls relative to the site root, often with a leading "../")
+                var l = url;
+                while (l.StartsWith("../", StringComparison.Ordinal))
+                    l = l.Substring(3);
+                l = l.TrimStart('/');
+                if (String.IsNullOrEmpty(own))
+                    return true;
+                local = own + l;
+            }
+            try
+            {
+                return (await request.Server.InternalRead(local, request.Session).ConfigureAwait(false)) != null;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// The largest file of a file store that DisplayUrl copies to the message (larger files are linked to the store)
+        /// </summary>
+        const long MaxDisplayCopyBytes = 20 << 20;
 
         static readonly MethodInfo Method_GetPredefinedImage = typeof(AiServiceBase).GetMethod(nameof(GetPredefinedImage), BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static);
         static readonly MethodInfo Method_GetFileExtensionIcon = typeof(AiServiceBase).GetMethod(nameof(GetFileExtensionIcon), BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static);
@@ -370,6 +440,8 @@ namespace SysWeaver.AI
                 return;
             s.AddRegistredTool("StoreFile");
             s.AddRegistredTool("StoreLink");
+            if (s is AiQuerySessionBase q)
+                q.ResultFilter = StoredLinkReplacesDisplayed;
             s.AddRegistredTool("GetStoredFiles");
             s.AddRegistredTool("GetStoredLinks");
             //  Only registered when the chat service allows it (ChatServiceParams.AiCanDeleteStored)
@@ -377,6 +449,50 @@ namespace SysWeaver.AI
 
         }
 
+        /// <summary>
+        /// A link stored (StoreLink) of a url that the answer displays takes the place of the url (the message shows the file once), and the
+        /// model is told so
+        /// </summary>
+        static String StoredLinkReplacesDisplayed(String name, BinaryData args, String ret, HttpServerRequest request)
+        {
+            if ((name != "StoreLink") || (request?.Properties[RequestAiToolContext] is not AiToolContext c))
+                return ret;
+            try
+            {
+                //  The arguments: { "request": { "Url": ... } }, the result: the link as a json string
+                using var d = System.Text.Json.JsonDocument.Parse(args.ToMemory());
+                String url = null;
+                foreach (var p in d.RootElement.EnumerateObject())
+                    if ((p.Value.ValueKind == System.Text.Json.JsonValueKind.Object) && p.Value.TryGetProperty("Url", out var u))
+                        url = u.GetString();
+                var link = System.Text.Json.JsonSerializer.Deserialize<String>(ret);
+                if (String.IsNullOrEmpty(url) || String.IsNullOrEmpty(link) || !c.ReplaceLink(url, link))
+                    return ret;
+                return ret + "\nThe answer displayed the url: the link took its place, don't display the link again.";
+            }
+            catch
+            {
+                return ret;
+            }
+        }
+
+
+        /// <summary>
+        /// Add the image generation tools of the service to a chat session (generate and edit images with the service's image models), none if
+        /// the service has no image models. They are expensive: the AI should use them only when nothing else makes the image.
+        /// </summary>
+        /// <param name="s"></param>
+        public virtual void AddTool_ImageGeneration(IAiChatSession s)
+        {
+        }
+
+        /// <summary>
+        /// Remove the image generation tools of the service from a chat session (ex: a chat whose image agent has them instead)
+        /// </summary>
+        /// <param name="s"></param>
+        public virtual void RemoveTool_ImageGeneration(IAiChatSession s)
+        {
+        }
 
         /// <summary>
         /// Add this tool to the chat session (if not included by default)

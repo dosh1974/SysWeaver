@@ -42,9 +42,6 @@ namespace SysWeaver.AI
         readonly ThinkingConfig Thinking;
         readonly ServiceTier? Tier;
 
-        /// <inheritdoc />
-        public override String SystemPrompt { get; set; }
-
         /// <summary>
         /// Create the generate content config for a request (tools, temperature, thinking, service tier and system prompt)
         /// </summary>

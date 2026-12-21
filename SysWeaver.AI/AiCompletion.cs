@@ -145,9 +145,31 @@ namespace SysWeaver.AI
         public String Model;
 
         /// <summary>
-        /// The system prompt (instructions), can be null
+        /// The system prompt (instructions), can be null: set it as written, it reads minimized (<see cref="AiTools.MinimizePrompt(string)"/>:
+        /// code, json, urls and identifiers are kept as they are), minimized once per change
         /// </summary>
-        public String SystemPrompt;
+        public String SystemPrompt
+        {
+            get
+            {
+                var v = InternalOptimizedSystemPrompt;
+                if (v != null || String.IsNullOrEmpty(InternalSystemPrompt))
+                    return v ?? InternalSystemPrompt;
+                v = AiTools.MinimizePrompt(InternalSystemPrompt);
+                InternalOptimizedSystemPrompt = v;
+                return v;
+            }
+            set
+            {
+                if (String.Equals(value, InternalSystemPrompt, StringComparison.Ordinal))
+                    return;
+                InternalSystemPrompt = value;
+                InternalOptimizedSystemPrompt = null;
+            }
+        }
+
+        String InternalSystemPrompt;
+        String InternalOptimizedSystemPrompt;
 
         /// <summary>
         /// The conversation

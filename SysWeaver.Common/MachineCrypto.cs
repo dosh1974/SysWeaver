@@ -11,6 +11,8 @@ namespace SysWeaver
     /// A random 256 bit key is created once per machine, sealed using <see cref="IPlatformTools.MachineSeal(ReadOnlySpan{byte})"/> and stored in the file
     /// "SysWeaver.MachineKey" in <see cref="IPlatformTools.DefaultKeyDir"/>, that only administrators can read or replace (see <see cref="SecureFile"/>, applied when the
     /// file is created or restored, and when an elevated process loads it). The key is unsealed once per process and cached.
+    /// A key sealed by the software fallback is moved to the TPM when a process that can use the TPM loads it (a TPM that was added or enabled later),
+    /// see <see cref="TryMoveToTpm"/>: the key stays the same, so encrypted data never needs to be re-encrypted.
     /// Data is encrypted using AES-256-GCM, format: [Version:1][Nonce:12][Tag:16][CipherText:N].
     /// </remarks>
     static class MachineCrypto
@@ -150,6 +152,109 @@ namespace SysWeaver
             }
         }
 
+        /// <summary>
+        /// The error of the last failed attempt to move the machine key to the TPM in this process, null if none (see <see cref="TryMoveToTpm"/>).
+        /// </summary>
+        internal static Exception LastMoveToTpmError { get; private set; }
+
+        /// <summary>
+        /// Move a machine key that is sealed by the software fallback to the TPM, if the TPM can be used now
+        /// (ex: a virtual TPM was added to a VM, or the TPM was enabled in the BIOS / UEFI after the key was created).
+        /// The key itself doesn't change, only the key file is re-sealed: nothing that was encrypted with the key needs to be re-encrypted.
+        /// The new key file is verified (unsealed and compared) before and after it replaces the old one; the old file is kept until then and put back on any failure.
+        /// Never throws, the key keeps working with the software fallback if anything fails (it's tried again the next time a process loads the key).
+        /// </summary>
+        /// <param name="tools">The platform tools</param>
+        /// <param name="file">The machine key file</param>
+        /// <param name="key">The unsealed key</param>
+        /// <param name="blob">The current (software sealed) content of the key file</param>
+        /// <returns>True if the key file is now sealed by the TPM</returns>
+        internal static bool TryMoveToTpm(IPlatformTools tools, String file, ReadOnlySpan<Byte> key, Byte[] blob)
+        {
+            String backup = null;
+            bool replaced = false;
+            try
+            {
+                if ((blob.Length < 1) || ((MachineSealMethod)blob[0] != MachineSealMethod.Software))
+                    return false;
+                if (!tools.GetMachineSealInfo().TpmUsable)
+                    return false;
+                var sealedKey = tools.MachineSeal(key);
+                //  MachineSeal falls back to software sealing if the TPM fails
+                if ((sealedKey.Length < 2) || ((MachineSealMethod)sealedKey[0] != MachineSealMethod.Tpm))
+                    throw new CryptographicException("The TPM couldn't seal the machine key");
+                if (!Verify(tools, sealedKey, key))
+                    throw new CryptographicException("The TPM sealed machine key doesn't unseal to the same key");
+                //  Another process may have moved it already
+                if (!File.ReadAllBytes(file).AsSpan().SequenceEqual(blob))
+                    return false;
+                backup = String.Concat(file, ".", Guid.NewGuid().ToString("N"), ".software");
+                AtomicFile.Replace(file, sealedKey, backup, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                replaced = true;
+                SecureFile.TryRestrictToAdministrators(backup);
+                SecureFile.TryRestrictToAdministrators(file);
+                if (!Verify(tools, File.ReadAllBytes(file), key))
+                    throw new CryptographicException("The new machine key file doesn't unseal to the same key");
+                //  Don't keep the software sealed copy, it's as weak as before
+                replaced = false;
+                LastMoveToTpmError = null;
+                try
+                {
+                    File.Delete(backup);
+                }
+                catch (Exception ex)
+                {
+                    LastMoveToTpmError = new IOException("The machine key was moved to the TPM, but the old key file \"" + backup + "\" couldn't be deleted: " + ex.Message, ex);
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                LastMoveToTpmError = ex;
+                if (replaced)
+                {
+                    //  Put the software sealed key file back
+                    try
+                    {
+                        AtomicFile.Replace(file, blob, null, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                        SecureFile.TryRestrictToAdministrators(file);
+                        File.Delete(backup);
+                    }
+                    catch
+                    {
+                        //  The backup file is kept
+                    }
+                }
+                else if (backup != null)
+                {
+                    //  The replace failed, remove the copy if the key file is still the original
+                    try
+                    {
+                        if (File.ReadAllBytes(file).AsSpan().SequenceEqual(blob))
+                            File.Delete(backup);
+                    }
+                    catch
+                    {
+                    }
+                }
+                return false;
+            }
+        }
+
+        static bool Verify(IPlatformTools tools, ReadOnlySpan<Byte> sealedKey, ReadOnlySpan<Byte> key)
+        {
+            var k = tools.MachineUnseal(sealedKey);
+            try
+            {
+                return (k != null) && k.AsSpan().SequenceEqual(key);
+            }
+            finally
+            {
+                if (k != null)
+                    CryptographicOperations.ZeroMemory(k);
+            }
+        }
+
         static Byte[] LoadOrCreate(out MachineSealMethod method)
         {
             var tools = PlatformTools.Current;
@@ -170,6 +275,9 @@ namespace SysWeaver
                     if (key?.Length != KeySize)
                         throw new CryptographicException("The machine key file \"" + file + "\" contains an invalid key");
                     method = (MachineSealMethod)blob[0];
+                    //  A TPM that was added or enabled after the key was created (Windows: only administrators and SYSTEM can replace the key file and create the TPM key)
+                    if ((method == MachineSealMethod.Software) && (!OperatingSystem.IsWindows() || Environment.IsPrivilegedProcess) && TryMoveToTpm(tools, file, key, blob))
+                        method = MachineSealMethod.Tpm;
                     return key;
                 }
                 //  Create a new key, write to a temp file and move in place (atomic, if another process wins the race we use that key instead)

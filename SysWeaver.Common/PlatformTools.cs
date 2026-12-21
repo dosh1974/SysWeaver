@@ -139,7 +139,8 @@ namespace SysWeaver
                 var fs = new System.IO.FileStream(file, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite);
                 var b = fs.ReadByte();
                 fs.Dispose();
-                l.Add("  Sealed by:      " + (b < 0 ? "invalid (empty file)" : ((MachineSealMethod)b).ToString()));
+                l.Add("  Sealed by:      " + (b < 0 ? "invalid (empty file)" : ((MachineSealMethod)b).ToString())
+                    + ((b == (int)MachineSealMethod.Software) && i.TpmUsable ? " (moved to the TPM the next time an administrator / root process loads the key, ex: when a service starts)" : ""));
             }
             catch (UnauthorizedAccessException)
             {

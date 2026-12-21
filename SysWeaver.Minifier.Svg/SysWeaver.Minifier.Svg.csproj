@@ -18,6 +18,17 @@
 
   <ItemGroup>
     <ProjectReference Include="..\SysWeaver.Common\SysWeaver.Common.csproj" />
+    <ProjectReference Include="..\SysWeaver.Compression\SysWeaver.Compression.csproj" />
+    <ProjectReference Include="..\SysWeaver.MicroServices\SysWeaver.MicroServices.csproj" />
   </ItemGroup>
+
+  <!-- The SvgPack decoder (srcWeb/svg) minified and brotli compressed into web/, embedded: served at svg/ by the static data service when SvgPackService is added -->
+  <Target Name="EmbedLocal" BeforeTargets="BeforeBuild" DependsOnTargets="EmbedLocalInputs" Inputs="$(EmbedLocalInputsFile)" Outputs="$(EmbedLocalStamp)">
+    <Exec Command="..\_tools\compress\Compress.exe -Methods br .\srcWeb\svg\* .\web\svg" />
+    <ItemGroup>
+      <EmbeddedResource Include="web\**\*.br" Visible="false" />
+    </ItemGroup>
+    <Touch Files="$(EmbedLocalStamp)" AlwaysCreate="true" />
+  </Target>
 
 </Project>

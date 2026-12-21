@@ -35,9 +35,6 @@ namespace SysWeaver.AI
         readonly ThinkingConfig Thinking;
         readonly ServiceTier? Tier;
 
-        /// <inheritdoc />
-        public override String SystemPrompt { get; set; }
-
         /// <summary>
         /// The conversation history (excluding the system prompt), sent on every request.
         /// </summary>
@@ -230,9 +227,13 @@ namespace SysWeaver.AI
                         await onUpdate(sb.ToString(), newL > 0 ? link.ToString() : null).ConfigureAwait(false);
                     }
                     onTools?.Invoke(null);
+                    //  User messages sent while the model works: a user content after the function responses
+                    foreach (var x in TakeInjectedMessages(sb.ToString(), link.ToString()))
+                        messages.Add(GoogleModels.CreateUserContent(AppendAttachmentUrls(x.Text, x.ExtraData), x.ExtraData, x.From));
                 },
                 sb, cancel, MapConversation).ConfigureAwait(false);
-            //  Remove tool call messages
+            //  Remove tool call messages (model contents with function calls and the user contents with the function responses),
+            //  user messages sent during the turn stay
             if (AutoRemoveToolCalls)
             {
                 int output = firstMessage;
@@ -240,9 +241,7 @@ namespace SysWeaver.AI
                 for (int i = firstMessage; i < ml; ++i)
                 {
                     var m = messages[i];
-                    if (m.Role != GoogleModels.RoleModel)
-                        continue;
-                    if (GoogleModels.HaveFunctionCalls(m))
+                    if (m.Role == GoogleModels.RoleModel ? GoogleModels.HaveFunctionCalls(m) : (m.Parts?.Any(x => x.FunctionResponse != null) ?? true))
                         continue;
                     messages[output] = m;
                     ++output;

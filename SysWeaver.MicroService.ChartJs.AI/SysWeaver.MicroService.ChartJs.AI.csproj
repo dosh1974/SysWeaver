@@ -1,0 +1,23 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<TargetFramework>net11.0</TargetFramework>
+		<GenerateDocumentationFile>True</GenerateDocumentationFile>
+		<RootNamespace>SysWeaver.MicroService</RootNamespace>
+		<NoWarn>1701;1702;1591</NoWarn>
+	</PropertyGroup>
+
+	<PropertyGroup>
+		<Features>runtime-async=on</Features>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\SysWeaver.AI\SysWeaver.AI.csproj" />
+		<ProjectReference Include="..\SysWeaver.MicroService.ChartJs\SysWeaver.MicroService.ChartJs.csproj" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<EmbeddedResource Include="Prompts\ChartAgent.md" LogicalName="SysWeaver.MicroService.Prompts.ChartAgent.md" />
+	</ItemGroup>
+
+</Project>

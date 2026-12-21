@@ -62,6 +62,12 @@ namespace SysWeaver.AI
         /// <returns>True if the property was found and removed</returns>
         bool TryRemoveProperty<T>(String key, out T value);
 
+        /// <summary>
+        /// The temporary file store of the call (the store of the AI chat and its agents, or of the MCP server): where a tool keeps the files it
+        /// makes, null if there is none (store the file with <see cref="AddMessageFile(String, ReadOnlyMemory{Byte}, String)"/> then).
+        /// </summary>
+        IAiFileStore FileStore => null;
+
     }
 
 

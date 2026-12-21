@@ -20,12 +20,24 @@ namespace SysWeaver.AI
         /// </summary>
         internal sealed class Entry
         {
-            public Entry(AiAgentTemplate template, Type type, Func<BaseAiAgent> create)
+            public Entry(AiAgentTemplate template, Type type, Func<BaseAiAgent> create, String where, AiAgentTemplateRegistry.Stats stats)
             {
                 Template = template;
                 Type = type;
                 Create = create;
+                Where = where;
+                Stats = stats;
             }
+
+            /// <summary>
+            /// Where the template was added: the name of the AI service, or "chat" for the template of a chat
+            /// </summary>
+            public readonly String Where;
+
+            /// <summary>
+            /// The statistics of the template in the process wide registry
+            /// </summary>
+            internal readonly AiAgentTemplateRegistry.Stats Stats;
 
             /// <summary>
             /// The template (a copy, never changed)
@@ -52,15 +64,37 @@ namespace SysWeaver.AI
         /// <param name="template">The template (copied)</param>
         /// <returns>False if a template with the same id exists</returns>
         /// <exception cref="ArgumentException">The template has no id</exception>
-        public bool Add<T>(AiAgentTemplate template) where T : BaseAiAgent, new()
+        /// <param name="where">The name of the AI service that the templates belong to, "chat" for the templates of a chat</param>
+        public bool Add<T>(AiAgentTemplate template, String where = ChatWhere) where T : BaseAiAgent, new()
         {
             ArgumentNullException.ThrowIfNull(template);
             if (String.IsNullOrWhiteSpace(template.Id))
                 throw new ArgumentException("An agent template must have an id", nameof(template));
             var t = template.Clone();
             t.Id = t.Id.Trim();
-            return Entries.TryAdd(t.Id, new Entry(t, typeof(T), () => new T()));
+            return Entries.TryAdd(t.Id, new Entry(t, typeof(T), () => new T(), where, AiAgentTemplateRegistry.Register(t, typeof(T), where)));
         }
+
+        /// <summary>
+        /// Add the template of a sub agent (<see cref="AiAgentTemplate.SubAgents"/>)
+        /// </summary>
+        /// <param name="sub">The sub agent</param>
+        /// <returns>False if a template with the same id exists</returns>
+        /// <exception cref="ArgumentException">The template has no id</exception>
+        public bool Add(AiSubAgent sub)
+        {
+            ArgumentNullException.ThrowIfNull(sub?.Template);
+            if (String.IsNullOrWhiteSpace(sub.Template.Id))
+                throw new ArgumentException("An agent template must have an id", nameof(sub));
+            var t = sub.Template.Clone();
+            t.Id = t.Id.Trim();
+            return Entries.TryAdd(t.Id, new Entry(t, sub.AgentType, sub.Create, ChatWhere, AiAgentTemplateRegistry.Register(t, sub.AgentType, ChatWhere)));
+        }
+
+        /// <summary>
+        /// The "where" of the templates of a chat
+        /// </summary>
+        public const String ChatWhere = "chat";
 
         /// <summary>
         /// Remove every template of an agent type
@@ -102,6 +136,112 @@ namespace SysWeaver.AI
         /// The templates, ordered by id
         /// </summary>
         public IEnumerable<Entry> All => Entries.Values.OrderBy(x => x.Template.Id, StringComparer.OrdinalIgnoreCase);
+    }
+
+
+    /// <summary>
+    /// Every agent template that has been registered in this process (service and chat templates, also removed ones), with counters.
+    /// Shown by the "AI agent templates" table (<see cref="AiModelsService.GetAgentTemplateTable"/>).
+    /// </summary>
+    internal static class AiAgentTemplateRegistry
+    {
+        /// <summary>
+        /// The statistics of one template (id, agent type and where)
+        /// </summary>
+        internal sealed class Stats
+        {
+            internal Stats(AiAgentTemplate template, Type type, String where, DateTime now)
+            {
+                Template = template;
+                Type = type;
+                Where = where;
+                FirstRegistered = now;
+                LastRegistered = now;
+            }
+
+            /// <summary>
+            /// The template of the last registration
+            /// </summary>
+            public volatile AiAgentTemplate Template;
+
+            /// <summary>
+            /// The agent type
+            /// </summary>
+            public readonly Type Type;
+
+            /// <summary>
+            /// The AI service name or "chat"
+            /// </summary>
+            public readonly String Where;
+
+            /// <summary>
+            /// When it was first registered (UTC)
+            /// </summary>
+            public readonly DateTime FirstRegistered;
+
+            /// <summary>
+            /// When it was last registered (UTC)
+            /// </summary>
+            public DateTime LastRegistered;
+
+            internal int RegistrationCount;
+            internal int CreatedCount;
+            internal int OpenCount;
+
+            /// <summary>
+            /// How many times the template was registered
+            /// </summary>
+            public int Registrations => Volatile.Read(ref RegistrationCount);
+
+            /// <summary>
+            /// How many agents were created from it
+            /// </summary>
+            public int Created => Volatile.Read(ref CreatedCount);
+
+            /// <summary>
+            /// How many of those agents are open now
+            /// </summary>
+            public int Open => Volatile.Read(ref OpenCount);
+
+            /// <summary>
+            /// An agent was created from the template (it is open until <see cref="Closed"/>)
+            /// </summary>
+            public void Opened()
+            {
+                Interlocked.Increment(ref CreatedCount);
+                Interlocked.Increment(ref OpenCount);
+            }
+
+            /// <summary>
+            /// An agent of the template was closed
+            /// </summary>
+            public void Closed()
+                => Interlocked.Decrement(ref OpenCount);
+        }
+
+        static readonly ConcurrentDictionary<(String Id, Type Type, String Where), Stats> All = new();
+
+        /// <summary>
+        /// Register a template
+        /// </summary>
+        /// <param name="template">The template</param>
+        /// <param name="type">The agent type</param>
+        /// <param name="where">The AI service name or "chat"</param>
+        /// <returns>The statistics of the template</returns>
+        public static Stats Register(AiAgentTemplate template, Type type, String where)
+        {
+            var now = DateTime.UtcNow;
+            var s = All.GetOrAdd((template.Id.ToLowerInvariant(), type, where ?? ""), k => new Stats(template, type, where ?? "", now));
+            s.Template = template;
+            s.LastRegistered = now;
+            Interlocked.Increment(ref s.RegistrationCount);
+            return s;
+        }
+
+        /// <summary>
+        /// All registered templates
+        /// </summary>
+        public static IEnumerable<Stats> Items => All.Values;
     }
 
 
@@ -204,8 +344,7 @@ namespace SysWeaver.AI
         /// <param name="session">The agent's chat session</param>
         /// <param name="owner">The agents of the chat that created the agent</param>
         /// <param name="request">The request that created the agent (the user, site and http session that the agent runs as)</param>
-        /// <param name="storage">The user storage, null if none (files of a query)</param>
-        public AiAgentInstance(String id, String chatId, AiAgentTemplate template, AiAgentOptions options, AiServiceBase service, AiChatSessionBase session, AiAgentList owner, HttpServerRequest request, IUserStorageService storage)
+        public AiAgentInstance(String id, String chatId, AiAgentTemplate template, AiAgentOptions options, AiServiceBase service, AiChatSessionBase session, AiAgentList owner, HttpServerRequest request)
         {
             Id = id;
             ChatId = chatId;
@@ -216,7 +355,6 @@ namespace SysWeaver.AI
             Owner = owner;
             User = request.Session;
             Detach = ManualHttpServerRequest.Detacher(request);
-            Storage = storage;
             OnUserClose = s => Owner.Close(this);
         }
 
@@ -230,13 +368,27 @@ namespace SysWeaver.AI
         readonly AiAgentList Owner;
         readonly HttpSession User;
         readonly Func<ManualHttpServerRequest> Detach;
-        readonly IUserStorageService Storage;
         readonly Action<HttpSession> OnUserClose;
 
         /// <summary>
         /// The agent object, null until it is initialized
         /// </summary>
         public BaseAiAgent Agent;
+
+        /// <summary>
+        /// The statistics of the template that the agent was created from (counted as open until the agent is closed), null if none
+        /// </summary>
+        internal AiAgentTemplateRegistry.Stats Stats
+        {
+            get => TemplateStats;
+            set
+            {
+                TemplateStats = value;
+                value?.Opened();
+            }
+        }
+
+        AiAgentTemplateRegistry.Stats TemplateStats;
 
         readonly Object Lock = new Object();
         bool Closed;
@@ -286,6 +438,7 @@ namespace SysWeaver.AI
                 Closed = true;
                 Ready = null;
             }
+            TemplateStats?.Closed();
             User.OnClose -= OnUserClose;
             var s = Session;
             s.CancelTurn();
@@ -381,7 +534,7 @@ namespace SysWeaver.AI
         /// </summary>
         /// <param name="query">The query</param>
         /// <returns>null if started, else the reason why it couldn't start</returns>
-        public async Task<String> Start(AiAgentQuery query)
+        public String Start(AiAgentQuery query)
         {
             lock (Lock)
             {
@@ -392,19 +545,21 @@ namespace SysWeaver.AI
                 if (Ready != null)
                     return "The agent " + Id.ToQuoted() + " has a response that wasn't read: get it (GetAgentResponse) before querying it again";
             }
-            //  The files are stored before the query starts: a failure is reported to the caller
-            var data = await GetFileUrls(query.Files).ConfigureAwait(false);
             var text = query.Query?.Trim() ?? "";
             if (text.Length <= 0)
                 return "The query is empty";
             //  (a chat treats a message that starts with "/" as a command and one that starts with "-" as a message without a response)
             if ((text[0] == '/') || (text[0] == '-'))
                 text = "\\" + text;
+            //  The files go by url only: the agent reads or looks at one with its tools when it needs to (an image in the message would be sent
+            //  again with every request of the agent)
+            var urls = query.Files?.Where(x => !String.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).Distinct(StringComparer.Ordinal).ToArray();
+            if (urls?.Length > 0)
+                text = String.Concat(text, "\n\nFiles:\n- ", String.Join("\n- ", urls));
             var body = new ChatMessageBody
             {
                 Text = text,
                 Format = ChatMessageFormats.MarkDown,
-                Data = data,
             };
             lock (Lock)
             {
@@ -412,6 +567,10 @@ namespace SysWeaver.AI
                     return "The agent " + Id.ToQuoted() + " is closed";
                 if (((Running != null) && (!Running.IsCompleted)) || (Ready != null))
                     return "The agent " + Id.ToQuoted() + " is busy with a query: wait for its response (GetAgentResponse) before querying it again";
+                //  The debug information of the agent's answer, shown under the call that queried it
+                var debug = new AiDebugMessage();
+                Session.NextTurnDebug = debug;
+                AiCallInstance.RecordAgentQuery(new AiDebugAgentQuery(Agent?.GetType().Name ?? Template.Id, Id, debug));
                 Running = Task.Run(() => Run(body));
                 ++Queries;
             }
@@ -456,31 +615,6 @@ namespace SysWeaver.AI
             };
         }
 
-        async Task<String> GetFileUrls(MemoryFile[] files)
-        {
-            if ((files == null) || (files.Length <= 0))
-                return null;
-            var urls = new List<String>(files.Length);
-            foreach (var f in files)
-            {
-                if (f == null)
-                    continue;
-                if ((f.Data == null) && (f.Mime == null))
-                {
-                    if (!String.IsNullOrWhiteSpace(f.Name))
-                        urls.Add(f.Name.Trim());
-                    continue;
-                }
-                var st = Storage;
-                if (st == null)
-                    throw new Exception("Files can only be given to an agent by url (there is no user storage for the file content)");
-                using var r = CreateRequest();
-                var name = String.IsNullOrWhiteSpace(f.Name) ? "File" : f.Name.Trim();
-                urls.Add("../" + await st.StorePrivateFile(r, name, f.Data ?? []).ConfigureAwait(false));
-            }
-            return urls.Count <= 0 ? null : String.Join(';', urls);
-        }
-
         async Task<AiAgentResponse> Run(ChatMessageBody body)
         {
             var s = Session;
@@ -509,7 +643,8 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
-        /// The answer of the agent to the last query: the last AI message after it (the message that the chat shows)
+        /// The answer of the agent to the last query: the last AI message after it (the message that the chat shows), minimized when the template
+        /// says so (<see cref="AiAgentTemplate.MinimizeResponse"/>)
         /// </summary>
         AiAgentResponse GetAnswer(long before)
         {
@@ -538,13 +673,11 @@ namespace SysWeaver.AI
                     AgentId = Id,
                     Response = "The agent gave no answer (its chat was cleared or closed)",
                 };
-            var files = answer.Data?.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
-                .Select(x => new MemoryFile { Name = x })
-                .ToArray();
+            var files = answer.Data?.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
             return new AiAgentResponse
             {
                 AgentId = Id,
-                Response = answer.Text,
+                Response = Template.MinimizeResponse ? AiTools.MinimizePrompt(answer.Text) : answer.Text,
                 Files = (files?.Length ?? 0) > 0 ? files : null,
             };
         }

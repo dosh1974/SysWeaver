@@ -99,6 +99,13 @@ namespace SysWeaver.MicroService
         public int ValueLabel;
 
         /// <summary>
+        /// True if the chart has a design of its own (colors, line widths, points, bar shapes, grid, shadow): the chart page draws it as it is,
+        /// instead of the theme's colors and look (the user can still pick another color scheme in the chart's menu)
+        /// </summary>
+        [AiOptional]
+        public bool? KeepDesign;
+
+        /// <summary>
         /// True to disable ability to order the data
         /// </summary>
         [AiIgnore]

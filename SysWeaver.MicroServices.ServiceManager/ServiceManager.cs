@@ -440,6 +440,7 @@ namespace SysWeaver.MicroService
                 AddMessageHandler(instance as MessageHandler);
                 AddHavePerfMonitor(instance as IPerfMonitored);
                 AddHaveStats(instance as IHaveStats);
+                AddTextFormats(instance);
                 AddPlugins(instance);
             }
             AddMessage(MessageLevels.Info, $"{Tag} Registered instance of type {ServiceName(instance, info)}");
@@ -887,6 +888,7 @@ namespace SysWeaver.MicroService
             RemoveHaveStats(instance as IHaveStats);
             RemoveHavePerfMonitor(instance as IPerfMonitored);
             RemoveMessageHandler(instance as MessageHandler);
+            RemoveTextFormats(instance);
 
             var t = instance as IServiceMessageListener;
             if (t != null)

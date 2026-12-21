@@ -1,5 +1,6 @@
 ﻿using Svg;
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -19,7 +20,7 @@ namespace SysWeaver.Minifier
     /// <summary>
     /// Svg minifier / optimizer (XDocument based), see <see cref="Optimize"/>
     /// </summary>
-    public static class SvgMinifier
+    public static partial class SvgMinifier
     {
         /// <summary>
         /// The output version, change it when the output of <see cref="Optimize"/> changes (it's the first character of <see cref="SvgMinifierParams.CacheKey"/>,
@@ -185,7 +186,15 @@ namespace SysWeaver.Minifier
             }
 
             String text;
-            if (stripRoot)
+            if ((!stripRoot) && opt.RemoveDocType && opt.RemoveWhiteSpaces)
+            {
+                //  The same output as below (the xml declaration isn't written instead of removed), written to a pooled buffer
+                using var tw = new PooledCharWriter(svgText.Length + 16);
+                using (var w = XmlWriter.Create(tw, CompactSaveSettings))
+                    xdoc.Save(w);
+                text = tw.ToString(opt.TrimTagClose);
+            }
+            else if (stripRoot)
             {
                 text = String.Concat(xdoc.Root.Elements().Select(cc =>
                 {
@@ -195,14 +204,33 @@ namespace SysWeaver.Minifier
                     t = t.Substring(t.FastIndexOf("?>") + 2);
                     return t;
                 }));
+                text = FinishSaved(text, opt);
             }
             else
             {
                 using var tw = new Utf8StringWriter();
                 xdoc.Save(tw, SaveOptions.OmitDuplicateNamespaces | (opt.RemoveWhiteSpaces ? SaveOptions.DisableFormatting : SaveOptions.None));
-                text = tw.ToString();
+                text = FinishSaved(tw.ToString(), opt);
             }
+            return text;
+        }
 
+        /// <summary>
+        /// The settings of <see cref="XDocument.Save(TextWriter, SaveOptions)"/> with <see cref="SaveOptions.OmitDuplicateNamespaces"/> and
+        /// <see cref="SaveOptions.DisableFormatting"/>, without the xml declaration
+        /// </summary>
+        static readonly XmlWriterSettings CompactSaveSettings = new XmlWriterSettings
+        {
+            Indent = false,
+            NamespaceHandling = NamespaceHandling.OmitDuplicates,
+            OmitXmlDeclaration = true,
+        };
+
+        /// <summary>
+        /// Remove the xml declaration (or the text before it) and the spaces before "/>" of a saved document, according to the options
+        /// </summary>
+        static String FinishSaved(String text, SvgMinifierParams opt)
+        {
             int pos = -1;
             if (opt.RemoveDocType)
             {
@@ -912,64 +940,46 @@ namespace SysWeaver.Minifier
                 return false;
             var opt = c.Opt;
             var xSvg = c.Svg;
+            var tryAll = opt.TryRemoveAttributes;
             bool changed = false;
-            //  Rendered when the first attribute is tested (most documents have none)
-            Bitmap refImage = null;
-            bool refFailed = false;
-            bool tryRemove(XElement element, String name)
+            //  The reference is rendered when the first attribute is tested (most documents have none)
+            using var remover = new RuleRemover(c.Doc, tryAll);
+            //  Repeat until nothing more is removed, a removal can make another attribute removable (ex: a removed size hides an element,
+            //  a removed fill-rule adds coverage that hides the change of another element)
+            for (; ; )
             {
-                //  The document can't be rendered: nothing can be verified (don't render it again for every attribute)
-                if (refFailed)
-                    return false;
-                if (element.Attribute(name) == null)
-                    return false;
-                if (refImage == null)
+                bool removed = false;
+                remover.RenderedRemoval = false;
+                foreach (var element in c.Doc.Root.DescendantsAndSelf())
                 {
-                    refImage = GetValidationRef(element.Document);
-                    if (refImage == null)
+                    if (!DecimalLimits.ContainsKey(element.Name.LocalName))
+                        continue;
+                    if (element == xSvg)
+                        continue;
+                    if (tryAll)
                     {
-                        refFailed = true;
-                        return false;
+                        var attr = element.Attributes();
+                        foreach (var at in attr.Select(x => x.Name.LocalName).ToList())
+                            removed |= remover.TryRemove(element, at);
                     }
-                }
-                return TryRemoveAttribute(ref refImage, element, name);
-            }
-            try
-            {
-                //  Repeat until nothing more is removed, a removal can make another attribute removable (ex: a removed size hides an element,
-                //  a removed fill-rule adds coverage that hides the change of another element)
-                for (; ; )
-                {
-                    bool removed = false;
-                    foreach (var element in c.Doc.Root.DescendantsAndSelf())
+                    else
                     {
-                        if (!DecimalLimits.ContainsKey(element.Name.LocalName))
-                            continue;
-                        if (element == xSvg)
-                            continue;
-                        if (opt.TryRemoveAttributes)
-                        {
-                            var attr = element.Attributes();
-                            foreach (var at in attr.Select(x => x.Name.LocalName).ToList())
-                                removed |= tryRemove(element, at);
-                        }
-                        else
-                        {
-                            if (opt.RemoveClipRule)
-                                removed |= tryRemove(element, "clip-rule");
-                            if (opt.RemoveFillRule)
-                                removed |= tryRemove(element, "fill-rule");
-                        }
+                        if (opt.RemoveClipRule)
+                            removed |= remover.TryRemove(element, "clip-rule");
+                        if (opt.RemoveFillRule)
+                            removed |= remover.TryRemove(element, "fill-rule");
                     }
-                    if (!removed)
-                        break;
-                    changed = true;
+                    //  The document can't be rendered: nothing can be verified
+                    if (remover.Failed)
+                        return changed;
                 }
-            }
-            finally
-            {
-                if (refImage != null)
-                    refImage.Dispose();
+                if (!removed)
+                    break;
+                changed = true;
+                //  Only proven removals (they don't change any pixel, also not together with any other clip-rule / fill-rule removal):
+                //  testing the kept attributes again gives the same results
+                if ((!tryAll) && (!remover.RenderedRemoval))
+                    break;
             }
             return changed;
         }
@@ -1120,6 +1130,100 @@ namespace SysWeaver.Minifier
             }
 
             public override Encoding Encoding => Encoding.UTF8;
+        }
+
+        /// <summary>
+        /// A text writer that writes to a pooled char buffer and reports UTF-8 as its encoding (like <see cref="Utf8StringWriter"/>)
+        /// </summary>
+        sealed class PooledCharWriter : TextWriter
+        {
+            public PooledCharWriter(int capacity) : base(CultureInfo.InvariantCulture)
+            {
+                Buffer = System.Buffers.ArrayPool<Char>.Shared.Rent(Math.Max(capacity, 256));
+            }
+
+            Char[] Buffer;
+            int Length;
+
+            public override Encoding Encoding => Encoding.UTF8;
+
+            Span<Char> Grow(int count)
+            {
+                var b = Buffer;
+                var l = Length;
+                var n = l + count;
+                if (n > b.Length)
+                {
+                    var nb = System.Buffers.ArrayPool<Char>.Shared.Rent(Math.Max(n, b.Length * 2));
+                    b.AsSpan(0, l).CopyTo(nb);
+                    System.Buffers.ArrayPool<Char>.Shared.Return(b);
+                    Buffer = b = nb;
+                }
+                Length = n;
+                return b.AsSpan(l, count);
+            }
+
+            public override void Write(Char value) => Grow(1)[0] = value;
+
+            public override void Write(Char[] buffer, int index, int count) => buffer.AsSpan(index, count).CopyTo(Grow(count));
+
+            public override void Write(ReadOnlySpan<Char> buffer) => buffer.CopyTo(Grow(buffer.Length));
+
+            public override void Write(String value)
+            {
+                if (value != null)
+                    value.AsSpan().CopyTo(Grow(value.Length));
+            }
+
+            /// <summary>
+            /// The text, optionally with every " /&gt;" replaced by "/&gt;" (like <see cref="String.Replace(String, String)"/>: non overlapping, left to right)
+            /// </summary>
+            public String ToString(bool trimTagClose)
+            {
+                var text = Buffer.AsSpan(0, Length);
+                if (!trimTagClose)
+                    return new String(text);
+                const String pattern = " />";
+                int count = 0;
+                var s = text;
+                for (; ; )
+                {
+                    var i = s.IndexOf(pattern, StringComparison.Ordinal);
+                    if (i < 0)
+                        break;
+                    ++count;
+                    s = s.Slice(i + 3);
+                }
+                if (count == 0)
+                    return new String(text);
+                return String.Create(text.Length - count, this, static (dest, w) =>
+                {
+                    var t = w.Buffer.AsSpan(0, w.Length);
+                    for (; ; )
+                    {
+                        var i = t.IndexOf(pattern, StringComparison.Ordinal);
+                        if (i < 0)
+                            break;
+                        t.Slice(0, i).CopyTo(dest);
+                        dest[i] = '/';
+                        dest[i + 1] = '>';
+                        dest = dest.Slice(i + 2);
+                        t = t.Slice(i + 3);
+                    }
+                    t.CopyTo(dest);
+                });
+            }
+
+            public override String ToString() => ToString(false);
+
+            protected override void Dispose(bool disposing)
+            {
+                var b = Buffer;
+                Buffer = null;
+                if (b != null)
+                    System.Buffers.ArrayPool<Char>.Shared.Return(b);
+                base.Dispose(disposing);
+            }
         }
 
 
@@ -1801,22 +1905,6 @@ namespace SysWeaver.Minifier
             }
         }
 
-        static bool IsSame(Bitmap bitmap, XDocument doc)
-        {
-            if (bitmap == null)
-                return false;
-            try
-            {
-                using (var d = GetValidationRef(doc))
-                    return AreEqual(bitmap, d);
-            }
-            catch
-            {
-            }
-            return false;
-        }
-
-
         /// <summary>
         /// Compare the rendering of the document with the reference image (if any), throws an <see cref="InvalidOperationException"/> if it differs or if the document can't be rendered.
         /// Files are only written if <see cref="SvgMinifierParams.ErrorDir"/> is set (svg-cov-35).
@@ -1863,65 +1951,6 @@ namespace SysWeaver.Minifier
             }
             throw new InvalidOperationException(sb.ToString());
         }
-
-        static bool TryRemoveAttribute(ref Bitmap refImage, XElement element, String attribName)
-        {
-            var attr = element.Attribute(attribName);
-            if (attr == null)
-                return false;
-            var xname = attr.Name;
-            var prev = attr.Value;
-            if (refImage == null)
-            {
-                refImage = GetValidationRef(element.Document);
-                //refImage.Save(@"D:\Temp\SvgOut\a.png");
-            }
-            attr.Remove();
-            if (IsSame(refImage, element.Document))
-                return true;
-            element.SetAttributeValue(xname, prev);
-            /*            using (var img = doc.Draw(w, h))
-                            img.Save(@"D:\Temp\SvgOut\c.png");*/
-            return false;
-        }
-
-
-        static bool TryRemoveElement(ref Bitmap refImage, XElement element)
-        {
-            if (refImage == null)
-            {
-                refImage = GetValidationRef(element.Document);
-                //refImage.Save(@"D:\Temp\SvgOut\a.png");
-            }
-            var an = XName.Get("visibility");
-            var vis = element.Attribute(an);
-            var old = vis?.Value;
-            if (old == "hidden")
-            {
-                element.Remove();
-                return true;
-            }
-            element.SetAttributeValue(an, "hidden");
-            if (IsSame(refImage, element.Document))
-            {
-                element.Remove();
-                return true;
-            }
-            if (vis != null)
-            {
-                element.SetAttributeValue(an, old);
-            }
-            else
-            {
-                element.Attribute(an).Remove();
-            }
-            return false;
-        }
-
-        static readonly HashSet<String> DoNotRemove = new HashSet<string>
-        {
-            "svg",
-        };
 
         static readonly HashSet<String> ColorAttributes = new HashSet<string>
         {
@@ -2000,7 +2029,6 @@ namespace SysWeaver.Minifier
         }
 
 
-        static readonly HashSet<Char> NumbersAndDecimalPoint = new HashSet<char>("0123456789.");
 
         /// <summary>
         /// Round all numbers in the value that have a decimal point or an exponent to at most maxDecimals decimals (banker's rounding).
@@ -2166,20 +2194,67 @@ namespace SysWeaver.Minifier
             return b.ToString();
         }
 
-        static int SkipSpaces(String value, int start)
+        /// <summary>
+        /// True for '0' - '9' and '.'
+        /// </summary>
+        static bool IsNumberOrDot(Char c) => ((uint)(c - '0') <= 9) || (c == '.');
+
+        /// <summary>
+        /// Chars of path data that are never a command letter (an 'e' or 'E' is an exponent)
+        /// </summary>
+        static readonly SearchValues<Char> NotCommands = SearchValues.Create("0123456789.-+ ,eE");
+
+        /// <summary>
+        /// A char buffer from the shared array pool, for the text transforms below (that write at most as many chars as they read)
+        /// </summary>
+        ref struct TextBuffers
         {
-            var vl = value.Length;
-            for (; ; )
+            /// <summary>
+            /// Two buffers of the size (the result of one transform is the input of the next)
+            /// </summary>
+            public TextBuffers(int size)
             {
-                if (start >= vl)
-                    return vl;
-                if (value[start] != ' ')
-                    return start;
-                ++start;
+                Array = System.Buffers.ArrayPool<Char>.Shared.Rent(size << 1);
+                Size = size;
+            }
+
+            Char[] Array;
+            readonly int Size;
+            int Next;
+
+            /// <summary>
+            /// The buffer that doesn't hold the current text (the buffers are used in turns)
+            /// </summary>
+            public Span<Char> Get()
+            {
+                var s = Next;
+                Next = Size - s;
+                return Array.AsSpan(s, Size);
+            }
+
+            public void Dispose()
+            {
+                var a = Array;
+                Array = null;
+                if (a != null)
+                    System.Buffers.ArrayPool<Char>.Shared.Return(a);
             }
         }
 
-        static int SkipNumber(String value, int start)
+        /// <summary>
+        /// The text (the value itself if they are equal)
+        /// </summary>
+        static String TextOrValue(ReadOnlySpan<Char> text, String value) => text.SequenceEqual(value) ? value : new String(text);
+
+        static int SkipSpaces(ReadOnlySpan<Char> value, int start)
+        {
+            var vl = value.Length;
+            while ((start < vl) && (value[start] == ' '))
+                ++start;
+            return start;
+        }
+
+        static int SkipNumber(ReadOnlySpan<Char> value, int start)
         {
             var vl = value.Length;
             if (start >= vl)
@@ -2222,20 +2297,36 @@ namespace SysWeaver.Minifier
             }
         }
 
+        /// <summary>
+        /// Remove the space after the large-arc-flag and the sweep-flag of all arcs (written without separators, "a5 5 0 0 1 10 10" =&gt; "a5 5 0 0110 10").
+        /// The value has no repeated spaces.
+        /// </summary>
         static String OptimizePathArcs(String value)
         {
+            using var buffers = new TextBuffers(value.Length);
+            var dest = buffers.Get();
+            var l = OptimizePathArcs(value, dest);
+            return l < 0 ? value : TextOrValue(dest.Slice(0, l), value);
+        }
+
+        /// <summary>
+        /// <see cref="OptimizePathArcs(String)"/>
+        /// </summary>
+        /// <returns>The number of chars written to dest, -1 if nothing changed (nothing written)</returns>
+        static int OptimizePathArcs(ReadOnlySpan<Char> value, Span<Char> dest)
+        {
             var vl = value.Length;
-            var b = new StringBuilder(vl);
             int i = 0;
             int last = 0;
+            int d = 0;
             for (; ; )
             {
                 if (i >= vl)
                     break;
-                i = value.IndexOf("a", i, StringComparison.OrdinalIgnoreCase);
-                if (i < 0)
+                var f = value.Slice(i).IndexOfAny('a', 'A');
+                if (f < 0)
                     break;
-                ++i;
+                i += f + 1;
                 for (; ; )
                 {
                     //  Skip rx
@@ -2254,7 +2345,8 @@ namespace SysWeaver.Minifier
                     //  If large-arc-flag end with a space, remove it
                     if (value[i] == ' ')
                     {
-                        b.Append(value, last, i - last);
+                        value.Slice(last, i - last).CopyTo(dest.Slice(d));
+                        d += i - last;
                         ++i;
                         last = i;
                     }
@@ -2264,7 +2356,8 @@ namespace SysWeaver.Minifier
                         break;
                     if (value[i] == ' ')
                     {
-                        b.Append(value, last, i - last);
+                        value.Slice(last, i - last).CopyTo(dest.Slice(d));
+                        d += i - last;
                         ++i;
                         last = i;
                     }
@@ -2282,177 +2375,168 @@ namespace SysWeaver.Minifier
                     if (c == ' ')
                         ++i;
                 }
-                if (i < 0)
-                    break;
             }
             if (last == 0)
-                return value;
-            b.Append(value, last, vl - last);
-            return b.ToString();
+                return -1;
+            value.Slice(last).CopyTo(dest.Slice(d));
+            return d + vl - last;
         }
 
-        static int IndexOf(String value, int startIndex, Func<Char, int, bool> isFound)
+        /// <summary>
+        /// Remove leading zeros that are followed by a digit or a '.' (and not preceded by a digit or a '.', "00.5" =&gt; ".5", "007" =&gt; "7"),
+        /// if isArc is true not in the arguments of arc commands (their flags can be "0" followed by a number)
+        /// </summary>
+        /// <returns>The number of chars written to dest, -1 if nothing changed (nothing written)</returns>
+        static int TrimDoubleZeros(ReadOnlySpan<Char> value, bool isArc, Span<Char> dest)
         {
             var vl = value.Length;
-            for (int i = startIndex; i < vl; ++i)
-            {
-                if (isFound(value[i], i))
-                    return i;
-            }
-            return -1;
-        }
-
-        static readonly HashSet<Char> AllowedJoins = new HashSet<char>("aAlL");
-
-        static String JoinPathCommands(String value)
-        {
-            var vl = value.Length;
-            Char[] str = null;
-            int i = 0;
-            for (; ; )
-            {
-                i = IndexOf(value, i, (c, p) => Char.IsLetter(c));
-                if (i < 0)
-                    break;
-                var start = i;
-                Char cmd = value[i];
-                ++i;
-                if (!AllowedJoins.Contains(cmd))
-                    continue;
-                for (; ; )
-                {
-                    i = IndexOf(value, i, (c, p) => Char.IsLetter(c));
-                    if (i < 0)
-                        break;
-                    var nextCmd = value[i];
-                    if (nextCmd != cmd)
-                        break;
-                    var join = value.Substring(start);
-                    if (str == null)
-                        str = value.ToCharArray();
-                    str[i] = ' ';
-                    ++i;
-                }
-                if (i < 0)
-                    break;
-            }
-            if (str == null)
-                return value;
-            return new string(str);
-        }
-
-        static String TrimDoubleZeros(String value, bool isArc)
-        {
-            var vl = value.Length;
-            var b = new StringBuilder(vl);
             int i = 0;
             int last = 0;
-            var nums = NumbersAndDecimalPoint;
+            int d = 0;
+            //  The index of the char after the last removed zero
             int ok = -1;
+            //  isArc: the last command letter (not an exponent) before scanned, and the number of chars it was searched in
+            Char cmd = '0';
+            int scanned = 0;
             for (; ; )
             {
-                i = value.IndexOf('0', i);
-                if (i < 0)
+                var f = value.Slice(i).IndexOf('0');
+                if (f < 0)
                     break;
-                ++i;
+                i += f + 1;
                 if (i >= vl)
+                    break;
+                if (!IsNumberOrDot(value[i]))
                     continue;
-                if (!nums.Contains(value[i]))
-                    continue;
-                if ((i > 1) && (i != ok) && nums.Contains(value[i - 2]))
+                if ((i > 1) && (i != ok) && IsNumberOrDot(value[i - 2]))
                     continue;
                 if (isArc)
                 {
-                    char cmd = '0';
-                    var o = i - 1;
-                    while (o > 0)
+                    //  The command of the zero: the last letter before it
+                    var e = i - 1;
+                    while (scanned < e)
                     {
-                        --o;
-                        cmd = value[o];
-                        //  'e' / 'E' is an exponent, not a command
-                        if (char.IsLetter(cmd) && ((cmd | 0x20) != 'e'))
+                        var cf = value.Slice(scanned, e - scanned).IndexOfAnyExcept(NotCommands);
+                        if (cf < 0)
+                        {
+                            scanned = e;
                             break;
+                        }
+                        scanned += cf;
+                        var c = value[scanned];
+                        if (Char.IsLetter(c) && ((c | 0x20) != 'e'))
+                            cmd = c;
+                        ++scanned;
                     }
                     if ((cmd == 'a') || (cmd == 'A'))
                         continue;
                 }
                 ok = i + 1;
-                b.Append(value, last, i - 1 - last);
+                var cl = i - 1 - last;
+                value.Slice(last, cl).CopyTo(dest.Slice(d));
+                d += cl;
                 last = i;
             }
             if (last == 0)
-                return value;
-            b.Append(value, last, vl - last);
-            return b.ToString();
+                return -1;
+            value.Slice(last).CopyTo(dest.Slice(d));
+            return d + vl - last;
         }
 
-
-        static String TrimLeadingZeros(String value, bool isArc)
+        /// <summary>
+        /// Remove the zero before a '.' if it isn't preceded by a digit ("0.5" =&gt; ".5", "1 0.5" =&gt; "1 .5"), and a space before it
+        /// if the space isn't preceded by a digit (and isn't one of the first two chars, "a 0.5" =&gt; "a .5", "aa 0.5" =&gt; "aa.5")
+        /// </summary>
+        /// <returns>The number of chars written to dest, -1 if nothing changed (nothing written)</returns>
+        static int TrimZeroBeforeDot(ReadOnlySpan<Char> value, Span<Char> dest)
         {
-            value = TrimDoubleZeros(value, isArc);
             var vl = value.Length;
-            var b = new StringBuilder(vl);
             int i = 0;
             int last = 0;
+            int d = 0;
             for (; ; )
             {
-                i = value.IndexOf('.', i);
-                if (i < 0)
+                //  i is the index after the '.'
+                var f = value.Slice(i).IndexOf("0.");
+                if (f < 0)
                     break;
-                ++i;
-                if (i < 2)
-                    continue;
-                if (value[i - 2] != '0')
-                    continue;
-                bool canRemove = i < 3 || (!Char.IsDigit(value[i - 3]));
-                if (!canRemove)
+                i += f + 2;
+                if ((i >= 3) && Char.IsDigit(value[i - 3]))
                     continue;
                 int r = 2;
-                if (i > 4)
-                {
-                    if (value[i - 3] == ' ')
-                        if (!Char.IsDigit(value[i - 4]))
-                            ++r;
-                }
-                b.Append(value, last, i - r - last);
+                if ((i > 4) && (value[i - 3] == ' ') && (!Char.IsDigit(value[i - 4])))
+                    ++r;
+                var cl = i - r - last;
+                value.Slice(last, cl).CopyTo(dest.Slice(d));
+                d += cl;
                 last = i - 1;
             }
             if (last == 0)
-                return NegZeroToZero(value);
-            b.Append(value, last, vl - last);
-            return NegZeroToZero(b.ToString());
+                return -1;
+            value.Slice(last).CopyTo(dest.Slice(d));
+            return d + vl - last;
         }
 
-        static String NegZeroToZero(String value)
+        /// <summary>
+        /// Remove the '-' of "-0" (not "-0.", and not if the '-' follows a digit or a '.')
+        /// </summary>
+        /// <returns>The number of chars written to dest, -1 if nothing changed (nothing written)</returns>
+        static int NegZeroToZero(ReadOnlySpan<Char> value, Span<Char> dest)
         {
             var vl = value.Length;
-            var b = new StringBuilder(vl);
             int i = 0;
             int last = 0;
+            int d = 0;
             for (; ; )
             {
-                i = value.IndexOf('-', i);
-                if (i < 0)
+                //  i is the index after the "-0"
+                var f = value.Slice(i).IndexOf("-0");
+                if (f < 0)
                     break;
-                ++i;
-                if (i >= vl)
-                    break;
-                if (value[i] != '0')
-                    continue;
-                ++i;
+                i += f + 2;
                 if ((i < vl) && (value[i] == '.'))
                     continue;
-                if ((i > 2) && NumbersAndDecimalPoint.Contains(value[i - 3]))
+                if ((i > 2) && IsNumberOrDot(value[i - 3]))
                     continue;
-                b.Append(value, last, i - 2 - last);
+                var cl = i - 2 - last;
+                value.Slice(last, cl).CopyTo(dest.Slice(d));
+                d += cl;
                 --i;
                 last = i;
             }
             if (last == 0)
-                return value;
-            b.Append(value, last, vl - last);
-            return b.ToString();
+                return -1;
+            value.Slice(last).CopyTo(dest.Slice(d));
+            return d + vl - last;
+        }
 
+        static String TrimLeadingZeros(String value, bool isArc)
+        {
+            ReadOnlySpan<Char> text = value;
+            using var buffers = new TextBuffers(value.Length);
+            bool changed = false;
+            var dest = buffers.Get();
+            var l = TrimDoubleZeros(text, isArc, dest);
+            if (l >= 0)
+            {
+                text = dest.Slice(0, l);
+                changed = true;
+                dest = buffers.Get();
+            }
+            l = TrimZeroBeforeDot(text, dest);
+            if (l >= 0)
+            {
+                text = dest.Slice(0, l);
+                changed = true;
+                dest = buffers.Get();
+            }
+            l = NegZeroToZero(text, dest);
+            if (l >= 0)
+            {
+                text = dest.Slice(0, l);
+                changed = true;
+            }
+            return changed ? TextOrValue(text, value) : value;
         }
 
 
@@ -2506,110 +2590,139 @@ namespace SysWeaver.Minifier
         static String TrimTrailingZeros(String value)
         {
             var vl = value.Length;
-            StringBuilder b = null;
-            int i = 0;
+            var i = value.IndexOf('.');
+            if (i < 0)
+                return value;
+            using var buffers = new TextBuffers(vl);
+            var dest = buffers.Get();
             int last = 0;
+            int d = 0;
             for (; ; )
             {
-                i = value.IndexOf('.', i);
-                if (i < 0)
-                    break;
                 ++i;
-                var e = IndexOf(value, i, (c, p) => !Char.IsDigit(c));
-                if (e < 0)
-                    e = vl;
-                var end = e;
-                while (e > i)
-                {
+                var end = i;
+                while ((end < vl) && Char.IsDigit(value[end]))
+                    ++end;
+                var e = end;
+                while ((e > i) && (value[e - 1] == '0'))
                     --e;
-                    if (value[e] != '0')
-                    {
-                        ++e;
-                        break;
-                    }
-                }
-                if (e == end)
-                    continue;
-                b ??= new StringBuilder(vl);
-                if (e == i)
+                if (e != end)
                 {
-                    --e;
-                    //  All decimals
-                    //  1.00 => 1      .000 => 0    -.00 => 0
-                    bool prevIsDigit = i > 1 && Char.IsDigit(value[i - 2]);
-                    if (prevIsDigit)
+                    if (e == i)
                     {
-                        // 1.00 => 1
-                        b.Append(value, last, e - last);
+                        //  All decimals
+                        //  1.00 => 1      .000 => 0    -.00 => 0
+                        --e;
+                        bool prevIsDigit = (i > 1) && Char.IsDigit(value[i - 2]);
+                        if (prevIsDigit)
+                        {
+                            // 1.00 => 1
+                            value.AsSpan(last, e - last).CopyTo(dest.Slice(d));
+                            d += e - last;
+                        }
+                        else
+                        {
+                            // .00 => 0   or  -.00 => 0
+                            if ((i > 1) && (value[i - 2] == '-'))
+                                --e;
+                            value.AsSpan(last, e - last).CopyTo(dest.Slice(d));
+                            d += e - last;
+                            dest[d++] = '0';
+                        }
                     }
                     else
                     {
-                        // .00 => 0   or  -.00 => 0
-                        if ((i > 1) && (value[i - 2] == '-'))
-                            --e;
-                        b.Append(value, last, e - last);
-                        b.Append('0');
+                        //  Some zeros
+                        // 4.10 => 4.1
+                        value.AsSpan(last, e - last).CopyTo(dest.Slice(d));
+                        d += e - last;
                     }
+                    last = end;
                 }
-                else
-                {
-                    //  Some zeros
-                    // 4.10 => 4.1
-                    b.Append(value, last, e - last);
-                }
-                last = end;
-                i = end;
+                i = value.IndexOf('.', end);
+                if (i < 0)
+                    break;
             }
-            if (b == null)
+            if (last == 0)
                 return value;
-            b.Append(value, last, vl - last);
-            return b.ToString();
+            value.AsSpan(last).CopyTo(dest.Slice(d));
+            return new String(dest.Slice(0, d + vl - last));
+        }
+
+        /// <summary>
+        /// Shorten path data: separators (',', tab, line breaks) become spaces, repeated L / l / A / a commands are joined, repeated spaces are removed,
+        /// spaces are only kept between two numbers, and the arc flags are written without separators (see <see cref="OptimizePathArcs(String)"/>)
+        /// </summary>
+        const byte PathOther = 0;
+        const byte PathSpace = 1;
+        const byte PathLetter = 2;
+
+        /// <summary>
+        /// The class of the ASCII chars in path data: <see cref="PathSpace"/> for separators (' ', ',', tab and line breaks),
+        /// <see cref="PathLetter"/> for letters, else <see cref="PathOther"/>
+        /// </summary>
+        static readonly byte[] PathCharClasses = CreatePathCharClasses();
+
+        static byte[] CreatePathCharClasses()
+        {
+            var t = new byte[128];
+            for (int i = 0; i < 128; ++i)
+                t[i] = Char.IsLetter((Char)i) ? PathLetter : PathOther;
+            foreach (var c in " ,\t\n\r")
+                t[c] = PathSpace;
+            return t;
         }
 
         static String OptimizePath(String value)
         {
-            value = value.Replace(',', ' ');
-            value = value.Replace('\t', ' ');
-            value = value.Replace('\n', ' ');
-            value = value.Replace('\r', ' ');
-            value = JoinPathCommands(value);
-            for (; ; )
-            {
-                var t = value;
-                value = value.Replace("  ", " ");
-                if (value == t)
-                    break;
-            }
-            //  Trim after the replacements (a trailing separator or a joined command becomes a space, svg-cov-31), all spaces below have chars on both sides
-            value = value.Trim();
             var vl = value.Length;
-            var b = new StringBuilder(vl);
-            int i = 0;
-            int last = 0;
-            for (; ; )
+            using var buffers = new TextBuffers(vl);
+            //  Separators and joined commands to spaces, no repeated spaces, and only the spaces between two numbers are kept
+            //  (a number ending with '.' must also be kept separated, "1. 5", svg-cov-32)
+            var dest = buffers.Get();
+            int d = 0;
+            //  The last command that can be joined (0 if the last command can't be)
+            Char joinCmd = (Char)0;
+            //  True if a space is pending (it's written before the next char if it separates two numbers)
+            bool space = false;
+            var classes = PathCharClasses;
+            for (int i = 0; i < vl; ++i)
             {
-                i = value.IndexOf(' ', i);
-                if (i < 0)
-                    break;
-                var prev = value[i - 1];
-                //  A number ending with '.' ("1. 5") must also be kept separated (svg-cov-32)
-                var pd = Char.IsDigit(prev) || (prev == '.');
-                if (pd == NumbersAndDecimalPoint.Contains(value[i + 1]))
+                var c = value[i];
+                var cl = c < 128 ? classes[c] : (Char.IsLetter(c) ? PathLetter : PathOther);
+                if (cl == PathLetter)
                 {
-                    if (pd)
+                    if (c == joinCmd)
                     {
-                        ++i;
+                        space = true;
                         continue;
                     }
+                    joinCmd = (c == 'a') || (c == 'A') || (c == 'l') || (c == 'L') ? c : (Char)0;
                 }
-                b.Append(value, last, i - last);
-                ++i;
-                last = i;
+                else if (cl == PathSpace)
+                {
+                    space = true;
+                    continue;
+                }
+                if (space)
+                {
+                    space = false;
+                    if ((d > 0) && IsNumberOrDot(c))
+                    {
+                        var prev = dest[d - 1];
+                        if (Char.IsDigit(prev) || (prev == '.'))
+                            dest[d++] = ' ';
+                    }
+                }
+                dest[d++] = c;
             }
-            if (last == 0)
-                return OptimizePathArcs(value);
-            b.Append(value, last, vl - last);
-            return OptimizePathArcs(b.ToString());
+            //  Trim after the replacements (svg-cov-31)
+            ReadOnlySpan<Char> text = ((ReadOnlySpan<Char>)dest.Slice(0, d)).Trim();
+            dest = buffers.Get();
+            var l = OptimizePathArcs(text, dest);
+            if (l >= 0)
+                text = dest.Slice(0, l);
+            return TextOrValue(text, value);
         }
 
         static String ReplaceAll(String s, String v = " ", String to = "")

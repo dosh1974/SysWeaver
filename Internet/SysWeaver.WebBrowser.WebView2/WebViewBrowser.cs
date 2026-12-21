@@ -11,7 +11,7 @@ namespace SysWeaver.WebBrowser
     /// <summary>
     /// Adds a headless web browser, that can be used for various automations etc.
     /// </summary>
-    public class WebViewBrowser : IBrowserService, IDisposable, IHaveStats
+    public class WebViewBrowser : BrowserService, IDisposable, IHaveStats
     {
 
         /// <summary>
@@ -20,6 +20,7 @@ namespace SysWeaver.WebBrowser
         /// <param name="messageHost">Optional message host used for logging</param>
         /// <param name="p">The parameters, null to use the defaults</param>
         public WebViewBrowser(IMessageHost messageHost = null, WebViewBrowserParams p = null)
+            : base(p?.MaxHtmlWindows ?? DefaultMaxHtmlWindows)
         {
             p = p ?? new WebViewBrowserParams();
             M = messageHost;
@@ -90,7 +91,7 @@ namespace SysWeaver.WebBrowser
         /// Open a browser window, a free (previously released) window is reused if available
         /// </summary>
         /// <returns>The window, an <see cref="IWebViewBrowserWindow"/>, dispose it to release it back to the service</returns>
-        public async Task<IBrowserWindow> OpenWindow()
+        public override async Task<IBrowserWindow> OpenWindow()
         {
             var e = Env;
             if (e == null)
@@ -116,7 +117,8 @@ namespace SysWeaver.WebBrowser
             return b;
         }
 
-        const String Name = "WebViewBrowserService";
+        /// <inheritdoc />
+        public override String Name => "WebViewBrowserService";
 
         /// <inheritdoc />
         public IEnumerable<Stats> GetStats()

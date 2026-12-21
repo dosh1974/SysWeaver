@@ -38,6 +38,7 @@ Implements `IBrowserService` (and `IBrowserWindowInput` for its windows) from [S
 - Headless by default; a process without an interactive desktop (ex: a service) always runs headless and renders WebGL in software (SwiftShader) unless `SoftwareWebGl` says otherwise; `DisableGpu`, `IgnoreCertErrors`, `Locale` (default `en-US`), `ExtraArgs`
 - `HideAutomation` (default on, Chromium only): removes the automation flag and `navigator.webdriver`, since some sites refuse to show anything to an automated browser
 - Windows: load and wait (`LoadTimeoutMs`, a page that times out can still be used), wait for network idle (`IdleTimeoutMs`, `WaitNetworkIdle` tracks the requests of all frames and ignores long lived ones), run JavaScript, expose .NET objects to JavaScript, PNG (transparent background) or JPEG capture (`CaptureTimeoutMs`)
+- An html to png / jpeg converter, html validator and html beautifier of the service manager (`BrowserService`, see [SysWeaver.WebBrowser](../../SysWeaver.WebBrowser/README.md)); `MaxHtmlWindows` (2) html documents at the same time
 - Input (`IBrowserWindowInput`): viewport size, mouse move, click, typing and key presses
 - Statistics (`IHaveStats`): starts, opened / open windows, recoveries, recycles, failed and slow closes (`SlowCloseMs`)
 

@@ -147,6 +147,20 @@ namespace SysWeaver.AI
             var us = Volatile.Read(ref UserStorage);
             //  A file set that refers to other files (ex: a gltf and its bin) must be kept in the same folder
             var keepTogether = (files.Length > 1) && files.Any(x => MultiFileFormats.Contains(Path.GetExtension(x)));
+            //  In an AI chat (or over MCP) the files are moved to its file store: the disc files stay on disc, a file set stays in one folder
+            var tc = request?.Properties != null && request.Properties.TryGetValue(OpenAiToolExt.RequestAiToolContext, out var tco) ? tco as IAiToolContext : null;
+            var store = tc?.FileStore;
+            if (store != null)
+            {
+                if (keepTogether)
+                {
+                    var main = files.First(x => MultiFileFormats.Contains(Path.GetExtension(x)));
+                    return await store.AddDiscFolder(Path.GetFileNameWithoutExtension(main), work, true, false, "Blender").ConfigureAwait(false);
+                }
+                foreach (var f in files)
+                    urls.Add(await store.AddDiscFile(Path.GetFileName(f), f, true, false, "Blender").ConfigureAwait(false));
+                return urls.ToArray();
+            }
             if ((us != null) && (request.Session?.Auth != null) && !keepTogether)
             {
                 foreach (var f in files)
@@ -240,6 +254,35 @@ namespace SysWeaver.AI
             catch
             {
             }
+        }
+
+        /// <summary>
+        /// The file types a tool call can give Blender by url (<see cref="SaveInput"/>): images and model files (no .blend: it can carry scripts)
+        /// </summary>
+        internal static readonly IReadOnlySet<String> InputExtensions = new HashSet<String>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".png", ".jpg", ".jpeg", ".webp", ".tga", ".bmp", ".tif", ".tiff", ".exr", ".hdr", ".glb", ".gltf", ".obj", ".mtl", ".fbx", ".stl", ".ply", ".svg",
+        };
+
+        /// <summary>
+        /// The largest file a tool call can give Blender by url (100 MB)
+        /// </summary>
+        internal const int MaxInputBytes = 100 << 20;
+
+        /// <summary>
+        /// Write a file that a tool call gives by url to a local folder Blender can read (a folder of its own in the work folders, deleted with
+        /// them after <see cref="WorkMaxAge"/>)
+        /// </summary>
+        /// <param name="fileName">The file name (letters, digits, '-', '_' and '.' only)</param>
+        /// <param name="data">The file's bytes</param>
+        /// <returns>The local path, with '/' separators (for Python)</returns>
+        internal static async Task<String> SaveInput(String fileName, ReadOnlyMemory<byte> data)
+        {
+            var folder = Path.Combine(WorkRoot, "inputs", Guid.NewGuid().ToString("N"));
+            PathExt.EnsureFolderExist(folder);
+            var path = Path.Combine(folder, fileName);
+            await File.WriteAllBytesAsync(path, data.ToArray()).ConfigureAwait(false);
+            return path.Replace('\\', '/');
         }
 
         /// <summary>

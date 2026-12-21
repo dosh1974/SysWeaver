@@ -2028,6 +2028,11 @@ svg.sw-icon {
     cursor: not-allowed;
 }
 
+/* (the accent colour reads as live: a disabled slider's fill and thumb ring are neutral, like a disabled toggle) */
+.sw-slider.sw-disabled {
+    --sw-slider-color: var(--sw-border-strong);
+}
+
 /* Vertical: fills its container's height, min at the bottom */
 .sw-slider.sw-vertical {
     padding: 13px 0;

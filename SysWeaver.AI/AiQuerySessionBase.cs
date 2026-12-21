@@ -251,9 +251,37 @@ namespace SysWeaver.AI
         public float Temperature { get; set; } = 0.2f;
 
         /// <summary>
-        /// The system prompt
+        /// The system prompt: set it as written, it reads minimized (<see cref="AiTools.MinimizePrompt(string)"/>: code, json, urls and identifiers
+        /// are kept as they are). It is minimized once per change: setting the same text again costs nothing.
         /// </summary>
-        public abstract String SystemPrompt { get; set; }
+        public String SystemPrompt
+        {
+            get => InternalOptimizedSystemPrompt;
+            set
+            {
+                if (String.Equals(value, InternalSystemPrompt, StringComparison.Ordinal))
+                    return;
+                var optimized = String.IsNullOrEmpty(value) ? value : AiTools.MinimizePrompt(value);
+                lock (SystemPromptLock)
+                {
+                    InternalSystemPrompt = value;
+                    InternalOptimizedSystemPrompt = optimized;
+                }
+                OnSystemPromptChanged(optimized);
+            }
+        }
+
+        /// <summary>
+        /// Called when the system prompt changed, with the minimized prompt (an API specific session keeps it in its own form here)
+        /// </summary>
+        /// <param name="prompt">The minimized system prompt, null or empty for none</param>
+        protected virtual void OnSystemPromptChanged(String prompt)
+        {
+        }
+
+        readonly Object SystemPromptLock = new Object();
+        String InternalSystemPrompt;
+        String InternalOptimizedSystemPrompt;
 
         #endregion//Model
 
@@ -281,10 +309,37 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
+        /// Raised after every tool call that succeeded, before its result goes to the model: the session, the tool's name, its result (the text
+        /// the model gets) and the request. Ex: an application that records the files a conversation stored. Handlers must be quick and must
+        /// not throw.
+        /// </summary>
+        public event Action<AiQuerySessionBase, String, String, HttpServerRequest> OnToolResult;
+
+        /// <summary>
+        /// Rewrites the result of a tool call that succeeded, before the model and the debug information get it: the tool's name, its arguments,
+        /// its result and the request give the result to use. Null for none.
+        /// </summary>
+        internal Func<String, BinaryData, String, HttpServerRequest, String> ResultFilter;
+
+        /// <summary>
         /// Called whenever a tool is added (to invalidate cached API options etc)
         /// </summary>
         protected virtual void OnToolsChanged()
         {
+        }
+
+        /// <summary>
+        /// Remove a tool from this session (ex: an agent that has a tool of its own in place of a generic one)
+        /// </summary>
+        /// <param name="name">The name of the tool</param>
+        /// <returns>True if it was removed</returns>
+        public bool RemoveTool(String name)
+        {
+            if ((name == null) || !Tools.Remove(name))
+                return false;
+            ToolArray = null;
+            OnToolsChanged();
+            return true;
         }
 
         bool InternalAddTool(AiTool tool)
@@ -342,15 +397,20 @@ namespace SysWeaver.AI
             var icon = tool.Icon;
             callIcons.TryGetValue(icon, out var c);
             callIcons[icon] = c + 1;
+            //  (records the agent query that the call starts, the calls of a batch run in parallel)
+            var recorder = AiCallInstance.BeginRecording();
             try
             {
                 using var xx = Monitor?.Track("AiCall." + name);
                 var res = await tool.Invoke(b, request).ConfigureAwait(false);
-                return new AiCallInstance(tool, b, start, DateTime.UtcNow, res);
+                var filter = ResultFilter;
+                if (filter != null)
+                    res = filter(name, b, res, request);
+                return AiCallInstance.EndRecording(recorder, new AiCallInstance(tool, b, start, DateTime.UtcNow, res));
             }
             catch (Exception e)
             {
-                return new AiCallInstance(tool, b, start, DateTime.UtcNow, e);
+                return AiCallInstance.EndRecording(recorder, new AiCallInstance(tool, b, start, DateTime.UtcNow, e));
             }
         }
 
@@ -383,7 +443,7 @@ namespace SysWeaver.AI
             }
             //  The chat tools find their session in the request (a turn that didn't stream its answer has no tool context yet)
             if ((request != null) && (this is AiChatSessionBase cs) && (!request.Properties.ContainsKey(OpenAiToolExt.RequestAiToolContext)))
-                request.Properties[OpenAiToolExt.RequestAiToolContext] = new AiToolContext(cs, new StringBuilder(), null, null);
+                request.Properties[OpenAiToolExt.RequestAiToolContext] = new AiToolContext(cs, new StringBuilder(), null, null, request);
             debugMsg?.StartBatch();
             ConcurrentDictionary<String, int> icons = new (StringComparer.Ordinal);
             Task<AiCallInstance>[] tasks = new Task<AiCallInstance>[tcl];
@@ -425,6 +485,8 @@ namespace SysWeaver.AI
                 var ex = res.Ex;
                 //  The model may echo the error to the user, so sensitive information is removed
                 ret[i] = ex != null ? "Execution failed: " + ex.SafeMessage() : (res.Ret ?? "");
+                if (ex == null)
+                    OnToolResult?.Invoke(this, calls[i].Name, ret[i], request);
             }
             debugMsg?.EndBatch();
             return ret;

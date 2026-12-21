@@ -105,7 +105,7 @@ namespace SysWeaver.AI
         /// The highest reference cost in USD (<see cref="AiModelInfo.ReferenceCost"/>, from the AI model catalog) of a language model that may be used,
         /// 0 or less for no limit. Checked before <see cref="AllowedModels"/> and <see cref="BlockedModels"/>: a more expensive model can't be used even if it's allowed there.
         /// </summary>
-        public double MaxReferenceCost = 0;
+        public double MaxReferenceCost = 8;
 
         /// <summary>
         /// True to allow language models whose cost isn't known (not in the AI model catalog), false to refuse them.
@@ -187,7 +187,42 @@ namespace SysWeaver.AI
         /// </summary>
         public int MaxAgentDepth = 3;
 
+        /// <summary>
+        /// True to give every chat and agent of the service the generic agent ("generic", <see cref="GenericAgent"/>): an agent without a field
+        /// of its own for any self-contained task (it can create generic agents too). A chat or an agent opts out with
+        /// <see cref="IAiChatSession.RemoveAgentTemplate(String)"/> or <see cref="AiAgentTemplate.RemovedAgents"/>.
+        /// </summary>
+        public bool GenericAgent = true;
+
         #endregion//Agents
+
+
+        #region File store
+
+        /// <summary>
+        /// The memory (in MB) that the temporary files of a chat (and its agents) may use: documents and small files.
+        /// A chat session can override it (<see cref="AiSessionParams.FileStoreMemoryMB"/>).
+        /// </summary>
+        public double FileStoreMemoryMB = 10;
+
+        /// <summary>
+        /// The disc space (in MB) that the temporary files of a chat (and its agents) may use.
+        /// A chat session can override it (<see cref="AiSessionParams.FileStoreDiscMB"/>).
+        /// </summary>
+        public double FileStoreDiscMB = 100;
+
+        /// <summary>
+        /// A temporary file (that isn't an editable document) larger than this (in KB) is kept on disc, smaller ones in memory.
+        /// A chat session can override it (<see cref="AiSessionParams.FileStoreDiscThresholdKB"/>).
+        /// </summary>
+        public double FileStoreDiscThresholdKB = 100;
+
+        /// <summary>
+        /// The number of earlier versions kept of each document of a chat (CreateDocument, UpdateDocument), to look at or go back to
+        /// </summary>
+        public int DocumentVersions = 10;
+
+        #endregion//File store
 
     }
 
@@ -207,6 +242,21 @@ namespace SysWeaver.AI
         /// Null to use default.
         /// </summary>
         public AiReasoning? Reasoning;
+
+        /// <summary>
+        /// The memory (in MB) that the temporary files of this chat (and its agents) may use, null for <see cref="AiServiceParams.FileStoreMemoryMB"/>
+        /// </summary>
+        public double? FileStoreMemoryMB;
+
+        /// <summary>
+        /// The disc space (in MB) that the temporary files of this chat (and its agents) may use, null for <see cref="AiServiceParams.FileStoreDiscMB"/>
+        /// </summary>
+        public double? FileStoreDiscMB;
+
+        /// <summary>
+        /// A temporary file (that isn't an editable document) larger than this (in KB) is kept on disc, null for <see cref="AiServiceParams.FileStoreDiscThresholdKB"/>
+        /// </summary>
+        public double? FileStoreDiscThresholdKB;
     }
 
 }

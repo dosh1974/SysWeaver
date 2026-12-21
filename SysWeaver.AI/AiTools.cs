@@ -26,35 +26,24 @@ namespace SysWeaver.AI
 
 
         internal const String DebugKey = "*open_ai_debug*";
-        internal const String DebugMenuId = "FnDebug";
 
         internal static readonly IReadOnlySet<String> EmptyStringSet = ReadOnlyData.Set<String>();
-        internal static readonly IReadOnlySet<String> NoDebugSet = ReadOnlyData.Set(Enum.GetNames(typeof(AiDebugInfo)).Select(x => AiTools.DebugMenuId + x));
 
-        internal static readonly Chat.ChatMenuItem[] DebugItems = Enum.GetNames(typeof(AiDebugInfo)).Select(x =>
-        {
-            var et = typeof(AiDebugInfo).XmlDocEnum(x)?.Summary;
-            if (x.FastEquals(AiDebugInfo.Stats.ToString()))
+        /// <summary>
+        /// The menu items of an AI message that show its debug information (<see cref="AiDebugMessage.Get"/>)
+        /// </summary>
+        internal static readonly Chat.ChatMenuItem[] DebugItems =
+        [
+            new Chat.ChatMenuItem
             {
-                return new Chat.ChatMenuItem
-                {
-                    Id = "ShowMessageStats",
-                    Name = "Answer details",
-                    Value = x,
-                    //  The framework's line "info" icon (the menus resolve Sw icon names), not the debug fingerprint
-                    Icon = "info",
-                    Desc = et,
-                };
-            }
-            return new Chat.ChatMenuItem
-            {
-                Id = AiTools.DebugMenuId + x,
-                Name = x.RemoveCamelCase() + " of called functions",
-                Value = x,
-                Icon = "IconDebug" + x,
-                Desc = et,
-            };
-        }).ToArray();
+                Id = "ShowMessageStats",
+                Name = "Answer details",
+                Value = "Tree",
+                //  The framework's line "info" icon (the menus resolve Sw icon names), not the debug fingerprint
+                Icon = "info",
+                Desc = "Show the stats of the answer and its tool calls as a tree: each call opens to its request and response, a call that queried an agent to the agent's calls.",
+            },
+        ];
 
 
 

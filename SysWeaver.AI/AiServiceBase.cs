@@ -58,6 +58,10 @@ namespace SysWeaver.AI
             OptimizePrompt = p.OptimizePrompt;
             MaxAgentsPerChat = p.MaxAgentsPerChat;
             MaxAgentDepth = p.MaxAgentDepth;
+            if (p.GenericAgent)
+                AddAgentTemplate<GenericAgent>(new GenericAgentTemplate());
+            FileStoreParams = p;
+            FileStoreLimits = AiFileStoreLimits.From(p, null);
 
             m = p.DefaultImageModel;
             if (String.IsNullOrEmpty(m))
@@ -88,6 +92,7 @@ namespace SysWeaver.AI
             AddCommand("save", CmdSaveConversation, null, "Save the current conversation for training", ["debug"]);
             AddCommand("prompt", CmdShowPrompt, null, "Show the current system prompt", ["debug"]);
             AddCommand("clear", CmdClear, null, "Clear the current chat");
+            AddAgentCommands();
             UserStorage = sm?.TryGet<IUserStorageService>();
             if (sm != null)
             {
@@ -157,6 +162,12 @@ namespace SysWeaver.AI
         protected readonly ServiceManager Manager;
 
         /// <summary>
+        /// The service manager of the service, null if it wasn't created by one: what its chats and agents use (format converters, validators,
+        /// other services)
+        /// </summary>
+        public ServiceManager OwnerManager => Manager;
+
+        /// <summary>
         /// The QR code service, null if not available
         /// </summary>
         protected readonly IQrCodeService QrCode;
@@ -181,6 +192,7 @@ namespace SysWeaver.AI
                 sm.OnServiceRemoved -= Sm_OnServiceRemoved;
                 sm.OnServiceAdded -= Sm_OnServiceAdded;
                 AiModelsService.Remove(sm, this);
+                AiFileStoreService.Remove(sm, this);
             }
         }
 
@@ -188,14 +200,20 @@ namespace SysWeaver.AI
         {
             AddTools(arg1 as IHaveAiTools);
             if (arg1 == this)
+            {
                 AiModelsService.Add(Manager, this);
+                AiFileStoreService.Add(Manager, this);
+            }
         }
 
         void Sm_OnServiceRemoved(object arg1, ServiceInfo arg2)
         {
             RemoveTools(arg1 as IHaveAiTools);
             if (arg1 == this)
+            {
                 AiModelsService.Remove(Manager, this);
+                AiFileStoreService.Remove(Manager, this);
+            }
         }
 
 
@@ -286,9 +304,20 @@ namespace SysWeaver.AI
             {
                 b.OwnerService = this;
                 b.Reasoning = p?.Reasoning;
+                b.FileStoreLimits = AiFileStoreLimits.From(FileStoreParams, p);
             }
             return s;
         }
+
+        /// <summary>
+        /// The parameters that the limits of the chat file stores are made from
+        /// </summary>
+        readonly AiServiceParams FileStoreParams;
+
+        /// <summary>
+        /// The limits of the file store of a chat of this service that has no session parameters (<see cref="AiServiceParams.FileStoreMemoryMB"/> ...)
+        /// </summary>
+        internal readonly AiFileStoreLimits FileStoreLimits;
 
         IAiQuerySession IAiService.CreateQuerySession(AiSessionParams p)
             => RecordUsage(CreateAiQuerySession(p));
@@ -333,6 +362,10 @@ namespace SysWeaver.AI
             AddTool_BuildData(s);
 
             AddTool_DisplayUrl(s);
+            AddTool_AddDocumentSupport(s);
+            //  (the agents of the service: at least the generic one)
+            if (MaxAgentDepth > 0 && MaxAgentsPerChat > 0)
+                AddTool_AddAgentSupport(s);
             AddTool_Calculate(s);
             AddTool_ElapsedTime(s);
             //AddTool_DisplayData(s);
@@ -371,7 +404,7 @@ namespace SysWeaver.AI
         #region Images
 
         /// <summary>
-        /// Store a generated image (in the user storage if available, else as message data) and return an url to it.
+        /// Store a generated image (in the file store of the chat, else in the user storage if available, else as message data) and return an url to it.
         /// Typically used by image generation tools.
         /// </summary>
         /// <param name="c">The tool context</param>
@@ -386,6 +419,13 @@ namespace SysWeaver.AI
             //  Outside of an AI chat (ex: over MCP) there is no chat session, the image is attached to the tool result
             if (c is not AiToolContext ac)
                 return c.AddMessageFile("image/png", png, filename);
+            //  In a chat with other users the image goes to the copies that every user of the chat can read
+            if (ac.FileStore is AiFileStore store)
+            {
+                var s0 = ac.Session;
+                var target = s0.IsPrivate ? store : store.GetSharedCopies(s0.JoinAuth ?? []);
+                return await target.AddFile(filename + ".png", "image/png", png, false, CreatedBy(ac)).ConfigureAwait(false);
+            }
             if (us == null)
             {
                 var data = "data:image/png;base64," + Convert.ToBase64String(png.Span);

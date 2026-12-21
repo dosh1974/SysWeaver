@@ -115,6 +115,11 @@ namespace SysWeaver.WebBrowser
         public int LoadTimeoutMs = 30000;
 
         /// <summary>
+        /// The most html documents that are rendered, validated or beautified at the same time (each uses a window, the others wait), at least 1
+        /// </summary>
+        public int MaxHtmlWindows = BrowserService.DefaultMaxHtmlWindows;
+
+        /// <summary>
         /// Maximum number of milliseconds to wait for the network to become idle after a page has loaded.
         /// </summary>
         public int IdleTimeoutMs = 5000;
@@ -147,7 +152,7 @@ namespace SysWeaver.WebBrowser
     /// A browser service using Playwright.
     /// The browser is started on first use, and started again if it has died.
     /// </summary>
-    public sealed class PlaywrightBrowser : IBrowserService, IDisposable, IHaveStats
+    public sealed class PlaywrightBrowser : BrowserService, IDisposable, IHaveStats
     {
         /// <summary>
         /// Create the browser service (the browser is started on first use)
@@ -155,6 +160,7 @@ namespace SysWeaver.WebBrowser
         /// <param name="messageHost">Optional message host used for logging</param>
         /// <param name="p">The parameters, null to use the defaults</param>
         public PlaywrightBrowser(IMessageHost messageHost = null, PlaywrightBrowserParams p = null)
+            : base(p?.MaxHtmlWindows ?? DefaultMaxHtmlWindows)
         {
             Params = p ?? new();
             M = messageHost;
@@ -655,7 +661,7 @@ namespace SysWeaver.WebBrowser
         /// Open a browser window, starts the browser if needed. If the browser has died or can't open a window, a new browser is started and the open is tried once more.
         /// </summary>
         /// <returns>The window, dispose it to close it</returns>
-        public async Task<IBrowserWindow> OpenWindow()
+        public override async Task<IBrowserWindow> OpenWindow()
         {
             var s = await GetSession().ConfigureAwait(false);
             try

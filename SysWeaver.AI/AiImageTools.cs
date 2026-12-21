@@ -207,6 +207,7 @@ namespace SysWeaver.AI
         /// <param name="s">The url to the image, can be:
         /// - A data uri, "data:image/png;base64,xxxxx".
         /// - A fully qualified uri, "http://www.xxx.com/xxx/xxx.png".
+        /// - A fully qualified uri of this server (it starts with the request's <see cref="HttpServerRequest.Prefix"/>), read like a relative one.
         /// - A relative uri (relative to the request), "../data/xxx.png".
         /// </param>
         /// <param name="request">The request (used for relative uri's)</param>
@@ -216,9 +217,27 @@ namespace SysWeaver.AI
             ArgumentNullException.ThrowIfNull(s);
             if (s.FastStartsWith("data:"))
                 return MemoryFile.FromDataUri(s);
+            //  A file of a file store is read from the store (the store of the chat first, it needs no session)
+            if ((request?.Properties != null) && request.Properties.TryGetValue(OpenAiToolExt.RequestAiToolContext, out var tco) && (tco is IAiToolContext tc) && (tc.FileStore is IAiFileStore fs) && fs.IsStoreUrl(s))
+            {
+                var sf = await fs.TryRead(s).ConfigureAwait(false);
+                if (sf != null)
+                    return sf;
+            }
+            if (request != null)
+            {
+                var sf = await AiFileStoreService.TryReadAny(s, request).ConfigureAwait(false);
+                if (sf != null)
+                    return sf;
+            }
             var fns = s.SplitLast('/');
             var ext = fns.SplitLast('.');
-            if (s.FastStartsWith("http://") || s.FastStartsWith("https://"))
+            //  (a file of this server, ex: a tool's result in the user storage, is read through the server with the request's session, not fetched)
+            var own = request?.Prefix;
+            if (!String.IsNullOrEmpty(own) && !own.EndsWith('/'))
+                own += '/';
+            var isOwn = !String.IsNullOrEmpty(own) && s.StartsWith(own, StringComparison.OrdinalIgnoreCase);
+            if (!isOwn && (s.FastStartsWith("http://") || s.FastStartsWith("https://")))
             {
                 //  The url may come from a user or an AI model: public internet addresses only (no server, LAN or cloud metadata), at most 50 MB
                 var data = await WebTools.GetPublicBytesAsync(s, MaxWebImageBytes).ConfigureAwait(false);

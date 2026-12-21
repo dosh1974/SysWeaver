@@ -36,7 +36,10 @@ namespace SysWeaver.AI
         public event Action<IAiChatSession, HttpServerRequest> OnCleared;
 
         internal void InvokeCleared(HttpServerRequest request)
-            => OnCleared?.Invoke(this, request);
+        {
+            ClearFileStore();
+            OnCleared?.Invoke(this, request);
+        }
 
         /// <inheritdoc />
         public String ThinkMessage { get; set; } ="🤔 thinking..";
@@ -241,8 +244,6 @@ namespace SysWeaver.AI
 
         Task<bool> SendFunctionDebug(Chat.IChatController c, String providerChatId, Chat.ChatScopes scope, HttpSession session, long messageId, String value)
         {
-            if (!Enum.TryParse<AiDebugInfo>(value, out var v))
-                throw new Exception("Invalid value " + value.ToQuoted());
             //  The reply goes to the asking user only: an anonymous caller (no user to send it to) would have published the debug data of any
             //  message (tool parameters and results) to everyone in the session
             var guid = session?.Auth?.Guid;
@@ -259,7 +260,7 @@ namespace SysWeaver.AI
             var val = m.GetData(AiTools.DebugKey) as AiDebugMessage;
             if (val == null)
                 throw new Exception("No debug data for message!");
-            var message = val.Get(v);
+            var message = val.Get();
             if (String.IsNullOrEmpty(message))
                 throw new Exception("No debug data for message!");
 
@@ -493,16 +494,18 @@ namespace SysWeaver.AI
                                     ALWAYS use the full absolute url when invoking any API.  
                                     Make sure to respect the casing of properties.  
 
-                                    Table reference rule:  
-                                    - Check if API's return a table data reference or a table data.  
-                                    - If it's a table reference, call the GetTableData API to get the  ACTUAL table data.  
+                                    Table reference rule:
+                                    - Check if API's return a table data reference or a table data.
+                                    - A table data reference is temporary: it is only valid for a few minutes, in this conversation. Read its data here with the GetTableData tool.
+                                    - Code and pages (anything that is kept) never use table data references or GetTableData: they call an API that answers the data itself (rows). If only an API that answers a reference is known, say so instead of using it.
+                                    - When an agent makes code or a page that shows data, tell it which API to call: the absolute url, the request body (an example with the exact property names and values) and the response (the property that holds the rows, the column names and their meaning).
 
                                     REST request body rule:
                                     - For REST API calls, remove the outer tool-function input wrapper from the request schema.
                                     - Example: if a tool’s input is `{ "queryParams": { ... } }`, POST only `{ ... }`, not `{ "queryParams": { ... } }`.
                                     
                                     Verification before delivery:
-                                    - For generated HTML or other code that calls APIs, validate every endpoint path, request-body shape, response property name, and table-reference flow against the function descriptions and/or an actual successful tool response.  
+                                    - For generated HTML or other code that calls APIs, validate every endpoint path, request-body shape and response property name against the function descriptions and/or an actual successful tool response.  
                                     - ALWAYS call the ValidateRestApiCall tool, to validate your code.  
                                     - Whenever a fix is requested, regenerate the artifact and immediately display the corrected version.  
 
@@ -560,6 +563,10 @@ namespace SysWeaver.AI
             }
             if (IncludeRestApi)
                 p = String.Concat(p, "\n\n", RestAPI.Replace("[ROOT]", StringTools.EscapeMD(s.SiteRoot)));
+            //  The agents it can create (one line each), last: what to delegate
+            var agents = OwnerService?.GetAgentsPrompt(this);
+            if (agents != null)
+                p = String.IsNullOrEmpty(p) ? agents : String.Concat(p, "\n\n", agents);
             return p;
         }
 
@@ -681,7 +688,7 @@ namespace SysWeaver.AI
         protected void SetToolContext(HttpServerRequest request, StringBuilder link, Func<String, String, String, String> saveFile, Func<Object, String> saveData)
         {
             if (request != null)
-                request.Properties[OpenAiToolExt.RequestAiToolContext] = new AiToolContext(this, link, saveFile, saveData);
+                request.Properties[OpenAiToolExt.RequestAiToolContext] = new AiToolContext(this, link, saveFile, saveData, request);
         }
 
         /// <summary>
@@ -711,6 +718,205 @@ namespace SysWeaver.AI
         public String UserText(String text) => OptimizePrompt ? AiTools.MinimizePrompt(text) : text;
 
         #endregion//Chat
+
+        #region User messages while answering
+
+        /// <summary>
+        /// Starts the text of a user message that the model gets during an answer (with the results of its tool calls)
+        /// </summary>
+        public const String InjectedPrefix = "(The user sent this message while you were working, take it into account before you go on.)\n\n";
+
+        /// <summary>
+        /// Guards the waiting user messages and the state of the running answer
+        /// </summary>
+        readonly Object InputLock = new Object();
+
+        /// <summary>
+        /// The user messages that wait for the running answer, in the order they were sent
+        /// </summary>
+        readonly List<AiPendingUserMessage> PendingInput = new List<AiPendingUserMessage>();
+
+        /// <summary>
+        /// True while a chat service answers user messages in this chat (from <see cref="QueueOrStartAnswer"/> to the <see cref="EndAnswerTurn"/> that hands nothing on)
+        /// </summary>
+        bool AnswerRunning;
+
+        /// <summary>
+        /// Who the running turn answers (see <see cref="AiPendingUserMessage.Owner"/>), only their messages are added to it
+        /// </summary>
+        Object AnswerOwner;
+
+        /// <summary>
+        /// Called by <see cref="TakeInjectedMessages"/> with the messages the model gets (and the answer text and links so far), null when no turn takes messages
+        /// </summary>
+        Action<IReadOnlyList<AiPendingUserMessage>, String, String> InputTaken;
+
+        /// <summary>
+        /// Completed while a message of the running turn's owner waits (see <see cref="UserInputPending"/>)
+        /// </summary>
+        TaskCompletionSource InputSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>
+        /// Complete or reset <see cref="InputSignal"/> (call with <see cref="InputLock"/> held)
+        /// </summary>
+        void UpdateInputSignal()
+        {
+            var has = false;
+            if (InputTaken != null)
+            {
+                var owner = AnswerOwner;
+                foreach (var x in PendingInput)
+                    if (Equals(x.Owner, owner))
+                    {
+                        has = true;
+                        break;
+                    }
+            }
+            if (has)
+                InputSignal.TrySetResult();
+            else if (InputSignal.Task.IsCompleted)
+                InputSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        /// <summary>
+        /// A task that completes while a user message waits for the running answer: the model gets it with the results of its next tool calls.
+        /// A tool that waits for something (ex: GetAgentResponse) should return early when it completes, so that the model gets the message sooner.
+        /// Get it again after it completed (it is replaced once the message is taken).
+        /// </summary>
+        public Task UserInputPending
+        {
+            get
+            {
+                lock (InputLock)
+                    return InputSignal.Task;
+            }
+        }
+
+        /// <summary>
+        /// Start answering a user message, or queue it if an answer runs (it is then added to that answer, or starts the next one).
+        /// </summary>
+        /// <param name="message">The message</param>
+        /// <returns>True if the caller must answer the message (call <see cref="BeginAnswerTurn"/>, run the turn and end it with <see cref="EndAnswerTurn"/>),
+        /// false if it waits: <see cref="AiPendingUserMessage.Result"/> tells what happened to it</returns>
+        internal bool QueueOrStartAnswer(AiPendingUserMessage message)
+        {
+            lock (InputLock)
+            {
+                if (Disposed)
+                {
+                    message.SetResult(AiPendingResults.Dropped);
+                    return false;
+                }
+                if (!AnswerRunning)
+                {
+                    AnswerRunning = true;
+                    return true;
+                }
+                PendingInput.Add(message);
+                UpdateInputSignal();
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// A turn starts: the waiting messages of its owner are added to it (see <see cref="TakeInjectedMessages"/>)
+        /// </summary>
+        /// <param name="owner">Who the turn answers (see <see cref="AiPendingUserMessage.Owner"/>)</param>
+        /// <param name="taken">Called with the messages the model gets, before it gets them, and the answer text and links so far (the raw text of the provider)</param>
+        internal void BeginAnswerTurn(Object owner, Action<IReadOnlyList<AiPendingUserMessage>, String, String> taken)
+        {
+            lock (InputLock)
+            {
+                AnswerOwner = owner;
+                InputTaken = taken;
+                UpdateInputSignal();
+            }
+        }
+
+        /// <summary>
+        /// A turn ended: the first waiting message (if any) starts the next turn, its sender gets <see cref="AiPendingResults.Answer"/> and must run it
+        /// </summary>
+        internal void EndAnswerTurn()
+        {
+            lock (InputLock)
+            {
+                InputTaken = null;
+                AnswerOwner = null;
+                if (PendingInput.Count > 0)
+                {
+                    //  (the answer stays running: the sender of the message runs it)
+                    var next = PendingInput[0];
+                    PendingInput.RemoveAt(0);
+                    next.SetResult(AiPendingResults.Answer);
+                }
+                else
+                    AnswerRunning = false;
+                UpdateInputSignal();
+            }
+        }
+
+        /// <summary>
+        /// Drop the waiting user messages (the chat is cleared or disposed): their senders get <see cref="AiPendingResults.Dropped"/>
+        /// </summary>
+        internal void DropPendingInput()
+        {
+            AiPendingUserMessage[] dropped;
+            lock (InputLock)
+            {
+                dropped = PendingInput.ToArray();
+                PendingInput.Clear();
+                UpdateInputSignal();
+            }
+            foreach (var x in dropped)
+                x.SetResult(AiPendingResults.Dropped);
+        }
+
+        /// <summary>
+        /// Take the user messages that wait for the running answer, call between two requests of a turn: after the tool results are added to the conversation,
+        /// before the next request. Add each returned message to the conversation as a user message (after the tool results).
+        /// Only the messages of the user that the turn answers are taken, and none once the turn is stopped.
+        /// </summary>
+        /// <param name="text">The text of the answer so far (all of it, as passed to onUpdate)</param>
+        /// <param name="link">The links of the answer so far (all of them, as passed to onUpdate)</param>
+        /// <returns>The messages to add (empty if none), each text starts with <see cref="InjectedPrefix"/></returns>
+        protected IReadOnlyList<AiInjectedMessage> TakeInjectedMessages(String text, String link)
+        {
+            List<AiPendingUserMessage> taken = null;
+            Action<IReadOnlyList<AiPendingUserMessage>, String, String> handler;
+            lock (InputLock)
+            {
+                handler = InputTaken;
+                if ((handler == null) || (PendingInput.Count <= 0) || TurnCancel.IsCancellationRequested)
+                    return [];
+                var owner = AnswerOwner;
+                for (int i = 0; i < PendingInput.Count;)
+                {
+                    var x = PendingInput[i];
+                    if (!Equals(x.Owner, owner))
+                    {
+                        ++i;
+                        continue;
+                    }
+                    (taken ??= new List<AiPendingUserMessage>()).Add(x);
+                    PendingInput.RemoveAt(i);
+                }
+                if (taken == null)
+                    return [];
+                UpdateInputSignal();
+            }
+            try
+            {
+                handler(taken, text, link);
+            }
+            finally
+            {
+                foreach (var x in taken)
+                    x.SetResult(AiPendingResults.Delivered);
+            }
+            return taken.Select(x => new AiInjectedMessage(InjectedPrefix + x.Text, x.ExtraData, x.From)).ToArray();
+        }
+
+        #endregion//User messages while answering
 
         #region Conversation messages
 
@@ -809,6 +1015,23 @@ namespace SysWeaver.AI
         internal readonly AiAgentTemplates AgentTemplates = new AiAgentTemplates();
 
         /// <summary>
+        /// The ids of the AI service's agent templates that this chat can't use (<see cref="RemoveAgentTemplate(String)"/>)
+        /// </summary>
+        readonly ConcurrentDictionary<String, Byte> HiddenTemplateIds = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// The agent types whose templates of the AI service this chat can't use (<see cref="RemoveAgentTemplate{T}"/>)
+        /// </summary>
+        readonly ConcurrentDictionary<Type, Byte> HiddenTemplateTypes = new();
+
+        /// <summary>
+        /// True if this chat can't use a template of the AI service (it was removed from the chat)
+        /// </summary>
+        /// <param name="entry">The template of the AI service</param>
+        internal bool IsHidden(AiAgentTemplates.Entry entry)
+            => HiddenTemplateIds.ContainsKey(entry.Template.Id) || HiddenTemplateTypes.ContainsKey(entry.Type);
+
+        /// <summary>
         /// The open agents that this chat created
         /// </summary>
         internal readonly AiAgentList Agents = new AiAgentList();
@@ -817,6 +1040,24 @@ namespace SysWeaver.AI
         /// 0 for a chat, 1 for the chat of an agent, 2 for the chat of an agent created by an agent ...
         /// </summary>
         internal int AgentDepth;
+
+        /// <summary>
+        /// The chat whose agent this chat is (the chat that created the agent), null for a chat that isn't an agent's
+        /// </summary>
+        public AiChatSessionBase ParentChat { get; internal set; }
+
+        /// <summary>
+        /// The debug information that the next answer of this chat fills, null for a new one: an agent query sets it, so that the agent's calls
+        /// are shown under the call that queried it (<see cref="AiDebugAgentQuery"/>)
+        /// </summary>
+        internal AiDebugMessage NextTurnDebug;
+
+        /// <summary>
+        /// Take the debug information for an answer that starts: the one set for it (<see cref="NextTurnDebug"/>) or a new one
+        /// </summary>
+        /// <returns>The debug information</returns>
+        internal AiDebugMessage TakeTurnDebug()
+            => Interlocked.Exchange(ref NextTurnDebug, null) ?? new AiDebugMessage();
 
         /// <summary>
         /// The AI service that created the session, null if unknown
@@ -857,11 +1098,16 @@ namespace SysWeaver.AI
 
         /// <inheritdoc />
         public bool RemoveAgentTemplate<T>() where T : BaseAiAgent, new()
-            => AgentTemplates.Remove(typeof(T));
+            => AgentTemplates.Remove(typeof(T)) | HiddenTemplateTypes.TryAdd(typeof(T), 0);
 
         /// <inheritdoc />
         public bool RemoveAgentTemplate(String id)
-            => AgentTemplates.Remove(id);
+        {
+            if (String.IsNullOrWhiteSpace(id))
+                return false;
+            id = id.Trim();
+            return AgentTemplates.Remove(id) | HiddenTemplateIds.TryAdd(id, 0);
+        }
 
         /// <inheritdoc />
         public void CloseAgents()
@@ -872,6 +1118,227 @@ namespace SysWeaver.AI
             => Agents.StopAll();
 
         #endregion//Agents
+
+        #region File store
+
+        /// <summary>
+        /// The file store that this chat made (the chat is the root of its agents), null if none was needed yet
+        /// </summary>
+        AiFileStore OwnFileStore;
+
+        /// <summary>
+        /// A store that the code that made this chat owns (<see cref="UseFileStore"/>), used instead of a store of the chat's own
+        /// </summary>
+        AiFileStore ExternalFileStore;
+
+        readonly Object FileStoreLock = new Object();
+
+        /// <summary>
+        /// The limits of the store of this chat (from the AI service parameters and the session parameters), null for the defaults
+        /// </summary>
+        internal AiFileStoreLimits FileStoreLimits;
+
+        /// <summary>
+        /// Let this chat (and its agents) keep their temporary files in a store that the caller owns, ex: to read the files after the chat is
+        /// disposed, or to share a store between chats. The store isn't cleared or disposed by the chat. Call it before the chat makes any file.
+        /// </summary>
+        /// <param name="store">The store, null to let the chat make its own</param>
+        public void UseFileStore(AiFileStore store)
+        {
+            lock (FileStoreLock)
+                ExternalFileStore = store;
+        }
+
+        /// <summary>
+        /// Get the temporary file store of this chat: the store of the chat that its agents belong to (the root chat), made the first time it's
+        /// needed. It's cleared when the root chat is cleared and disposed with it (or when the http session closes).
+        /// </summary>
+        /// <param name="session">The http session of the chat (its files can only be read over http by this session), null to use the session that
+        /// the chat is stored in</param>
+        /// <returns>The store, null if the AI service has no file stores (it isn't registered in a service manager) or the chat is disposed</returns>
+        public AiFileStore GetFileStore(HttpSession session)
+        {
+            var root = this;
+            while ((root.ExternalFileStore == null) && (root.ParentChat != null))
+                root = root.ParentChat;
+            var ext = root.ExternalFileStore;
+            if (ext != null)
+                return ext.IsDisposed ? null : ext;
+            var have = Volatile.Read(ref root.OwnFileStore);
+            if (have != null)
+                return have.IsDisposed ? null : have;
+            var service = AiFileStoreService.Get(root.OwnerService?.OwnerManager);
+            if (service == null)
+                return null;
+            lock (root.FileStoreLock)
+            {
+                if (root.Disposed)
+                    return null;
+                have = root.OwnFileStore;
+                if (have != null)
+                    return have.IsDisposed ? null : have;
+                var s = service.CreateChatStore(root.ChatId, session ?? root.HttpSessionOwner?.HttpSession, root.FileStoreLimits ?? root.OwnerService?.FileStoreLimits ?? new AiFileStoreLimits());
+                Volatile.Write(ref root.OwnFileStore, s);
+                return s;
+            }
+        }
+
+        /// <summary>
+        /// Remove the files of the store that this chat made (when it's cleared)
+        /// </summary>
+        void ClearFileStore()
+            => Volatile.Read(ref OwnFileStore)?.Clear();
+
+        /// <summary>
+        /// Take the file store that another chat made, ex: when this chat replaces it (another AI model) and keeps its messages: the urls of the
+        /// files stay valid. The other chat no longer clears or disposes it. Call it before this chat makes any file.
+        /// </summary>
+        /// <param name="from">The chat whose store to take, null does nothing</param>
+        /// <returns>True if a store was taken</returns>
+        public bool TakeFileStore(AiChatSessionBase from)
+        {
+            if ((from == null) || (from == this))
+                return false;
+            var s = Interlocked.Exchange(ref from.OwnFileStore, null);
+            if ((s == null) || s.IsDisposed)
+                return false;
+            lock (FileStoreLock)
+            {
+                if (!Disposed && (OwnFileStore == null))
+                {
+                    Volatile.Write(ref OwnFileStore, s);
+                    return true;
+                }
+            }
+            //  (this chat has a store of its own already: the other one goes)
+            s.Dispose();
+            return false;
+        }
+
+        #endregion//File store
+
+        #region Document types
+
+        /// <summary>
+        /// A document type of the chat
+        /// </summary>
+        sealed record ChatDocumentType(String Pattern, AiDocumentType Type);
+
+        /// <summary>
+        /// The document types of the chat (copy on write)
+        /// </summary>
+        ChatDocumentType[] DocumentTypes = [];
+
+        /// <inheritdoc />
+        public void AddDocumentType(String namePattern, AiDocumentType type)
+        {
+            ArgumentNullException.ThrowIfNull(type);
+            if (String.IsNullOrWhiteSpace(namePattern))
+                throw new ArgumentException("A name pattern is needed, ex: \"*.paint.json\"", nameof(namePattern));
+            var p = namePattern.Trim().ToLowerInvariant();
+            lock (ValidatorLock)
+                DocumentTypes = [new ChatDocumentType(p, type), .. DocumentTypes.Where(x => x.Pattern != p)];
+        }
+
+        /// <inheritdoc />
+        public bool RemoveDocumentType(AiDocumentType type)
+        {
+            lock (ValidatorLock)
+            {
+                var v = DocumentTypes;
+                var n = v.Where(x => x.Type != type).ToArray();
+                if (n.Length == v.Length)
+                    return false;
+                DocumentTypes = n;
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// Get the document type of a new document: the latest added type of this chat whose pattern matches, else of the chats it is an agent of
+        /// </summary>
+        /// <param name="name">The file name</param>
+        /// <returns>The type, null if none matches</returns>
+        internal AiDocumentType GetDocumentType(String name)
+        {
+            var lower = (name ?? "").ToLowerInvariant();
+            for (var c = this; c != null; c = c.ParentChat)
+                foreach (var x in Volatile.Read(ref c.DocumentTypes))
+                    if (AiFileStore.Glob(lower, x.Pattern))
+                        return x.Type;
+            return null;
+        }
+
+        #endregion//Document types
+
+        #region Validators
+
+        /// <summary>
+        /// A validator of the chat
+        /// </summary>
+        sealed record ChatValidator(IValidator Validator, String Pattern, bool Replace);
+
+        /// <summary>
+        /// The validators of the chat (copy on write)
+        /// </summary>
+        ChatValidator[] Validators = [];
+
+        readonly Object ValidatorLock = new Object();
+
+        /// <inheritdoc />
+        public void AddValidator(IValidator validator, String namePattern = null, bool replace = false)
+        {
+            ArgumentNullException.ThrowIfNull(validator);
+            var p = String.IsNullOrWhiteSpace(namePattern) ? null : namePattern.Trim().ToLowerInvariant();
+            lock (ValidatorLock)
+                Validators = [.. Validators.Where(x => x.Validator != validator), new ChatValidator(validator, p, replace)];
+        }
+
+        /// <inheritdoc />
+        public bool RemoveValidator(IValidator validator)
+        {
+            lock (ValidatorLock)
+            {
+                var v = Validators;
+                var n = v.Where(x => x.Validator != validator).ToArray();
+                if (n.Length == v.Length)
+                    return false;
+                Validators = n;
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// Get the validators of this chat and of the chats it is an agent of that check a file
+        /// </summary>
+        /// <param name="name">The file name</param>
+        /// <param name="replace">True if one of them replaces the validators of the service manager</param>
+        /// <returns>The validators (this chat's first), empty if none</returns>
+        internal List<IValidator> GetValidators(String name, out bool replace)
+        {
+            replace = false;
+            var res = new List<IValidator>();
+            var replacing = new List<IValidator>();
+            var lower = (name ?? "").ToLowerInvariant();
+            var ext = System.IO.Path.GetExtension(lower).TrimStart('.');
+            for (var c = this; c != null; c = c.ParentChat)
+            {
+                foreach (var x in Volatile.Read(ref c.Validators))
+                {
+                    var match = x.Pattern != null
+                        ? AiFileStore.Glob(lower, x.Pattern)
+                        : (x.Validator.Extensions?.Any(e => String.Equals(e?.TrimStart('.'), ext, StringComparison.OrdinalIgnoreCase)) ?? false);
+                    if (!match || res.Contains(x.Validator) || replacing.Contains(x.Validator))
+                        continue;
+                    (x.Replace ? replacing : res).Add(x.Validator);
+                }
+            }
+            replace = replacing.Count > 0;
+            res.AddRange(replacing);
+            return res;
+        }
+
+        #endregion//Validators
 
         #region Dispose
 
@@ -890,9 +1357,17 @@ namespace SysWeaver.AI
         {
             if (Interlocked.Exchange(ref IsDisposed, 1) != 0)
                 return;
+            DropPendingInput();
             CancelTurn();
             CloseAgents();
             Interlocked.Exchange(ref HttpSessionOwner, null)?.Unhook();
+            AiFileStore store;
+            lock (FileStoreLock)
+            {
+                store = OwnFileStore;
+                OwnFileStore = null;
+            }
+            store?.Dispose();
             OnDispose();
             GC.SuppressFinalize(this);
         }
@@ -919,6 +1394,11 @@ namespace SysWeaver.AI
             readonly AiChatSessionBase Chat;
             readonly HttpSession Session;
 
+            /// <summary>
+            /// The http session
+            /// </summary>
+            public HttpSession HttpSession => Session;
+
             void OnClose(HttpSession s) => Chat.Dispose();
 
             public void Unhook() => Session.OnClose -= OnClose;
@@ -929,6 +1409,23 @@ namespace SysWeaver.AI
         /// </summary>
         internal HttpSessionLink HttpSessionOwner;
 
+        /// <summary>
+        /// The http session of the chat: the one it is stored in, else (an agent's chat) the one of the chat it is an agent of; null if none
+        /// </summary>
+        public HttpSession HttpSession
+        {
+            get
+            {
+                for (var c = this; c != null; c = c.ParentChat)
+                {
+                    var s = c.HttpSessionOwner?.HttpSession;
+                    if (s != null)
+                        return s;
+                }
+                return null;
+            }
+        }
+
         #endregion//Dispose
 
         #region IAiChatSession (internal members)
@@ -938,6 +1435,10 @@ namespace SysWeaver.AI
         void IAiChatSession.InvokeAiResponseCompleted(String body, HttpServerRequest request) => InvokeAiResponseCompleted(body, request);
         void IAiChatSession.InvokeCleared(HttpServerRequest request) => InvokeCleared(request);
         IDisposable IAiChatSession.BeginTurn() => BeginTurn();
+        bool IAiChatSession.QueueOrStartAnswer(AiPendingUserMessage message) => QueueOrStartAnswer(message);
+        void IAiChatSession.BeginAnswerTurn(Object owner, Action<IReadOnlyList<AiPendingUserMessage>, String, String> taken) => BeginAnswerTurn(owner, taken);
+        void IAiChatSession.EndAnswerTurn() => EndAnswerTurn();
+        void IAiChatSession.DropPendingInput() => DropPendingInput();
         ConcurrentDictionary<String, AiCommand> IAiChatSession.Commands => Commands;
         Task<String> IAiChatSession.BuildSystemPrompt(HttpSession s) => BuildSystemPrompt(s);
         void IAiChatSession.WriteConversation(Utf8JsonWriter writer) => WriteConversation(writer);

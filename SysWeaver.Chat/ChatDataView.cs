@@ -112,25 +112,32 @@ namespace SysWeaver.Chat
         }
 
         /// <summary>
-        /// Get the site root relative url prefixes of user / chat content (files, not application pages): the chat files and the user storage
-        /// (when there is one).
+        /// Get the site root relative url prefixes of user / chat content (files, not application pages): the chat files, the stores of chat
+        /// content (<see cref="IChatContentStore"/>, ex: the files the AI made) and the user storage (when there is one).
         /// </summary>
         /// <param name="manager">The service manager (may be null).</param>
         /// <returns>The prefixes (lower case, ending with "/").</returns>
         public static IReadOnlyList<String> ContentPrefixes(ServiceManager manager)
         {
-            var store = manager?.TryGet<IUserStorageService>();
+            var res = new List<String> { ChatFilePrefix };
+            if (manager == null)
+                return res;
+            foreach (var x in manager.UniqueInstances)
+                if (x is IChatContentStore cs)
+                    res.AddRange(cs.ChatContentPrefixes);
+            var store = manager.TryGet<IUserStorageService>();
             if (store == null)
-                return [ChatFilePrefix];
+                return res;
             var t = store.GetBaseUrlPrefix();
             var p = t.IsCompletedSuccessfully ? t.Result : null;
             //  An empty prefix (the storage at the site root) says nothing about a url
             if (String.IsNullOrEmpty(p))
-                return [ChatFilePrefix];
+                return res;
             p = p.TrimStart('/').ToLowerInvariant();
             if (!p.EndsWith('/'))
                 p += '/';
-            return [ChatFilePrefix, p];
+            res.Add(p);
+            return res;
         }
 
         /// <summary>

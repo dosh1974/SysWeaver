@@ -22,7 +22,9 @@
  * chat has an `UploadRepo`).
  *
  * Frame contract: commands from the parent window `{Type: "chat.scrolltop" | "chat.scrollbottom" | "chat.showall" | "chat.hideall" |
- * "chat.clear"}`; posts `{Type: "ViewProfile", Name, Image}` to the parent (or calls the opt-in option OnViewProfile).
+ * "chat.clear"}`, and from a hosting window of the same origin `{Type: "chat.compose", Text, Files, Send}` (writes a message: the text
+ * replaces the draft's, the files are uploaded and attached; Send sends it, else the text box gets the focus); posts
+ * `{Type: "ViewProfile", Name, Image}` to the parent (or calls the opt-in option OnViewProfile).
  *
  * Globals defined (legacy, kept for other pages): `Chat` (`addChat`, `chatColor`, `FlagIsWorking`, `FlagCanRemove`, `IsMobile`,
  * `Platform`), `ChatOptions`, `chatMain`.
@@ -1575,8 +1577,11 @@
             t.Typed = "";
             /** True while the textarea is changed by history browsing. */
             t.InHistory = false;
-            /** True while sending. */
-            t.Sending = false;
+            /**
+             * @type {?{Text: string, Data: ?string, Placeholder: string, NoFocus: boolean, Done: boolean}} The sent message that isn't
+             * delivered yet (null when none): nothing more can be sent until it is (see EndSend).
+             */
+            t.Sending = null;
             /** @type {Set<string>} Uploaded (new) urls of the draft, deleted again when removed from the draft. */
             t.TempFiles = new Set();
             /** Markdown input format. */
@@ -1601,13 +1606,15 @@
             t.Send = new Sw.Button({
                 Icon: "send", Kind: "ghost", Class: "chat-send",
                 Title: _TF("Send the message", "A tool tip description on a button that when clicked will send the entered chat message to the server"),
-                OnClick: () => t.DoSend(),
+                //  (no promise returned: the button would stay busy until the send returns, that is when the answer it starts is
+                //  done; DoSend shows the working state until the message is delivered, its request is Detached)
+                OnClick: () => { t.DoSend(); },
             });
             t.Send.E.style.setProperty("--chat-ics", (view.Options.SendIconSize || 48) + "px");
             addTouchLabel(t.Send.E, _TF("Send", "Short label below the send button of a chat (touch devices), keep it short"));
             /**
-             * @type {?Sw.Button} The stop button: in the place of the send button while an answer runs (UpdateStop); only in a chat that can
-             * stop a running response (CanStop, the AI chats).
+             * @type {?Sw.Button} The stop button: right of the send button, enabled while an answer runs (UpdateStop); only in a chat that
+             * can stop a running response (CanStop, the AI chats).
              */
             t.Stop = null;
             if (data.CanStop) {
@@ -1659,11 +1666,14 @@
             }
             /**
              * The buttons beside the text box (never over the text): a 2 x 2 square at its right (Attach, Language / Speak, Send), then
-             * the Menu button (ChatView); a row below the text box when the input is narrow (.chat-pad-row, Composer.WatchSize).
+             * the Menu button (ChatView, AddMenu); with Stop (the AI chats) a 3 x 2 square (Attach, Language, Menu / Speak, Send, Stop).
+             * A row below the text box when the input is narrow (.chat-pad-row, Composer.WatchSize).
              */
             t.Pad = el("div.chat-input-pad", null, ...[t.Attach && t.Attach.E, t.Flag, t.Mic && t.Mic.E, t.Send.E, t.Stop && t.Stop.E].filter(x => x));
             t.E.append(el("div.chat-write-box", null, t.Write), t.Pad);
             t.UpdateFlag();
+            /** True while the stop button is enabled (UpdateStop). */
+            t.StopEnabled = null;
 
             //  Placeholders: "Write a message...", plus a small second line with the send key on devices with a keyboard and a mouse
             //  (not on phones / tablets); the key is also added to the send button tool tip
@@ -1708,6 +1718,7 @@
             });
             t.InitDrop();
             t.WatchSize();
+            t.UpdateStop();
         }
 
         /**
@@ -1836,7 +1847,10 @@
             const can = !!(text || d);
             st.Set("Input", can ? text : null);
             st.Set("Data", can && d ? d : null);
-            t.Send.SetDisabled(!can, _TF("Type a message first", "Why the send button of a chat is disabled: the message input is empty"));
+            if (t.Sending)
+                t.Send.SetDisabled(true, _TF("Your last message isn't sent yet: the AI gets it when it is done with its current step", "Why the send button of a chat is disabled: the message the user sent before waits until the AI can take it (it is shown in the chat then)"));
+            else
+                t.Send.SetDisabled(!can, _TF("Type a message first", "Why the send button of a chat is disabled: the message input is empty"));
             if (t.Attach)
                 t.Attach.SetDisabled(t.View.Data.MaxDataCount - t.DataCount <= 0, _TF("No more files can be attached to this message", "Why the attach file button of a chat is disabled: the message has the maximum number of files"));
             t.SetPreviewText(can ? text : null);
@@ -1844,22 +1858,80 @@
         }
 
         /**
-         * Show the stop button in the place of the send button while an answer runs: a message is being sent (the server answers the
-         * send when the AI answer is done) or an AI answer is being written (a message with the IsWorking and FromAi flags). A focused
-         * button hands the focus to the shown one.
+         * Enable the stop button while an AI answer is being written (a message with the IsWorking and FromAi flags). It stays in its
+         * place (disabled, it keeps the focus) when no answer runs.
          */
         UpdateStop() {
             const t = this;
             const stop = t.Stop;
             if (!stop)
                 return;
-            const running = t.Sending || t.View.List.HasRunningAnswer();
-            if (t.Pad.classList.contains("chat-answering") === running)
+            const running = t.View.List.HasRunningAnswer();
+            if (t.StopEnabled === running)
                 return;
-            const hadFocus = (running ? t.Send.E : stop.E).contains(document.activeElement);
-            t.Pad.classList.toggle("chat-answering", running);
-            if (hadFocus)
-                (running ? stop.E : t.Send.E).focus();
+            t.StopEnabled = running;
+            stop.SetDisabled(!running, _TF("No answer is being written", "Why the stop button of an AI chat is disabled: the AI is not writing an answer right now"));
+        }
+
+        /**
+         * Put the chat menu button in the button square, beside Stop (the AI chats: Attach, Language, Menu over Speak, Send, Stop),
+         * else at the right of the square, as high as it (the input class chat-pad-menu tells the layout, see chat.css).
+         * @param {Sw.Button} menu The menu button.
+         */
+        AddMenu(menu) {
+            const t = this;
+            if (!t.Stop) {
+                t.E.append(menu.E);
+                return;
+            }
+            t.Pad.append(menu.E);
+            t.E.classList.add("chat-pad-menu");
+        }
+
+        /**
+         * A message was posted to the chat: if it is the waiting sent one, it is delivered and the next message can be sent. An AI chat
+         * posts it when the AI gets it, while an answer runs that can be long before the send returns (that send returns when the
+         * answer it started is done).
+         * @param {object} m The ChatMessage.
+         */
+        OnPosted(m) {
+            const job = this.Sending;
+            if (!job || m.From !== this.View.UserName || (m.Text || "") !== job.Text || (m.Data || null) !== job.Data)
+                return;
+            this.View.List.StickForAwhile();
+            this.EndSend(job, true);
+        }
+
+        /**
+         * A sent message is delivered (ok), or its send failed (the draft is restored if the text box is empty): send is possible
+         * again. Only the first call for a message does anything.
+         * @param {object} job The sent message (Sending).
+         * @param {boolean} ok True if delivered.
+         */
+        EndSend(job, ok) {
+            const t = this;
+            if (job.Done)
+                return;
+            job.Done = true;
+            const w = t.Write;
+            if (ok) {
+                //  (its uploads are in the message now, not temporary draft files)
+                for (const u of (job.Data || "").split(";"))
+                    t.TempFiles.delete(u);
+            }
+            else if (!w.value) {
+                w.value = job.Text;
+                t.SetData(job.Data);
+            }
+            if (t.Sending === job)
+                t.Sending = null;
+            t.Send.SetWorking(false);
+            w.placeholder = job.Placeholder;
+            t.Changed();
+            //  (not when the focus moved elsewhere meanwhile: a delivery can come any time)
+            const a = document.activeElement;
+            if (!job.NoFocus && (!a || a === document.body || t.E.contains(a)))
+                w.focus();
         }
 
         /**
@@ -1882,12 +1954,14 @@
          */
         OnKey(e) {
             const t = this;
-            if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || t.Sending)
+            if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey)
                 return;
             switch (e.key) {
                 case "Enter":
                     e.preventDefault();
-                    t.DoSend();
+                    //  (typing is allowed while a sent message waits, sending is not)
+                    if (!t.Sending)
+                        t.DoSend();
                     return;
                 case "ArrowUp":
                     e.preventDefault();
@@ -1945,8 +2019,10 @@
         }
 
         /**
-         * Send the draft (`UserMessage {ChatId, Body: {Format, Data, Text, Lang}}`). While sending the input is read only and shows
-         * the text as placeholder; a failure restores the draft and shows a fail toast.
+         * Send the draft (`UserMessage {ChatId, Body: {Format, Data, Text, Lang}}`, a text, attachments or both). Until the message is
+         * delivered (it is in the chat, OnPosted, or the send returned) the text shows as placeholder and nothing more can be sent;
+         * the text box stays editable for the next message. An AI chat delivers a message sent while it answers when the AI gets it
+         * (with the results of its next tool calls), or answers it next. A failure restores the draft and shows a fail toast.
          * @param {boolean} [noFocus] Don't focus the input when done (speech auto send).
          * @returns {Promise<void>}
          */
@@ -1955,53 +2031,43 @@
             const view = t.View;
             const w = t.Write;
             const text = w.value.trim();
-            const d = t.PreviewMsg.Data;
+            const d = t.PreviewMsg.Data || null;
             if ((!text && !d) || t.Sending)
                 return;
-            t.Sending = true;
+            const job = { Text: text, Data: d, Placeholder: w.placeholder, NoFocus: !!noFocus, Done: false };
+            t.Sending = job;
             t.Send.SetWorking(true);
-            t.UpdateStop();
             t.History.push(text);
             if (t.History.length > 100)
                 t.History.splice(0, t.History.length - 100);
             t.HistoryPos = 0;
             t.Typed = "";
-            const ph = w.placeholder;
             t.SetData(null);
             w.placeholder = text;
             w.value = "";
-            w.readOnly = true;
             w.NextLast = 0;
-            t.SetPreviewText(null);
+            //  (the draft is gone: a reload while the message waits must not send it again)
+            t.Changed();
             const failText = _TF("Failed to send message.", "An error message shown when a user tries to send a chat message but the server returns a failure");
             let ok = false;
             try {
+                //  (Detached: not the work of the click, the send returns when the answer it starts is done; the job shows the
+                //  working state until the message is delivered)
                 ok = !!await Sw.Net.Send(view.Api("UserMessage"), {
                     ChatId: view.ChatId,
                     Body: { Format: t.FormatOf(text), Data: d, Text: text, Lang: view.CurrentLang },
-                });
-                if (!ok)
+                }, { Detached: true });
+                if (!ok && !job.Done)
                     Sw.Fail(failText);
             }
             catch (e) {
-                Sw.Fail(withError(failText, e));
+                //  (a message that is in the chat already was sent: the answer shows its own errors)
+                if (!job.Done)
+                    Sw.Fail(withError(failText, e));
             }
-            if (ok) {
-                t.TempFiles.clear();
+            if (ok && !job.Done)
                 view.List.StickForAwhile();
-            }
-            else if (!w.value) {
-                w.value = text;
-                t.SetData(d);
-            }
-            t.Sending = false;
-            t.Send.SetWorking(false);
-            t.UpdateStop();
-            w.readOnly = false;
-            w.placeholder = ph;
-            t.Changed();
-            if (!noFocus)
-                w.focus();
+            t.EndSend(job, ok);
         }
 
         /**
@@ -2659,7 +2725,7 @@
                 /** The splitter between the list and the input. */
                 t.Split = t.CreateSplit();
                 c.append(t.Split, t.Composer.E);
-                t.Composer.E.append(t.MenuButton.E);
+                t.Composer.AddMenu(t.MenuButton);
             }
             else {
                 c.classList.add("chat-nopost");
@@ -2798,6 +2864,8 @@
                 if (!c || t.List.Get(c.Id))
                     return;
                 t.SpeakNew(await t.List.Add(c));
+                if (t.Composer)
+                    t.Composer.OnPosted(c);
             });
             on("replace", async m => {
                 const c = m.Chat;
@@ -2828,7 +2896,10 @@
             C.SpeechGen.SpeakNew(row.Text, row.Voice, vp.Pitch, vp.Rate, t.Volume * 0.01, vp.Language, (m.Flags & Flags.IsWorking) === 0);
         }
 
-        /** The commands from the hosting window (`{Type}` postMessage): scroll top / bottom, show / hide all, clear (CanClear only). */
+        /**
+         * The commands from the hosting window (`{Type}` postMessage): scroll top / bottom, show / hide all, clear (CanClear only), compose
+         * (CanPost only, and only from a window of the same origin: it can send messages as the user).
+         */
         InitCommands() {
             const t = this;
             const cmds = new Map([
@@ -2839,6 +2910,10 @@
             ]);
             if (t.CanPost && t.Data.CanClear)
                 cmds.set("chat.clear", () => t.Clear());
+            /** The commands that only a window of this origin may send */
+            const sameOrigin = new Set(["chat.compose"]);
+            if (t.CanPost && t.Composer)
+                cmds.set("chat.compose", d => t.Compose(d));
             /**
              * Window message listener.
              * @param {MessageEvent} ev The event.
@@ -2851,11 +2926,44 @@
                 //  Only the hosting windows (or this window) may send commands
                 if (ev.source !== window.parent && ev.source !== window.top && ev.source !== window)
                     return;
+                if (sameOrigin.has(d.Type) && ev.origin !== window.location.origin)
+                    return;
                 console.log("Chat: got command \"" + d.Type + "\" from " + ev.origin);
-                f();
+                f(d);
             };
             window.addEventListener("message", fn);
             t.Offs.push(() => window.removeEventListener("message", fn));
+        }
+
+        /**
+         * Write a message for the user (the "chat.compose" command, ex: a preset of the hosting page): the text replaces the draft's text,
+         * the files are uploaded and attached to the draft. With Send it is sent; otherwise (or when a file couldn't be attached) the text box
+         * gets the focus with the cursor at the end, for the user to finish it.
+         * @param {{Text: (string|undefined), Files: (Blob[]|undefined), Send: (boolean|undefined)}} d The message.
+         * @returns {Promise<void>}
+         */
+        async Compose(d) {
+            const c = this.Composer;
+            const w = c.Write;
+            if (typeof d.Text === "string") {
+                w.value = d.Text.substring(0, w.maxLength > 0 ? w.maxLength : d.Text.length);
+                c.OnInput();
+            }
+            const files = Array.isArray(d.Files) ? d.Files.filter(f => f instanceof Blob) : [];
+            let attached = true;
+            if (files.length) {
+                const before = c.PreviewMsg.Data || "";
+                await c.Upload(files);
+                attached = (c.PreviewMsg.Data || "") !== before;
+            }
+            if (d.Send && attached && !c.Sending) {
+                await c.DoSend();
+                return;
+            }
+            c.Focus();
+            const end = w.value.length;
+            w.setSelectionRange(end, end);
+            w.NextLast = end;
         }
 
         /**

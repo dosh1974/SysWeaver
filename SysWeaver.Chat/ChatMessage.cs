@@ -157,7 +157,8 @@ namespace SysWeaver.Chat
             if (String.IsNullOrEmpty(filename))
                 filename = String.Join('_', providerName, providerChatId, Id, f);
             name = String.Join('/', name, filename.LimitLength(128, "").TrimEnd());
-            if (!String.IsNullOrEmpty(ext))
+            //  The extension of the mime type, unless the name has one of its extensions (ex: "page.html" stays, not "page.html.htm")
+            if (!String.IsNullOrEmpty(ext) && ((exts == null) || !exts.Any(x => name.EndsWith(x, StringComparison.OrdinalIgnoreCase))))
                 name += ext;
             ReadOnlyMemory<Byte>? mem = null;
             ICompType comp = null;

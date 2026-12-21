@@ -138,6 +138,7 @@ namespace SysWeaver.AI
         public void Dispose()
         {
             DisposeTempServers();
+            DisposeExpiringStore();
             var sm = Manager;
             if (sm == null)
                 return;
@@ -1096,7 +1097,20 @@ namespace SysWeaver.AI
         {
             mime = String.IsNullOrEmpty(mime) ? "application/octet-stream" : mime;
             var name = GetFilename(mime, filename);
-            //  Store in the user storage if available (and a user is logged in), same as in the AI chat
+            //  In the AI file store when there is one (the tool context is synchronous, same as in the AI chat)
+            var fs = GetToolFileStore(r);
+            if (fs != null)
+            {
+                try
+                {
+                    return fs.AddFile(name, mime, data).GetAwaiter().GetResult();
+                }
+                catch (Exception ex)
+                {
+                    Msg?.AddMessage(MessageLevels.Warning, $"{LogPrefix}Failed to store {name.ToQuoted()} in the AI file store", ex);
+                }
+            }
+            //  Else in the user storage if available (and a user is logged in), same as in the AI chat
             var us = Volatile.Read(ref UserStorage);
             if ((us != null) && (r.Session?.Auth != null))
             {
@@ -1718,7 +1732,7 @@ namespace SysWeaver.AI
             String text;
             bool isError = false;
             //  Tools may use a tool context (to attach files etc), same as in the AI chat
-            var context = new McpToolContext(ir, (mime, data, filename) => StoreFile(ir, mime, data, filename));
+            var context = new McpToolContext(ir, (mime, data, filename) => StoreFile(ir, mime, data, filename), GetToolFileStore(ir));
             var props = ir.Properties;
             props[OpenAiToolExt.RequestAiToolContext] = context;
             using (PerfMon.Track(name))

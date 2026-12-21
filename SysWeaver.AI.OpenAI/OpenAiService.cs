@@ -53,6 +53,7 @@ namespace SysWeaver.AI
         {
             msg = Msg;
             DefaultTier = p.DefaultTier;
+            ExtendedPromptCache = p.ExtendedPromptCache;
             DefaultChatApi = p.DefaultChatApi;
 
             var apiKey = p.GetApiKey(false);

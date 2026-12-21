@@ -38,8 +38,21 @@ namespace SysWeaver.AI
                 ReasonigLevel = OpenAiModels.ResponseReasoningLevels[(int)o.GetReasoning(p.Reasoning ?? AiReasoning.Low)];
             if (o.HaveTiers)
                 Tier = OpenAiModels.ResponseTiers[(int)(p.Tier ?? OpenAiServiceTier.Auto)];
+            if (p.ExtendedPromptCache == true)
+                CacheRetention = ResponsePromptCacheRetentionPolicy.Max24Hours;
             Client = c;
         }
+
+        /// <summary>
+        /// The prompt_cache_key of every request of this chat: its requests share long prefixes (the system prompt, the tools, the conversation so far),
+        /// and requests with the same key go to the same cache, so most of every request after the first is read from the cache
+        /// </summary>
+        readonly String CacheKey = Guid.NewGuid().ToString("N");
+
+        /// <summary>
+        /// The prompt cache retention of this chat's requests, null for the API's default (in memory)
+        /// </summary>
+        readonly ResponsePromptCacheRetentionPolicy? CacheRetention;
 
         #region Options
 
@@ -78,6 +91,8 @@ namespace SysWeaver.AI
                 // History is kept locally, so no need to store anything on the server
                 StoredOutputEnabled = false,
                 ServiceTier = Tier,
+                PromptCacheKey = CacheKey,
+                PromptCacheRetentionPolicy = CacheRetention,
             };
             if (HaveTemperature)
                 options.Temperature = Temperature;
@@ -104,22 +119,17 @@ namespace SysWeaver.AI
         #endregion//Options
 
         /// <inheritdoc />
-        public override String SystemPrompt
-        {
-            get =>
-                MsgSystemPrompt == null ? null : String.Join('\n', MsgSystemPrompt.Content.Select(x => x.Text));
-            set =>
-                MsgSystemPrompt =
-                    String.IsNullOrEmpty(value)
-                    ?
-                        null
-                    :
-                        (SupportSystemRole
-                            ?
-                                ResponseItem.CreateSystemMessageItem(value)
-                            :
-                                ResponseItem.CreateUserMessageItem(value));
-        }
+        protected override void OnSystemPromptChanged(String prompt)
+            => MsgSystemPrompt =
+                String.IsNullOrEmpty(prompt)
+                ?
+                    null
+                :
+                    (SupportSystemRole
+                        ?
+                            ResponseItem.CreateSystemMessageItem(prompt)
+                        :
+                            ResponseItem.CreateUserMessageItem(prompt));
 
         /// <summary>
         /// The system prompt as an API item, null if no system prompt is set
@@ -538,8 +548,12 @@ namespace SysWeaver.AI
                     await onUpdate(sb.ToString(), newL > 0 ? link.ToString() : null).ConfigureAwait(false);
                 }
                 onTools?.Invoke(null);
+                //  User messages sent while the model works: a user message after the function call outputs
+                foreach (var x in TakeInjectedMessages(sb.ToString(), link.ToString()))
+                    messages.Add(CreateUserMessage(AppendAttachmentUrls(x.Text, x.ExtraData), x.ExtraData, x.From));
             }
-            //  Remove tool call messages (and reasoning items, since they can't be sent without their following item)
+            //  Remove tool call messages (and reasoning items, since they can't be sent without their following item), the user messages
+            //  sent during the turn stay (messages too)
             if (AutoRemoveToolCalls)
             {
                 int output = firstMessage;

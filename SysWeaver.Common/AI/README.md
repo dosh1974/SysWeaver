@@ -23,7 +23,8 @@ A service marks methods with `[AiTool]` (or `[AiUse]`) and implements the marker
 | [`AiIgnoreAttribute.cs`](AiIgnoreAttribute.cs) | Excludes a field or property from the generated JSON schema |
 | [`AiOptionalAttribute.cs`](AiOptionalAttribute.cs) | Marks a field or property as optional in the generated JSON schema |
 | [`AiHideMcpAttribute.cs`](AiHideMcpAttribute.cs) | Hides a tool from MCP clients (for tools that only make sense in an AI chat) |
-| [`IAiToolContext.cs`](IAiToolContext.cs) | Context of a tool invocation: add links, attach files and keep per chat session properties |
+| [`IAiToolContext.cs`](IAiToolContext.cs) | Context of a tool invocation: add links, attach files, keep per chat session properties and the file store of the chat (`FileStore`, null where there is none) |
+| [`IAiFileStore.cs`](IAiFileStore.cs) | `IAiFileStore`: the temporary files of an AI chat and its agents (add a file, a disc file or a folder of files, read, get a local path, delete; files are answered as urls), `IAiFileStores` (makes `IAiExpiringFileStore`s, whose unused files expire, ex: for MCP) |
 
 ## Relationships
 

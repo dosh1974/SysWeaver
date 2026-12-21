@@ -71,22 +71,17 @@ namespace SysWeaver.AI
         #endregion//Options
 
         /// <inheritdoc />
-        public override String SystemPrompt
-        {
-            get =>
-                MsgSystemPrompt == null ? null : String.Join('\n', MsgSystemPrompt.Content.Select(x => x.Text));
-            set =>
-                MsgSystemPrompt =
-                    String.IsNullOrEmpty(value)
-                    ?
-                        null
-                    :
-                        (SupportSystemRole
-                            ?
-                                new SystemChatMessage(value)
-                            :
-                                new UserChatMessage(value));
-        }
+        protected override void OnSystemPromptChanged(String prompt)
+            => MsgSystemPrompt =
+                String.IsNullOrEmpty(prompt)
+                ?
+                    null
+                :
+                    (SupportSystemRole
+                        ?
+                            new SystemChatMessage(prompt)
+                        :
+                            new UserChatMessage(prompt));
 
         /// <summary>
         /// The system prompt as an API message (a system message, or a user message if the model has no system role), null if no system prompt is set
@@ -194,6 +189,24 @@ namespace SysWeaver.AI
                 return;
             for (int i = 0; i < tcl; ++i)
                 messages.Add(new ToolChatMessage(tcs[i].Id, res[i]));
+        }
+
+        /// <summary>
+        /// Create a user message
+        /// </summary>
+        /// <param name="text">The text</param>
+        /// <param name="extraData">The attachments sent as content, null if none</param>
+        /// <param name="from">The name of the user, null if unknown</param>
+        /// <returns>The message</returns>
+        static UserChatMessage CreateUserMessage(String text, IReadOnlyList<ValueTuple<AiContentPart, String>> extraData, String from)
+        {
+            var um = new UserChatMessage(text);
+            if (extraData != null)
+                foreach (var x in extraData)
+                    um.Content.Add(OpenAiModels.ToChatPart(x.Item1));
+            if (!String.IsNullOrEmpty(from))
+                um.ParticipantName = from;
+            return um;
         }
 
         /// <inheritdoc />
@@ -338,14 +351,7 @@ namespace SysWeaver.AI
         {
             using var _a = Monitor?.Track(nameof(CompleteUpdate));
             var messages = ApiMessages;
-            text = AppendAttachmentUrls(text, extraData);
-            var um = new UserChatMessage(text);
-            if (extraData != null)
-                foreach (var x in extraData)
-                    um.Content.Add(OpenAiModels.ToChatPart(x.Item1));
-            if (!String.IsNullOrEmpty(from))
-                um.ParticipantName = from;
-            messages.Add(um);
+            messages.Add(CreateUserMessage(AppendAttachmentUrls(text, extraData), extraData, from));
             var options = CreateOptions();
             StringBuilder link = new StringBuilder();
             if (options.Tools.Count > 0)
@@ -362,6 +368,8 @@ namespace SysWeaver.AI
             {
                 //  (a stopped run sends no more requests, also after its tool results are added)
                 cancel.ThrowIfCancellationRequested();
+                //  Where the text of this request starts in the text of the whole answer
+                var roundStart = sb.Length;
                 StringBuilder e = new StringBuilder();
                 Dictionary<String, Tuple<int, String>> toolCallIndices = new Dictionary<string, Tuple<int, string>>(StringComparer.Ordinal);
                 List<StringBuilder> toolCalls = new List<StringBuilder>();
@@ -446,11 +454,9 @@ namespace SysWeaver.AI
                         await onUsage(model, totalIn, totalOut).ConfigureAwait(false);
                     throw new Exception("Model refused to complete: " + e.ToString());
                 }
-                if (sb.Length > 0)
-                {
-                    var ext = sb.ToString();
-                    messages.Add(new AssistantChatMessage(ext));
-                }
+                //  (only the text of this request: the text of the earlier ones is in the conversation already)
+                if (sb.Length > roundStart)
+                    messages.Add(new AssistantChatMessage(sb.ToString(roundStart, sb.Length - roundStart)));
                 var tcl = toolCalls.Count;
                 if (tcl <= 0)
                     break;
@@ -471,18 +477,24 @@ namespace SysWeaver.AI
                     await onUpdate(sb.ToString(), newL > 0 ? link.ToString() : null).ConfigureAwait(false);
                 }
                 onTools?.Invoke(null);
+                //  User messages sent while the model works: a user message after the tool messages
+                foreach (var x in TakeInjectedMessages(sb.ToString(), link.ToString()))
+                    messages.Add(CreateUserMessage(AppendAttachmentUrls(x.Text, x.ExtraData), x.ExtraData, x.From));
             }
-            //  Remove tool call messages
+            //  Remove tool call messages (assistant messages with tool calls and the tool messages), user messages sent during the turn stay
             if (AutoRemoveToolCalls)
             {
                 int output = firstMessage;
                 var ml = messages.Count;
                 for (int i = firstMessage; i < ml; ++i)
                 {
-                    var m = messages[i] as AssistantChatMessage;
-                    if (m == null)
-                        continue;
-                    if (m.ToolCalls.Count > 0)
+                    var m = messages[i];
+                    if (m is AssistantChatMessage a)
+                    {
+                        if (a.ToolCalls.Count > 0)
+                            continue;
+                    }
+                    else if (m is not UserChatMessage)
                         continue;
                     messages[output] = m;
                     ++output;

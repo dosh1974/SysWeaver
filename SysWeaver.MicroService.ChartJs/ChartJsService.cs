@@ -5,7 +5,9 @@ using SkiaSharp;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 using System.Web;
 using SysWeaver.AI;
@@ -14,6 +16,7 @@ using SysWeaver.Data;
 using SysWeaver.Net;
 using SysWeaver.Serialization;
 using SysWeaver.Serialization.NewtonsoftJson;
+using SysWeaver.WebBrowser;
 
 namespace SysWeaver.MicroService
 {
@@ -55,6 +58,98 @@ namespace SysWeaver.MicroService
             }
             manager.OnServiceAdded += Manager_OnServiceAdded;
             manager.OnServiceRemoved += Manager_OnServiceRemoved;
+            //  (a browser service draws charts on the server: the chart agent's ChartRender and ChartLookAt)
+            BrowserWait = manager.GetWhenReady<IBrowserService>(b => Browser = b);
+        }
+
+        readonly IDisposable BrowserWait;
+
+        /// <summary>
+        /// The browser service that draws charts on the server (<see cref="Render"/>, the chart agent of SysWeaver.MicroService.ChartJs.AI), null
+        /// if there is none
+        /// </summary>
+        public IBrowserService Browser { get; private set; }
+
+        /// <summary>
+        /// The link of the chart page that shows the chart of a url (relative to the server's root, ex: "../aifiles/c/x/Sales.chart.json")
+        /// </summary>
+        /// <param name="url">The url of the chart json</param>
+        /// <returns>The link, relative to a page of the server: "../chart/chart.html?q=..."</returns>
+        public static String ChartPageUrl(String url)
+        {
+            var u = (url ?? "").Trim();
+            while (u.StartsWith("../", StringComparison.Ordinal))
+                u = u.Substring(3);
+            return "../chart/chart.html?q=" + Uri.EscapeDataString("../" + u.TrimStart('/'));
+        }
+
+        /// <summary>
+        /// The expiring file store of the charts that are drawn (the browser reads them without a session)
+        /// </summary>
+        IAiExpiringFileStore RenderStore;
+
+        readonly Object RenderStoreLock = new();
+
+        IAiExpiringFileStore GetRenderStore()
+        {
+            lock (RenderStoreLock)
+            {
+                if (RenderStore != null)
+                    return RenderStore;
+                var stores = Manager.TryGet<IAiFileStores>() ?? throw new InvalidOperationException("Drawing charts needs the AI file store service (an AI service registers it)");
+                RenderStore = stores.CreateExpiringStore("chartrender_" + Guid.NewGuid().ToString("N"), TimeSpan.FromMinutes(2), 64 << 20);
+                return RenderStore;
+            }
+        }
+
+        /// <summary>
+        /// The script that waits for the chart page to show its chart and draws it with the page's own export (Sw.Chart.RenderImage): {W}, {H},
+        /// {T} (transparent) and {F} (Png or Svg) are replaced. No "=>": some browsers take a script with one for a function.
+        /// </summary>
+        const String RenderScript =
+            "new Promise(function (res, rej) { var n = 0; (function wait() { var v = window.Sw && Sw.Chart && Sw.Chart.Current; " +
+            "if (v && v.LastError) { rej(new Error(v.LastError)); return; } if (v && v.OrgStr) { res(v); return; } " +
+            "if (++n > 400) { rej(new Error('The chart page showed no chart: ' + (document.body ? document.body.innerText.slice(0, 300) : ''))); return; } " +
+            "setTimeout(wait, 50); })(); }).then(function (v) { return Sw.Chart.RenderImage(v.Fresh(), {W}, {H}, {T}, '{F}', 1, v.Fmt); })";
+
+        /// <summary>
+        /// Draw a chart (a Chart.js configuration as json) the way the chart page shows it, with the browser service: the chart page loads it and
+        /// exports it with its own png / svg export (the default theme)
+        /// </summary>
+        /// <param name="json">The chart</param>
+        /// <param name="width">The width in pixels</param>
+        /// <param name="height">The height in pixels</param>
+        /// <param name="svg">True for svg, false for png</param>
+        /// <param name="transparent">True for no background</param>
+        /// <param name="request">A request of the server (its prefix is the address of the chart page), null for the first prefix of the http server</param>
+        /// <param name="timeout">The most time it may take</param>
+        /// <returns>The image</returns>
+        /// <exception cref="InvalidOperationException">There is no browser service, or the chart can't be drawn (the page's message)</exception>
+        public async Task<Byte[]> Render(String json, int width, int height, bool svg, bool transparent, HttpServerRequest request, TimeSpan timeout)
+        {
+            var b = Browser ?? throw new InvalidOperationException("There is no browser service to draw charts with");
+            var prefix = request?.Prefix ?? Manager.TryGet<HttpServerBase>()?.AllPrefixes?.FirstOrDefault()?.Replace("*", "127.0.0.1")
+                ?? throw new InvalidOperationException("The address of the chart page isn't known");
+            var store = GetRenderStore();
+            var url = await store.AddFile("chart.json", HttpServerTools.JsonMime, Encoding.UTF8.GetBytes(json ?? ""), true).ConfigureAwait(false);
+            try
+            {
+                var page = prefix + ChartPageUrl(url).Substring(3);
+                var script = RenderScript
+                    .Replace("{W}", width.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
+                    .Replace("{H}", height.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
+                    .Replace("{T}", transparent ? "true" : "false", StringComparison.Ordinal)
+                    .Replace("{F}", svg ? "Svg" : "Png", StringComparison.Ordinal);
+                var dataUri = await b.EvaluateInPage(page, width, height, script, timeout).ConfigureAwait(false);
+                var comma = dataUri?.IndexOf(',') ?? -1;
+                if ((comma < 0) || !dataUri.StartsWith("data:", StringComparison.Ordinal) || (dataUri.LastIndexOf(";base64", comma, StringComparison.Ordinal) < 0))
+                    throw new InvalidOperationException("The chart page didn't answer an image");
+                return Convert.FromBase64String(dataUri.Substring(comma + 1));
+            }
+            finally
+            {
+                store.Delete(url);
+            }
         }
 
         readonly ISerializerType JsonSer;
@@ -94,6 +189,12 @@ namespace SysWeaver.MicroService
             var manager = Manager;
             manager.OnServiceRemoved -= Manager_OnServiceRemoved;
             manager.OnServiceAdded -= Manager_OnServiceAdded;
+            BrowserWait?.Dispose();
+            lock (RenderStoreLock)
+            {
+                RenderStore?.Dispose();
+                RenderStore = null;
+            }
         }
 
         readonly ServiceManager Manager;
@@ -155,6 +256,72 @@ namespace SysWeaver.MicroService
             c.AddLink(url);
             return true;
 
+        }
+
+        /// <summary>
+        /// Display a chart of a chart document (a .chart.json url, ex: from the chart agent, or a Chart.js json file): the chart is kept with
+        /// the message
+        /// </summary>
+        /// <param name="url">The url of the chart document</param>
+        /// <param name="request"></param>
+        /// <returns>The link of the chart page that shows it</returns>
+        [AiUse]
+        [AiTool("📊🖥️")]
+        [AiHideMcp]
+        async Task<String> DisplayChartDocument(String url, HttpServerRequest request)
+        {
+            if (String.IsNullOrWhiteSpace(url))
+                throw new ArgumentException("No url of a chart document");
+            var data = await ReadChartFile(url.Trim().Trim('"'), request).ConfigureAwait(false);
+            if (data.Length > (4 << 20))
+                throw new ArgumentException("The chart is too large");
+            var text = Encoding.UTF8.GetString(data).TrimStart('\uFEFF');
+            var errors = ChartDocument.Problems(text, 4 << 20).Where(x => x.Severity == ValidationSeverity.Error).ToList();
+            if (errors.Count > 0)
+                throw new ArgumentException("It isn't a chart: " + String.Join("; ", errors.Select(x => x.Message)));
+            String title = null;
+            try
+            {
+                using var d = System.Text.Json.JsonDocument.Parse(text, new System.Text.Json.JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = System.Text.Json.JsonCommentHandling.Skip });
+                if (d.RootElement.TryGetProperty("Title", out var t) && (t.ValueKind == System.Text.Json.JsonValueKind.String))
+                    title = t.GetString();
+            }
+            catch
+            {
+            }
+            var uri = request.OpenAiAddMessageFile(HttpServerTools.JsonMime, Encoding.UTF8.GetBytes(text), String.IsNullOrWhiteSpace(title) ? "Chart" : title);
+            var link = "../chart/chart.html?q=../chat/" + uri;
+            (request.Properties[OpenAiToolExt.RequestAiToolContext] as IAiToolContext)?.AddLink(link);
+            return link;
+        }
+
+        /// <summary>
+        /// Read a chart file of a tool call: a file of the chat's file store, else an url of this server (read with the request's session)
+        /// </summary>
+        /// <param name="url">The url</param>
+        /// <param name="request">The request of the tool call</param>
+        /// <returns>The file's bytes</returns>
+        /// <exception cref="ArgumentException">The file can't be read</exception>
+        static async Task<Byte[]> ReadChartFile(String url, HttpServerRequest request)
+        {
+            var store = (request?.Properties[OpenAiToolExt.RequestAiToolContext] as IAiToolContext)?.FileStore;
+            if ((store != null) && store.IsStoreUrl(url))
+            {
+                var f = await store.TryRead(url).ConfigureAwait(false);
+                return f?.Data ?? throw new ArgumentException("The chart " + url.ToQuoted() + " can't be read");
+            }
+            if (url.FastIndexOf("://") >= 0)
+            {
+                var prefix = request?.Prefix;
+                if ((prefix == null) || !url.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    throw new ArgumentException("Only charts of the file store and of this server can be shown");
+                url = url.Substring(prefix.Length);
+            }
+            while (url.StartsWith("../", StringComparison.Ordinal))
+                url = url.Substring(3);
+            //  InternalRead doesn't run a handler that the session may not use (null is returned)
+            var data = await request.Server.InternalRead(request.Prefix + url.TrimStart('/'), request.Session).ConfigureAwait(false);
+            return data?.Item1.ToArray() ?? throw new ArgumentException("The chart " + url.ToQuoted() + " can't be read, or you may not read it");
         }
 
         /// <summary>

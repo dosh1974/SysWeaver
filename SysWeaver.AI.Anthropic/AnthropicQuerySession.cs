@@ -44,9 +44,6 @@ namespace SysWeaver.AI
         readonly AnthropicModels.Settings Settings;
         readonly bool PromptCaching;
 
-        /// <inheritdoc />
-        public override String SystemPrompt { get; set; }
-
         /// <summary>
         /// Perform a query
         /// </summary>

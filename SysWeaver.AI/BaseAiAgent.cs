@@ -32,17 +32,20 @@ namespace SysWeaver.AI
         /// The session only has the memory tools and the user storage tools, when the creating chat has them (with the same AI memory).
         /// To let the agent create agents of its own, add the agent tools (<see cref="AiServiceBase.AddTool_AddAgentSupport"/>).
         /// </summary>
+        /// <param name="template">The template the agent is created from (also in <see cref="Template"/>): a template class of the agent's own
+        /// carries what the agent needs from the app (the services it works with, its instructions, more tools)</param>
         /// <param name="service">The AI service of the agent's chat session (the service of the model it uses)</param>
         /// <param name="session">The chat session of the agent</param>
         /// <param name="options">The options of the CreateAgent call (a copy): <see cref="AiAgentOptions.AgentOptions"/> holds the agent specific options
         /// that the template describes, may be null</param>
         /// <returns>True if the agent is ready, false if it can't be created (throw an exception to give the reason to the model)</returns>
-        public abstract bool Init(AiServiceBase service, AiChatSessionBase session, AiAgentOptions options);
+        public abstract bool Init(AiAgentTemplate template, AiServiceBase service, AiChatSessionBase session, AiAgentOptions options);
 
         /// <summary>
         /// The system prompt of the agent: what it is, what it does and how it answers.
         /// It is the <see cref="AiChatSessionBase.GetSystemPrompt"/> of the agent's chat session (set after <see cref="Init"/>, replacing anything set there),
-        /// called for every query; the chat adds the memory and REST API sections to it.
+        /// called for every query; the template's <see cref="AiAgentTemplate.Role"/> is put before it (it is an agent: answer with useful tokens only),
+        /// the chat adds the memory and REST API sections to it.
         /// </summary>
         /// <param name="session">The http session of the user that created the agent</param>
         /// <returns>The system prompt</returns>

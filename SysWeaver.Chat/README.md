@@ -35,7 +35,7 @@ flowchart TB
 - Text, Markdown and HTML messages (HTML only from the server), message and chat menus, user profiles; AI answers are tagged as such (`ChatMessageFlags.FromAi`)
 - On-demand translation of messages into the user's language (when the server has a translator)
 - Optional continuous speech input with a wake word
-- File and link sharing through the user storage, privately or publicly (`AllowPublicStore`); other services can provide shareable links (`IChatStoreLinkHandler`)
+- File and link sharing through the user storage, privately or publicly (`AllowPublicStore`); other services can provide shareable links (`IChatStoreLinkHandler`), and services whose content lives only as long as a chat (`IChatContentStore`, ex: the AI file store) get it copied into the user storage when a link to it is stored (with the files an html page uses)
 - AI tools for storing files and links and listing stored ones, used by the AI chat
 - An AI tool that deletes stored files and links of the user (`DeleteStoredFilesAndLinks`, [`ChatStorageDeleteTool`](ChatStorageDeleteTool.cs)): a wild card pattern (`*` any text, `?` one character, case ignored; without `/` the file name, with `/` the whole url), files and / or links; a dry run by default that lists the matches; deleting needs `ConfirmedByUser` and an `ExpectedCount` equal to the matches at that moment, at most 500 items per call, links before files, audited (`UserStorage`). Its description tells the AI that deleting can't be undone and that it may only delete what the user asked for, after the user confirmed the list. The tool is a service of its own that `ChatService` registers when `AiCanDeleteStored` is true and a user storage runs, so no AI (chat or MCP) sees it otherwise
 

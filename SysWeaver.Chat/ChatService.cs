@@ -64,7 +64,27 @@ namespace SysWeaver.Chat
             if (to != null)
                 if (to != (context.Session?.Auth?.Guid))
                     return null;
-            return msg.GetData(name) as IHttpRequestHandler;
+            var h = msg.GetData(name) as IHttpRequestHandler;
+            //  (a page of a message, ex: one an AI made, is a single file: its scripts are inline)
+            if ((h != null) && IsDocumentUrl(l))
+                context.AllowInlineScripts();
+            return h;
+        }
+
+        /// <summary>
+        /// Test if the url of a message file is of a document that can run scripts (html, xhtml, svg, xml): the url ends with the file name
+        /// ("chat/file/&lt;provider&gt;/&lt;chat&gt;/&lt;message id&gt;/&lt;file id&gt;/&lt;file name&gt;")
+        /// </summary>
+        static bool IsDocumentUrl(String localUrl)
+        {
+            var name = localUrl.Substring(localUrl.LastIndexOf('/') + 1);
+            var i = name.LastIndexOf('.');
+            if (i < 0)
+                return false;
+            var ext = name.AsSpan(i + 1);
+            return ext.Equals("html", StringComparison.OrdinalIgnoreCase) || ext.Equals("htm", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals("xhtml", StringComparison.OrdinalIgnoreCase) || ext.Equals("svg", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals("xml", StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>
@@ -94,6 +114,7 @@ namespace SysWeaver.Chat
             {
                 AddChatProvider(x as IChatProvider);
                 AddLinkHandler(x as IChatStoreLinkHandler);
+                AddContentStore(x as IChatContentStore);
             }
             UserStore = manager.TryGet<IUserStorageService>();
             manager.OnServiceAdded += ServiceAdded;
@@ -143,6 +164,36 @@ namespace SysWeaver.Chat
 
         readonly ConcurrentDictionary<IChatStoreLinkHandler, IChatStoreLinkHandler> LinkHandlers = new ConcurrentDictionary<IChatStoreLinkHandler, IChatStoreLinkHandler>();
 
+        /// <summary>
+        /// Add a store of chat content (its files are copied when a link to them is stored)
+        /// </summary>
+        /// <param name="s">The store (null is ignored)</param>
+        /// <returns>True if added, false if null or already added</returns>
+        public bool AddContentStore(IChatContentStore s)
+            => (s != null) && ContentStores.TryAdd(s, s);
+
+        /// <summary>
+        /// Remove a store of chat content
+        /// </summary>
+        /// <param name="s">The store (null is ignored)</param>
+        /// <returns>True if removed, false if null or not added</returns>
+        public bool RemoveContentStore(IChatContentStore s)
+            => (s != null) && ContentStores.TryRemove(s, out var _);
+
+        readonly ConcurrentDictionary<IChatContentStore, IChatContentStore> ContentStores = new ConcurrentDictionary<IChatContentStore, IChatContentStore>();
+
+        /// <summary>
+        /// True if a site root relative url is content of a store of chat content (see <see cref="IChatContentStore"/>)
+        /// </summary>
+        bool IsContentStoreUrl(String localUrl)
+        {
+            foreach (var x in ContentStores.Keys)
+                foreach (var p in x.ChatContentPrefixes)
+                    if (localUrl.StartsWith(p, StringComparison.OrdinalIgnoreCase))
+                        return true;
+            return false;
+        }
+
 
 
         readonly IUserStorageService UserStore;
@@ -163,6 +214,7 @@ namespace SysWeaver.Chat
         void ServiceRemoved(object inst, ServiceInfo info)
         {
             RemoveLinkHandler(inst as IChatStoreLinkHandler);
+            RemoveContentStore(inst as IChatContentStore);
             RemoveChatProvider(inst as IChatProvider);
             var s = inst as HttpServerBase;
             if (s == null)
@@ -175,6 +227,7 @@ namespace SysWeaver.Chat
         {
             AddChatProvider(inst as IChatProvider);
             AddLinkHandler(inst as IChatStoreLinkHandler);
+            AddContentStore(inst as IChatContentStore);
             var s = inst as HttpServerBase;
             if (s == null)
                 return;
@@ -744,6 +797,7 @@ namespace SysWeaver.Chat
         /// <summary>
         /// Create a persistent link to some URL, save it and any files required to the user's storage.
         /// When a user want to store something, this is what you want unless the user explicitly instructs you to save it as a file.
+        /// Store before you display: then display the link this answers (it is permanent), not the url you stored (a temporary url of the chat).
         /// </summary>
         /// <param name="request">What and how to store</param>
         /// <param name="context">The context for the http request (ignore)</param>
@@ -798,7 +852,8 @@ namespace SysWeaver.Chat
             var filename = url.Substring(url.LastIndexOf('/') + 1);
             var mem = data.Item1;
             const String chatPrefix = "chat/file/";
-            bool needFile = url.StartsWith(chatPrefix);
+            //  Chat content (gone with the chat): the link needs a copy of the file
+            bool needFile = url.StartsWith(chatPrefix) || IsContentStoreUrl(url);
             var storagePrefix = await us.GetBaseUrlPrefix().ConfigureAwait(false);
             if (!needFile)
             {
@@ -810,11 +865,24 @@ namespace SysWeaver.Chat
                 }
             }
             IUnmanagedReadOnlyMemory<Byte> sharedMem = null;
-            //  TODO: Add referenced chat content
             if (data.Item4.GetResMime().FastStartsWith("text/html"))
             {
                 var chatLinkPrefix = localPrefix + chatPrefix;
                 var localStoragePrefix = localPrefix + storagePrefix;
+                //  The page's url of a copied file: relative to the folder of the stored page (all stored files are at the same depth)
+                static String FromStored(String stored) => String.Concat(String.Concat(Enumerable.Repeat(localPrefix, stored.Count(c => c == '/'))), stored);
+                //  The site root relative url of an url of the page: "../x" is site root relative (as the urls the chat and the AI use), another
+                //  relative url is relative to the page, null for an url of another site, a site absolute url or a fragment
+                String PageLocal(String val)
+                {
+                    if (val.StartsWith(localPrefix, StringComparison.Ordinal) && IsContentStoreUrl(val.Substring(localPrefix.Length)))
+                        return val.Substring(localPrefix.Length);
+                    if ((val.Length == 0) || (val[0] == '/') || (val[0] == '#') || (val[0] == '?') || val.Contains(':'))
+                        return null;
+                    if (!Uri.TryCreate(new Uri("http://local/" + url), val, out var u))
+                        return null;
+                    return u.PathAndQuery.Substring(1);
+                }
                 async Task<bool> Change(HtmlNode node, String name)
                 {
                     var val = node.GetAttributeValue(name, (String)null);
@@ -835,11 +903,13 @@ namespace SysWeaver.Chat
                                     var filename = localFile.Substring(localFile.LastIndexOf('/') + 1);
                                     var newName = await saveFile(filename, data.Memory).ConfigureAwait(false);
                                     files.Add(newName);
-                                    node.SetAttributeValue(name, localPrefix + newName);
+                                    node.SetAttributeValue(name, FromStored(newName));
                                     return true;
                                 }
                             }
-                            return false;
+                            //  The same file, by an url that works from the folder of the stored page
+                            node.SetAttributeValue(name, FromStored(localFile));
+                            return true;
                         }
                     }
                     //  Chat files (in memory)
@@ -857,12 +927,26 @@ namespace SysWeaver.Chat
                                     var filename = localFile.Substring(localFile.LastIndexOf('/') + 1);
                                     var newName = await saveFile(filename, data ?? throw new Exception("!")).ConfigureAwait(false);
                                     files.Add(newName);
-                                    node.SetAttributeValue(name, localPrefix + newName);
+                                    node.SetAttributeValue(name, FromStored(newName));
                                     return true;
                                 }
                             }
                             return false;
                         }
+                    }
+                    //  Files of a store of chat content (ex: the files the AI made, also the ones next to the page)
+                    var local = PageLocal(val);
+                    if ((local != null) && IsContentStoreUrl(local))
+                    {
+                        //  InternalRead doesn't run a handler that the session may not use (null is returned)
+                        var d = await context.Server.InternalRead(context.Prefix + local, context.Session).ConfigureAwait(false);
+                        if ((d == null) || ((d.Item3 != null) && !context.Session.IsValid(d.Item3.Auth)))
+                            return false;
+                        var path = d.Item4.LocalUrl;
+                        var newName = await saveFile(path.Substring(path.LastIndexOf('/') + 1), d.Item1).ConfigureAwait(false);
+                        files.Add(newName);
+                        node.SetAttributeValue(name, FromStored(newName));
+                        return true;
                     }
                     return false;
                 }

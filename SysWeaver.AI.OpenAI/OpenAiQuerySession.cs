@@ -77,22 +77,17 @@ namespace SysWeaver.AI
         protected readonly ChatClient Client;
 
         /// <inheritdoc />
-        public override String SystemPrompt
-        {
-            get =>
-                MsgSystemPrompt == null ? null : String.Join('\n', MsgSystemPrompt.Content.Select(x => x.Text));
-            set =>
-                MsgSystemPrompt =
-                    String.IsNullOrEmpty(value)
-                    ?
-                        null
-                    :
-                        (SupportSystemRole
-                            ?
-                                new SystemChatMessage(value)
-                            :
-                                new UserChatMessage(value));
-        }
+        protected override void OnSystemPromptChanged(String prompt)
+            => MsgSystemPrompt =
+                String.IsNullOrEmpty(prompt)
+                ?
+                    null
+                :
+                    (SupportSystemRole
+                        ?
+                            new SystemChatMessage(prompt)
+                        :
+                            new UserChatMessage(prompt));
 
         /// <summary>
         /// The system prompt as an API message (a system message, or a user message if the model has no system role), null if no system prompt is set

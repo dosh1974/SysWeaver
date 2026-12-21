@@ -19,7 +19,7 @@ namespace SysWeaver.WebBrowser
     /// <summary>
     /// Adds a headless web browser, that can be used for various automations etc.
     /// </summary>
-    public sealed class CefWebBrowser : IBrowserService, IDisposable, IHaveStats
+    public sealed class CefWebBrowser : BrowserService, IDisposable, IHaveStats
     {
         static CefWebBrowser()
         {
@@ -33,6 +33,7 @@ namespace SysWeaver.WebBrowser
         /// <param name="messageHost">The message host used for logging</param>
         /// <param name="p">The parameters, null to use the defaults</param>
         public CefWebBrowser(IMessageHost messageHost, CefWebBrowserParams p = null)
+            : base(p?.MaxHtmlWindows ?? DefaultMaxHtmlWindows)
         {
             p = p ?? new CefWebBrowserParams();
             M = messageHost;
@@ -127,7 +128,7 @@ namespace SysWeaver.WebBrowser
         /// Open a browser window, a free (previously released) window is reused if available
         /// </summary>
         /// <returns>The window (dispose it to release it back to the service), or null if the service is disposing</returns>
-        public async Task<IBrowserWindow> OpenWindow()
+        public override async Task<IBrowserWindow> OpenWindow()
         {
             if (IsDisposing)
                 return null;
@@ -148,7 +149,8 @@ namespace SysWeaver.WebBrowser
 
         internal static String Prefix => CefSharp.Prefix;
 
-        const String Name = "CefBrowserService";
+        /// <inheritdoc />
+        public override String Name => "CefBrowserService";
 
         /// <inheritdoc />
         public IEnumerable<Stats> GetStats()

@@ -83,6 +83,13 @@ namespace SysWeaver.AI
         public OpenAiServiceTier DefaultTier = OpenAiServiceTier.Auto;
 
         /// <summary>
+        /// True to keep the cached prompt prefixes of Responses chats for up to 24 hours (prompt_cache_retention "24h"): a chat whose tools run
+        /// for minutes between requests (agents, renders) still reads its long prefix from the cache. Only some models accept it (see OpenAI's
+        /// prompt caching guide); false for the default in memory caching, that ends after minutes without requests.
+        /// </summary>
+        public bool ExtendedPromptCache;
+
+        /// <summary>
         /// The default API used to implement chat sessions (can be overridden per session using OpenAiSessionParams.ChatApi)
         /// </summary>
         public OpenAiChatApi DefaultChatApi = OpenAiChatApi.Responses;

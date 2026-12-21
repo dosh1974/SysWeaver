@@ -2001,12 +2001,14 @@ window.Sw.Sources["core/session.js"] = "sw/session.js";
  *    the same instance (a network drop) keeps the Cc and nothing reloads.
  *  - Handover: when the master page is hidden/closed it posts "SessionManager.MasterClosed" {Cc, ServerEvents:
  *    [[name, count]]}; a child takes over with the same Cc and subscriptions.
- *  - Lost master (crashed, killed or frozen tab: no MasterClosed): the window that wins the election (polling, or a new
- *    window) only knows its own subscriptions, so it posts "SessionManager.GetEvents" and every other window and frame
- *    answers "SessionManager.OwnedEvents" {To, Events: [[name, count]]} with the subscriptions it owns. AddEvents /
- *    RemoveEvents of a window that has not answered yet are held back for up to 2 s (its answer already contains them;
- *    for a window that never answers, ex: an old common.js copy, they are applied when the 2 s are over); a late answer
- *    only adds the types the master does not know yet.
+ *  - Every new master (a handover too) only trusts its own subscriptions: an AddEvents that a window posted while no master
+ *    listened (a refreshed master's page starting while its handover runs) was lost, so the master posts
+ *    "SessionManager.GetEvents" and every other window and frame answers "SessionManager.OwnedEvents" {To, Events:
+ *    [[name, count]]} with the subscriptions it owns (the closing master's types are polled until then). A window that
+ *    starts later announces itself with "SessionManager.GetTimeOffset", and the master asks it ("GetEvents" {To}) when it
+ *    has not counted it. AddEvents / RemoveEvents of a window the master has not counted yet are held back for up to 2 s (its
+ *    answer already contains them; for a window that never answers, ex: an old common.js copy, they are applied when the
+ *    2 s are over); a late answer only adds the types the master does not know yet.
  *  - Subscriptions are ref counted and lower-cased: AddEvent / RemoveEvent post "SessionManager.AddEvents" /
  *    "SessionManager.RemoveEvents" {Events: [names]} to the master. Subscribe(type, fn) / Unsubscribe add a
  *    message handler (and the subscription). Forced types (user.login, user.logout, server.shutdown,
@@ -2356,7 +2358,8 @@ window.Sw.Sources["core/session.js"] = "sw/session.js";
      * @param {object} data - The GetEvents message.
      */
     function answerGetEvents(data) {
-        if (data.From === InterOp.Id)
+        //  (To: only one window is asked, ex: a window that joined later)
+        if ((data.From === InterOp.Id) || (data.To && (data.To !== InterOp.Id)))
             return;
         InterOp.Post(msgOwnedEvents, { To: data.From, Events: Array.from(ownedEvents.entries()) });
     }
@@ -2620,7 +2623,7 @@ window.Sw.Sources["core/session.js"] = "sw/session.js";
                 const verifying = verify && (cc !== 0);
                 const body = JSON.stringify({
                     Cc: verifying ? 0 : cc,
-                    MessageTypes: Array.from(serverEvents.keys()),
+                    MessageTypes: provisionalTypes.size > 0 ? Array.from(new Set([...serverEvents.keys(), ...provisionalTypes])) : Array.from(serverEvents.keys()),
                 });
                 //  (a new task: a subscription change / termination made meanwhile is seen below; not a timer: a hidden page's timers run
                 //  once a minute, and every server message to it waited that long)
@@ -2691,11 +2694,72 @@ window.Sw.Sources["core/session.js"] = "sw/session.js";
         }
 
         /**
-         * Collecting the subscriptions of the other windows after a take over without handover, else null.
-         * Answered: ids of the windows that answered; Held: AddEvents / RemoveEvents of windows that did not answer yet.
-         * @type {{Answered: Set<number>, Held: Map<number, object[]>}|null}
+         * The start up collection of the subscriptions of the other windows (after every take over, with or without a handover), else
+         * null. Only a token: the per window state is in knownWindows / heldEvents.
+         * @type {object|null}
          */
         let gather = null;
+
+        /**
+         * Windows (InterOp ids) whose subscriptions this master has counted in serverEvents: they answered "SessionManager.GetEvents"
+         * (or never did, ex: an old page, and the 2 s were over). The AddEvents / RemoveEvents of a window that is not in the set
+         * are held back (see the file header), since a message posted while no master listened (a refresh of the master,
+         * a handover) was lost and the counts of such a window are unknown.
+         * @type {Set<number>}
+         */
+        let knownWindows = new Set();
+
+        /**
+         * AddEvents / RemoveEvents of windows that are not counted yet, held until the window answers GetEvents (its answer contains
+         * everything it sent before) or 2 s are over: window id -> messages (an empty list: only asked).
+         * @type {Map<number, object[]>}
+         */
+        let heldEvents = new Map();
+
+        /**
+         * The types of the closing master after a handover: polled until the windows answered, so no message of a type is dropped
+         * by the server while the subscriptions are collected.
+         * @type {Set<string>}
+         */
+        let provisionalTypes = new Set();
+
+        /**
+         * Ask one window for the subscriptions it owns ("SessionManager.GetEvents" {To}); its AddEvents / RemoveEvents are held back
+         * until it answered.
+         * @param {number} from - The window id.
+         * @param {object} [first] - The message that made the master notice the window (held).
+         */
+        function askEvents(from, first) {
+            const list = heldEvents.get(from);
+            if (list) {
+                if (first)
+                    list.push(first);
+                return;
+            }
+            heldEvents.set(from, first ? [first] : []);
+            InterOp.Post(msgGetEvents, { To: from });
+            setTimeout(() => settleHeld(from), gatherTime);
+        }
+
+        /**
+         * A window did not answer GetEvents within the time: count what it sent (old pages never answer).
+         * @param {number} from - The window id.
+         */
+        function settleHeld(from) {
+            const list = heldEvents.get(from);
+            if (!list)
+                return;
+            heldEvents.delete(from);
+            if (!isMaster || knownWindows.has(from))
+                return;
+            knownWindows.add(from);
+            let changed = false;
+            list.forEach(m => {
+                changed |= applyEvents(m);
+            });
+            if (changed)
+                serverEventsChanged();
+        }
 
         /**
          * Apply an AddEvents / RemoveEvents message of another window to serverEvents.
@@ -2722,25 +2786,29 @@ window.Sw.Sources["core/session.js"] = "sw/session.js";
                 serverEventsChanged();
                 return;
             }
-            const g = gather;
-            if (g && !g.Answered.has(data.From)) {
-                let list = g.Held.get(data.From);
-                if (!list)
-                    g.Held.set(data.From, list = []);
-                list.push(data);
+            if (knownWindows.has(data.From)) {
+                if (applyEvents(data))
+                    serverEventsChanged();
                 return;
             }
-            if (applyEvents(data))
-                serverEventsChanged();
+            //  A window the master has not counted (it joined while no master listened): its answer to GetEvents has the exact counts
+            if (heldEvents.has(data.From) || (data.Type === msgAddEvents))
+                askEvents(data.From, data);
+            //  (else a window that was never counted removes: nothing to remove)
         }
 
         /**
-         * Became master without a handover (initial or from polling): the subscriptions of the other windows are unknown,
-         * start from the owned ones and ask every window ("SessionManager.GetEvents", see the file header).
+         * Became master (initial, from polling or from a handover): the subscriptions of the other windows are unknown (a message
+         * a window posted while no master listened, or before it started, was lost; the handover of the closing master cannot
+         * know them either), start from the owned ones and ask every window ("SessionManager.GetEvents", see the file header).
+         * @param {Map<string, number>|null} [base] - The subscriptions of the closing master (a handover): their types are polled until the answers are in.
          */
-        function gatherEvents() {
+        function gatherEvents(base) {
             serverEvents = new Map(ownedEvents);
-            const g = gather = { Answered: new Set(), Held: new Map() };
+            knownWindows = new Set();
+            heldEvents = new Map();
+            provisionalTypes = base ? new Set(base.keys()) : new Set();
+            const g = gather = {};
             InterOp.Post(msgGetEvents);
             setTimeout(() => {
                 if (gather !== g)
@@ -2749,11 +2817,15 @@ window.Sw.Sources["core/session.js"] = "sw/session.js";
                 if (!isMaster)
                     return;
                 //  Windows that never answered (ex: old pages): apply what they sent meanwhile
-                let changed = false;
-                g.Held.forEach(list => list.forEach(m => {
-                    changed |= applyEvents(m);
-                }));
-                if (changed)
+                Array.from(heldEvents.keys()).forEach(settleHeld);
+                //  The handover's types nobody owns any more stop being polled
+                let stale = false;
+                provisionalTypes.forEach(t => {
+                    if (!serverEvents.has(t))
+                        stale = true;
+                });
+                provisionalTypes = new Set();
+                if (stale)
                     serverEventsChanged();
             }, gatherTime);
         }
@@ -2764,13 +2836,12 @@ window.Sw.Sources["core/session.js"] = "sw/session.js";
         masterMap.set(msgOwnedEvents, data => {
             if ((data.To !== id) || (data.From === id))
                 return;
-            const g = gather;
             const evs = Array.isArray(data.Events) ? data.Events : [];
             let changed = false;
-            if (g && !g.Answered.has(data.From)) {
+            if (!knownWindows.has(data.From)) {
                 //  The answer includes everything the window sent before it: drop what was held back
-                g.Answered.add(data.From);
-                g.Held.delete(data.From);
+                knownWindows.add(data.From);
+                heldEvents.delete(data.From);
                 evs.forEach(e => {
                     if (!Array.isArray(e))
                         return;
@@ -2779,7 +2850,7 @@ window.Sw.Sources["core/session.js"] = "sw/session.js";
                     for (let i = 0; i < c; ++i)
                         changed |= addRef(serverEvents, n);
                 });
-            } else if (!g) {
+            } else {
                 //  Late answer: its AddEvents were applied already, only add the types not known yet
                 evs.forEach(e => {
                     if (!Array.isArray(e))
@@ -2800,6 +2871,14 @@ window.Sw.Sources["core/session.js"] = "sw/session.js";
         masterMap.set(msgRemoveEvents, masterEvents);
         masterMap.set(msgGetTimeOffset, data => {
             //  Si: the server instance the master knows, so a new window does not reload on its first reconnect
+            //  A window that asks for the time has just started (or its AddEvents were lost): count its subscriptions if not known yet
+            if ((data.From !== id) && !knownWindows.has(data.From)) {
+                //  (asked already: the window may not have listened then, ask again now that it is up)
+                if (heldEvents.has(data.From))
+                    InterOp.Post(msgGetEvents, { To: data.From });
+                else
+                    askEvents(data.From);
+            }
             const m = { To: data.From, O: timeOffset, Z: zoneNow() };
             if (knownInstance)
                 m.Si = knownInstance;
@@ -2905,8 +2984,15 @@ window.Sw.Sources["core/session.js"] = "sw/session.js";
             //  A busy window (its own start up: a big bundle, the page's load handlers; a loaded machine) may run the 100 ms timer before the
             //  master's Pong that arrived in time, and would become a second master (two pollers, every message relayed twice): while the
             //  time-out came late (the thread was busy), wait another 100 ms for the Pong (at most 10 times)
+            //  (a hidden page's timers run once a second or less: the time-out is always late there, 10 more waits would stall a take over for
+            //  10 s or more; a message event that arrived is dispatched by a task switch, no timer needed, and the master lock decides the rest)
             for (let i = 0; !gotMasterPong && (i < 10) && (Date.now() - t0 > 150); ++i) {
                 t0 = Date.now();
+                if (document.hidden) {
+                    await Sw.Util.Yield();
+                    await Sw.Util.Yield();
+                    break;
+                }
                 await Sw.Util.WaitEvent(events, "GotPong", 100);
             }
             return gotMasterPong;
@@ -2962,9 +3048,9 @@ window.Sw.Sources["core/session.js"] = "sw/session.js";
                     isMasterNow = true;
                     masterSince = Date.now();
                     Sw.Log(logPrefix + ["Starting as master ", "Switching to master ", "Switching to master "][how] + id + ["", " (from message)", " (from polling)"][how]);
-                    //  Without a handover (MasterClosed) the subscriptions of the other windows are unknown: ask them
-                    if (how !== 1)
-                        gatherEvents();
+                    //  The subscriptions of the other windows are unknown (also after a handover: a window that started or subscribed while
+                    //  no master listened was never counted): ask them
+                    gatherEvents(how === 1 ? serverEvents : null);
                     runMaster(startCc);
                     if (!navigator.locks)
                         heartbeat(masterTerm);

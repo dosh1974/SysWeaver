@@ -10,8 +10,9 @@
  *        > .chat-msg > .chat-header (.chat-toggle) [> .chat-lang (.chat-translating, .chat-translated)] > .chat-who (.chat-name-line > .chat-name + .chat-ai-tag,
  *          .chat-time) > .chat-icon > .chat-msg-more ; .chat-content ; .chat-data > .chat-att (.chat-att-image [.chat-att-blocked: a "Show image" placeholder], .chat-att-status, .chat-att-file, .chat-att-html)
  *     .chat-menu-button (only without input: a bar above the list), .chat-split (the list / input splitter),
- *     .chat-input (.chat-labels, .chat-pad-row) > .chat-write-box (.chat-write textarea: .chat-listening, .chat-dragging)
- *        + .chat-input-pad (.chat-answering) (.chat-attach, .chat-input-flag, .chat-mic (.chat-recording), .chat-send, .chat-stop) + .chat-menu-button
+ *     .chat-input (.chat-labels, .chat-pad-row, .chat-pad-menu) > .chat-write-box (.chat-write textarea: .chat-listening, .chat-dragging)
+ *        + .chat-input-pad (.chat-attach, .chat-input-flag, .chat-mic (.chat-recording), .chat-send, .chat-stop [, .chat-menu-button with .chat-pad-menu])
+ *        [+ .chat-menu-button without .chat-pad-menu]
  *   Chat root states (set by chat.js): .chat-autosize (automatic split, the text box sized to its text), .chat-compact (low chat), .chat-tight (very low chat: one input row),
  *     .chat-drop-files (files dragged over the chat: the drop frame, data-drop; .chat-drop-full: no more files fit).
  * Custom properties: --chat-ics (set by JS on the icon buttons from the options: icon size), --chat-si (sender image size),
@@ -1113,24 +1114,20 @@ html:has(body.ChatMain), body.ChatMain {
     }
 }
 
-/* The disabled send / attach button keeps its word readable, only the icon fades */
-.chat-labelled.chat-send:is(:disabled, [aria-disabled="true"]),
-.chat-labelled.chat-attach:is(:disabled, [aria-disabled="true"]) {
+/* The disabled send / stop / attach button keeps its word readable, only the icon fades */
+.chat-labelled:is(.chat-send, .chat-stop, .chat-attach):is(:disabled, [aria-disabled="true"]) {
     opacity: 1;
 }
 
-.chat-labelled.chat-send .sw-icon,
-.chat-labelled.chat-attach .sw-icon {
+.chat-labelled:is(.chat-send, .chat-stop, .chat-attach) .sw-icon {
     transition: opacity var(--sw-dur-1) var(--sw-ease, ease);
 }
 
-    .chat-labelled.chat-send:is(:disabled, [aria-disabled="true"]) .sw-icon,
-    .chat-labelled.chat-attach:is(:disabled, [aria-disabled="true"]) .sw-icon {
+    .chat-labelled:is(.chat-send, .chat-stop, .chat-attach):is(:disabled, [aria-disabled="true"]) .sw-icon {
         opacity: 0.45;
     }
 
-    .chat-labelled.chat-send:is(:disabled, [aria-disabled="true"]) .chat-tlabel,
-    .chat-labelled.chat-attach:is(:disabled, [aria-disabled="true"]) .chat-tlabel {
+    .chat-labelled:is(.chat-send, .chat-stop, .chat-attach):is(:disabled, [aria-disabled="true"]) .chat-tlabel {
         color: var(--sw-text-2);
     }
 
@@ -1289,15 +1286,18 @@ html:has(body.ChatMain), body.ChatMain {
         grid-area: mic;
     }
 
-    .chat-input-pad > .chat-send,
-    .chat-input-pad > .chat-stop {
+    .chat-input-pad > .chat-send {
         grid-area: send;
     }
 
-    /* Stop takes the place of Send while an answer runs (.chat-answering, Composer.UpdateStop) */
-    .chat-input-pad.chat-answering > .chat-send,
-    .chat-input-pad:not(.chat-answering) > .chat-stop {
-        display: none;
+    /* Stop (CanStop, the AI chats) right of Send, enabled while an answer runs (Composer.UpdateStop), and Menu above it (.chat-pad-menu) */
+    .chat-input-pad > .chat-stop {
+        grid-area: stop;
+    }
+
+    .chat-input-pad > .chat-menu-button {
+        grid-area: menu;
+        color: var(--sw-accent2);
     }
 
     .chat-input-pad > .chat-labelled,
@@ -1321,7 +1321,7 @@ html:has(body.ChatMain), body.ChatMain {
         transition: background-color var(--sw-dur-1) var(--sw-ease, ease), color var(--sw-dur-1) var(--sw-ease, ease);
     }
 
-    /* Send is the main action: a filled accent button once there is something to send (faded and outlined only while empty); Stop, in its place while an answer runs, looks the same */
+    /* Send is the main action: a filled accent button once there is something to send (faded and outlined only while empty); Stop looks the same while an answer runs */
     .chat-input-pad > :is(.chat-send, .chat-stop):not(:disabled):not([aria-disabled="true"]) {
         background-color: var(--sw-accent1);
         color: var(--sw-on-accent);
@@ -1429,6 +1429,46 @@ html:has(body.ChatMain), body.ChatMain {
         width: calc(var(--chat-ics, 48px) * 0.48);
         height: calc(var(--chat-ics, 48px) * 0.48);
     }
+
+/*
+ * With Stop (CanStop, the AI chats; .chat-pad-menu, Composer.AddMenu): Menu and Stop are pad cells too, a 3 x 2 square
+ * [Attach][Language][Menu] over [Speak][Send][Stop]; a row [Attach][Language][Speak][Send][Stop][Menu] below the text box when
+ * narrow; [Send][Stop][Menu] (and Speak while recording) beside it when tight.
+ */
+.chat-input.chat-pad-menu {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "write pad";
+}
+
+.chat-input.chat-pad-menu > .chat-input-pad {
+    grid-template-columns: repeat(3, var(--chat-pad-cell));
+    grid-template-areas: "attach flag menu" "mic send stop";
+}
+
+.chat-input.chat-pad-menu.chat-pad-row {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "write" "pad";
+}
+
+    .chat-input.chat-pad-menu.chat-pad-row > .chat-input-pad {
+        grid-template-columns: repeat(6, var(--chat-pad-cell));
+        grid-template-areas: "attach flag mic send stop menu";
+    }
+
+.chat-tight > .chat-input.chat-pad-menu {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "write pad";
+}
+
+    .chat-tight > .chat-input.chat-pad-menu > .chat-input-pad {
+        grid-template-columns: repeat(3, var(--chat-pad-cell));
+        grid-template-areas: "send stop menu";
+    }
+
+        .chat-tight > .chat-input.chat-pad-menu > .chat-input-pad:has(> .chat-mic.chat-recording) {
+            grid-template-columns: repeat(4, var(--chat-pad-cell));
+            grid-template-areas: "mic send stop menu";
+        }
 
 .chat-send {
     color: var(--sw-accent1);

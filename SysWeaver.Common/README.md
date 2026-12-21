@@ -48,7 +48,8 @@ The `ServiceManager` *is* a `MessageHost`, so every service logs through the sam
 | Inspection | `IInspector`, `IReadInspector`, `IWriteInspector`, `IDescribable` | Inspection and its binary serializer |
 | Text search | `ITextSearch`, `ITextRanker`, `SimpleTextSearch` | TableData, Media.Svg |
 | Object editing | `Edit*` attributes | MicroService.Edit |
-| AI tools | `AiToolAttribute` / `AiUseAttribute`, `AiToolPrefixAttribute`, `AiToolNameAttribute`, `AiIgnoreAttribute`, `AiOptionalAttribute`, `AiHideMcpAttribute`, `AiTableRowTypeAttribute`, `IHaveAiTools`, `IAiToolContext` | AI chat services and the MCP service |
+| AI tools | `AiToolAttribute` / `AiUseAttribute`, `AiToolPrefixAttribute`, `AiToolNameAttribute`, `AiIgnoreAttribute`, `AiOptionalAttribute`, `AiHideMcpAttribute`, `AiTableRowTypeAttribute`, `IHaveAiTools`, `IAiToolContext`, `IAiFileStore` / `IAiFileStores` | AI chat services and the MCP service |
+| Text formats | `IValidator`, `IBeautifier`, `IFormatConverter`, `IHaveValidators`, `IHaveBeautifiers`, `IHaveFormatConverters`, `ValidationProblem`, `FormatConvertOptions`, `ImageConvertOptions`, `MarkdownFormatConverter` | ServiceManager (registry), AI document tools, svg agent |
 | Platform | `IPlatformTools`, `PlatformTools.Current` | Common.Windows, Common.Linux |
 | Monitoring | `IPerfMonitored` / `PerfMonitor`, `IHaveStats` / `Stats` | ServiceManager |
 
@@ -116,7 +117,8 @@ Deploy `SysWeaver.Common.Windows` and/or `SysWeaver.Common.Linux` next to the ex
 
 | Folder | Content |
 |---|---|
-| [`AI/`](AI/README.md) | AI tool attributes and the tool invocation context (`AiToolAttribute`, `IHaveAiTools`, `IAiToolContext`) |
+| [`AI/`](AI/README.md) | AI tool attributes, the tool invocation context and the file store contracts (`AiToolAttribute`, `IHaveAiTools`, `IAiToolContext`, `IAiFileStore`) |
+| [`TextFormats/`](TextFormats/ITextValidator.cs) | Text validator and beautifier contracts (`IValidator`, `IBeautifier`, `IHaveValidators`, `IHaveBeautifiers`) and format converters ([`IFormatConverter`](TextFormats/IFormatConverter.cs), `IHaveFormatConverters`: a file of one format to another, with options as an object or json, `FormatConvertOptions.Of<T>`; `ImageConvertOptions` for image targets: size, checker, jpeg quality), registered by file extension in the ServiceManager; [`MarkdownFormatConverter`](TextFormats/MarkdownFormatConverter.cs) converts md to html (a fragment, or a document with `MarkdownConvertOptions.Document`) |
 | [`Chart/`](Chart/README.md) | Chart exporter contract (`IChartExporter`, `IHaveChartExporters`) |
 | [`Collections/`](Collections/README.md) | `CompactAsciiStringSet`, a memory compact sorted string set |
 | [`Data/`](Data/README.md) | Table data format, requests, filters, exporter contract and `TableData*` attributes |

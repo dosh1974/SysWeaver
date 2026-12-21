@@ -534,6 +534,7 @@ flowchart LR
 | [SysWeaver.MicroService.QR](SysWeaver.MicroService.QR/README.md) | QR code generation as SVG or PNG, provided through the `IQrCodeService` contract and configurable HTTP end points. |
 | [SysWeaver.Excel](SysWeaver.Excel/README.md) | Excel and PDF export of table data, using GemBox.Spreadsheet. |
 | [SysWeaver.MicroService.ChartJs](SysWeaver.MicroService.ChartJs/README.md) | Charts for SysWeaver using Chart.js: a typed chart configuration model, automatic charts from table data, performance charts, chart export and AI tool integration. |
+| [SysWeaver.MicroService.ChartJs.AI](SysWeaver.MicroService.ChartJs.AI/README.md) | The chart agent: designs Chart.js charts as documents, and looks at them when a browser service can draw them. |
 | [SysWeaver.MicroService.ChartJs.Excel](SysWeaver.MicroService.ChartJs.Excel/README.md) | Chart export to Excel workbooks, with native Excel charts. |
 | [SysWeaver.WebBrowser](SysWeaver.WebBrowser/README.md) | Contracts for headless browser services, so browser automation features do not depend on a particular engine. |
 | [SysWeaver.WebBrowser.Cef](Internet/SysWeaver.WebBrowser.Cef/README.md) | Headless Chromium (CEF, off-screen) implementation of the browser service. |

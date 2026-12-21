@@ -87,6 +87,13 @@ namespace SysWeaver.AI
         /// <returns></returns>
         bool AddTool(Object instance, MethodInfo method, String fn = null, PerfMonitor perfMonitor = null, String defaultAuth = ApiHttpEntry.DefaultAuth, String defaultCachedCompression = ApiHttpEntry.DefaultCachedCompression, String defaultCompression = ApiHttpEntry.DefaultCompression);
 
+        /// <summary>
+        /// Remove a tool from this session (ex: an agent that has a tool of its own in place of a generic one)
+        /// </summary>
+        /// <param name="name">The name of the tool</param>
+        /// <returns>True if it was removed</returns>
+        bool RemoveTool(String name);
+
         #endregion//Tools
 
         /// <summary>
@@ -423,17 +430,54 @@ namespace SysWeaver.AI
         bool AddAgentTemplate<T>(AiAgentTemplate template) where T : BaseAiAgent, new();
 
         /// <summary>
-        /// Remove the agent templates of an agent type from this chat (open agents stay open)
+        /// Add a validator that checks the documents of this chat and of the agents it creates (the document tools: CreateDocument, UpdateDocument),
+        /// ex: a <see cref="JsonSchemaValidator"/> for the json files an agent makes. It runs with the validators of the service manager, or instead
+        /// of them.
+        /// </summary>
+        /// <param name="validator">The validator</param>
+        /// <param name="namePattern">The file names it checks, a wild card pattern (* any text, ? one char, case is ignored, ex: "*.level.json"),
+        /// null for every file with one of the validator's extensions</param>
+        /// <param name="replace">True to check the files it matches without the validators of the service manager (only with the validators of
+        /// the chat)</param>
+        void AddValidator(IValidator validator, String namePattern = null, bool replace = false);
+
+        /// <summary>
+        /// Remove a validator that was added with <see cref="AddValidator"/>
+        /// </summary>
+        /// <param name="validator">The validator</param>
+        /// <returns>True if it was removed</returns>
+        bool RemoveValidator(IValidator validator);
+
+        /// <summary>
+        /// Let the application handle the documents that the document tools of this chat (and of its agents) create with a matching name: their
+        /// checks, how a new one is kept, and a notification of every change (ex: a page that shows the scripts the AI edits). The latest added
+        /// type whose pattern matches wins, this chat's before the types of the chats it is an agent of.
+        /// </summary>
+        /// <param name="namePattern">A wild card pattern of the file names (* any text, ? one char, case is ignored), ex: "*.paint.json"</param>
+        /// <param name="type">The type</param>
+        void AddDocumentType(String namePattern, AiDocumentType type);
+
+        /// <summary>
+        /// Remove a document type that was added with <see cref="AddDocumentType"/> (documents that have it keep it)
+        /// </summary>
+        /// <param name="type">The type</param>
+        /// <returns>True if it was removed</returns>
+        bool RemoveDocumentType(AiDocumentType type);
+
+        /// <summary>
+        /// Remove the agent templates of an agent type from this chat: its own ones, and the AI service's ones are hidden from it (open agents
+        /// stay open). Ex: <c>RemoveAgentTemplate&lt;GenericAgent&gt;()</c> opts out of the generic agent.
         /// </summary>
         /// <typeparam name="T">The agent type</typeparam>
-        /// <returns>True if any template was removed</returns>
+        /// <returns>True if a template was removed or hidden</returns>
         bool RemoveAgentTemplate<T>() where T : BaseAiAgent, new();
 
         /// <summary>
-        /// Remove an agent template from this chat (open agents stay open)
+        /// Remove an agent template from this chat: its own one, and the AI service's one is hidden from it (open agents stay open).
+        /// Ex: <c>RemoveAgentTemplate("generic")</c> opts out of the generic agent.
         /// </summary>
         /// <param name="id">The template id</param>
-        /// <returns>True if it was removed</returns>
+        /// <returns>True if a template was removed or hidden</returns>
         bool RemoveAgentTemplate(String id);
 
         /// <summary>
@@ -457,6 +501,14 @@ namespace SysWeaver.AI
         internal void InvokeCleared(HttpServerRequest request);
 
         internal IDisposable BeginTurn();
+
+        internal bool QueueOrStartAnswer(AiPendingUserMessage message);
+
+        internal void BeginAnswerTurn(Object owner, Action<IReadOnlyList<AiPendingUserMessage>, String, String> taken);
+
+        internal void EndAnswerTurn();
+
+        internal void DropPendingInput();
 
         internal ConcurrentDictionary<String, AiCommand> Commands { get; }
 
