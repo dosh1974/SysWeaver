@@ -17,6 +17,7 @@ namespace SysWeaver.Data
         [EditRange(0, 10)]
         [EditAllowNull]
         [AiOptional]
+        [AiDescription("Column filters, a row must match all of them")]
         public TableDataFilter[] Filters;
 
 
@@ -27,6 +28,7 @@ namespace SysWeaver.Data
         /// ["Ext", "Name"]
         /// </summary>
         [EditAllowNull]
+        [AiDescription("Column names to order by, a '-' prefix = descending, ex: [\"-Size\"]")]
         public String[] Order;
     }
 
@@ -60,6 +62,7 @@ namespace SysWeaver.Data
         /// </summary>
         [EditMin(0)]
         [AiOptional]
+        [AiDescription("The first row to return (zero based)")]
         public long Row;
 
         /// <summary>
@@ -79,6 +82,7 @@ namespace SysWeaver.Data
         /// </summary>
         [EditMin(0)]
         [AiOptional]
+        [AiDescription("The most rows to return, 100 if left out")]
         public long MaxRowCount;
             
         /// <summary>

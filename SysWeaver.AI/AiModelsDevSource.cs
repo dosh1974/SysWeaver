@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text.Json;
 using System.Threading.Tasks;
 
@@ -92,6 +93,8 @@ namespace SysWeaver.AI
                     Name = Str(v, "name"),
                     Features = AiModelFeatures.Join(tags),
                 };
+                if (DateOnly.TryParseExact(Str(v, "release_date"), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var released))
+                    x.Released = released;
                 if (v.TryGetProperty("reasoning_options", out var ro) && (ro.ValueKind == JsonValueKind.Array))
                     foreach (var o in ro.EnumerateArray())
                         if ((Str(o, "type") == "effort") && o.TryGetProperty("values", out var ev))

@@ -32,7 +32,7 @@
  * Design v2 roles (everything computed from the 4 colors with color-mix; see ui/README.md "Theming" for the full list):
  *  - Surfaces (tonal layering, no shadows on permanent chrome): --sw-canvas (page, top bar), --sw-nav (sidebar), --sw-surface (cards,
  *    tables, forms, buttons, inputs), --sw-surface-sunken (table head, wells, code, tracks), --sw-surface-raised (menus, dialogs,
- *    tooltips), --sw-surface-strong (a visible neutral fill: neutral badges, pressed), --sw-surface-inverse / --sw-on-inverse (toasts).
+ *    tooltips), --sw-surface-strong (a visible neutral fill: neutral badges, pressed), --sw-surface-inverse / --sw-on-inverse (inverted surfaces).
  *  - Lines: --sw-border (every hairline), --sw-border-strong (button borders, hover), --sw-border-input (inputs, >= 3:1).
  *  - Text: --sw-text, --sw-text-2 (secondary, >= 4.5:1), --sw-text-3 (icons, placeholders, axis; >= 3:1, never essential text),
  *    --sw-text-accent (links, current item), --sw-on-accent (text on accent fills), --sw-on-danger.
@@ -4552,7 +4552,7 @@ html.SwMobile .sw-card-rich :is(.sw-facts dt, .sw-facts dd, .sw-card-figure > dt
  * ui/overlays.css - SysWeaver UI library (Sw) styles, part 3 of 7: everything that floats above the page (Design v2).
  *
  * Layers and popups (sw-layer, sw-popup), menus (sw-menu), dialogs (sw-dialog: centered on desktop, a bottom sheet on phones; selection and
- * working dialogs), toasts (sw-toasts: bottom right, inverse surface), hints (sw-hint: tooltips), the loading overlay (sw-loader) and the
+ * working dialogs), toasts (sw-toasts: bottom right, in the app shell top right; tinted by level), hints (sw-hint: tooltips), the loading overlay (sw-loader) and the
  * server block (sw-serverblock, a dialog).
  * Elevation: only these floating layers have shadows: --sw-elev-1 (popups, menus, select lists, hints), --sw-elev-2 (dialogs, toasts,
  * the server block), always with a 1 px hairline; --sw-scrim behind dialogs.
@@ -5036,6 +5036,30 @@ iframe.sw-frame-modal {
         flex: 1 1 auto;
         min-height: 6rem;
         min-width: 0;
+    }
+
+/* The part that takes the room of the dialog (Sw.Dialog option Grow, UX-POP-7): the part (.sw-grow) grows and shrinks with the dialog, down to
+   a usable least height, everything between it and the body is a column (.sw-grow-path) and what stands beside it keeps its size. Another
+   initial height: an inline flex-basis on the part. A dialog that is too low for the rest scrolls its body. */
+.sw-grow-path {
+    display: flex;
+    flex-direction: column;
+}
+
+    .sw-grow-path > * {
+        flex: none;
+    }
+
+    .sw-grow-path > .sw-grow-path {
+        flex: 1 1 auto;
+        min-height: 0;
+    }
+
+    .sw-grow-path > .sw-grow {
+        flex: 1 1 22rem;
+        min-height: 8rem;
+        height: auto;
+        max-height: none;
     }
 
 /* Selection dialogs (Sw.Dialog.Select, Sw.SearchSelection) */
@@ -5806,7 +5830,8 @@ iframe.sw-frame-modal {
     }
 }
 
-/* ---------- Toasts (Sw.Toast, Sw.Fail, Sw.Info): bottom right, inverse surface, status icon, optional action, close ---------- */
+/* ---------- Toasts (Sw.Toast, Sw.Fail, Sw.Warn, Sw.Info): a card tinted by its level, with the level icon, an optional action and a close
+   button; bottom right, in the app shell at the top right below the header bar (.sw-toasts-center) ---------- */
 
 .sw-toasts {
     position: fixed;
@@ -5820,11 +5845,6 @@ iframe.sw-frame-modal {
     align-items: stretch;
     gap: var(--sw-space-2);
     pointer-events: none;
-    /* Status colors that read on the inverse surface (dark toast in light schemes, light toast in dark schemes) */
-    --sw-toast-ok: #3dd68c;
-    --sw-toast-danger: #ff7a7f;
-    --sw-toast-warning: #ffc53d;
-    --sw-toast-info: color-mix(in oklab, var(--sw-accent2), white 35%);
 }
 
 /* No room above a tall surface at the bottom (a sheet that fills most of a phone): the toasts sit at the top instead of covering it */
@@ -5833,24 +5853,29 @@ iframe.sw-frame-modal {
     bottom: auto;
 }
 
-:root[data-sw-scheme="dark"] .sw-toasts {
-    --sw-toast-ok: #187a48;
-    --sw-toast-danger: #b4232f;
-    --sw-toast-warning: #8f5c00;
-    --sw-toast-info: color-mix(in oklab, var(--sw-accent2), black 40%);
+/* The app shell: a stack at the top right that starts at the header bar's lower edge (--sw-toast-top, set by Sw.Toast) and grows downwards.
+   Cut there, so a message that leaves upwards slides under the bar; the other sides keep the shadows */
+.sw-toasts.sw-toasts-center {
+    top: var(--sw-toast-top, 0px);
+    bottom: auto;
+    padding-top: var(--sw-space-2);
+    clip-path: inset(0 -3rem -100vh -3rem);
 }
 
 .sw-toast {
+    /* the colour of the level, for the icon, the border and the tint */
+    --sw-toast-level: var(--sw-info);
     display: flex;
     align-items: center;
     gap: var(--sw-space-3);
+    box-sizing: border-box;
     max-width: 100%;
     min-height: 3rem;
-    padding: var(--sw-space-2) var(--sw-space-2) var(--sw-space-2) var(--sw-space-4);
+    padding: var(--sw-space-2) var(--sw-space-2) var(--sw-space-2) var(--sw-space-3);
     border-radius: var(--sw-radius-md);
-    background: var(--sw-surface-inverse);
-    color: var(--sw-on-inverse);
-    border: 1px solid transparent;
+    background: color-mix(in oklab, var(--sw-surface-raised), var(--sw-toast-level) 7%);
+    color: var(--sw-text);
+    border: 1px solid color-mix(in oklab, var(--sw-border-strong), var(--sw-toast-level) 45%);
     box-shadow: var(--sw-elev-2);
     font-size: var(--sw-text-md);
     animation: sw-pop-in var(--sw-dur-3) var(--sw-ease);
@@ -5861,10 +5886,44 @@ iframe.sw-frame-modal {
     outline: none;
 }
 
+/* The levels (the icon says the level too) */
+.sw-toast.sw-error {
+    --sw-toast-level: var(--sw-danger);
+}
+
+.sw-toast.sw-warning {
+    --sw-toast-level: var(--sw-warning);
+}
+
+.sw-toast.sw-ok {
+    --sw-toast-level: var(--sw-ok);
+}
+
+.sw-toast.sw-debug {
+    --sw-toast-level: var(--sw-text-2);
+}
+
 .sw-toast:focus-visible {
     outline: 2px solid var(--sw-focus);
     outline-offset: 2px;
 }
+
+/* The level icon on a tinted disc */
+.sw-toast-icon {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--sw-toast-level) 18%, transparent);
+    color: var(--sw-toast-level);
+}
+
+    .sw-toast-icon > * {
+        width: 1.25rem;
+        height: 1.25rem;
+    }
 
 .sw-toast-text {
     flex: 1;
@@ -5880,7 +5939,7 @@ iframe.sw-frame-modal {
     display: block;
     margin-top: var(--sw-space-1);
     font-size: var(--sw-text-sm);
-    opacity: 0.85;
+    color: var(--sw-text-2);
     cursor: default;
 }
 
@@ -5898,47 +5957,19 @@ iframe.sw-frame-modal {
         user-select: text;
     }
 
-.sw-toast-icon {
-    width: 1.25rem;
-    height: 1.25rem;
-    color: var(--sw-toast-info);
-}
-
 .sw-toast-count {
+    flex: none;
     padding: 0 var(--sw-space-2);
     border-radius: var(--sw-radius-pill);
-    background: color-mix(in srgb, var(--sw-on-inverse) 18%, transparent);
+    background: color-mix(in srgb, var(--sw-toast-level) 18%, transparent);
     font-size: var(--sw-text-xs);
     font-weight: 600;
-}
-
-/* Action (option Action: {Text, OnClick}, ex: "Undo") and close buttons: on the inverse surface */
-.sw-toast .sw-button.sw-ghost {
-    color: var(--sw-on-inverse);
-}
-
-@media (hover: hover) {
-    .sw-toast .sw-button.sw-ghost:hover:not(:disabled) {
-        background: color-mix(in srgb, var(--sw-on-inverse) 14%, transparent);
-        color: var(--sw-on-inverse);
-    }
+    font-variant-numeric: tabular-nums;
 }
 
 .sw-toast .sw-toast-action {
     font-weight: 600;
-    color: color-mix(in oklab, var(--sw-accent1), var(--sw-on-inverse) 45%);
-}
-
-.sw-toast.sw-error .sw-toast-icon {
-    color: var(--sw-toast-danger);
-}
-
-.sw-toast.sw-ok .sw-toast-icon {
-    color: var(--sw-toast-ok);
-}
-
-.sw-toast.sw-warning .sw-toast-icon {
-    color: var(--sw-toast-warning);
+    color: var(--sw-accent1-fg);
 }
 
 .sw-toast.sw-hide {
@@ -5947,6 +5978,29 @@ iframe.sw-frame-modal {
     /* hidden once faded: no clicks, focus or reading (MOT-7) */
     visibility: hidden;
     transition: opacity var(--sw-dur-3) var(--sw-ease), transform var(--sw-dur-3) var(--sw-ease), visibility 0s linear var(--sw-dur-3);
+}
+
+/* The app shell's stack: slower moves (the messages below slide up into the place, overlay.js slideToastsUp) */
+.sw-toasts-center > .sw-toast,
+.sw-toasts-center > .sw-toast.sw-hide {
+    transition-duration: calc(var(--sw-dur-3) * 2);
+}
+
+.sw-toasts-center > .sw-toast.sw-hide {
+    transform: translateX(var(--sw-dist-3));
+}
+
+/* A closing message is out of the flow, where it was */
+.sw-toasts-center > .sw-toast.sw-toast-out {
+    position: absolute;
+    top: var(--sw-toast-y, 0px);
+    left: 0;
+    right: 0;
+}
+
+/* The oldest one leaves upwards, under the header bar */
+.sw-toasts-center > .sw-toast.sw-toast-first.sw-hide {
+    transform: translateY(calc(var(--sw-dist-3) * -3));
 }
 
 /* Touch: a sideways swipe closes (overlay.js); the toast follows the finger */
@@ -5962,7 +6016,7 @@ iframe.sw-frame-modal {
     }
 }
 
-/* Phones: full width above a bottom bar */
+/* Phones: full width above a bottom bar (the app shell: below the header bar) */
 @media (max-width: 760px) {
     .sw-toasts {
         left: var(--sw-space-3);

@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using System.Text;
+using System.Text.Json;
 using System.Threading.Tasks;
 using SysWeaver.Net;
 using SysWeaver.Serialization;
@@ -210,32 +212,36 @@ namespace SysWeaver.AI
         public static AiTool FromEndPoint(String fn, IApiHttpServerEndPoint a, bool exposeApi = true)
         {
             a.GetDesc(out var argType, out var retType, out var methodDesc, out var argDesc, out var retDesc, out var argName);
-            methodDesc = Dedent(methodDesc);
-            retDesc = Dedent(retDesc);
+            methodDesc = JsonSchema.Unindent(methodDesc);
+            retDesc = JsonSchema.Unindent(retDesc);
             BinaryData p = null;
             if (argType != null)
                 p = JsonSchemaCache.GetBinaryDataParam(argType, argName, false, argDesc);
             if (retType != null)
             {
                 bool isArray = retType.IsArray;
-                String prefix = "Return type is a";
+                String prefix = "A ";
                 if (isArray)
                 {
                     retType = retType.GetElementType();
-                    prefix = "Return type is an array of";
+                    prefix = "An array of ";
                 }
                 if (JsonSchema.TryGetPrim(retType, out var jtype))
                 {
+                    //  (a documented text says what it is)
+                    var type = String.Concat(prefix, jtype.Split('|')[0]);
                     if (String.IsNullOrEmpty(retDesc))
-                        retDesc = String.Concat(prefix, ' ', jtype.ToQuoted());
-                    else
-                        retDesc = String.Concat(Sentence(retDesc), "\n", prefix, ' ', jtype.ToQuoted());
+                        retDesc = type;
+                    else if (isArray || (retType != typeof(String)))
+                        retDesc = String.Concat(Sentence(retDesc), " ", type);
                 }
                 else
                 {
-                    retDesc = String.Concat(prefix, isArray ? " objects" : "n object", " with JSON schema:  \n\n```json\n", JsonSchema.ToString(JsonSchema.Get(retType, true, retDesc), true), "\n```\n");
+                    var used = (methodDesc?.Length ?? 0) + (retDesc?.Length ?? 0) + ReturnsHeader.Length + 16;
+                    var shape = JsonSchema.ToShortText(JsonSchema.Get(retType, true), (exposeApi ? 900 : MaxDescription) - used);
+                    retDesc = String.Concat(String.IsNullOrEmpty(retDesc) ? "" : Sentence(retDesc) + " ", "Json: ", isArray ? "[" + shape + "]" : shape);
                 }
-                retDesc = String.Concat("## Tool returns  \n", retDesc);
+                retDesc = String.Concat(ReturnsHeader, retDesc);
                 methodDesc = String.IsNullOrEmpty(methodDesc) ? retDesc : String.Concat(Sentence(methodDesc), "\n", retDesc);
             }
             if (exposeApi)
@@ -247,9 +253,19 @@ namespace SysWeaver.AI
                     methodDesc = String.Concat(methodDesc, "\n\n### REST API  \n" + api + "  \n");
                 }
             }
-            var ct = new AiToolFunction(fn, methodDesc.Trim().LimitLength(1024, ""), p, false);
+            var ct = new AiToolFunction(fn, methodDesc.Trim().LimitLength(MaxDescription, ""), p, false);
             return Create(fn, a, ct, exposeApi);
         }
+
+        /// <summary>
+        /// The most characters of a tool's description (an API limit)
+        /// </summary>
+        const int MaxDescription = 1024;
+
+        /// <summary>
+        /// The header of the return value in a tool's description
+        /// </summary>
+        const String ReturnsHeader = "## Tool returns\n";
 
         /// <summary>
         /// A text that ends a sentence (a '.' is added unless it ends with one, or with '!', '?' or ':')
@@ -261,31 +277,6 @@ namespace SysWeaver.AI
                 return text;
             var c = text[text.Length - 1];
             return (c == '.') || (c == '!') || (c == '?') || (c == ':') ? text : text + ".";
-        }
-
-        /// <summary>
-        /// Remove the indentation that the lines after the first have in common (a documentation comment keeps the source's indentation)
-        /// </summary>
-        static String Dedent(String text)
-        {
-            if (String.IsNullOrEmpty(text) || (text.IndexOf('\n') < 0))
-                return text;
-            var lines = text.Replace("\r\n", "\n").Split('\n');
-            int indent = int.MaxValue;
-            for (int i = 1; i < lines.Length; ++i)
-            {
-                var l = lines[i];
-                var w = 0;
-                while ((w < l.Length) && ((l[w] == ' ') || (l[w] == '\t')))
-                    ++w;
-                if (w < l.Length)
-                    indent = Math.Min(indent, w);
-            }
-            if ((indent == int.MaxValue) || (indent <= 0))
-                return text;
-            for (int i = 1; i < lines.Length; ++i)
-                lines[i] = lines[i].Length >= indent ? lines[i].Substring(indent) : lines[i].TrimStart();
-            return String.Join("\n", lines);
         }
 
         /// <summary>
@@ -333,7 +324,7 @@ namespace SysWeaver.AI
             endPoint.GetDesc(out var arg, out var ret, out var md, out var ad, out var rd, out var an);
             if (exposeApi)
                 Api = endPoint.Uri;
-            Desc = md;
+            Desc = JsonSchema.Unindent(md);
             Arg = arg;
             ArgName = an;
             ArgDesc = ad;
@@ -341,14 +332,18 @@ namespace SysWeaver.AI
             RetDesc = rd;
             var attr = endPoint.MethodInfo.GetCustomAttribute<AiToolAttribute>(true);
             Icon = attr?.Icon ?? "";
+            var trim = IsObject(ret);
             if (arg != null)
             {
+                var members = IsObject(arg) && !arg.IsArray ? arg.GetMembers(BindingFlags.Public | BindingFlags.Instance).Where(x => x is FieldInfo or PropertyInfo).Select(x => x.Name).ToHashSet(StringComparer.OrdinalIgnoreCase) : null;
                 Invoke = async (p, request) =>
                 {
                     Byte[] mem = null;
                     if (p != null)
                     {
                         var src = p.ToString();
+                        if ((members != null) && Unwrapped(src, an, members))
+                            src = String.Concat("{\"x\":", src, "}");
                         var i = src.IndexOf(':');
                         if (i > 0)
                         {
@@ -359,19 +354,111 @@ namespace SysWeaver.AI
                         }
                     }
                     var res = await endPoint.InvokeAsync(request, mem).ConfigureAwait(false);
-                    var text = Encoding.UTF8.GetString(res.Span);
-                    return text;
+                    return ResultText(res, trim);
                 };
             }else
             {
                 Invoke = async (p, request) =>
                 {
                     var res = await endPoint.InvokeAsync(request, null).ConfigureAwait(false);
-                    var text = Encoding.UTF8.GetString(res.Span);
-                    return text;
+                    return ResultText(res, trim);
                 };
 
             }
+        }
+
+        /// <summary>
+        /// True if the AI gave the members of the argument's object without the object around them ({"Url": ..} for {"args": {"Url": ..}})
+        /// </summary>
+        static bool Unwrapped(String json, String argName, HashSet<String> members)
+        {
+            if (!json.AsSpan().TrimStart().StartsWith("{"))
+                return false;
+            try
+            {
+                using var doc = JsonDocument.Parse(json);
+                var any = false;
+                foreach (var x in doc.RootElement.EnumerateObject())
+                {
+                    if (!members.Contains(x.Name) || (x.NameEquals(argName ?? "") && (x.Value.ValueKind == JsonValueKind.Object)))
+                        return false;
+                    any = true;
+                }
+                return any;
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// True if a return type is written as a json object (or an array of them): a type of ours, not a primitive, raw data or a type of the runtime
+        /// </summary>
+        static bool IsObject(Type type)
+        {
+            if (type == null)
+                return false;
+            if (type.IsArray)
+                type = type.GetElementType();
+            return !type.IsEnum && !JsonSchema.TryGetPrim(type, out _) && !(type.Namespace ?? "").StartsWith("System", StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// The text of a result as the model gets it: the members of an object that are null are left out (the conversation is sent with every request, they tell nothing)
+        /// </summary>
+        /// <param name="data">The json that the end point wrote</param>
+        /// <param name="trim">True for an object</param>
+        static String ResultText(ReadOnlyMemory<Byte> data, bool trim)
+        {
+            if (trim && (data.Length > 0) && (data.Span.IndexOf("null"u8) >= 0))
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(data);
+                    var buf = new System.Buffers.ArrayBufferWriter<Byte>(data.Length);
+                    using (var w = new Utf8JsonWriter(buf, TrimOptions))
+                        WriteTrimmed(w, doc.RootElement);
+                    data = buf.WrittenMemory;
+                }
+                catch (JsonException)
+                {
+                    //  (not json: as it is)
+                }
+            }
+            return Encoding.UTF8.GetString(data.Span);
+        }
+
+        static readonly JsonWriterOptions TrimOptions = new()
+        {
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+        };
+
+        static void WriteTrimmed(Utf8JsonWriter w, JsonElement e)
+        {
+            if (e.ValueKind == JsonValueKind.Object)
+            {
+                w.WriteStartObject();
+                foreach (var p in e.EnumerateObject())
+                {
+                    if (p.Value.ValueKind == JsonValueKind.Null)
+                        continue;
+                    w.WritePropertyName(p.Name);
+                    WriteTrimmed(w, p.Value);
+                }
+                w.WriteEndObject();
+                return;
+            }
+            if (e.ValueKind == JsonValueKind.Array)
+            {
+                //  (the places of an array's items tell something: a null stays)
+                w.WriteStartArray();
+                foreach (var x in e.EnumerateArray())
+                    WriteTrimmed(w, x);
+                w.WriteEndArray();
+                return;
+            }
+            e.WriteTo(w);
         }
 
         /// <summary>

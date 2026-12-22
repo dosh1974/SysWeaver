@@ -39,7 +39,7 @@ The Google provider for [SysWeaver.AI](../SysWeaver.AI/README.md), built on the 
 ## Using it
 
 ```json
-{ "Type": "SysWeaver.AI.GoogleAiService, SysWeaver.AI.Google", "Params": { "CredFile": "$(KeyFolder)/GoogleGemini.txt", "DefaultChatModel": "gemini-2.5-flash" } }
+{ "Type": "SysWeaver.AI.GoogleAiService, SysWeaver.AI.Google", "Params": { "CredFile": "$(KeyFolder)/GoogleGemini.txt" } }
 ```
 ```csharp
 IAiService ai = manager.Get<GoogleAiService>();

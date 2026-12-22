@@ -37,6 +37,11 @@ namespace SysWeaver.AI
         public DateTime? Created;
 
         /// <summary>
+        /// The day the model was released (if known), or the day it was first seen (<see cref="AiModelCatalog.GetReleased"/>)
+        /// </summary>
+        public DateOnly? Released;
+
+        /// <summary>
         /// The maximum number of input tokens (if available)
         /// </summary>
         public int? InputTokenLimit;
@@ -82,7 +87,7 @@ namespace SysWeaver.AI
         public double? CachedInputCost;
 
         /// <summary>
-        /// The cost in USD of a reference request (<see cref="AiReferenceCost"/>: InputCost * 10,000 + CachedInputCost * 100,000 + OutputCost * 1,000 tokens),
+        /// The cost in USD of a reference request (<see cref="AiReferenceCost"/>: InputCost * 1,000,000 + CachedInputCost * 10,000,000 + OutputCost * 100,000 tokens),
         /// a single number to compare the prices of models by, null if the input or output cost is unknown
         /// </summary>
         [TableDataReferenceCost]

@@ -83,7 +83,7 @@ namespace SysWeaver.AI
             var mon = PerfMon;
             IOpenAiChatSession s = p.ChatApi == OpenAiChatApi.Responses
                 ? new OpenAiResponseChatSession(isPrivate, CreateResponsesClient(), p, this, joinAuth, clearAuth, mon, ChatLock, memory, optimizePrompt ?? OptimizePrompt)
-                : new OpenAiCompletionsChatSession(isPrivate, new ChatClient(p.Model, ApiKey, Options), p, this, joinAuth, clearAuth, mon, ChatLock, memory, optimizePrompt ?? OptimizePrompt);
+                : new OpenAiCompletionsChatSession(isPrivate, model => new ChatClient(model, ApiKey, Options), p, this, joinAuth, clearAuth, mon, ChatLock, memory, optimizePrompt ?? OptimizePrompt);
             if (defaultTools)
                 AddDefaultTools(s);
             return s;

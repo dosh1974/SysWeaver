@@ -26,8 +26,8 @@ The service is an HTTP server module, so the web server picks it up automaticall
 
 ## Key features
 
-- OpenAI API under `OpenAiPrefix` (default `openai/v1/`): models, `chat/completions` and `responses`
-- The model lists of both carry the prices when the [model catalog](../SysWeaver.AI/README.md) knows them, in a property standard clients ignore: `"pricing": { "input", "cached_input", "output" }` (USD per million tokens) and `"reference"` (USD for a reference request: 10,000 input, 100,000 cached input and 1,000 output tokens, see [`AiReferenceCost`](../SysWeaver.AI/AiReferenceCost.cs))
+- OpenAI API under `OpenAiPrefix` (default `openai/v1/`): models (deprecated ones aren't listed, but work when asked for by id), `chat/completions` and `responses`
+- The model lists of both carry the prices when the [model catalog](../SysWeaver.AI/README.md) knows them, in a property standard clients ignore: `"pricing": { "input", "cached_input", "output" }` (USD per million tokens) and `"reference"` (USD for a reference request: 1,000,000 input, 10,000,000 cached input and 100,000 output tokens, see [`AiReferenceCost`](../SysWeaver.AI/AiReferenceCost.cs))
 - Google API under `GooglePrefix` (default `google/`), any API version: Gemini API models, `generateContent` and `streamGenerateContent`, and the same for Vertex AI paths (including express mode); camel and snake case properties, OpenAPI and JSON schemas
 - Streaming for all APIs (server sent events, or a streamed JSON array for Google without `alt=sse`)
 - Caller defined function tools, tool calls are returned to the client

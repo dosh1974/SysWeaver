@@ -27,7 +27,7 @@ The service registers its two tools with a `McpService` of the service manager (
 
 ## Key features
 
-- `ChatMcpGetLlmModels`: the models of all AI services (`ChatMcpLlmModel`, an `AiLlmModel` with `Provider` and `Instance`)
+- `ChatMcpGetLlmModels`: the models of all AI services (`ChatMcpLlmModel`, an `AiLlmModel` with `Provider` and `Instance`), without the ones that their provider has deprecated (those still work when asked for by id)
 - `ChatMcpComplete` (`ChatMcpRequest`): a system prompt, a prompt and attached files (`MemoryFile`) sent to one model, with optional temperature, max tokens and reasoning effort; returns the response text or an error text (`ChatMcpResponse`)
 - Model lookup: an empty `Provider` or `Instance` matches any service that has the model (when several do, the newest registered service is used, as in the service manager). Without a `Model` the default chat model of the service selected by `Provider` and / or `Instance` is used; a model id that isn't listed is still passed to a service that `Provider` or `Instance` selects
 - The model list and the lookup are updated every `RefreshSeconds` (default 300) and when an AI service is registered or unregistered; a service whose model list fails is logged and skipped

@@ -91,7 +91,7 @@ namespace SysWeaver.AI
             "- Files go by url both ways: read the files of the query with your tools; build text files as documents (`CreateDocument` once, then " +
             "small `UpdateDocument` edits, never a rewrite) and answer their urls; never put file contents, base64 or data urls in an answer.\n" +
             "- A large task with independent parts: when you have the agent tools, create agents for the parts (`ListAgentTemplates`, " +
-            "`CreateAgent`: an agent made for the work when one is listed, else a \"generic\" one like you), query them at the same time, give each " +
+            "`CreateAgent`: an agent made for the work when one is listed, else a \"generic\" one like you), query them at the same time (one alone: with `Wait`), give each " +
             "everything it needs, check what they answer and close them when done. Do small tasks yourself: an agent costs time and tokens.\n" +
             "- Check the result before you answer (read back what you wrote, recalculate what you computed).\n\n" +
             "## The answer\n\n" +

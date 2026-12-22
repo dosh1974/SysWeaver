@@ -198,7 +198,7 @@ namespace SysWeaver.AI
         /// <summary>
         /// Execute tool calls and add the results to the messages (if supplied)
         /// </summary>
-        protected async Task AiCalls(IReadOnlyList<ChatToolCall> tcs, HttpServerRequest request, AiDebugMessage debugMsg, Action<String> onToolCalls, List<ChatMessage> messages, CancellationToken cancel)
+        protected async Task AiCalls(IReadOnlyList<ChatToolCall> tcs, HttpServerRequest request, AiDebugMessage debugMsg, Action<AiToolBatch> onToolCalls, List<ChatMessage> messages, CancellationToken cancel)
         {
             var tcl = tcs.Count;
             if (tcl <= 0)

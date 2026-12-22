@@ -40,11 +40,10 @@ namespace SysWeaver.AI
     public sealed class OpenAiParams : AiServiceParams
     {
         /// <summary>
-        /// Create parameters with the default chat and image models set.
+        /// Create parameters with the default image models set.
         /// </summary>
         public OpenAiParams()
         {
-            DefaultChatModel = "gpt-4.1";
             DefaultImageModel = "dall-e-3";
             DefaultImageEditModel = "gpt-image-2";
         }

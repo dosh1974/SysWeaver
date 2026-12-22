@@ -101,6 +101,12 @@ namespace SysWeaver.AI
         public IReadOnlyList<String> RemovedAgents;
 
         /// <summary>
+        /// The prompt enhancers that the chat creating the agent can choose from (<see cref="AiAgentOptions.Enhancer"/>): each steers the agent to one
+        /// kind of result. Null or empty for none.
+        /// </summary>
+        public IReadOnlyList<AiPromptEnhancer> Enhancers;
+
+        /// <summary>
         /// The default <see cref="Role"/>
         /// </summary>
         public const String DefaultRole =
@@ -197,6 +203,12 @@ namespace SysWeaver.AI
         /// The models that the agent may use, the default model first; null or empty: any model of the AI service of the chat
         /// </summary>
         public AiAgentModel[] Models;
+
+        /// <summary>
+        /// The prompt enhancers of the agent, null if it has none. Each makes it a specialist of one kind of result (its length, size, mood, limits):
+        /// use the id as the Enhancer when creating an agent whose task is of that kind.
+        /// </summary>
+        public AiPromptEnhancerInfo[] Enhancers;
     }
 
     /// <summary>
@@ -244,7 +256,7 @@ namespace SysWeaver.AI
         public String ReasoningEfforts;
 
         /// <summary>
-        /// The cost in USD of a reference request (<see cref="AiReferenceCost"/>: InputCost * 10,000 + CachedInputCost * 100,000 + OutputCost * 1,000 tokens),
+        /// The cost in USD of a reference request (<see cref="AiReferenceCost"/>: InputCost * 1,000,000 + CachedInputCost * 10,000,000 + OutputCost * 100,000 tokens),
         /// a single number to compare the prices of models by, null if the input or output cost is unknown.
         /// Filled from the catalog when the templates are listed (if not set).
         /// </summary>
@@ -300,6 +312,13 @@ namespace SysWeaver.AI
         /// Optional agent specific options, what goes here is described by the template (its description), null for none
         /// </summary>
         public String AgentOptions;
+
+        /// <summary>
+        /// Optional id of a prompt enhancer of the template (its Enhancers): the agent then makes only that kind of result, by its rules, and the queries say
+        /// what is special about each one. Null for none. It can't be changed: create an agent for each enhancer.
+        /// </summary>
+        [AiOptional]
+        public String Enhancer;
 
         /// <summary>
         /// Make a copy
@@ -370,6 +389,11 @@ namespace SysWeaver.AI
         public String AgentOptions;
 
         /// <summary>
+        /// The id of the prompt enhancer that it was created with, null if none
+        /// </summary>
+        public String Enhancer;
+
+        /// <summary>
         /// What the agent is doing
         /// </summary>
         public AiAgentStates State;
@@ -435,6 +459,12 @@ namespace SysWeaver.AI
         /// </summary>
         [AiOptional]
         public String[] Files;
+
+        /// <summary>
+        /// Seconds to wait for the response (at most 300): it is then the answer of this call. 0 to only start the query (to query other agents, or work on, meanwhile).
+        /// </summary>
+        [AiOptional]
+        public int Wait;
     }
 
     /// <summary>

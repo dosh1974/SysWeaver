@@ -993,14 +993,15 @@ namespace SysWeaver.AI
         /// </summary>
         /// <param name="pattern">The pattern, ex: "draft_*.png"</param>
         /// <returns>The urls of the deleted files</returns>
-        internal String[] DeleteMatching(String pattern)
+        /// <param name="keep">Answers true for a file to keep, null for none</param>
+        internal String[] DeleteMatching(String pattern, Func<String, bool> keep = null)
         {
             pattern = pattern?.Trim().ToLowerInvariant();
             if (String.IsNullOrEmpty(pattern))
                 return [];
             List<String> deleted = new();
             foreach (var e in Entries.Values.Where(x => x.Folder == null).ToArray())
-                if (Glob(e.Key, pattern) && RemoveEntry(e))
+                if (Glob(e.Key, pattern) && !(keep?.Invoke(e.Url) ?? false) && RemoveEntry(e))
                     deleted.Add(e.Url);
             return deleted.ToArray();
         }

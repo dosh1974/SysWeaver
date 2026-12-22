@@ -40,14 +40,14 @@ The OpenAI provider for [SysWeaver.AI](../SysWeaver.AI/README.md), built on the 
 ## Using it
 
 ```json
-{ "Type": "SysWeaver.AI.OpenAiService, SysWeaver.AI.OpenAI", "Params": { "CredFile": "$(KeyFolder)/OpenAI.txt", "DefaultChatModel": "gpt-4.1" } }
+{ "Type": "SysWeaver.AI.OpenAiService, SysWeaver.AI.OpenAI", "Params": { "CredFile": "$(KeyFolder)/OpenAI.txt" } }
 ```
 ```csharp
 IAiService ai = manager.Get<OpenAiService>();
 var chat = ai.CreateChatSession(true, new OpenAiSessionParams { Model = "gpt-4.1", Tier = OpenAiServiceTier.Flex });
 ```
 
-Default models (`OpenAiParams`): chat `gpt-4.1`, image generation `dall-e-3`, image editing `gpt-image-2`.
+Default models (`OpenAiParams`): chat: the latest model in a cost range (see [SysWeaver.AI](../SysWeaver.AI/README.md), configure `DefaultChatModel` for a fixed one or another server), image generation `dall-e-3`, image editing `gpt-image-2`.
 
 Set `EndPoint` (e.g. `"http://localhost:1234/v1"`) to use another OpenAI compatible API.
 

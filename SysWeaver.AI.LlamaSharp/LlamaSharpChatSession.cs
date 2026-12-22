@@ -21,7 +21,22 @@ namespace SysWeaver.AI
             Tracked = new AiConversationMessages<LlamaSharpMessage>(this, DescribeMessage, LabelMessage, HideMessage);
         }
 
-        readonly LlamaSharpModel LlmModel;
+        LlamaSharpModel LlmModel;
+
+        /// <inheritdoc />
+        protected override void ApplyModel(String model, AiReasoning reasoning)
+        {
+            //  (the reasoning effort of a local model can't be set)
+            if (model == Model)
+                return;
+            var m = ((LlamaSharpAiService)ToolCache).GetModel(model);
+            LlmModel = m;
+            SetModel(m.Name, true, m.Llm.SupportSystemRole, m.Llm.SupportTools ? true : null);
+        }
+
+        /// <inheritdoc />
+        public override AiMessageUsageFlags GetMessageUsageFlags()
+            => ApiMessages.Count > 0 ? AiMessageUsageFlags.Text : AiMessageUsageFlags.None;
 
         /// <summary>
         /// The conversation history (excluding the system prompt), processed on every request.
@@ -113,7 +128,7 @@ namespace SysWeaver.AI
             Func<String, String, Task> onUpdate,
             Func<String, String, String, String> saveFile,
             Func<Object, String> saveData,
-            Action<String> onTools,
+            Action<AiToolBatch> onTools,
             AiDebugMessage debug,
             String from,
             Func<String, long, long, Task> onUsage,

@@ -1,8 +1,8 @@
 /**
- * @file shell/shell.js - SysWeaver app shell (Sw.Shell), part 3 of 3: the application shell of the root page (index.html) and appMain.
+ * @file shell/shell.js - SysWeaver app shell (Sw.Shell), part 4 of 4: the application shell of the root page (index.html) and appMain.
  *
  * Layout (custom element names kept from the old shell, so application style sheets (app/app.css) keep working):
- *   <app-header>  menu button, back button (mobile, or Params.Navigation), content title, user button, settings button
+ *   <app-header>  menu button, back button (mobile, or Params.Navigation), content title, theme, messages (with the background work), settings and user button
  *   <app-menu>    the menu tools (pin, collapse all, expand all), the filter box, the main menu (server menu "Default"), an ARIA tree
  *                 (Sw.Shell.MenuTree)
  *   <app-capture> the backdrop while the menu is shown over the content
@@ -42,7 +42,7 @@
  * Globals: appMain (index.html: <body onload="appMain()">), and in the shell window SysWeaverApp, SysWeaverAppTitle, ReloadAll (used by
  * pages to reload the shell: the nested shell guard, Sw.Auth.StartPage).
  *
- * Classic script (IIFE, "use strict"), needs sw/core.js, sw/ui.js, shell/menu.js and shell/content.js (bundle sw/shell.js).
+ * Classic script (IIFE, "use strict"), needs sw/core.js, sw/ui.js, shell/menu.js, shell/content.js and shell/messages.js (bundle sw/shell.js).
  * Documentation: shell/README.md.
  */
 (() => {
@@ -101,8 +101,9 @@
         UserButton = true;
         /** Show the light / dark quick switch in the top bar. @type {boolean} */
         ThemeButton = true;
-        /** Show the activity list button (background work, Sw.Activity; UX guide FBK-4) in the top bar. @type {boolean} */
-        ActivityButton = true;
+        /** Collect the messages of the app and its pages (Sw.Toast) at the top right, with the messages button in the top bar. Its
+         * list also shows the background work (Sw.Activity, UX guide FBK-4; false: each page shows its own work in a line). @type {boolean} */
+        MessagesButton = true;
         /** Show the calm offline line ("Offline, retrying…" / "Back online", UX guide FBK-9) while the server can't be reached. @type {boolean} */
         OfflineLine = true;
         /** Add the "Density" section (Compact, Comfortable, Touch, Automatic) to the settings menu. @type {boolean} */
@@ -356,13 +357,13 @@
             if (p.UserButton)
                 await t.CreateUserButton(right, p);
 
-            //  The activity list (background work; also in the phone layout; shown only while the session has activity)
-            if (p.ActivityButton)
-                t.CreateActivityButton(right);
-
             //  Light / dark quick switch
             if (p.ThemeButton)
                 t.CreateThemeButton(right);
+
+            //  The messages of the app and its pages
+            if (p.MessagesButton)
+                t.CreateMessagesButton(right);
 
             //  Settings button
             if (p.SettingsButton)
@@ -520,6 +521,26 @@
             update();
             Sw.Theme.OnChange(() => update());
             to.append(tb.Wrap);
+        }
+
+        /**
+         * Create the messages button of the top bar: this window becomes the message center (Sw.Shell.MessageCenter), its messages stack
+         * below the top bar.
+         * @param {HTMLElement} to The header part.
+         */
+        CreateMessagesButton(to) {
+            const t = this;
+            const mb = headerButton("app-MessagesButton", "mail", "", () => t.Messages.Show(),
+                _TF("Messages", "Accessible name of the button in the application header that opens the list of the last messages"));
+            mb.Button.classList.add("sw-shell-msgbtn");
+            t.Messages = new Shell.MessageCenter({
+                Button: mb.Button,
+                Top: () => t.AppHeader ? t.AppHeader.getBoundingClientRect().bottom : 0,
+                Pinned: () => t.ActivityMessage(),
+                OnPinned: () => t.ShowActivity(),
+            });
+            to.append(mb.Wrap);
+            t.BindActivity();
         }
 
         /**
@@ -1320,33 +1341,18 @@
         // ------------------------------------------------------------------ activity list (UX guide FBK-4)
 
         /**
-         * Create the activity list button of the top bar (Sw.Activity): 44 px on touch, shown only while this session has activity (a job
-         * running, finished or failed and not removed; UpdateActivityButton), a badge only while work runs or a failure was not opened yet,
-         * an accessible name with the counts ("Activity: 1 running, 1 failed"). It is the first tool of the right group, so showing it
-         * never moves the other tools. The list opens as a popover under the button, as a sheet in the phone layout.
-         * @param {HTMLElement} to The header part.
+         * Make the shell the host of the background work (Sw.Activity) of the app: it is one pinned message in the Messages dialog
+         * (ActivityMessage), which opens the list of the jobs (ShowActivity). Results are normal messages.
          */
-        CreateActivityButton(to) {
+        BindActivity() {
             const t = this;
+            /** @type {Array<function():void>} Result toasts that wait until the tab is visible again. */
+            t.PendingResults = [];
             const A = Sw.Activity;
             if (!A || !A.ListObject)
                 return;
-            const list = A.ListObject;
-            list.IsHost = true;
-            list.OnOpen = () => t.ShowActivity();
-            const ab = headerButton("app-ActivityButton", "activity", "", () => t.ShowActivity(),
-                _TF("Activity", "Accessible name of the activity list button in the application header (background work)"));
-            const b = ab.Button;
-            b.classList.add("sw-shell-activitybtn");
-            b.setAttribute("aria-haspopup", "dialog");
-            b.setAttribute("aria-expanded", "false");
-            const badge = Sw.el("span.sw-shell-actbadge", { attrs: { "aria-hidden": "true" } });
-            b.append(badge);
-            t.ActivityBtn = b;
-            t.ActivityWrap = ab.Wrap;
-            t.ActivityBadge = badge;
-            /** @type {Array<function():void>} Result toasts that wait until the tab is visible again. */
-            t.PendingResults = [];
+            A.ListObject.IsHost = true;
+            A.ListObject.OnOpen = () => t.ShowActivity();
             A.On(ev => t.OnActivity(ev));
             document.addEventListener("visibilitychange", () => {
                 if (document.visibilityState !== "visible")
@@ -1356,50 +1362,37 @@
                 t.ApplyDocTitle();
                 l.forEach(fn => fn());
             });
-            t.UpdateActivityButton();
-            to.append(ab.Wrap);
+            t.Messages.UpdatePinned();
         }
 
-        /** Update the activity button: badge (count; a failure shows "!" in the danger colour) and accessible name / tool tip. */
-        UpdateActivityButton() {
-            const t = this;
-            const b = t.ActivityBtn;
-            if (!b)
-                return;
-            const c = Sw.Activity.Counts();
+        /**
+         * The background work as the pinned message of the Messages dialog: shown while this session has activity (a job running, finished
+         * or failed and not removed from the list, or the list is open); it counts in the badge while a job runs or a failure was not
+         * opened yet.
+         * @returns {{Kind: string, Icon: string, Running: boolean, Text: string, Info: string, Counts: boolean}|null} The message.
+         */
+        ActivityMessage() {
+            const A = Sw.Activity;
+            if (!A || !A.ListObject)
+                return null;
+            const jobs = A.List();
+            if (!jobs.length && !this.ActivityOpen)
+                return null;
+            const c = A.Counts();
             const r = c.Running, f = c.Failed;
-            //  Shown only while this session has activity (owner R1): a job running, finished or failed and not removed from the list (or
-            //  the list is open). Without any there is nothing to show, so the top bar has no empty tool.
-            const show = Sw.Activity.List().length > 0 || !!t.ActivityOpen;
-            const w = t.ActivityWrap;
-            if (w) {
-                //  (the focus on the button that goes away moves to the next tool of the top bar, never to the body)
-                if (!show && document.activeElement === b) {
-                    const next = w.parentNode ? Array.from(w.parentNode.querySelectorAll("button")).find(x => x !== b && !x.closest("[hidden]") && x.getClientRects().length) : null;
-                    if (next)
-                        next.focus({ preventScroll: true });
-                }
-                if (w.hidden === show)
-                    w.hidden = !show;
-            }
-            let name;
-            if (r && f)
-                name = _T("Activity: {0} running, {1} failed", r, f, "Accessible name of the activity list button.{0} is replaced with the number of running jobs, {1} with the number of failed jobs");
-            else if (r)
-                name = _T("Activity: {0} running", r, "Accessible name of the activity list button.{0} is replaced with the number of running jobs");
-            else if (f)
-                name = _T("Activity: {0} failed", f, "Accessible name of the activity list button.{0} is replaced with the number of failed jobs");
-            else
-                name = _TF("Activity", "Accessible name of the activity list button in the application header (background work)");
-            b.setAttribute("aria-label", name);
-            //  The tool tip is the name (an icon button); without counts it says what the list holds (no repeated name, TIP-2)
-            b.title = (r || f) ? name : _TF("Activity: running, finished and failed background work", "Tool tip of the activity list button in the application header when nothing runs");
-            const n = r + f;
-            //  A failure shows "!" alone (its own colour and icon, ACC-2); the counts are in the name, "!2" read as "2 failures"
-            t.ActivityBadge.textContent = n ? (f ? "!" : String(r)) : "";
-            t.ActivityBadge.classList.toggle("sw-shell-actbadge-on", n > 0);
-            t.ActivityBadge.classList.toggle("sw-shell-actbadge-failed", f > 0);
-            b.classList.toggle("sw-shell-actrunning", r > 0);
+            const text = r && f
+                ? _T("Background work: {0} running, {1} failed", r, f, "Pinned message about the background work in the messages dialog.{0} is replaced with the number of running jobs, {1} with the number of failed jobs")
+                : r
+                    ? _T("Background work: {0} running", r, "Pinned message about the background work in the messages dialog.{0} is replaced with the number of running jobs")
+                    : f
+                        ? _T("Background work: {0} failed", f, "Pinned message about the background work in the messages dialog.{0} is replaced with the number of failed jobs")
+                        : _TF("Background work", "Pinned message in the messages dialog that opens the list of the background work, when nothing runs");
+            //  the newest running job, else the newest one
+            const j = jobs.find(x => x.Running) || jobs[0];
+            let info = j ? (typeof j.Label === "string" ? j.Label : j.Title) : "";
+            if (j && j.Running && j.Progress !== null)
+                info += " · " + Math.round(j.Progress * 100) + " %";
+            return { Kind: f ? "error" : "info", Icon: f ? "error" : "activity", Running: r > 0, Text: text, Info: info, Counts: r + f > 0 };
         }
 
         /**
@@ -1427,7 +1420,7 @@
          */
         OnActivity(ev) {
             const t = this;
-            t.UpdateActivityButton();
+            t.Messages.UpdatePinned();
             if (t.RenderActivity)
                 t.RenderActivity();
             const j = ev.Job;
@@ -1454,7 +1447,8 @@
                 //  The open list shows the result itself
                 if (t.ActivityOpen)
                     return;
-                const action = { Text: failed ? _TF("Details", "Button of the toast of failed background work: opens the activity list") : _TF("Show", "Button of the toast of finished background work: opens the activity list"), OnClick: () => t.ShowActivity(j.Id) };
+                //  (the open Messages dialog lists the result; the work itself is the pinned message)
+                const action = t.Messages.IsOpen ? undefined : { Text: failed ? _TF("Details", "Button of the toast of failed background work: opens the activity list") : _TF("Show", "Button of the toast of finished background work: opens the activity list"), OnClick: () => t.ShowActivity(j.Id) };
                 const toast = Sw.Toast(text, { Kind: end.Kind || (failed ? "error" : "ok"), Action: action, Duration: failed ? true : undefined });
                 //  Opening the list closes these toasts: the list shows the same result (one place, and no toast over the sheet on phones)
                 if (toast && typeof toast.Close === "function")
@@ -1476,8 +1470,8 @@
         }
 
         /**
-         * Show (or close) the activity list: a popover under the button, a sheet (dialog) in the phone layout. Opening marks the failures
-         * as seen (the badge drops them); the list follows the changes while open. The focus goes to the job (jobId, ex: from a result
+         * Show (or close) the activity list: a pop-up at the pinned message of the Messages dialog (opened first), a sheet (dialog) in the
+         * phone layout. Opening marks the failures as seen (the badge drops them); the list follows the changes while open. The focus goes to the job (jobId, ex: from a result
          * toast's "Show") or to the list, never onto a job's Cancel (FOC-2); the result toasts of the list close (the list shows them).
          * @param {number} [jobId] The job to focus.
          */
@@ -1487,9 +1481,9 @@
                 t.ActivityOpen.Close();
                 return;
             }
-            //  (opened from code while the list is empty, Sw.Activity.Open: the button the list hangs from is shown first)
-            if (t.ActivityWrap)
-                t.ActivityWrap.hidden = false;
+            //  (set first: the pinned message is shown then, also when the list is empty and opened from code, Sw.Activity.Open)
+            t.ActivityOpen = { Close: () => { } };
+            const row = t.Messages.Show();
             for (const x of (t.ActivityToasts || []).splice(0)) {
                 try {
                     x.Close();
@@ -1508,11 +1502,9 @@
                 t.ActivityOpen = null;
                 //  Failures shown while the list was open were seen
                 A.MarkSeen(true);
-                if (t.ActivityBtn)
-                    t.ActivityBtn.setAttribute("aria-expanded", "false");
-                t.UpdateActivityButton();
-                //  (again after the pop-up gave the focus back to the button: an emptied list hides it and moves the focus on)
-                requestAnimationFrame(() => t.UpdateActivityButton());
+                t.Messages.UpdatePinned();
+                //  (again after the pop-up gave the focus back to the pinned message: an emptied list hides it and moves the focus on)
+                requestAnimationFrame(() => t.Messages.UpdatePinned());
             };
             t.RenderActivity = () => t.RenderActivityList(listE);
             t.RenderActivity();
@@ -1535,13 +1527,11 @@
             }
             else {
                 const head = el("h2.sw-shell-acthead", { text: titleText });
-                const p = Sw.Popup.Show(t.ActivityBtn, [head, listE], {
-                    Align: "end", Class: "sw-shell-activity-pop", Label: titleText, Focus: true, MinWidth: 320, OnClose: close,
+                const p = Sw.Popup.Show(row, [head, listE], {
+                    Align: "start", Class: "sw-shell-activity-pop", Label: titleText, Focus: true, MinWidth: 320, OnClose: close,
                 });
                 t.ActivityOpen = { Close: () => p.Close() };
             }
-            if (t.ActivityBtn)
-                t.ActivityBtn.setAttribute("aria-expanded", "true");
             //  The focus: the job asked for, else the list itself (its name is read; Tab goes on to the first button), never a Cancel
             listE.tabIndex = -1;
             const focusIn = () => {
@@ -1633,6 +1623,7 @@
                                 return j.Result.Open();
                             if (this.ActivityOpen)
                                 this.ActivityOpen.Close();
+                            this.Messages.Close();
                             Sw.Page.Navigate(j.Result.Url, "_self");
                         },
                     }));

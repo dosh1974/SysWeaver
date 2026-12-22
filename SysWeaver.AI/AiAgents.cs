@@ -604,6 +604,7 @@ namespace SysWeaver.AI
                 Model = s.Model,
                 ReasoningLevel = Options.ReasoningLevel,
                 AgentOptions = Options.AgentOptions,
+                Enhancer = s.Enhancer?.Id,
                 State = state,
                 Created = Created,
                 Queries = queries,

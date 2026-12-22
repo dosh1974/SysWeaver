@@ -48,7 +48,7 @@ The `ServiceManager` *is* a `MessageHost`, so every service logs through the sam
 | Inspection | `IInspector`, `IReadInspector`, `IWriteInspector`, `IDescribable` | Inspection and its binary serializer |
 | Text search | `ITextSearch`, `ITextRanker`, `SimpleTextSearch` | TableData, Media.Svg |
 | Object editing | `Edit*` attributes | MicroService.Edit |
-| AI tools | `AiToolAttribute` / `AiUseAttribute`, `AiToolPrefixAttribute`, `AiToolNameAttribute`, `AiIgnoreAttribute`, `AiOptionalAttribute`, `AiHideMcpAttribute`, `AiTableRowTypeAttribute`, `IHaveAiTools`, `IAiToolContext`, `IAiFileStore` / `IAiFileStores` | AI chat services and the MCP service |
+| AI tools | `AiToolAttribute` / `AiUseAttribute`, `AiToolPrefixAttribute`, `AiToolNameAttribute`, `AiIgnoreAttribute`, `AiOptionalAttribute`, `AiDescriptionAttribute`, `AiHideMcpAttribute`, `AiTableRowTypeAttribute`, `IHaveAiTools`, `IAiToolContext`, `IAiFileStore` / `IAiFileStores` | AI chat services and the MCP service |
 | Text formats | `IValidator`, `IBeautifier`, `IFormatConverter`, `IHaveValidators`, `IHaveBeautifiers`, `IHaveFormatConverters`, `ValidationProblem`, `FormatConvertOptions`, `ImageConvertOptions`, `MarkdownFormatConverter` | ServiceManager (registry), AI document tools, svg agent |
 | Platform | `IPlatformTools`, `PlatformTools.Current` | Common.Windows, Common.Linux |
 | Monitoring | `IPerfMonitored` / `PerfMonitor`, `IHaveStats` / `Stats` | ServiceManager |

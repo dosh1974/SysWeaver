@@ -25,7 +25,7 @@ flowchart LR
 
 ## Key features
 
-- Tools are created from a method or an API end point; the name comes from the type and method (`[AiToolPrefix]`, `[AiToolName]`), the description and the argument schema from the signature and XML documentation (attributes are defined in [SysWeaver.Common](../SysWeaver.Common/README.md)); a multi line summary loses the indentation its lines share in the source, and the summary and the return description are joined as sentences (one '.')
+- Tools are created from a method or an API end point; the name comes from the type and method (`[AiToolPrefix]`, `[AiToolName]`), the description and the argument schema from the signature and XML documentation (attributes are defined in [SysWeaver.Common](../SysWeaver.Common/README.md)); a multi line summary loses the indentation its lines share in the source, and the return value is described after it with its json as a short text (at most 1024 characters in all). A result leaves out its null members
 - `AiTool.GetToolMethods` finds all methods marked `[AiTool]` / `[AiUse]` of a type, including private methods of base types
 - A tool is invoked using its API end point (`AiTool.Invoke`), with json in and out (`AiTool.IoParams`)
 - External tools (`AiTool.CreateExternal`) describe a function that the caller executes, they can't be invoked (`AiTool.IsExternal`)
@@ -34,7 +34,7 @@ flowchart LR
 ## Key components
 
 - [`AiTool`](AiTool.cs) — a tool and its function definition (`AiToolFunction`)
-- [`JsonSchema`](JsonSchema.cs) — JSON schema generation from .NET types and XML documentation, `JsonSchemaCache` caches the schemas of tool arguments. A type that contains itself (directly or through other types) is expanded once, the inner reference is a plain object whose description names the type; objects nested deeper than 24 levels are described the same way. A nullable value type (ex: `DateTime?`) has the schema of its value type. Members are required unless `[AiOptional]` says otherwise, or they are nullable value types or have `[EditAllowNull]`: those are optional (left out of `required`, the description starts with "[Optional]")
+- [`JsonSchema`](JsonSchema.cs) — JSON schema generation from .NET types and XML documentation, `JsonSchemaCache` caches the schemas of tool arguments. A type that contains itself (directly or through other types) is expanded once, the inner reference is a plain object whose description names the type; objects nested deeper than 24 levels are described the same way. A nullable value type (ex: `DateTime?`) has the schema of its value type. Members are required unless `[AiOptional]` says otherwise, or they are nullable value types or have `[EditAllowNull]`: those are optional (left out of `required`, the description starts with "[Optional]"). A documented member has its own text only, not its type's, and `[AiDescription]` replaces both: the schemas are sent with every request, keep them short
 - [`JsonSchemaParam`](JsonSchemaParam.cs) — a JSON schema node
 
 ## Using it

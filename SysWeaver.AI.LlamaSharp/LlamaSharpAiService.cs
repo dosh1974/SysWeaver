@@ -180,6 +180,9 @@ namespace SysWeaver.AI
         }
 
         /// <inheritdoc />
+        protected override AiReasoning[] GetReasoningLevels(String model) => [];
+
+        /// <inheritdoc />
         protected override Task<AiModels> FetchModels()
         {
             var llms = Models.Values.Select(x => new AiLlmModel
@@ -192,6 +195,13 @@ namespace SysWeaver.AI
                 InputTokenLimit = x.ContextSize,
                 OutputTokenLimit = x.Llm.MaxTokens > 0 ? Math.Min(x.Llm.MaxTokens, x.ContextSize) : x.ContextSize,
                 CanReason = x.Llm.CanReason,
+                Features = AiModelFeatures.Join(
+                [
+                    AiModelFeatures.Text,
+                    AiModelFeatures.TextOut,
+                    x.Llm.CanReason == true ? AiModelFeatures.Reasoning : null,
+                    x.Llm.SupportTools ? AiModelFeatures.Tools : null,
+                ]),
             }).OrderBy(x => x.Id, StringComparer.Ordinal).ToArray();
             return Task.FromResult(new AiModels(llms, []));
         }

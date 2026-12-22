@@ -7,7 +7,8 @@
  *    (cascading on wide screens, drill down on narrow / touch screens), full keyboard support; Sw.Menu.Context (long press / right click)
  *  - Sw.Dialog: modal dialogs (Show / Open / Confirm / Prompt / Alert / Select / Working) with the inert background, dirty / busy state and
  *    close attempts (UX-POP-6), movable / resizable geometry (POP-7); Sw.SearchSelection (paged searchable selection with recents)
- *  - Sw.Toast, Sw.Fail, Sw.Info, Sw.Message: toasts (click copies the text to the clipboard)
+ *  - Sw.Toast, Sw.Fail, Sw.Warn, Sw.Info, Sw.Message: messages (toasts; click copies the text to the clipboard), shown by the outermost
+ *    window of the site; the app shell stacks and keeps them (Sw.Toast.UseCenter)
  *  - Sw.Hint: tooltips for touch (long press) and keyboard (focus) users
  *  - Sw.Loader: the loading overlay (the visual part of Sw.Page.Loading, the old AddLoading)
  *  - Sw.ServerBlock: the dialog shown while the server is paused / restarting / shut down / unreachable (movable, closable; no reload button)
@@ -1731,6 +1732,20 @@
      * @returns {{Win: Window, Sw: object, Api: object}|null} The host.
      */
     function popupHost() {
+        const best = outerHost();
+        if (best) {
+            if (!lastHost || lastHost.Win !== best.Win)
+                lastHost = best;
+            setupGuest(lastHost);
+        }
+        return best ? lastHost : null;
+    }
+
+    /**
+     * Guest: find the window of popupHost without setting this page up for it (the messages use the same window: Toast).
+     * @returns {{Win: Window, Sw: object, Api: object}|null} The host.
+     */
+    function outerHost() {
         if (!inFrameWindow() || Popup.Hosting === false)
             return null;
         let best = null;
@@ -1760,12 +1775,7 @@
             }
             w = p;
         }
-        if (best) {
-            if (!lastHost || lastHost.Win !== best.Win)
-                lastHost = best;
-            setupGuest(lastHost);
-        }
-        return best ? lastHost : null;
+        return best;
     }
 
     /**
@@ -3909,6 +3919,90 @@
     }
 
     /**
+     * Make a part of a dialog take the room that the dialog has (the option Grow, UX-POP-7): everything between it and the body becomes a
+     * column, the part grows and shrinks and what stands beside it keeps its size (.sw-grow, .sw-grow-path in overlays.css).
+     * @param {HTMLElement} body The body of the dialog.
+     * @param {HTMLElement|string} part The part, or a selector.
+     */
+    function growPart(body, part) {
+        const e = typeof part === "string" ? body.querySelector(part) : part;
+        if (!e || e === body || !body.contains(e)) {
+            devWarn("Sw.Dialog: the Grow part isn't in the content of the dialog.", "dlg-grow-missing:" + part);
+            return;
+        }
+        e.classList.add("sw-grow");
+        for (let p = e.parentElement; p; p = p.parentElement) {
+            p.classList.add("sw-grow-path");
+            if (p === body)
+                break;
+        }
+    }
+
+    /**
+     * Find a part of a dialog that keeps its size when the dialog gets higher, although it has more to show (UX-POP-7: the content follows
+     * the size): a scrolling part whose content is cut, or a frame. The dialog is made higher, measured and restored at once (nothing is painted).
+     * @param {HTMLElement} box The dialog.
+     * @param {HTMLElement} body Its body.
+     * @returns {?HTMLElement} The part, null if one of the parts follows the size (or there is none).
+     */
+    function fixedPart(box, body) {
+        const parts = [];
+        const walk = e => {
+            for (const c of e.children) {
+                if (!c.clientHeight || c.localName === "textarea")
+                    continue;
+                const hidden = c.scrollHeight - c.clientHeight;
+                if (c.localName === "iframe")
+                    parts.push({ E: c, Height: c.clientHeight, Hidden: Infinity });
+                else if (hidden > 8 && /auto|scroll/.test(getComputedStyle(c).overflowY))
+                    parts.push({ E: c, Height: c.clientHeight, Hidden: hidden, Top: c.scrollTop });
+                else
+                    walk(c);
+            }
+        };
+        walk(body);
+        if (!parts.length)
+            return null;
+        const st = box.style;
+        const props = ["height", "max-height"];
+        const old = props.map(p => [st.getPropertyValue(p), st.getPropertyPriority(p)]);
+        const bodyTop = body.scrollTop;
+        //  (a body that scrolls shows its own hidden content first)
+        const more = Math.max(0, body.scrollHeight - body.clientHeight) + 240;
+        st.setProperty("height", box.offsetHeight + more + "px", "important");
+        st.setProperty("max-height", "none", "important");
+        const follows = parts.some(p => p.E.clientHeight - p.Height >= Math.min(p.Hidden, 40) - 2);
+        props.forEach((p, i) => old[i][0] ? st.setProperty(p, old[i][0], old[i][1]) : st.removeProperty(p));
+        //  (a higher part may have moved its scroll position)
+        body.scrollTop = bodyTop;
+        for (const p of parts)
+            if (p.Top !== undefined)
+                p.E.scrollTop = p.Top;
+        return follows ? null : parts[0].E;
+    }
+
+    /**
+     * Developer mode (Sw.DevMode): warn when the content of a dialog doesn't follow its size (see fixedPart), so the mistake shows without
+     * resizing the dialog by hand. Checked a while after it opened (content that loads), not in the phone layout.
+     * @param {HTMLElement} box The dialog.
+     * @param {HTMLElement} body Its body.
+     * @param {string} name The dialog name for the message.
+     * @returns {function():void} Stops the checks.
+     */
+    function debugGrow(box, body, name) {
+        const check = () => {
+            if (!box.isConnected || (sheetMq && sheetMq.matches) || box.matches(".sw-dragging, .sw-mode, .sw-leaving"))
+                return;
+            const e = fixedPart(box, body);
+            if (e)
+                devWarn("Sw.Dialog \"" + name + "\": <" + e.localName + (e.className ? " class=\"" + e.className + "\"" : "") + "> keeps its height when the dialog is resized " +
+                    "(UX-POP-7: the content follows the size). Pass the part that takes the room as Grow, without a height or max-height of its own.", "dlg-grow:" + name);
+        };
+        const timers = [setTimeout(check, 400), setTimeout(check, 3000)];
+        return () => timers.forEach(clearTimeout);
+    }
+
+    /**
      * Developer mode (Sw.DevMode): warn when an existing footer button of an open dialog moves, or a title bar control while the dialog is
      * busy or shows its line (LAY-1, POP-6: buttons never jump, ex: a status
      * text that wraps the footer while the user reaches for Cancel). Positions on screen; moving / resizing / maximizing the dialog
@@ -4101,7 +4195,7 @@
         Title: "string|element", Icon: "any", Content: "any", Buttons: "array", Id: "string", NoMove: "boolean", Wide: "any", Full: "boolean",
         Close: "boolean", Modal: "boolean", NoEscape: "boolean", EnterValue: "any", Focus: "element|string|boolean", AutoDirty: "boolean", BusyButtons: "any",
         Above: "boolean", Class: "string", AriaLabel: "string", Role: "string", Describe: "boolean|string|element", OnShow: "function", OnClose: "function",
-        Reserve: "boolean", TouchFocus: "boolean", Owner: "any", EditWhileBusy: "boolean", Menu: "array|function",
+        Reserve: "boolean", TouchFocus: "boolean", Owner: "any", EditWhileBusy: "boolean", Menu: "array|function", Grow: "element|string",
     };
     /** A footer button of a dialog (Button is set by the dialog: its Sw.Button). */
     const DialogButtonSchema = {
@@ -4142,7 +4236,7 @@
         },
         "Sw.Dialog.DangerTitle": { Name: "boolean" },
         "Sw.Toast": {
-            Kind: { Type: "string", Values: ["", "error", "ok", "info", "warning", "danger", "success"] }, Duration: "number|boolean", NoCopy: "boolean", Title: "string",
+            Kind: { Type: "string", Values: ["", "error", "ok", "info", "warning", "debug", "danger", "success"] }, Duration: "number|boolean", NoCopy: "boolean", Title: "string",
             Action: { Type: "object", Check: v => v && typeof v.Text === "string" && typeof v.OnClick === "function" ? "" : "Action is { Text, OnClick(event) }." },
             Details: "any",
         },
@@ -4404,6 +4498,8 @@
          * value, or a function returning it), Focus (an element or a selector to focus), AutoDirty (default true, false for an "alertdialog": fields
          * the user changed away from their opening value make the dialog dirty; values set by code are the opening value), BusyButtons (default
          * true: a button's async OnClick makes the dialog busy), Above (opens above every other pop-up: the session time-out warning, UX-POP-5),
+         * Grow (an element of the content, or a selector: the part that takes the room when the dialog is resized or maximized, ex: a list, a
+         * table, a frame, an editor; the rest keeps its size. Every dialog with such a part needs it, or a layout that does the same, UX-POP-7),
          * Class, AriaLabel (the accessible name of a dialog without a visible Title; a dialog with neither gives a developer warning), Role (default "dialog";
          * "alertdialog" for confirmations: no dirty tracking unless AutoDirty: true), Describe (the accessible description, aria-describedby: an element
          * or a selector inside the body, false for none; default: the whole body of an "alertdialog", else the first ".sw-dialog-text" of the
@@ -7142,6 +7238,8 @@
                 if (st.Busy)
                     f = wayOut();
                 describe();
+                if (o.Grow)
+                    growPart(body, o.Grow);
                 //  the opening state: the state elements' bases (code changes move them later); a field's base is taken on the user's
                 //  first input on it; the values at the open are kept for Recheck (a restored draft)
                 snapStates();
@@ -7162,8 +7260,13 @@
                 if (Focus.Initial)
                     Focus.Initial(box, f || null);
                 Focus.Set(f || box);
-                if (devMode())
-                    debugStop = debugWatch(box, () => foot, o.Title || o.AriaLabel || dlgId, () => !!st.Held);
+                if (devMode()) {
+                    const name = o.Title || o.AriaLabel || dlgId;
+                    const stops = [debugWatch(box, () => foot, name, () => !!st.Held)];
+                    if (!o.NoMove)
+                        stops.push(debugGrow(box, body, name));
+                    debugStop = () => stops.forEach(stop => stop());
+                }
                 o.OnShow && o.OnShow(close, box, body);
             };
             const c = o.Content;
@@ -7789,6 +7892,70 @@
     /** Maximum number of toasts shown at once (the oldest is removed). */
     const MaxToasts = 3;
 
+    /**
+     * The app shell's message center (Toast.UseCenter): the messages then stack at the top right, below its header bar, and are kept in
+     * its list. Null: this window shows its messages at the bottom right and keeps none.
+     * @type {{Top: function():number, Max: number, OnMessage: function(object):void, IsOpen: function():boolean}|null}
+     */
+    let toastCenter = null;
+
+    /**
+     * The toasts that wait for a just created region (it is announced more reliably when they arrive a moment later), in order.
+     * Null: the region is ready.
+     * @type {Array<{E: HTMLElement, Add: function():void}>|null}
+     */
+    let toastQueue = null;
+
+    /** The time an error stays in the app shell's stack (ms): the message center keeps it. */
+    const CenterErrorMs = 15000;
+
+    /** The icons of the message levels (a shape of its own each: never colour alone). */
+    const ToastIcons = Object.freeze({ error: "error", warning: "warning", info: "info", ok: "check", debug: "bug" });
+
+    /**
+     * The level of a message: its kind, icon and name.
+     * @param {string} [kind] The option Kind ("danger" / "success" are aliases of "error" / "ok"; empty or unknown = "info").
+     * @returns {{Kind: string, Icon: string, Text: string}} The level.
+     */
+    function toastLevel(kind) {
+        switch (kind) {
+            case "error":
+            case "danger":
+                return { Kind: "error", Icon: ToastIcons.error, Text: _TF("Error", "Level of a message shown to the user: something failed") };
+            case "warning":
+                return { Kind: "warning", Icon: ToastIcons.warning, Text: _TF("Warning", "Level of a message shown to the user: something needs attention") };
+            case "ok":
+            case "success":
+                return { Kind: "ok", Icon: ToastIcons.ok, Text: _TF("Done", "Level of a message shown to the user: something succeeded") };
+            case "debug":
+                return { Kind: "debug", Icon: ToastIcons.debug, Text: _TF("Debug", "Level of a message shown to the user: information for developers") };
+        }
+        return { Kind: "info", Icon: ToastIcons.info, Text: _TF("Information", "Level of a message shown to the user: neutral information") };
+    }
+
+    /**
+     * Build the look of a message (the card of a toast, without its behaviour): the level icon, the text with its folded details and the
+     * counter of repeats. The app shell shows a kept message with it (Toast.Card).
+     * @param {{Text: string, Kind: string, Details: string, Count: number}} m The message.
+     * @returns {{E: HTMLElement, TextE: HTMLElement, CountE: HTMLElement, DetailsE: HTMLElement|null}} The parts.
+     */
+    function toastCard(m) {
+        const level = toastLevel(m.Kind);
+        const icon = el("span.sw-toast-icon", { attrs: { role: "img", "aria-label": level.Text } }, Icon(level.Icon));
+        const textE = el("span.sw-toast-text.sw-selectable", { text: m.Text });
+        const countE = el("span.sw-toast-count", { text: "×" + m.Count });
+        countE.hidden = !(m.Count > 1);
+        //  the technical details of a message for people (Sw.Fail of a failed request), folded; copied with the text
+        let detailsE = null;
+        if (m.Details) {
+            detailsE = el("details.sw-toast-details", null,
+                el("summary", { text: _TF("Details", "Summary of the folded technical details in an error message (toast)") }),
+                el("pre", { text: m.Details }));
+            textE.append(detailsE);
+        }
+        return { E: el("div.sw-toast", { class: "sw-" + level.Kind }, icon, textE, countE), TextE: textE, CountE: countE, DetailsE: detailsE };
+    }
+
     /** Bars at the bottom of a page that toasts keep clear of (table pagers / footers, tool bars, navigation, or a data-sw-toastavoid element). */
     const ToastAvoid = "footer, [role=toolbar], [role=navigation], nav, .sw-pager, .sw-edit-formfoot, .sw-dialog-foot, .sw-sheet, [data-sw-toastavoid]";
 
@@ -7978,6 +8145,14 @@
         const host = toastHost;
         if (!host || !host.isConnected)
             return;
+        host.classList.toggle("sw-toasts-center", !!toastCenter);
+        if (toastCenter) {
+            //  the app shell: a fixed place, below its header bar
+            const y = Math.max(0, Math.round(toastCenter.Top())) + "px";
+            if (host.style.getPropertyValue("--sw-toast-top") !== y)
+                host.style.setProperty("--sw-toast-top", y);
+            return;
+        }
         const w = window.innerWidth, h = window.innerHeight;
         let lift = 0, top = false;
         /**
@@ -8107,7 +8282,8 @@
     let toastResizeBound = false;
 
     /**
-     * The time a toast stays (UX-FBK-8): 5 s + 60 ms per character, at least 10 s with an action (Undo); errors stay until closed.
+     * The time a toast stays (UX-FBK-8): 5 s + 60 ms per character, at least 10 s with an action (Undo); errors stay until closed, in the
+     * app shell CenterErrorMs (its Messages list keeps them).
      * A longer Duration given by the caller wins; true = 24 hours.
      * @param {string} text The text (with its details).
      * @param {string} kind The kind.
@@ -8116,7 +8292,7 @@
      */
     function toastTime(text, kind, o) {
         if (kind === "error")
-            return Infinity;
+            return toastCenter ? CenterErrorMs : Infinity;
         let ms = 5000 + 60 * text.length;
         if (o.Action && o.Action.Text)
             ms = Math.max(ms, 10000);
@@ -8137,27 +8313,69 @@
     });
 
     /**
+     * The app shell's stack: take a closing toast out of the flow, so the ones below it slide up into its place (the oldest one leaves
+     * upwards, under the header bar, any other one sideways: overlays.css).
+     * @param {HTMLElement} t The toast that closes.
+     */
+    function slideToastsUp(t) {
+        const all = Array.from(toastHost.children).filter(x => !x.classList.contains("sw-hide"));
+        const below = all.slice(all.indexOf(t) + 1);
+        const was = below.map(x => x.getBoundingClientRect().top);
+        t.style.setProperty("--sw-toast-y", t.offsetTop + "px");
+        t.classList.toggle("sw-toast-first", all[0] === t);
+        t.classList.add("sw-toast-out");
+        const ms = Motion.Reduced() ? 0 : cssMs(getComputedStyle(t).transitionDuration);
+        if (ms <= 2)
+            return;
+        below.forEach((x, i) => {
+            if (x.SwToastMove)
+                x.SwToastMove.cancel();
+            const d = was[i] - x.getBoundingClientRect().top;
+            if (Math.abs(d) >= 1)
+                x.SwToastMove = x.animate([{ transform: "translateY(" + d + "px)" }, { transform: "none" }], { duration: ms, easing: "cubic-bezier(0.2, 0, 0, 1)" });
+        });
+    }
+
+    /**
      * Show a toast (a short message at the bottom, lifted above a bottom bar such as a table pager, see placeToasts). Identical messages
      * are merged (a counter, the timer restarts).
      * Clicking (or Enter on) a toast copies its text to the clipboard and removes it (unless NoCopy, then it's only removed).
-     * Timing (UX-FBK-8): 5 s + 60 ms per character, at least 10 s with an Action, errors until closed; hovering or focusing it pauses
+     * Timing (UX-FBK-8): 5 s + 60 ms per character, at least 10 s with an Action, errors until closed (15 s in the app shell); hovering or focusing it pauses
      * the timer, a hidden tab waits. Closed by its close button, a click, or on touch a sideways swipe. While a dialog is open the toasts
      * sit inside it (announced, in its Tab cycle; F6 moves between the dialog and its toasts). A toast never takes the focus.
+     * The message of a framed page is shown by the outermost window of this site above it (the window that shows its dialogs), so it
+     * outlives the page. In the app shell the messages stack at the top right and are kept in its list (Toast.UseCenter).
      * @param {string} text The message.
-     * Design v2: bottom right (full width on phones), an inverse surface with the status icon, a close button, at most 3 at once.
-     * @param {object} [o] Options: { Kind ("error" | "ok" | "info" | "warning"), Duration (ms: the least time it stays; true = 24 hours), NoCopy, Title,
+     * @param {object} [o] Options: { Kind ("error" | "warning" | "info" | "ok" | "debug"; default "info"), Duration (ms: the least time it stays; true = 24 hours), NoCopy, Title,
      * Action ({Text, OnClick(event)}: a button in the toast, ex: "Undo"; clicking it closes the toast), Details }.
      * @returns {{E: HTMLElement, Close: function():void}} The toast.
      */
     function Toast(text, o) {
         o = o || {};
         checkOpts("Sw.Toast", o);
-        //  a framed page with a pop-up in the top window (behind its scrim this page is inert): the toast goes there, into the dialog
-        if (guestCount() > 0) {
-            const ph = guestHost();
-            return ph.Api.Call(window, () => ph.Sw.Toast(text, o));
-        }
         text = text === null || text === undefined ? "" : String(text);
+        if (toastLevel(o.Kind).Kind === "error")
+            Toast.ErrorCount++;
+        const host = outerHost();
+        if (host && typeof host.Sw.Toast.From === "function") {
+            //  (a part of this page in full screen covers the outer window: shown here, kept there)
+            if (!document.fullscreenElement)
+                return host.Sw.Toast.From(window, text, o);
+            const shown = showToast(text, o, null);
+            host.Sw.Toast.Keep(shown.Message);
+            return shown;
+        }
+        return showToast(text, o, null);
+    }
+
+    /**
+     * Show a toast in this window (see Toast).
+     * @param {string} text The message.
+     * @param {object} o The options of Toast.
+     * @param {Window|null} from The framed page that sent it (null: this window).
+     * @returns {{E: HTMLElement, Close: function():void, Message: object}} The toast.
+     */
+    function showToast(text, o, from) {
         let fresh = false;
         if (!toastHost || !toastHost.isConnected) {
             toastHost = el("div.sw-toasts.sw-root", { attrs: { role: "region", "aria-label": _TF("Notifications", "Accessible name of the area where short messages (toasts) are shown") } });
@@ -8166,7 +8384,7 @@
             fresh = true;
             //  toasts never cover actions (FBK-8): the generic geometry check watches them in developer mode
             //  (no free place: the stack took the place that covers the fewest, P3-A-10; not the caller's mistake, no developer warning)
-            Overlay.Register(toastHost, { Name: "Toasts", Settle: 600, Owns: c => toastCovers || inDataRow(c) });
+            Overlay.Register(toastHost, { Name: "Toasts", Settle: 600, Owns: c => !!toastCenter || toastCovers || inDataRow(c) });
             //  (the check places the toasts first: placeToasts, F10)
             const reg = coverRegs.get(toastHost);
             if (reg)
@@ -8183,31 +8401,29 @@
             });
         }
         placeToasts();
-        //  "danger" / "success" are aliases of "error" / "ok" (one name per tone, ui/README "Naming rules")
-        const kind = o.Kind === "danger" ? "error" : o.Kind === "success" ? "ok" : (o.Kind || "");
+        const kind = toastLevel(o.Kind).Kind;
         const dur = toastTime(text + (o.Details ? String(o.Details) : ""), kind, o);
         //  Merge identical messages
-        for (const ex of toastHost.children) {
+        for (const ex of Array.from(toastHost.children).concat((toastQueue || []).map(q => q.E))) {
             if (ex.SwToast && ex.SwToast.Text === text && ex.SwToast.Kind === kind && !ex.classList.contains("sw-hide")) {
                 const s = ex.SwToast;
-                s.Count++;
+                s.Count = ++s.Message.Count;
+                s.Message.Time = new Date();
                 s.CountE.textContent = "×" + s.Count;
                 s.CountE.hidden = false;
                 s.Restart(dur);
-                return { E: ex, Close: s.Close };
+                keepMessage(s.Message);
+                return { E: ex, Close: s.Close, Message: s.Message };
             }
         }
-        const countE = el("span.sw-toast-count");
-        countE.hidden = true;
-        const textE = el("span.sw-toast-text.sw-selectable", { text });
-        const t = el("div.sw-toast", {
-            tabIndex: 0,
-            title: o.Title || (o.NoCopy ? _TF("Remove", "A tool tip for a message shown to the user")
-                : _TF("Copy to the clipboard and remove", "A tool tip for a message shown to the user")),
-            attrs: { role: kind === "error" ? "alert" : "status" },
-        }, Icon(kind === "error" ? "warning" : kind === "ok" ? "check" : kind === "warning" ? "warning" : "info", "sw-toast-icon"), textE, countE);
-        if (kind)
-            t.classList.add("sw-" + kind);
+        /** The message as the app shell keeps it. */
+        const message = { Text: text, Kind: kind, Details: o.Details ? String(o.Details) : "", Time: new Date(), Count: 1, Close: () => close() };
+        const card = toastCard(message);
+        const countE = card.CountE, textE = card.TextE, t = card.E;
+        t.tabIndex = 0;
+        t.title = o.Title || (o.NoCopy ? _TF("Remove", "A tool tip for a message shown to the user")
+            : _TF("Copy to the clipboard and remove", "A tool tip for a message shown to the user"));
+        t.setAttribute("role", kind === "error" ? "alert" : "status");
         let timer = 0, closed = false, hovered = false, focused = false, started = 0, remaining = dur;
         //  Optional action (ex: "Undo") and the close button; clicks on them don't copy the text
         const stop = ev => ev.stopPropagation();
@@ -8217,19 +8433,17 @@
             if (ev.key === "Enter" || ev.key === " ")
                 ev.stopPropagation();
         };
-        //  the technical details of a message for people (Sw.Fail of a failed request), folded; copied with the text
-        if (o.Details) {
-            const d = el("details.sw-toast-details", null,
-                el("summary", { text: _TF("Details", "Summary of the folded technical details in an error message (toast)") }),
-                el("pre", { text: String(o.Details) }));
-            d.addEventListener("click", stop);
-            d.addEventListener("keydown", stopKey);
-            d.addEventListener("toggle", () => pause());
-            textE.append(d);
+        if (card.DetailsE) {
+            card.DetailsE.addEventListener("click", stop);
+            card.DetailsE.addEventListener("keydown", stopKey);
+            card.DetailsE.addEventListener("toggle", () => pause());
         }
+        /** @type {function():void} Remove the action (its page is gone). */
+        let dropAction = () => { };
         if (o.Action && o.Action.Text) {
             //  the announcement names the action ("Deleted 3 rows. Undo available.")
-            textE.append(el("span.sw-sr-only", { text: " " + _T("{0} available.", o.Action.Text, "Read by screen readers after a message (toast) that has an action button. {0}: the action, ex: Undo") }));
+            const said = el("span.sw-sr-only", { text: " " + _T("{0} available.", o.Action.Text, "Read by screen readers after a message (toast) that has an action button. {0}: the action, ex: Undo") });
+            textE.append(said);
             const ab = new Sw.Button({
                 Text: o.Action.Text, Kind: "ghost", Small: true, Class: "sw-toast-action",
                 OnClick: (b, ev) => {
@@ -8240,6 +8454,12 @@
             ab.E.addEventListener("click", stop);
             ab.E.addEventListener("keydown", stopKey);
             t.append(ab.E);
+            dropAction = () => {
+                if (ab.E.contains(document.activeElement))
+                    t.focus({ preventScroll: true });
+                said.remove();
+                ab.E.remove();
+            };
         }
         const cb = new Sw.Button({
             Icon: "close", Kind: "ghost", Small: true, Class: "sw-toast-close",
@@ -8255,7 +8475,10 @@
                 return;
             closed = true;
             clearTimeout(timer);
+            stopWatching();
             const had = t.contains(document.activeElement);
+            if (toastCenter && t.parentNode === toastHost)
+                slideToastsUp(t);
             t.classList.add("sw-hide");
             if (had) {
                 //  the next toast, else back into the dialog, else where the user was before moving to the toasts (F6), else the page:
@@ -8291,8 +8514,31 @@
             started = Date.now();
             timer = setTimeout(close, remaining);
         };
+        //  The page that sent it is gone (another page is shown in its frame): its action can't run any more, and an error that would
+        //  stay until closed leaves by itself (it is not about what the user looks at now)
+        const pageGone = () => {
+            stopWatching();
+            dropAction();
+            if (s.Dur === Infinity) {
+                clearTimeout(timer);
+                timer = 0;
+                s.Dur = remaining = toastTime(text + message.Details, "info", {});
+                run();
+            }
+        };
+        const stopWatching = () => {
+            try {
+                if (from)
+                    from.removeEventListener("pagehide", pageGone);
+            }
+            catch {
+                //  (the window is gone)
+            }
+        };
+        if (from)
+            from.addEventListener("pagehide", pageGone);
         const s = {
-            Text: text, Kind: kind, Count: 1, CountE: countE, Close: close, Dur: dur, Run: run,
+            Message: message, HasAction: !!(o.Action && o.Action.Text), Text: text, Kind: kind, Count: 1, CountE: countE, Close: close, Dur: dur, Run: run,
             Restart: d => {
                 s.Dur = Math.max(d || 0, s.Dur);
                 clearTimeout(timer);
@@ -8380,22 +8626,99 @@
             t.addEventListener("pointerup", up);
             t.addEventListener("pointercancel", up);
         });
-        //  A just created region is announced more reliably when the toast arrives a moment later
         const add = () => {
+            if (closed)
+                return;
+            //  The open list of the message center shows it already: only read out (one with an action is shown, the list has no actions)
+            if (toastCenter && toastCenter.IsOpen() && !s.HasAction) {
+                close();
+                Sw.Page.Announce(text, { Assertive: kind === "error" });
+                return;
+            }
             toastHost.append(t);
+            placeToasts();
             const live = Array.from(toastHost.children).filter(x => !x.classList.contains("sw-hide"));
-            if (live.length > MaxToasts)
-                live[0].SwToast && live[0].SwToast.Close();
+            //  the oldest ones make room: more than the window shows, or (the shell's stack grows downwards) a stack that leaves the window
+            while (live.length > 1 && (live.length > (toastCenter ? toastCenter.Max : MaxToasts)
+                || (toastCenter && toastHost.getBoundingClientRect().bottom > window.innerHeight)))
+                live.shift().SwToast.Close();
             s.Restart(dur);
             placeToasts();
             keepPlacingToasts();
         };
-        if (fresh)
-            setTimeout(add, 50);
+        if (fresh && !toastQueue) {
+            toastQueue = [];
+            setTimeout(() => {
+                const waiting = toastQueue;
+                toastQueue = null;
+                waiting.forEach(q => q.Add());
+            }, 50);
+        }
+        if (toastQueue)
+            toastQueue.push({ E: t, Add: add });
         else
             add();
-        return { E: t, Close: close };
+        keepMessage(message);
+        return { E: t, Close: close, Message: message };
     }
+
+    /**
+     * Tell the app shell's message center about a message (new, or shown once more).
+     * @param {object} m The message: { Text, Kind, Details, Time, Count, Close() }.
+     */
+    function keepMessage(m) {
+        if (toastCenter)
+            try {
+                toastCenter.OnMessage(m);
+            }
+            catch (x) {
+                console.error(x);
+            }
+    }
+
+    /** @type {number} The number of error messages this page sent so far (wherever they are shown). */
+    Toast.ErrorCount = 0;
+
+    /**
+     * Show the message of a framed page here (Toast of that page calls it on the outermost window).
+     * @param {Window} win The page's window.
+     * @param {string} text The message.
+     * @param {object} o The options of Toast.
+     * @returns {{E: HTMLElement, Close: function():void}} The toast.
+     */
+    Toast.From = (win, text, o) => showToast(text, o, win);
+
+    /**
+     * Keep a message of a framed page that the page shows itself (a part of it is in full screen).
+     * @param {object} m The message.
+     */
+    Toast.Keep = m => keepMessage(m);
+
+    /**
+     * Make this window the message center of the app (the app shell): its messages (also those of its framed pages) stack at the top right,
+     * newest at the bottom, and every one is given to OnMessage.
+     * @param {{Top: function():number, Max: number, OnMessage: function(object):void, IsOpen: function():boolean}} center Top: the y (css px) the stack starts at, Max:
+     * the most messages shown at once, OnMessage(message): a message { Text, Kind, Details, Time, Count, Close() }; the same object again
+     * when it is repeated while shown (Count and Time are updated), IsOpen: true while its list is open (new messages are then only listed).
+     */
+    Toast.UseCenter = center => {
+        toastCenter = center;
+        placeToasts();
+    };
+
+    /** Close the shown messages without an action (the message center's list opens and shows them). */
+    Toast.CloseListed = () => {
+        if (toastHost)
+            for (const t of Array.from(toastHost.children))
+                if (t.SwToast && !t.SwToast.HasAction)
+                    t.SwToast.Close();
+    };
+
+    /** The level of a kind: { Kind, Icon, Text } (see toastLevel). */
+    Toast.Level = kind => toastLevel(kind);
+
+    /** The look of a message as an element (see toastCard): { E, TextE, CountE, DetailsE }. */
+    Toast.Card = m => toastCard(m);
 
     /**
      * The toast region (for the app shell's F6 cycle, UX-FBK-8): the container while it shows a toast, else null.
@@ -8422,7 +8745,7 @@
      * shown as a message for people (Sw.Net.ErrorText: what failed, why, what to do), with the raw text folded under "Details" (copied
      * with it, and logged).
      * @param {string|Error} text The message or error (also logged with console.log, as the original Message).
-     * @param {number|boolean} [duration] Ignored: an error toast stays until it is closed (UX-FBK-8; kept for the old signature).
+     * @param {number|boolean} [duration] Ignored: an error toast stays until it is closed, in the app shell 15 s (UX-FBK-8; kept for the old signature).
      * @param {boolean} [noCopyOnClick] Clicking only removes the toast (no copy).
      * @returns {{E: HTMLElement, Close: function():void}} The toast.
      */
@@ -8434,6 +8757,18 @@
             return { E: el("div.sw-toast"), Close: () => { } };
         const h = Sw.Net && Sw.Net.ErrorText ? Sw.Net.ErrorText(text) : { Text: String(text ?? ""), Details: "" };
         return Toast(h.Text, { Kind: "error", Duration: duration ?? (h.Details ? 10000 : undefined), NoCopy: noCopyOnClick, Details: h.Details || undefined });
+    }
+
+    /**
+     * Show a warning toast.
+     * @param {string} text The message (also logged).
+     * @param {number|boolean} [duration] The least time in ms (default 5 s + 60 ms per character, true = 24 hours).
+     * @param {boolean} [noCopyOnClick] Clicking only removes the toast (no copy).
+     * @returns {{E: HTMLElement, Close: function():void}} The toast.
+     */
+    function Warn(text, duration, noCopyOnClick) {
+        console.warn(text);
+        return Toast(text, { Kind: "warning", Duration: duration, NoCopy: noCopyOnClick });
     }
 
     /**
@@ -9236,6 +9571,7 @@
         Dialog,
         SearchSelection,
         Toast,
+        Warn,
         Fail,
         Info,
         Message,

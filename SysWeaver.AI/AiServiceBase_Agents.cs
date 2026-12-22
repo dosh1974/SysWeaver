@@ -130,7 +130,7 @@ namespace SysWeaver.AI
             if (modelId?.Length == 0)
             {
                 //  The model of the creating chat, if the agent can use it
-                var cs = s.OwnerService ?? this;
+                var cs = s.ModelService ?? this;
                 var cm = s.Model;
                 bool ok;
                 if (String.IsNullOrEmpty(cm))
@@ -275,16 +275,24 @@ namespace SysWeaver.AI
         /// <summary>
         /// List the agents that you can create (with CreateAgent): what each does, its options and the models it can use (the default model first).
         /// An agent is an AI with its own conversation and tools: give it a task (QueryAgent) and get its response (GetAgentResponse) when it's done.
-        /// The agents are also listed (id and summary) in the AGENTS section of your instructions: filter on the id to get the details of one,
-        /// ex: { "Filters": [{ "ColName": "Id", "Op": "Equals", "Value": "html" }] }, or several with "Op": "AnyOf" and "Value": "html,svg".
+        /// The AGENTS section of your instructions has their ids and summaries: ask only for the ones whose details you need.
         /// </summary>
-        /// <param name="r">Optional filters and order, ex: a filter on the "Id" column</param>
+        /// <param name="ids">The ids of the agents, comma separated, ex: "html,svg"; empty for all</param>
         /// <param name="request"></param>
         /// <returns>The agent templates</returns>
         [AiTool("🤖📋")]
         [AiHideMcp]
-        TypedTableData<AiAgentTemplateInfo> ListAgentTemplates(TableDataRequest r, HttpServerRequest request)
-            => ChatTools.TrimDataTable(TableDataTools.GetTyped(r, GetUsableAgentTemplates(GetAgentChat(request), true), "Agent templates"));
+        AiAgentTemplateInfo[] ListAgentTemplates(String ids, HttpServerRequest request)
+        {
+            var all = GetUsableAgentTemplates(GetAgentChat(request), true);
+            var get = (ids ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (get.Length <= 0)
+                return all.ToArray();
+            var res = all.Where(x => get.Contains(x.Id, StringComparer.OrdinalIgnoreCase)).ToArray();
+            if (res.Length <= 0)
+                throw new Exception("There is no agent " + ids.ToQuoted() + ": " + String.Join(", ", all.Select(x => x.Id)));
+            return res;
+        }
 
         /// <summary>
         /// The agent templates that a chat can create agents from (the ones with at least one usable model)
@@ -312,14 +320,23 @@ namespace SysWeaver.AI
                             FillFromCatalog(m);
                     }
                 }
-                res.Add(new AiAgentTemplateInfo { Id = t.Id, Summary = t.GetSummary(), Description = t.Description, Models = models ? usable : null });
+                res.Add(new AiAgentTemplateInfo { Id = t.Id, Summary = t.GetSummary(), Description = t.Description, Models = models ? usable : null, Enhancers = EnhancersOf(t) });
             }
             return res;
         }
 
         /// <summary>
+        /// The prompt enhancers of a template as the tools show them, null if it has none
+        /// </summary>
+        static AiPromptEnhancerInfo[] EnhancersOf(AiAgentTemplate t)
+        {
+            var e = t.Enhancers?.Where(x => x != null).Select(x => new AiPromptEnhancerInfo { Id = x.Id, Description = x.Description }).ToArray();
+            return e == null || e.Length <= 0 ? null : e;
+        }
+
+        /// <summary>
         /// The AGENTS section of the system prompt of a chat that can create agents (it has the ListAgentTemplates tool): one line per agent
-        /// template (id and summary), so the model knows what to delegate without listing the templates first
+        /// template (id, summary and the ids of its prompt enhancers), so the model knows what to delegate without listing the templates first
         /// </summary>
         /// <param name="s">The chat</param>
         /// <returns>The section, null if the chat can't create agents</returns>
@@ -331,11 +348,15 @@ namespace SysWeaver.AI
             if (templates.Count <= 0)
                 return null;
             var sb = new StringBuilder(AgentsPromptHeader);
+            if (templates.Any(x => x.Enhancers != null))
+                sb.Append(EnhancersPromptHeader);
             foreach (var t in templates)
             {
                 sb.Append("\n- ").Append(t.Id);
                 if (!String.IsNullOrEmpty(t.Summary))
                     sb.Append(": ").Append(t.Summary);
+                if (t.Enhancers != null)
+                    sb.Append(" Enhancers: ").Append(String.Join(", ", t.Enhancers.Select(x => x.Id))).Append('.');
             }
             return sb.ToString();
         }
@@ -344,9 +365,14 @@ namespace SysWeaver.AI
             "### AGENTS\n" +
             "These are the agents you can create (id: what it does).\n" +
             "When a task, or a part of it, is what an agent does (ex: an html page, a chart, a document, an image), create that agent with CreateAgent (TypeId = the id) and give it the task with QueryAgent, instead of doing it yourself.\n" +
-            "For the details of an agent (its options and models) call ListAgentTemplates with a filter on its id.\n" +
+            "For the details of an agent (its options and models) call ListAgentTemplates with its id.\n" +
+            "When you wait for one agent only, give QueryAgent a Wait: its response comes with that call. Every call sends this whole conversation again: tell the agent everything at once (sizes, colours, file name, what must be transparent) instead of correcting it step by step.\n" +
             "An agent checks its own work: don't open or read the files it answers (that fills your context), show them with DisplayUrl, once each. " +
             "Its urls are temporary (gone when the chat closes), a stored link is permanent: to save a file (StoreLink), store it FIRST, then display only the link it answers (the same file), never the temporary url.";
+
+        const String EnhancersPromptHeader =
+            "\nAn agent's enhancers make it a specialist of one kind of result: when the task is of that kind, give its id as the Enhancer of CreateAgent " +
+            "(ListAgentTemplates tells what each is for). One agent with an enhancer makes many results of its kind, a query each.";
 
         static void FillFromCatalog(AiAgentModel m)
         {
@@ -383,7 +409,10 @@ namespace SysWeaver.AI
             if (!TryGetAgentTemplate(s, options.TypeId, out var entry))
                 throw new Exception("There is no agent template " + options.TypeId.ToQuoted() + ", use one listed by ListAgentTemplates");
             var t = entry.Template;
+            //  (an unknown enhancer is refused before anything is made)
+            var enhancer = AiPromptEnhancer.Find(t.Enhancers, options.Enhancer);
             var (service, chat, opts) = NewAgentChat(s, entry, options);
+            chat.Enhancer = enhancer;
 
             var id = s.Agents.NextId(t.Id);
             var chatId = String.Concat(String.IsNullOrEmpty(s.ChatId) ? "Chat" : s.ChatId, "/", id);
@@ -405,21 +434,24 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
-        /// Give an agent a task: the query runs in the background, get the response with GetAgentResponse.
-        /// An agent runs one query at a time.
+        /// Give an agent a task. With Wait its response is the answer of this call (one call instead of two: use it when you have nothing else to do meanwhile).
+        /// Without it the query runs in the background, get the response with GetAgentResponse. An agent runs one query at a time.
         /// </summary>
         /// <param name="query">The agent and the query</param>
         /// <param name="request"></param>
-        /// <returns>null (nothing) when the query started, else the reason why it couldn't start (ex: the agent is busy with a query)</returns>
+        /// <returns>The response, null (nothing) when the query only started; without an AgentId: why there is none (ex: the agent is busy with a query)</returns>
         [AiTool("🤖💬")]
         [AiHideMcp]
-        String QueryAgent(AiAgentQuery query, HttpServerRequest request)
+        async Task<AiAgentResponse> QueryAgent(AiAgentQuery query, HttpServerRequest request)
         {
             var s = GetAgentChat(request);
             ArgumentNullException.ThrowIfNull(query);
             if (!s.Agents.TryGet(query.AgentId, out var agent))
-                return "There is no agent " + query.AgentId.ToQuoted() + " (create one with CreateAgent)";
-            return agent.Start(query);
+                return new AiAgentResponse { Response = "There is no agent " + query.AgentId.ToQuoted() + " (create one with CreateAgent)" };
+            var error = agent.Start(query);
+            if (error != null)
+                return new AiAgentResponse { Response = error };
+            return query.Wait > 0 ? await WaitForResponse(s, [agent], query.Wait).ConfigureAwait(false) : null;
         }
 
         /// <summary>
@@ -464,7 +496,15 @@ namespace SysWeaver.AI
             found = found.Where(x => x.HasWork).ToList();
             if (found.Count <= 0)
                 return new AiAgentResponse { Response = "None of the agents has a query running or a response waiting (query an agent with QueryAgent first)" };
-            var wait = Math.Min(get?.Wait ?? 0, MaxAgentWaitSeconds);
+            return await WaitForResponse(s, found, get?.Wait ?? 0).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Wait for the first response of some agents (stopped by the chat's stop and by a user message)
+        /// </summary>
+        static async Task<AiAgentResponse> WaitForResponse(AiChatSessionBase s, List<AiAgentInstance> found, int seconds)
+        {
+            var wait = Math.Min(seconds, MaxAgentWaitSeconds);
             var end = DateTime.UtcNow.AddSeconds(Math.Max(0, wait));
             //  (the answer of the chat that waits is stopped: stop waiting too)
             var cancel = s.TurnCancel;

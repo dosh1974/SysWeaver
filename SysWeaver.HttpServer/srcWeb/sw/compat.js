@@ -10,6 +10,7 @@
  * Sources (in order):
  *   shell/menu.js
  *   shell/content.js
+ *   shell/messages.js
  *   shell/shell.js
  *   core/legacy_session.js
  *   ui/compat_common.js
@@ -20,7 +21,7 @@
 if (!((window.Sw = window.Sw || {}).Sources = window.Sw.Sources || {})["shell/menu.js"]) {
 window.Sw.Sources["shell/menu.js"] = "sw/compat.js";
 /**
- * @file shell/menu.js - SysWeaver app shell (Sw.Shell), part 1 of 3: the server menu model, item actions, the menu tree and pop-up menus.
+ * @file shell/menu.js - SysWeaver app shell (Sw.Shell), part 1 of 4: the server menu model, item actions, the menu tree and pop-up menus.
  *
  *  - Sw.Shell.MenuTypes: the C# WebMenuItemTypes values (0 Path, 1 Table, 2 Embedded, 3 Link, 4 LinkExternal, 5 Js, 6 Chart).
  *  - Sw.Shell.GetMenu(names): Api/application/GetMenu for comma separated menu names ("Default", "User", "Theme", "User,Theme").
@@ -1347,7 +1348,7 @@ window.Sw.Sources["shell/menu.js"] = "sw/compat.js";
 if (!((window.Sw = window.Sw || {}).Sources = window.Sw.Sources || {})["shell/content.js"]) {
 window.Sw.Sources["shell/content.js"] = "sw/compat.js";
 /**
- * @file shell/content.js - SysWeaver app shell (Sw.Shell), part 2 of 3: the content frame host and the shell history.
+ * @file shell/content.js - SysWeaver app shell (Sw.Shell), part 2 of 4: the content frame host and the shell history.
  *
  * Sw.Shell.ContentHost shows one page at a time in an iframe inside a host element (the shell's <app-content>):
  *  - Navigate(url): a new iframe is created hidden (class "Hidden", no generic load fade); the previous one is hidden and removed 25 ms later.
@@ -1989,14 +1990,356 @@ window.Sw.Sources["shell/content.js"] = "sw/compat.js";
 })();
 }
 
+// ---- shell/messages.js ----
+if (!((window.Sw = window.Sw || {}).Sources = window.Sw.Sources || {})["shell/messages.js"]) {
+window.Sw.Sources["shell/messages.js"] = "sw/compat.js";
+/**
+ * @file shell/messages.js - SysWeaver app shell (Sw.Shell), part 3 of 4: the message center.
+ *
+ * The messages of the app and of its framed pages (Sw.Toast, Sw.Fail, Sw.Warn, Sw.Info: every page gives them to the outermost window)
+ * stack at the top right, below the top bar, newest at the bottom. The last MaxMessages are kept in the memory of this page only (never
+ * stored: a reload or a sign out forgets them) and listed by the messages button of the top bar:
+ *  - the badge counts the messages of the last 15 minutes, in the colour of the worst of them; without messages the button is disabled;
+ *  - the dialog lists the messages newest first, with a search box and a level filter; a click shows the message as it looked when it
+ *    arrived, the bin deletes it. A pinned message (the background work of the app) is always first, whatever the filters; it changes with
+ *    the work, is never shown in the stack and can't be deleted. While it is open new messages are only listed (and read out), not stacked over it.
+ *
+ * Classic script (IIFE, "use strict"), needs sw/core.js and sw/ui.js (bundle sw/shell.js).
+ * Documentation: shell/README.md.
+ */
+(() => {
+    "use strict";
+
+    const Sw = window.Sw = window.Sw || {};
+    const Shell = Sw.Shell = Sw.Shell || {};
+    //  Load once: this file is part of sw/shell.js, app/application.js and sw/compat.js, a page may load more than one of them
+    if (Shell.MessageCenter)
+        return;
+
+    /** The number of messages that are kept (the oldest ones are forgotten). */
+    const MaxMessages = 100;
+
+    /** The most messages shown at once in the stack. */
+    const MaxShown = 5;
+
+    /** The badge counts the messages of this time (ms). */
+    const RecentMs = 15 * 60 * 1000;
+
+    /** The levels, worst first (the badge takes the colour of the worst recent one). */
+    const LevelOrder = ["error", "warning", "info", "ok", "debug"];
+
+    /**
+     * The message center of the app shell.
+     */
+    class MessageCenter {
+        /**
+         * @param {{Button: HTMLButtonElement, Top: function():number, Pinned: function():(object|null), OnPinned: function():void}} o
+         * Button: the button of the top bar, Top: the y (css px) the stack of shown messages starts at, Pinned: the pinned message now
+         * ({ Kind, Icon, Running, Text, Info, Counts }; Counts: it counts in the badge) or null, OnPinned: called when it is clicked.
+         */
+        constructor(o) {
+            const t = this;
+            /** @type {Array<{Text: string, Kind: string, Details: string, Time: Date, Count: number, Close: function():void}>} The kept messages, newest first. */
+            t.Items = [];
+            t.O = o;
+            t.Button = o.Button;
+            t.Badge = Sw.el("span.sw-shell-actbadge", { attrs: { "aria-hidden": "true" } });
+            t.Button.append(t.Badge);
+            t.Button.setAttribute("aria-haspopup", "dialog");
+            /** @type {number} The timer that updates the badge when a message gets older than RecentMs. */
+            t.Timer = 0;
+            /** @type {function():void|null} Draws the list again while the dialog is open. */
+            t.Render = null;
+            /** @type {function():void|null} Draws the pinned message again while the dialog is open. */
+            t.RenderPinned = null;
+            /** @type {HTMLElement|null} The pinned message in the open dialog. */
+            t.PinnedRow = null;
+            /** @type {{Close: function(*):void}|null} The open dialog. */
+            t.Dialog = null;
+            t.Update();
+            Sw.Toast.UseCenter({ Top: o.Top, Max: MaxShown, OnMessage: m => t.Add(m), IsOpen: () => t.IsOpen });
+        }
+
+        /** @type {boolean} The dialog is open. */
+        get IsOpen() {
+            return !!this.Render;
+        }
+
+        /** Close the dialog. */
+        Close() {
+            if (this.Dialog)
+                this.Dialog.Close(null);
+        }
+
+        /** The pinned message changed: update the button and its row. */
+        UpdatePinned() {
+            this.UpdateButton();
+            if (this.RenderPinned)
+                this.RenderPinned();
+        }
+
+        /**
+         * Keep a message (a message shown once more moves to the top).
+         * @param {object} m The message.
+         */
+        Add(m) {
+            const t = this;
+            t.Items = [m].concat(t.Items.filter(x => x !== m)).slice(0, MaxMessages);
+            t.Update();
+        }
+
+        /**
+         * Delete a message (also from the screen, if it is still shown).
+         * @param {object} m The message.
+         */
+        Delete(m) {
+            const t = this;
+            t.Items = t.Items.filter(x => x !== m);
+            m.Close();
+            t.Update();
+        }
+
+        /** Update the button and the open list. */
+        Update() {
+            this.UpdateButton();
+            if (this.Render)
+                this.Render();
+        }
+
+        /** Update the button: badge, name, disabled without messages. */
+        UpdateButton() {
+            const t = this;
+            const from = Date.now() - RecentMs;
+            const recent = t.Items.filter(m => m.Time.getTime() > from);
+            const n = recent.length;
+            const pinned = t.O.Pinned();
+            const shown = n + (pinned && pinned.Counts ? 1 : 0);
+            const b = t.Button;
+            t.Badge.textContent = shown > 99 ? "99+" : shown ? String(shown) : "";
+            t.Badge.classList.toggle("sw-shell-actbadge-on", shown > 0);
+            t.Badge.dataset.level = LevelOrder.find(k => recent.some(m => m.Kind === k) || (pinned && pinned.Counts && pinned.Kind === k)) || "";
+            //  (aria-disabled: the button keeps its tool tip and the focus that comes back from the dialog)
+            b.setAttribute("aria-disabled", t.Items.length || pinned ? "false" : "true");
+            let name = !t.Items.length && !pinned
+                ? _TF("No messages", "Name and tool tip of the disabled messages button in the application header when there are no messages")
+                : n
+                    ? _T("Messages: {0} in the last 15 minutes", n, "Name and tool tip of the messages button in the application header. {0} is replaced with the number of recent messages, ex: 3")
+                    : _TF("Messages", "Name and tool tip of the button in the application header that opens the list of the last messages");
+            if (pinned)
+                name += "\n" + pinned.Text;
+            b.title = name;
+            b.setAttribute("aria-label", name);
+            clearTimeout(t.Timer);
+            if (n)
+                t.Timer = setTimeout(() => t.UpdateButton(), Math.max(1000, Math.min(...recent.map(m => m.Time.getTime())) - from + 50));
+        }
+
+        /**
+         * Open the list of the kept messages (nothing without messages).
+         * @returns {HTMLElement|null} The row of the pinned message (hidden without one), null when nothing opened.
+         */
+        Show() {
+            const t = this;
+            if (t.Render || (!t.Items.length && !t.O.Pinned()))
+                return t.PinnedRow;
+            const el = Sw.el;
+            /** The rows of the shown messages (kept while the list is open, so the focus stays on them). @type {Map<object, HTMLElement>} */
+            const rows = new Map();
+            const listE = el("ul.sw-shell-msglist.sw-scroll", { attrs: { "aria-label": _TF("Messages, newest first", "Accessible name of the list in the messages dialog") } });
+            const emptyE = el("li.sw-shell-msgempty", { attrs: { role: "status" } });
+            const search = new Sw.TextBox({
+                Type: "search", Icon: "search", Clear: true,
+                Placeholder: _TF("Search messages", "Placeholder and name of the search box in the messages dialog"),
+                OnInput: () => render(),
+            });
+            const level = new Sw.Segmented({
+                Small: true, Value: "", Label: _TF("Level", "Accessible name of the filter in the messages dialog that chooses which levels of messages are listed"),
+                Items: [
+                    { Value: "", Text: _TF("All", "Filter of the messages dialog: messages of every level") },
+                    { Value: "error", Text: _TF("Errors", "Filter of the messages dialog: only error messages") },
+                    { Value: "warning", Text: _TF("Warnings", "Filter of the messages dialog: only warnings") },
+                    { Value: "info", Text: _TF("Info", "Filter of the messages dialog: only neutral information and messages about things that succeeded. Short") },
+                    { Value: "debug", Text: _TF("Debug", "Filter of the messages dialog: only messages with information for developers") },
+                ],
+                OnChange: () => render(),
+            });
+            search.E.classList.add("sw-shell-msgsearch");
+
+            /**
+             * Test if a message passes the filters (every word of the search, in the text or the details).
+             * @param {object} m The message.
+             * @returns {boolean} True when it is listed.
+             */
+            const isListed = m => {
+                const k = level.Get();
+                if (k && k !== (m.Kind === "ok" ? "info" : m.Kind))
+                    return false;
+                const text = (m.Text + "\n" + m.Details).toLowerCase();
+                return search.Get().toLowerCase().split(/\s+/).every(w => text.includes(w));
+            };
+
+            /**
+             * Delete a message and move the focus to the next one (else the previous one, else the search box).
+             * @param {object} m The message.
+             */
+            const remove = m => {
+                const li = rows.get(m);
+                const next = li && (li.nextElementSibling || li.previousElementSibling);
+                t.Delete(m);
+                const to = next && next.isConnected ? next.querySelector(".sw-shell-msgopen") : null;
+                if (to)
+                    to.focus();
+                else
+                    search.Focus();
+            };
+
+            /**
+             * Create the row of a message.
+             * @param {object} m The message.
+             * @returns {HTMLElement} The row (li).
+             */
+            const createRow = m => {
+                const lv = Sw.Toast.Level(m.Kind);
+                const open = el("div.sw-shell-msgopen", {
+                    title: _TF("Show the message", "Tool tip of a message in the messages dialog: a click shows the whole message as a pop-up"),
+                    attrs: { role: "button", "aria-haspopup": "dialog" },
+                },
+                    el("span.sw-shell-msgicon", { attrs: { role: "img", "aria-label": lv.Text } }, Sw.Icon(lv.Icon)),
+                    el("div", null, el("div.sw-shell-msgtext", { text: m.Text }), el("div.sw-shell-msginfo")));
+                Sw.KeyClick(open, ev => {
+                    if (!Sw.HasSelectionIn(open) && !Sw.BadClick(ev))
+                        t.ShowMessage(m, open);
+                });
+                open.addEventListener("keydown", ev => {
+                    if (ev.key !== "Delete" || ev.ctrlKey || ev.altKey || ev.shiftKey || ev.metaKey)
+                        return;
+                    ev.preventDefault();
+                    remove(m);
+                });
+                const del = new Sw.Button({
+                    Icon: "trash", Kind: "ghost", Small: true,
+                    Title: _TF("Delete the message", "Tool tip of the button that deletes a message in the messages dialog"),
+                    OnClick: () => remove(m),
+                });
+                return el("li.sw-shell-msg", { attrs: { "data-level": lv.Kind } }, open, del.E);
+            };
+
+            //  The pinned message: outside the list's filters, always first
+            const pinIcon = el("span.sw-shell-msgicon");
+            const pinText = el("div.sw-shell-msgtext"), pinInfo = el("div.sw-shell-msginfo");
+            const pinE = el("div.sw-shell-msgopen", {
+                title: _TF("Show the background work", "Tool tip of the pinned message about the background work in the messages dialog: a click shows its jobs"),
+                attrs: { role: "button", "aria-haspopup": "dialog" },
+            }, pinIcon, el("div", null, pinText, pinInfo));
+            Sw.KeyClick(pinE, ev => {
+                if (!Sw.HasSelectionIn(pinE) && !Sw.BadClick(ev))
+                    t.O.OnPinned();
+            });
+            const pinRow = el("li.sw-shell-msg.sw-shell-msgpinned", null, pinE);
+            let pinLook = "";
+            t.PinnedRow = pinE;
+            t.RenderPinned = () => {
+                const p = t.O.Pinned();
+                if (!p) {
+                    const had = pinRow.contains(document.activeElement);
+                    pinRow.remove();
+                    if (had)
+                        search.Focus();
+                    return;
+                }
+                pinRow.dataset.level = p.Kind;
+                pinText.textContent = p.Text;
+                pinInfo.textContent = p.Info;
+                //  (the icon only when it changed: a new spinner would start its turn again)
+                const look = p.Icon + p.Running;
+                if (look !== pinLook) {
+                    pinLook = look;
+                    pinIcon.replaceChildren(p.Running && p.Kind !== "error" ? new Sw.Spinner({ Size: "1.1em" }).E : Sw.Icon(p.Icon));
+                }
+                if (listE.firstElementChild !== pinRow)
+                    listE.prepend(pinRow);
+            };
+
+            /** Draw the list: rows are created once and moved only when their place changed. */
+            const render = () => {
+                t.RenderPinned();
+                /** The place of the first message (after the pinned one). */
+                const first = pinRow.parentNode ? 1 : 0;
+                const shown = t.Items.filter(isListed);
+                for (const [m, li] of rows)
+                    if (!shown.includes(m)) {
+                        li.remove();
+                        rows.delete(m);
+                    }
+                shown.forEach((m, i) => {
+                    let li = rows.get(m);
+                    if (!li)
+                        rows.set(m, li = createRow(m));
+                    const stamp = Sw.Format.TimeStamp(m.Time);
+                    const info = li.querySelector(".sw-shell-msginfo");
+                    info.textContent = stamp[1] + (m.Count > 1 ? " · ×" + m.Count : "");
+                    info.title = stamp[0];
+                    const at = listE.children[i + first];
+                    if (at !== li)
+                        listE.insertBefore(li, at || null);
+                });
+                emptyE.textContent = t.Items.length
+                    ? _TF("No message matches the search.", "Text in the messages dialog when the search or the level filter hides every message")
+                    : _TF("No messages.", "Text in the messages dialog when every message was deleted");
+                if (shown.length || (first && !t.Items.length))
+                    emptyE.remove();
+                else
+                    listE.append(emptyE);
+            };
+            t.Render = render;
+            render();
+            Sw.Toast.CloseListed();
+            t.Dialog = Sw.Dialog.Open({
+                Title: _TF("Messages", "Title of the dialog that lists the last messages of the application"),
+                Icon: "mail", Id: "sw.messages", Class: "sw-shell-messages",
+                Content: el("div", null, el("div.sw-shell-msgbar", null, search.E, level.E), listE),
+                Grow: listE, Focus: search.Input, AutoDirty: false,
+                OnClose: () => t.Render = t.RenderPinned = t.PinnedRow = t.Dialog = null,
+            });
+            return pinE;
+        }
+
+        /**
+         * Show a kept message as it looked when it arrived, as a pop-up at its row (its details open).
+         * @param {object} m The message.
+         * @param {HTMLElement} anchor The row.
+         */
+        ShowMessage(m, anchor) {
+            const card = Sw.Toast.Card(m);
+            const stamp = Sw.Format.TimeStamp(m.Time);
+            if (card.DetailsE)
+                card.DetailsE.open = true;
+            card.TextE.append(Sw.el("div.sw-shell-msginfo", { text: stamp[1], title: stamp[0] }));
+            const copy = new Sw.Button({
+                Icon: "copy", Kind: "ghost", Small: true,
+                Title: _TF("Copy the message", "Tool tip of the button that copies a message of the messages dialog to the clipboard"),
+                OnClick: () => Sw.Clipboard.Copy(m.Details ? m.Text + "\n\n" + m.Details : m.Text, { Toast: false }),
+            });
+            card.E.append(copy.E);
+            Sw.Popup.Show(anchor, card.E, {
+                Class: "sw-shell-msgpop", Role: "dialog", Align: "start", Focus: true,
+                Label: _TF("Message", "Accessible name of the pop-up that shows a message of the messages dialog"),
+            });
+        }
+    }
+
+    Shell.MessageCenter = MessageCenter;
+})();
+}
+
 // ---- shell/shell.js ----
 if (!((window.Sw = window.Sw || {}).Sources = window.Sw.Sources || {})["shell/shell.js"]) {
 window.Sw.Sources["shell/shell.js"] = "sw/compat.js";
 /**
- * @file shell/shell.js - SysWeaver app shell (Sw.Shell), part 3 of 3: the application shell of the root page (index.html) and appMain.
+ * @file shell/shell.js - SysWeaver app shell (Sw.Shell), part 4 of 4: the application shell of the root page (index.html) and appMain.
  *
  * Layout (custom element names kept from the old shell, so application style sheets (app/app.css) keep working):
- *   <app-header>  menu button, back button (mobile, or Params.Navigation), content title, user button, settings button
+ *   <app-header>  menu button, back button (mobile, or Params.Navigation), content title, theme, messages (with the background work), settings and user button
  *   <app-menu>    the menu tools (pin, collapse all, expand all), the filter box, the main menu (server menu "Default"), an ARIA tree
  *                 (Sw.Shell.MenuTree)
  *   <app-capture> the backdrop while the menu is shown over the content
@@ -2036,7 +2379,7 @@ window.Sw.Sources["shell/shell.js"] = "sw/compat.js";
  * Globals: appMain (index.html: <body onload="appMain()">), and in the shell window SysWeaverApp, SysWeaverAppTitle, ReloadAll (used by
  * pages to reload the shell: the nested shell guard, Sw.Auth.StartPage).
  *
- * Classic script (IIFE, "use strict"), needs sw/core.js, sw/ui.js, shell/menu.js and shell/content.js (bundle sw/shell.js).
+ * Classic script (IIFE, "use strict"), needs sw/core.js, sw/ui.js, shell/menu.js, shell/content.js and shell/messages.js (bundle sw/shell.js).
  * Documentation: shell/README.md.
  */
 (() => {
@@ -2095,8 +2438,9 @@ window.Sw.Sources["shell/shell.js"] = "sw/compat.js";
         UserButton = true;
         /** Show the light / dark quick switch in the top bar. @type {boolean} */
         ThemeButton = true;
-        /** Show the activity list button (background work, Sw.Activity; UX guide FBK-4) in the top bar. @type {boolean} */
-        ActivityButton = true;
+        /** Collect the messages of the app and its pages (Sw.Toast) at the top right, with the messages button in the top bar. Its
+         * list also shows the background work (Sw.Activity, UX guide FBK-4; false: each page shows its own work in a line). @type {boolean} */
+        MessagesButton = true;
         /** Show the calm offline line ("Offline, retrying…" / "Back online", UX guide FBK-9) while the server can't be reached. @type {boolean} */
         OfflineLine = true;
         /** Add the "Density" section (Compact, Comfortable, Touch, Automatic) to the settings menu. @type {boolean} */
@@ -2350,13 +2694,13 @@ window.Sw.Sources["shell/shell.js"] = "sw/compat.js";
             if (p.UserButton)
                 await t.CreateUserButton(right, p);
 
-            //  The activity list (background work; also in the phone layout; shown only while the session has activity)
-            if (p.ActivityButton)
-                t.CreateActivityButton(right);
-
             //  Light / dark quick switch
             if (p.ThemeButton)
                 t.CreateThemeButton(right);
+
+            //  The messages of the app and its pages
+            if (p.MessagesButton)
+                t.CreateMessagesButton(right);
 
             //  Settings button
             if (p.SettingsButton)
@@ -2514,6 +2858,26 @@ window.Sw.Sources["shell/shell.js"] = "sw/compat.js";
             update();
             Sw.Theme.OnChange(() => update());
             to.append(tb.Wrap);
+        }
+
+        /**
+         * Create the messages button of the top bar: this window becomes the message center (Sw.Shell.MessageCenter), its messages stack
+         * below the top bar.
+         * @param {HTMLElement} to The header part.
+         */
+        CreateMessagesButton(to) {
+            const t = this;
+            const mb = headerButton("app-MessagesButton", "mail", "", () => t.Messages.Show(),
+                _TF("Messages", "Accessible name of the button in the application header that opens the list of the last messages"));
+            mb.Button.classList.add("sw-shell-msgbtn");
+            t.Messages = new Shell.MessageCenter({
+                Button: mb.Button,
+                Top: () => t.AppHeader ? t.AppHeader.getBoundingClientRect().bottom : 0,
+                Pinned: () => t.ActivityMessage(),
+                OnPinned: () => t.ShowActivity(),
+            });
+            to.append(mb.Wrap);
+            t.BindActivity();
         }
 
         /**
@@ -3314,33 +3678,18 @@ window.Sw.Sources["shell/shell.js"] = "sw/compat.js";
         // ------------------------------------------------------------------ activity list (UX guide FBK-4)
 
         /**
-         * Create the activity list button of the top bar (Sw.Activity): 44 px on touch, shown only while this session has activity (a job
-         * running, finished or failed and not removed; UpdateActivityButton), a badge only while work runs or a failure was not opened yet,
-         * an accessible name with the counts ("Activity: 1 running, 1 failed"). It is the first tool of the right group, so showing it
-         * never moves the other tools. The list opens as a popover under the button, as a sheet in the phone layout.
-         * @param {HTMLElement} to The header part.
+         * Make the shell the host of the background work (Sw.Activity) of the app: it is one pinned message in the Messages dialog
+         * (ActivityMessage), which opens the list of the jobs (ShowActivity). Results are normal messages.
          */
-        CreateActivityButton(to) {
+        BindActivity() {
             const t = this;
+            /** @type {Array<function():void>} Result toasts that wait until the tab is visible again. */
+            t.PendingResults = [];
             const A = Sw.Activity;
             if (!A || !A.ListObject)
                 return;
-            const list = A.ListObject;
-            list.IsHost = true;
-            list.OnOpen = () => t.ShowActivity();
-            const ab = headerButton("app-ActivityButton", "activity", "", () => t.ShowActivity(),
-                _TF("Activity", "Accessible name of the activity list button in the application header (background work)"));
-            const b = ab.Button;
-            b.classList.add("sw-shell-activitybtn");
-            b.setAttribute("aria-haspopup", "dialog");
-            b.setAttribute("aria-expanded", "false");
-            const badge = Sw.el("span.sw-shell-actbadge", { attrs: { "aria-hidden": "true" } });
-            b.append(badge);
-            t.ActivityBtn = b;
-            t.ActivityWrap = ab.Wrap;
-            t.ActivityBadge = badge;
-            /** @type {Array<function():void>} Result toasts that wait until the tab is visible again. */
-            t.PendingResults = [];
+            A.ListObject.IsHost = true;
+            A.ListObject.OnOpen = () => t.ShowActivity();
             A.On(ev => t.OnActivity(ev));
             document.addEventListener("visibilitychange", () => {
                 if (document.visibilityState !== "visible")
@@ -3350,50 +3699,37 @@ window.Sw.Sources["shell/shell.js"] = "sw/compat.js";
                 t.ApplyDocTitle();
                 l.forEach(fn => fn());
             });
-            t.UpdateActivityButton();
-            to.append(ab.Wrap);
+            t.Messages.UpdatePinned();
         }
 
-        /** Update the activity button: badge (count; a failure shows "!" in the danger colour) and accessible name / tool tip. */
-        UpdateActivityButton() {
-            const t = this;
-            const b = t.ActivityBtn;
-            if (!b)
-                return;
-            const c = Sw.Activity.Counts();
+        /**
+         * The background work as the pinned message of the Messages dialog: shown while this session has activity (a job running, finished
+         * or failed and not removed from the list, or the list is open); it counts in the badge while a job runs or a failure was not
+         * opened yet.
+         * @returns {{Kind: string, Icon: string, Running: boolean, Text: string, Info: string, Counts: boolean}|null} The message.
+         */
+        ActivityMessage() {
+            const A = Sw.Activity;
+            if (!A || !A.ListObject)
+                return null;
+            const jobs = A.List();
+            if (!jobs.length && !this.ActivityOpen)
+                return null;
+            const c = A.Counts();
             const r = c.Running, f = c.Failed;
-            //  Shown only while this session has activity (owner R1): a job running, finished or failed and not removed from the list (or
-            //  the list is open). Without any there is nothing to show, so the top bar has no empty tool.
-            const show = Sw.Activity.List().length > 0 || !!t.ActivityOpen;
-            const w = t.ActivityWrap;
-            if (w) {
-                //  (the focus on the button that goes away moves to the next tool of the top bar, never to the body)
-                if (!show && document.activeElement === b) {
-                    const next = w.parentNode ? Array.from(w.parentNode.querySelectorAll("button")).find(x => x !== b && !x.closest("[hidden]") && x.getClientRects().length) : null;
-                    if (next)
-                        next.focus({ preventScroll: true });
-                }
-                if (w.hidden === show)
-                    w.hidden = !show;
-            }
-            let name;
-            if (r && f)
-                name = _T("Activity: {0} running, {1} failed", r, f, "Accessible name of the activity list button.{0} is replaced with the number of running jobs, {1} with the number of failed jobs");
-            else if (r)
-                name = _T("Activity: {0} running", r, "Accessible name of the activity list button.{0} is replaced with the number of running jobs");
-            else if (f)
-                name = _T("Activity: {0} failed", f, "Accessible name of the activity list button.{0} is replaced with the number of failed jobs");
-            else
-                name = _TF("Activity", "Accessible name of the activity list button in the application header (background work)");
-            b.setAttribute("aria-label", name);
-            //  The tool tip is the name (an icon button); without counts it says what the list holds (no repeated name, TIP-2)
-            b.title = (r || f) ? name : _TF("Activity: running, finished and failed background work", "Tool tip of the activity list button in the application header when nothing runs");
-            const n = r + f;
-            //  A failure shows "!" alone (its own colour and icon, ACC-2); the counts are in the name, "!2" read as "2 failures"
-            t.ActivityBadge.textContent = n ? (f ? "!" : String(r)) : "";
-            t.ActivityBadge.classList.toggle("sw-shell-actbadge-on", n > 0);
-            t.ActivityBadge.classList.toggle("sw-shell-actbadge-failed", f > 0);
-            b.classList.toggle("sw-shell-actrunning", r > 0);
+            const text = r && f
+                ? _T("Background work: {0} running, {1} failed", r, f, "Pinned message about the background work in the messages dialog.{0} is replaced with the number of running jobs, {1} with the number of failed jobs")
+                : r
+                    ? _T("Background work: {0} running", r, "Pinned message about the background work in the messages dialog.{0} is replaced with the number of running jobs")
+                    : f
+                        ? _T("Background work: {0} failed", f, "Pinned message about the background work in the messages dialog.{0} is replaced with the number of failed jobs")
+                        : _TF("Background work", "Pinned message in the messages dialog that opens the list of the background work, when nothing runs");
+            //  the newest running job, else the newest one
+            const j = jobs.find(x => x.Running) || jobs[0];
+            let info = j ? (typeof j.Label === "string" ? j.Label : j.Title) : "";
+            if (j && j.Running && j.Progress !== null)
+                info += " · " + Math.round(j.Progress * 100) + " %";
+            return { Kind: f ? "error" : "info", Icon: f ? "error" : "activity", Running: r > 0, Text: text, Info: info, Counts: r + f > 0 };
         }
 
         /**
@@ -3421,7 +3757,7 @@ window.Sw.Sources["shell/shell.js"] = "sw/compat.js";
          */
         OnActivity(ev) {
             const t = this;
-            t.UpdateActivityButton();
+            t.Messages.UpdatePinned();
             if (t.RenderActivity)
                 t.RenderActivity();
             const j = ev.Job;
@@ -3448,7 +3784,8 @@ window.Sw.Sources["shell/shell.js"] = "sw/compat.js";
                 //  The open list shows the result itself
                 if (t.ActivityOpen)
                     return;
-                const action = { Text: failed ? _TF("Details", "Button of the toast of failed background work: opens the activity list") : _TF("Show", "Button of the toast of finished background work: opens the activity list"), OnClick: () => t.ShowActivity(j.Id) };
+                //  (the open Messages dialog lists the result; the work itself is the pinned message)
+                const action = t.Messages.IsOpen ? undefined : { Text: failed ? _TF("Details", "Button of the toast of failed background work: opens the activity list") : _TF("Show", "Button of the toast of finished background work: opens the activity list"), OnClick: () => t.ShowActivity(j.Id) };
                 const toast = Sw.Toast(text, { Kind: end.Kind || (failed ? "error" : "ok"), Action: action, Duration: failed ? true : undefined });
                 //  Opening the list closes these toasts: the list shows the same result (one place, and no toast over the sheet on phones)
                 if (toast && typeof toast.Close === "function")
@@ -3470,8 +3807,8 @@ window.Sw.Sources["shell/shell.js"] = "sw/compat.js";
         }
 
         /**
-         * Show (or close) the activity list: a popover under the button, a sheet (dialog) in the phone layout. Opening marks the failures
-         * as seen (the badge drops them); the list follows the changes while open. The focus goes to the job (jobId, ex: from a result
+         * Show (or close) the activity list: a pop-up at the pinned message of the Messages dialog (opened first), a sheet (dialog) in the
+         * phone layout. Opening marks the failures as seen (the badge drops them); the list follows the changes while open. The focus goes to the job (jobId, ex: from a result
          * toast's "Show") or to the list, never onto a job's Cancel (FOC-2); the result toasts of the list close (the list shows them).
          * @param {number} [jobId] The job to focus.
          */
@@ -3481,9 +3818,9 @@ window.Sw.Sources["shell/shell.js"] = "sw/compat.js";
                 t.ActivityOpen.Close();
                 return;
             }
-            //  (opened from code while the list is empty, Sw.Activity.Open: the button the list hangs from is shown first)
-            if (t.ActivityWrap)
-                t.ActivityWrap.hidden = false;
+            //  (set first: the pinned message is shown then, also when the list is empty and opened from code, Sw.Activity.Open)
+            t.ActivityOpen = { Close: () => { } };
+            const row = t.Messages.Show();
             for (const x of (t.ActivityToasts || []).splice(0)) {
                 try {
                     x.Close();
@@ -3502,11 +3839,9 @@ window.Sw.Sources["shell/shell.js"] = "sw/compat.js";
                 t.ActivityOpen = null;
                 //  Failures shown while the list was open were seen
                 A.MarkSeen(true);
-                if (t.ActivityBtn)
-                    t.ActivityBtn.setAttribute("aria-expanded", "false");
-                t.UpdateActivityButton();
-                //  (again after the pop-up gave the focus back to the button: an emptied list hides it and moves the focus on)
-                requestAnimationFrame(() => t.UpdateActivityButton());
+                t.Messages.UpdatePinned();
+                //  (again after the pop-up gave the focus back to the pinned message: an emptied list hides it and moves the focus on)
+                requestAnimationFrame(() => t.Messages.UpdatePinned());
             };
             t.RenderActivity = () => t.RenderActivityList(listE);
             t.RenderActivity();
@@ -3529,13 +3864,11 @@ window.Sw.Sources["shell/shell.js"] = "sw/compat.js";
             }
             else {
                 const head = el("h2.sw-shell-acthead", { text: titleText });
-                const p = Sw.Popup.Show(t.ActivityBtn, [head, listE], {
-                    Align: "end", Class: "sw-shell-activity-pop", Label: titleText, Focus: true, MinWidth: 320, OnClose: close,
+                const p = Sw.Popup.Show(row, [head, listE], {
+                    Align: "start", Class: "sw-shell-activity-pop", Label: titleText, Focus: true, MinWidth: 320, OnClose: close,
                 });
                 t.ActivityOpen = { Close: () => p.Close() };
             }
-            if (t.ActivityBtn)
-                t.ActivityBtn.setAttribute("aria-expanded", "true");
             //  The focus: the job asked for, else the list itself (its name is read; Tab goes on to the first button), never a Cancel
             listE.tabIndex = -1;
             const focusIn = () => {
@@ -3627,6 +3960,7 @@ window.Sw.Sources["shell/shell.js"] = "sw/compat.js";
                                 return j.Result.Open();
                             if (this.ActivityOpen)
                                 this.ActivityOpen.Close();
+                            this.Messages.Close();
                             Sw.Page.Navigate(j.Result.Url, "_self");
                         },
                     }));
@@ -7439,7 +7773,8 @@ window.Sw.Sources["ui/compat_common.js"] = "sw/compat.js";
      * @param {*} t The toast (Sw.Fail / Info / Message).
      */
     function keepFailElement(t) {
-        const e = t && t.E instanceof Element ? t.E : (t instanceof Element ? t : null);
+        //  (nodeType: the message of a framed page is an element of the outermost window)
+        const e = t && t.E && t.E.nodeType === 1 ? t.E : (t && t.nodeType === 1 ? t : null);
         if (!e || !e.isConnected || !document.body)
             return;
         document.body.FailElement = e;

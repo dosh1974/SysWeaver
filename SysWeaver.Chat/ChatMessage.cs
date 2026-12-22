@@ -108,6 +108,17 @@ namespace SysWeaver.Chat
         public ChatDataView[] DataViews;
 
         /// <summary>
+        /// Optional: the tool icons in the text of a message that is still being produced (<see cref="ChatMessageFlags.IsWorking"/>, plain text),
+        /// in text order. Null when the text has none.
+        /// </summary>
+        public ChatToolIcon[] ToolIcons;
+
+        /// <summary>
+        /// Optional: more information about some of the bold texts of a markdown message (ex: the names in a list), in text order.
+        /// </summary>
+        public ChatTextInfo[] TextInfos;
+
+        /// <summary>
         /// The <see cref="ChatMessageBody.Data"/> that <see cref="DataViews"/> was made from (null: set by the provider).
         /// </summary>
         internal String DataViewsOf;

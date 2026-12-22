@@ -20,19 +20,23 @@ namespace SysWeaver.Data
         /// True to invert the filter result (i.e keep entries that would otherwise be rejected)
         /// </summary>
         [AiOptional]
+        [AiDescription("True to keep the rows that don't match")]
         public bool Invert;
         /// <summary>
         /// Use case sensitive operations if applicable
         /// </summary>
         [AiOptional]
+        [AiDescription("True for a case sensitive match")]
         public bool CaseSensitive;
         /// <summary>
         /// The filter operation to use
         /// </summary>
+        [AiDescription("AnyOf, NoneOf: Value is a comma separated list. InRange, OutsideRange: Value is \"min,max\" (max excluded)")]
         public TableDataFilterOps Op;
         /// <summary>
         /// The value to use for this operation, some ops require more than one, use comma separation in that case
         /// </summary>
+        [AiDescription("The value to compare with")]
         public String Value;
 
 
@@ -66,6 +70,7 @@ namespace SysWeaver.Data
         /// <summary>
         /// Name of the column to apply this filter to
         /// </summary>
+        [AiDescription("The column")]
         public String ColName;
 
 

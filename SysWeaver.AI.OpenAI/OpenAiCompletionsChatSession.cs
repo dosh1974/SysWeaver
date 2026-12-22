@@ -21,34 +21,61 @@ namespace SysWeaver.AI
         /// <inheritdoc />
         public OpenAiChatApi ChatApi => OpenAiChatApi.Completions;
 
-        internal OpenAiCompletionsChatSession(bool isPrivate, ChatClient c, OpenAiSessionParams p, IAiToolCache toolCache, String joinAuth, String clearAuth, PerfMonitor monitor, AsyncLock chatLock, IAiMemory memory, bool optimizePrompt)
-            : this(isPrivate, c, p, OpenAiModels.GetOptions(p.Model), toolCache, joinAuth, clearAuth, monitor, chatLock, memory, optimizePrompt)
+        internal OpenAiCompletionsChatSession(bool isPrivate, Func<String, ChatClient> clientOf, OpenAiSessionParams p, IAiToolCache toolCache, String joinAuth, String clearAuth, PerfMonitor monitor, AsyncLock chatLock, IAiMemory memory, bool optimizePrompt)
+            : this(isPrivate, clientOf, p, OpenAiModels.GetOptions(p.Model), toolCache, joinAuth, clearAuth, monitor, chatLock, memory, optimizePrompt)
         {
         }
 
-        OpenAiCompletionsChatSession(bool isPrivate, ChatClient c, OpenAiSessionParams p, OpenAiModels.Opt o, IAiToolCache toolCache, String joinAuth, String clearAuth, PerfMonitor monitor, AsyncLock chatLock, IAiMemory memory, bool optimizePrompt)
+        OpenAiCompletionsChatSession(bool isPrivate, Func<String, ChatClient> clientOf, OpenAiSessionParams p, OpenAiModels.Opt o, IAiToolCache toolCache, String joinAuth, String clearAuth, PerfMonitor monitor, AsyncLock chatLock, IAiMemory memory, bool optimizePrompt)
             : base(isPrivate, p.Model, o.Temp, o.System, o.PTools, toolCache, joinAuth, clearAuth, monitor, chatLock, memory, OpenAiService.ServiceName + ".svg", optimizePrompt)
         {
             Tracked = new AiConversationMessages<ChatMessage>(this, DescribeMessage, LabelMessage, HideMessage);
-            CanDisableReasoning = o.CanDisableReasoning;
-            if (o.CanReason)
-                ReasonigLevel = OpenAiModels.ChatReasoningLevels[(int)o.GetReasoning(p.Reasoning ?? AiReasoning.Low)];
-            if (o.HaveTiers)
-                Tier = OpenAiModels.ChatTiers[(int)(p.Tier ?? OpenAiServiceTier.Auto)];
-            Client = c;
+            WantedTier = p.Tier ?? OpenAiServiceTier.Auto;
+            ClientOf = clientOf;
+            UseOptions(p.Model, o, p.Reasoning ?? AiReasoning.Low);
         }
 
         #region Options
 
-        readonly ChatClient Client;
+        /// <summary>
+        /// Makes the client of a model (a client only talks to one model)
+        /// </summary>
+        readonly Func<String, ChatClient> ClientOf;
+
+        ChatClient Client;
 
         volatile ChatCompletionOptions Options;
 
 #pragma warning disable OPENAI001
 
-        readonly bool CanDisableReasoning;
-        readonly ChatReasoningEffortLevel? ReasonigLevel;
-        readonly ChatServiceTier? Tier;
+        bool CanDisableReasoning;
+        ChatReasoningEffortLevel? ReasonigLevel;
+        ChatServiceTier? Tier;
+
+        /// <summary>
+        /// The tier of the requests to the models that have tiers
+        /// </summary>
+        readonly OpenAiServiceTier WantedTier;
+
+        /// <summary>
+        /// Make the client and the options that depend on the model
+        /// </summary>
+        void UseOptions(String model, OpenAiModels.Opt o, AiReasoning reasoning)
+        {
+            CanDisableReasoning = o.CanDisableReasoning;
+            //  (default, not null: null is converted to a level by the string conversion of the type)
+            ReasonigLevel = o.CanReason ? OpenAiModels.ChatReasoningLevels[(int)o.GetReasoning(reasoning)] : default(ChatReasoningEffortLevel?);
+            Tier = o.HaveTiers ? OpenAiModels.ChatTiers[(int)WantedTier] : default(ChatServiceTier?);
+            Client = ClientOf(model);
+        }
+
+        /// <inheritdoc />
+        protected override void ApplyModel(String model, AiReasoning reasoning)
+        {
+            var o = OpenAiModels.GetOptions(model);
+            UseOptions(model, o, reasoning);
+            SetModel(model, o.Temp, o.System, o.PTools);
+        }
 
         /// <inheritdoc />
         protected override void OnToolsChanged()
@@ -176,7 +203,7 @@ namespace SysWeaver.AI
 
         #endregion//Conversation messages
 
-        async Task AiCalls(IReadOnlyList<ChatToolCall> tcs, HttpServerRequest request, AiDebugMessage debugMsg, Action<String> onToolCalls, List<ChatMessage> messages, CancellationToken cancel)
+        async Task AiCalls(IReadOnlyList<ChatToolCall> tcs, HttpServerRequest request, AiDebugMessage debugMsg, Action<AiToolBatch> onToolCalls, List<ChatMessage> messages, CancellationToken cancel)
         {
             var tcl = tcs.Count;
             if (tcl <= 0)
@@ -342,7 +369,7 @@ namespace SysWeaver.AI
             Func<String, String, Task> onUpdate,
             Func<String, String, String, String> saveFile,
             Func<Object, String> saveData,
-            Action<String> onTools,
+            Action<AiToolBatch> onTools,
             AiDebugMessage debug,
             String from,
             Func<String, long, long, Task> onUsage,
@@ -508,6 +535,36 @@ namespace SysWeaver.AI
                 return null;
             return AiStopTexts.NoText;
         }
+
+#pragma warning disable OPENAI001
+
+        /// <inheritdoc />
+        public override AiMessageUsageFlags GetMessageUsageFlags()
+        {
+            var res = AiMessageUsageFlags.None;
+            foreach (var m in ApiMessages)
+            {
+                res |= AiMessageUsageFlags.Text;
+                foreach (var p in m.Content)
+                {
+                    switch (p.Kind)
+                    {
+                        case ChatMessageContentPartKind.Image:
+                            res |= AiMessageUsageFlags.Image;
+                            break;
+                        case ChatMessageContentPartKind.InputAudio:
+                            res |= AiMessageUsageFlags.Audio;
+                            break;
+                        case ChatMessageContentPartKind.File:
+                            res |= AiMessageUsageFlags.Data;
+                            break;
+                    }
+                }
+            }
+            return res;
+        }
+
+#pragma warning restore OPENAI001
 
         /// <inheritdoc />
         public override void ClearApiMessages()

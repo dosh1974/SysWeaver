@@ -111,6 +111,7 @@ namespace SysWeaver.AI
                     e.Spend = (e.Spend ?? 0) + cost.Value;
                 Used(e, user);
             }
+            AiUsageScope.CurrentChat?.AddCost(cost);
         }
 
         /// <summary>

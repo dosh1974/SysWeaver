@@ -34,6 +34,12 @@ namespace SysWeaver.AI
         /// (ex: what the change made), null for none. Called without any lock of the store held.
         /// </summary>
         public Func<AiDocumentChange, String> Changed;
+
+        /// <summary>
+        /// Tells why a document of the type (its store and url) can't be deleted by the AI (ex: "the page shows it"), null when it can. Null for none:
+        /// every document can be deleted.
+        /// </summary>
+        public Func<AiFileStore, String, String> InUse;
     }
 
     /// <summary>

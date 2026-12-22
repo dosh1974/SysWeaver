@@ -1298,17 +1298,12 @@
     }
 
     /**
-     * The number of error toasts shown so far on this page (merged ones count each time; ActionDone with an older Sw.Cells that
+     * The number of error messages this page sent so far (repeated ones count each time; ActionDone with an older Sw.Cells that
      * reports no outcome: a row action that failed shows one).
      * @returns {number} The count.
      */
     function toastErrors() {
-        let n = 0;
-        for (const h of document.querySelectorAll(".sw-toasts"))
-            for (const x of h.children)
-                if (x.SwToast && x.SwToast.Kind === "error")
-                    n += x.SwToast.Count || 1;
-        return n;
+        return (Sw.Toast && Sw.Toast.ErrorCount) || 0;
     }
 
     /**
@@ -3838,6 +3833,8 @@
          */
         BuildToolbar() {
             const t = this;
+            /** @type {object[]} The tools that the page added (AddTool). */
+            t.ExtraTools = [];
             /** @type {HTMLElement} The count badge of the Filter button. */
             t.FilterBadge = el("span.sw-table-badge", { attrs: { "aria-hidden": "true" } });
             t.FilterBadge.hidden = true;
@@ -3864,6 +3861,30 @@
         }
 
         /**
+         * Add a tool of the page to the tool bar, before the table's own tools: a button with an icon and a text (the icon only in a
+         * narrow tool bar, a command of the overflow menu on phones).
+         * @param {object} tool - The tool.
+         * @param {string} tool.Text - The text.
+         * @param {string} [tool.Title] - The tool tip.
+         * @param {string} tool.Icon - The name of the icon.
+         * @param {function():void} tool.OnClick - What it does.
+         * @returns {object} The Sw.Button.
+         */
+        AddTool(tool) {
+            const t = this;
+            const button = new Sw.Button({
+                Kind: "ghost", Class: "sw-table-tbtn sw-table-tover", Title: tool.Title || tool.Text, Label: tool.Text,
+                OnClick: () => tool.OnClick(),
+            });
+            button.E.append(Sw.Icon(tool.Icon), el("span.sw-table-tlabel", { text: tool.Text }));
+            if (Sw.Hint)
+                Sw.Hint.Attach(button.E);
+            t.Toolbar.querySelector(".sw-table-ttools").insertBefore(button.E, t.CardSortB.E);
+            t.ExtraTools.push(tool);
+            return button;
+        }
+
+        /**
          * The overflow menu of a narrow tool bar (table.css shows its button instead of Download, Refresh, Density and the
          * cards / grid switch below 480 px, so the search field keeps its width on phones): the same commands.
          * @param {HTMLElement} at The anchor.
@@ -3876,6 +3897,8 @@
                 { Text: _TF("Row density and stripes", "Tool tip of the density button of a data table (the height of the rows, striped rows)"), OnClick: () => t.DensityMenu(at) },
                 t.HomeAddB.E.hidden ? null : { Text: _TF("Add to home page", "Menu item of the overflow menu of a data table tool bar on phones that adds the table as a card to the home page"), Icon: "home", Title: t.HomeAddB.E.title || null, OnClick: () => t.AddToHome() },
             ].filter(x => x);
+            if (t.ExtraTools.length)
+                items.push("-", ...t.ExtraTools.map(x => ({ Text: x.Text, Title: x.Title || null, Icon: x.Icon, OnClick: () => x.OnClick() })));
             if (!t.LayoutB.E.hidden)
                 items.push("-", { Text: t.LayoutB.E.getAttribute("aria-label") || t.LayoutB.E.title || "", Title: t.LayoutB.E.title || null, OnClick: () => t.ToggleLayout() });
             Sw.Menu.Show(at, items, { Align: "end", Label: _TF("More tools", "Accessible name of the overflow menu of a data table tool bar on phones") });

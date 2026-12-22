@@ -107,7 +107,7 @@ Not renamed (call sites in pages and other projects use them); listed so new cod
 | `Sw.clamp`, `Sw.snap` (camelCase) next to `Sw.Util.Clamp` (core) | `Sw.Util.Clamp`; `Sw.snap` has no core equivalent |
 | Duplicate names: `Sw.Debounce` / `Sw.Util.Debounce`, `Sw.Throttle` / `Sw.Util.Throttle` (the ui names are the core functions when the core is loaded). `Sw.FormatNumber(v, step)` is NOT `Sw.Format.Number`: it formats a value with the decimals of a slider step | `Sw.Util.Debounce`, `Sw.Util.Throttle`; `Sw.Format.Number` to show a number, `Sw.FormatNumber` only for a step |
 | Change notification in two ways: `Sw.Theme.OnChange(fn)` and the `Sw.Events` event `theme.changed` (same for layout: `Sw.Layout.OnChange` / `layout.changed`) | `OnChange` (returns an off function) |
-| Toast family: `Sw.Toast(text, { Kind, Duration, NoCopy })` takes options, `Sw.Fail(text, duration, noCopy)`, `Sw.Info(...)` and `Sw.Message(text, duration, className, noCopy)` are positional (`duration` true = 24 hours) | `Sw.Fail(text)` / `Sw.Info(text)` for the defaults, `Sw.Toast(text, {...})` for anything else |
+| Toast family: `Sw.Toast(text, { Kind, Duration, NoCopy })` takes options, `Sw.Fail(text, duration, noCopy)`, `Sw.Warn(...)`, `Sw.Info(...)` and `Sw.Message(text, duration, className, noCopy)` are positional (`duration` true = 24 hours) | `Sw.Fail(text)` / `Sw.Info(text)` for the defaults, `Sw.Toast(text, {...})` for anything else |
 | `Sw.Dialog.Confirm(title, text, okText, { ... })` and `Sw.Dialog.Prompt(title, value, placeholder, { ... })` are half positional, `Sw.Dialog.Show({ ... })` takes options only | as documented; `Confirm` also takes the options form `Confirm({ Title, Text, OkText, ... })`; `Show` for custom dialogs |
 | Boolean positional parameters: `Set(value, silent)`, `Sw.Session.Subscribe(type, fn, noServer)`, `Sw.Format.Uptime(date, blankIfNeg, invert, now)`, `Sw.Focus.Set(el, scroll)` | name the argument in a comment at the call site |
 | Result shapes differ: `Sw.Format.TimeStamp(...)` returns `[tooltip, text]`, `Sw.Format.Value(...)` returns `{ Kind, Text, Title }` | as documented |
@@ -150,7 +150,7 @@ themes, the app colours (Application theme) and a brand follow automatically **w
 
 | Role | Tokens | For |
 |---|---|---|
-| Surfaces | `--sw-canvas` (page, top bar), `--sw-nav` (sidebar), `--sw-surface` (cards, tables, forms, buttons, inputs), `--sw-surface-sunken` (table head, wells, code, tracks), `--sw-surface-raised` (menus, dialogs, tooltips), `--sw-surface-strong` (a visible neutral fill), `--sw-surface-inverse` / `--sw-on-inverse` (toasts) | tonal layering instead of shadows |
+| Surfaces | `--sw-canvas` (page, top bar), `--sw-nav` (sidebar), `--sw-surface` (cards, tables, forms, buttons, inputs), `--sw-surface-sunken` (table head, wells, code, tracks), `--sw-surface-raised` (menus, dialogs, tooltips), `--sw-surface-strong` (a visible neutral fill), `--sw-surface-inverse` / `--sw-on-inverse` (inverted surfaces) | tonal layering instead of shadows |
 | Lines | `--sw-border` (every hairline), `--sw-border-strong` (button borders, hover), `--sw-border-input` (inputs, >= 3:1) | 1 px borders |
 | Text | `--sw-text` (dark schemes: a step below the main colour, about #E4E8EB on Slate 900; the page body uses it), `--sw-text-2` (secondary, >= 4.5:1), `--sw-text-3` (icons, placeholders, axis; never essential text), `--sw-text-accent` (links, the current item), `--sw-on-accent`, `--sw-on-danger`; weights `--sw-sans-weight` 400, `--sw-weight-medium` 500 (labels, buttons, values; Hacker 400), `--sw-head-weight` 600 | headings and labels are `--sw-text`, accent only for meaning; use the weight tokens, not 500 / 600 literals |
 | States | `--sw-hover`, `--sw-pressed`, `--sw-selected`, `--sw-selected-strong` (layers painted over any surface), `--sw-focus` + `--sw-focus-ring` | hover only with `@media (hover: hover)` for rows; focus 2 px `--sw-focus` |
@@ -693,7 +693,7 @@ Items: `{ Text, Icon, Hint, Title, Desc, Checked, Radio, Disabled, Danger, Keep,
 `Sw.Menu.Appearance({ Theme, Density, TextSize, Hacker })`: the Theme (Automatic, the built in themes, the themes registered with a `Title`), Density and Text size submenus as radio items, for pages with their own menu instead of the shell's settings menu (an app page, a console, a kiosk): `Sw.Menu.Show(b, [..., "-", ...Sw.Menu.Appearance()])`. Leave a part out with `false`; `Hacker: true` lists the Hacker theme (the server shows it to Debug users only).
 
 ### Dialog
-* `await Sw.Dialog.Show({ Title, Icon, Content, Buttons: [{ Text, Kind, Icon, Title, Label, Labels, Value, Close, Dismiss, Disabled, WhileBusy, Cancellable, OnClick(close, value, { Signal, Dialog }) }], Id, NoMove, Wide, Full, Close, Modal, NoEscape, EnterValue, Focus, TouchFocus, AutoDirty, BusyButtons, Above, Class, AriaLabel, Role, Describe, Owner, EditWhileBusy, OnShow(close, box, body), OnClose(value) })`
+* `await Sw.Dialog.Show({ Title, Icon, Content, Buttons: [{ Text, Kind, Icon, Title, Label, Labels, Value, Close, Dismiss, Disabled, WhileBusy, Cancellable, OnClick(close, value, { Signal, Dialog }) }], Id, NoMove, Wide, Full, Close, Modal, NoEscape, EnterValue, Focus, TouchFocus, AutoDirty, BusyButtons, Above, Class, AriaLabel, Role, Describe, Owner, EditWhileBusy, Grow, OnShow(close, box, body), OnClose(value) })`
   resolves to the button's `Value` (null when dismissed). `Content` may be a node, a text, or a function `(body, close, tools)` returning a
   node or a promise of one (`tools`: the header area for extra buttons). A button `OnClick` returning false keeps the dialog open;
   an `EnterValue` function returning undefined keeps it open too. A button's `Disabled` may be the reason as a text (disabled with that
@@ -704,7 +704,8 @@ Items: `{ Text, Icon, Hint, Title, Desc, Checked, Radio, Disabled, Danger, Keep,
   open dialogs with one `Id`, a Confirm whose button says "OK", `SetProgress` outside 0..1, an unknown option key, a footer button that
   moved, a title bar control that moved while busy or while the line shows, a footer button that got a longer label (declare `Labels`), a
   control in the body without `Locked(bool)`, a footer button whose OnClick sent a request without returning it, and an overlay (the
-  rejection line, a toast, any `Sw.Overlay` registration) that covers a control.
+  rejection line, a toast, any `Sw.Overlay` registration) that covers a control, and a list, table or frame in the body that keeps its
+  height when the dialog gets higher (every dialog is tested when it opens; pass that part as `Grow`).
 * Accessible name and description: `aria-labelledby` is the title, `aria-describedby` the message: by default the whole body of an
   `alertdialog` (Confirm, Alert, the table action confirmation), else the first `.sw-dialog-text` of the body (Prompt's `Text`).
   `Describe` overrides it (an element or a selector inside the body; `false`: no description, ex: a body with a long list).
@@ -901,16 +902,19 @@ a resize keeps the whole width on screen. Desktop dialogs have no transitions: p
 keeps the focus in the field. Two open dialogs with the same `Id` give a developer warning. Phone layout: not movable; sheets have a handle (drag up: taller, drag down: a close attempt) and Size in the menu. With a mouse (`pointer: fine`) the desktop dialog is used from 480 px wide (else from 761 px), so a page in the shell's narrower content frame of a desktop window gets a movable dialog, not a sheet (`deskMq` / `sheetMq` in overlay.js, the same queries in overlays.css).
 `NoMove: true` turns it off. The framework dialogs use the ids `sw.confirm`, `sw.prompt`, `sw.alert`, `sw.select`, `sw.working`, `sw.discard` and `sw.search.<Id>` (`Sw.SearchSelection`).
 
-**The content follows the size (UX-POP-7, rule).** A resized, maximized or restored dialog gives its content the new room. Text and forms reflow by themselves; content with its own size or scrolling (an iframe, a list, an editor, a chart) must not have a fixed pixel `height`: give the dialog `Class: "sw-dialog-fill"` (the body is a flex column, its children `flex: 1 1 auto; min-height: 6rem`) and put the initial height in `flex-basis`. Without a set size the dialog wraps the content at the basis; sized, the content grows and shrinks with it, down to its `min-height`. Never set an inline `width` on the dialog box itself (it beats the resized width, so the dialog can't be resized sideways): set another initial width with `Box.style.setProperty("--sw-dlg-init-w", "min(500px, calc(100vw - 32px))")`:
+**The content follows the size (UX-POP-7, rule).** A resized, maximized or restored dialog gives its content the new room. Text and forms reflow by themselves; content with its own size or scrolling (an iframe, a list, an editor, a chart) must not have a fixed `height` or `max-height`: **pass it as `Grow`** (an element of the content or a selector). It takes the room the dialog has, down to 8rem, and everything beside it (a filter box, details, fields) keeps its size, however deep it is in the content; it starts at 22rem, another initial height is its inline `flex-basis`. For a body whose children share the height, give the dialog `Class: "sw-dialog-fill"` (the body is a flex column, its children `flex: 1 1 auto; min-height: 6rem`) and put the initial height in `flex-basis`. Without a set size the dialog wraps the content at the basis; sized, the content grows and shrinks with it, down to its `min-height`. Never set an inline `width` on the dialog box itself (it beats the resized width, so the dialog can't be resized sideways): set another initial width with `Box.style.setProperty("--sw-dlg-init-w", "min(500px, calc(100vw - 32px))")`:
 
 ```js
+const list = Sw.SelectList({ Label: "Models", Items: items });
+Sw.Dialog.Open({ Title: "Select a model", Content: Sw.el("div", null, filter.E, list.E, details), Grow: list.E, Buttons: buttons });
+
 const frame = Sw.el("iframe", { attrs: { src: url, title: "Sign in" } });
 frame.style.flex = "1 1 min(720px, calc(100dvh - 10rem))";    // the initial height
 frame.style.minHeight = "12rem";                                // the least usable height (the resize stops there)
 Sw.Dialog.Open({ Title: "Sign in", Content: frame, Class: "sw-dialog-fill", Buttons: [{ Text: "Cancel", Value: null }] });
 ```
 
-Check every new dialog kind by resizing it both ways and maximizing it.
+Check every new dialog kind by resizing it both ways and maximizing it. On localhost a part that doesn't follow gives a developer warning.
 
 #### Modal background and layers (UX-POP-1, POP-5)
 While a dialog is open everything else in the document is `inert` (the shell chrome too; a page that frames a dialog page makes its
@@ -963,8 +967,21 @@ fallback timer), then removes it. Own overlays use it the same way: `.my-pop.sw-
 (keyframes `sw-fade-out`, `sw-pop-out`, `sw-dialog-out`, `sw-sheet-out` in overlays.css). `Sw.Motion.Reduced()`: reduced motion is asked for.
 
 ### Toasts
-`Sw.Toast(text, { Kind: "error" | "ok" | "info" | "warning", Duration, NoCopy, Title })`, `Sw.Fail(text, duration, noCopy)`,
-`Sw.Info(text, duration, noCopy)`, `Sw.Message(text, duration, className, noCopy)`. Toasts stack at the bottom (full width on phones),
+`Sw.Toast(text, { Kind, Duration, NoCopy, Title, Action, Details })`, `Sw.Fail(text, duration, noCopy)`, `Sw.Warn(text, duration, noCopy)`,
+`Sw.Info(text, duration, noCopy)`, `Sw.Message(text, duration, className, noCopy)`.
+
+**Levels.** `Kind` is `"error"`, `"warning"`, `"info"` (default), `"ok"` or `"debug"` (for developers). Each level has its own icon and tints
+the card (`--sw-toast-level`). `Sw.Toast.Level(kind)` → `{ Kind, Icon, Text }`, `Sw.Toast.Card({ Text, Kind, Details, Count })` → the look of
+a message as an element (`E`, without behaviour).
+
+**Where a message shows.** The outermost window of this site above the page shows it (the same window that shows its dialogs: up the
+parent windows of the same origin, not past `Sw.Popup.Hosting = false` or a frame marked `data-sw-local-popups`), so a message outlives the
+page that sent it. When that page goes, the message's `Action` is removed and an error starts its timer. A page with a part in full
+screen shows its messages itself. `Sw.Toast.ErrorCount` counts the error messages this page sent, wherever they are shown.
+In the **app shell** the messages stack at the top right below the header bar, newest at the bottom, and are kept in the Messages list
+(`Sw.Toast.UseCenter`, [shell/README.md](../shell/README.md)); the placement rule below is for every other page.
+
+Toasts stack at the bottom (full width on phones),
 lifted above a bar at the bottom of the window so they never cover a pager / footer (`footer`, `[role=toolbar]`, `[role=navigation]`,
 `nav`, `.sw-pager`, a sheet (`.sw-sheet`) or `[data-sw-toastavoid]` touching the bottom edge; measured when a toast shows, every second
 while one is shown, when a pop-up opens or closes and on resize, css variable `--sw-toast-lift` on `.sw-toasts`; the probes look into
@@ -974,7 +991,7 @@ never over it,
 identical messages are merged with a counter, hovering pauses the timer, a click (or Enter) copies the text and removes the toast.
 `duration` true = 24 hours. `Details`: a folded "Details" part under the text (copied with it).
 **Timing and access (UX-FBK-8):** a toast stays 5 s + 60 ms per character, at least 10 s with an `Action` (a longer `Duration` wins);
-**errors stay until closed**. Hovering or focusing a toast pauses it, a hidden tab waits. Close by its button, a click, Escape on it, or on
+**errors stay until closed**, in the app shell 15 s (its Messages list keeps them). Hovering or focusing a toast pauses it, a hidden tab waits. Close by its button, a click, Escape on it, or on
 touch a sideways swipe. The action is announced ("Undo available."). While a dialog is open the toasts sit inside it (in its Tab cycle;
 F6 moves between the dialog and its toasts, also from a toast's button or its Details); a toast never takes the focus. For the shell's
 F6 cycle: `Sw.Toast.Region()` (the region while it shows a toast, else null), `Sw.Toast.Focus()` (remembers where the focus was: when the
@@ -986,7 +1003,7 @@ last toast closes with the focus in it, the focus goes back there, never to the 
 page and try again." with the raw text under Details (an error toast stays until it is closed); a 5xx shows the server's own message; a text without an HTTP status is
 unchanged. Pages keep passing `err.message` (or the error itself); no change needed.
 
-**Placement rule: a toast never covers a control.** Toasts sit bottom right (full width on phones), at most 3, the
+**Placement rule: a toast never covers a control** (pages outside the app shell). Toasts sit bottom right (full width on phones), at most 3, the
 newest at the bottom. When a toast shows (and on resize, every second while one shows, when a pop-up opens or closes) they are lifted:
 1. above any bar touching the bottom edge: the selectors above plus `.sw-edit-formfoot` (the sticky Save footer), `.sw-dialog-foot`, and
    any `position: fixed / sticky` element there (so your own sticky action bar counts without a class);

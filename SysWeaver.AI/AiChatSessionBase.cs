@@ -17,7 +17,7 @@ namespace SysWeaver.AI
     /// Handles menus, commands, appearance, messages, system prompt building etc.
     /// Derived classes implements the actual API calls.
     /// </summary>
-    public abstract class AiChatSessionBase : AiQuerySessionBase, IAiChatSession
+    public abstract partial class AiChatSessionBase : AiQuerySessionBase, IAiChatSession
     {
 
         /// <inheritdoc />
@@ -38,6 +38,7 @@ namespace SysWeaver.AI
         internal void InvokeCleared(HttpServerRequest request)
         {
             ClearFileStore();
+            ResetCost();
             OnCleared?.Invoke(this, request);
         }
 
@@ -73,7 +74,8 @@ namespace SysWeaver.AI
             ChatLock = chatLock;
             AgentName = model;
             var iconRoot = AiTools.IconRoot;
-            AgentImageUrl = iconRoot + agentIcon;
+            DefaultAgentImageUrl = iconRoot + agentIcon;
+            AgentImageUrl = DefaultAgentImageUrl;
             ErrorImageUrl = iconRoot + "error.svg";
             DebugImageUrl = iconRoot + "debug.svg";
             WorkingImageUrl = iconRoot + "working.svg";
@@ -116,6 +118,7 @@ namespace SysWeaver.AI
         Task<Chat.ChatMessage> ListTools(String args, IAiChatSession s, HttpServerRequest r)
         {
             StringBuilder p = new StringBuilder();
+            var infos = new List<Chat.ChatTextInfo>();
             p.AppendLine("Available tools in this session:");
             var session = r.Session;
             var haveDebug = session.IsValid(["debug"]);
@@ -126,18 +129,26 @@ namespace SysWeaver.AI
                 if (!haveDebug)
                     if (!session.IsValid(a))
                         continue;
-                p.Append("- **").Append(AiTools.MdEscape(t.Name));
                 var icon = t.Icon;
-                if (!String.IsNullOrEmpty(icon))
-                    p.Append(" [").Append(AiTools.MdEscape(icon)).Append(']');
-                p.Append("**");
+                var name = String.IsNullOrEmpty(icon) ? t.Name : String.Concat(t.Name, " [", icon, "]");
+                p.Append("- **").Append(AiTools.MdEscape(name)).Append("**");
+                infos.Add(new Chat.ChatTextInfo
+                {
+                    Text = name,
+                    Title = "Tool",
+                    Rows =
+                    [
+                        new("Tool name", t.Name),
+                        new("Description", AiToolBatch.CreateInfo(t).Description),
+                    ],
+                });
                 if (haveDebug)
                 {
                     if (a != null)
                     {
                         if (a.Count == 0)
                         {
-                            p.AppendLine(" *user*");
+                            p.Append(" *user*");
                         }
                         else
                         {
@@ -152,6 +163,7 @@ namespace SysWeaver.AI
             {
                 Text = p.ToString(),
                 Format = Chat.ChatMessageFormats.MarkDown,
+                TextInfos = infos.ToArray(),
             });
         }
 
@@ -362,6 +374,11 @@ namespace SysWeaver.AI
         public String AgentImageUrl { get; set; }
 
         /// <summary>
+        /// The image of the provider, <see cref="AgentImageUrl"/> unless the application sets another one
+        /// </summary>
+        readonly String DefaultAgentImageUrl;
+
+        /// <summary>
         /// Url to image used for error messages
         /// </summary>
         public String ErrorImageUrl { get; set; }
@@ -444,10 +461,29 @@ namespace SysWeaver.AI
         public Func<HttpSession, String> GetSystemPrompt { get; set; }
 
         /// <summary>
+        /// The prompt enhancer of the chat: its instructions follow the system prompt of <see cref="GetSystemPrompt"/>, null for none.
+        /// It may be changed at any time, the next user message uses it.
+        /// </summary>
+        public AiPromptEnhancer Enhancer { get; set; }
+
+        /// <summary>
         /// The function used to format a user message.
         /// Parameters are: session, user name, the message (with the list of the attachments that aren't images after its text).
         /// </summary>
         public Func<HttpSession, String, String, String> FormatUserMessage { get; set; }
+
+        /// <summary>
+        /// Optional check of an answer before it is done, null for none: it gets the request, the answer's text and how many times this turn was sent
+        /// back (0 for the first answer). The text for the AI it returns sends the turn back: the AI goes on with it as a message (the user doesn't
+        /// see it) and its next answer replaces this one. The text for the user is added to the answer. Both null: the answer is good.
+        /// It ends the "I have made it" of a model that didn't. The text for the AI is ignored after <see cref="MaxAnswerChecks"/> times.
+        /// </summary>
+        public Func<HttpServerRequest, String, int, Task<(String ForAi, String ForUser)>> CheckAnswer { get; set; }
+
+        /// <summary>
+        /// How many times <see cref="CheckAnswer"/> can send a turn back
+        /// </summary>
+        public const int MaxAnswerChecks = 3;
 
         const String MemSection = """
                                   ## MEMORY  
@@ -467,7 +503,7 @@ namespace SysWeaver.AI
                                         Please store / retrieve whatever you see fit to improve the user experience.  
                                         Make sure to store key information about a user to make the experience more personal.  
                                         Things to store: personal details, recent discussed items and so on.  
-                                        Make sure to update the memory frequently, call AddMemory / SetMemory whenever a discussion changes or other valuable information is revealed / added.
+                                        Update the memory when something worth keeping comes up, at most once per answer (together with other tool calls: every call sends the whole conversation again).
                                         Consult stored memory when in doubt.  
                                         Use a consistent key naming to avoid unnecessary memory retrieval.  
 
@@ -518,7 +554,43 @@ namespace SysWeaver.AI
 
 
         /// <summary>
-        /// Build the complete system prompt (user supplied prompt, memory and REST API instructions)
+        /// The memory section of the running turn's prompt and the turn it was made for (see <see cref="GetMemoryPrompt"/>)
+        /// </summary>
+        volatile Tuple<CancellationToken, String> TurnMemory;
+
+        /// <summary>
+        /// The memory section of the system prompt. It is made once a turn: a provider's prompt cache only matches up to the first changed character,
+        /// so a prompt that changes between the requests of a turn (a memory the AI just wrote or read) makes the whole conversation after it
+        /// cost the full price again. The AI knows what it wrote; the next turn has it in the prompt.
+        /// </summary>
+        /// <param name="s">The session of the user</param>
+        /// <returns>The section, null if the chat has no memory</returns>
+        async Task<String> GetMemoryPrompt(HttpSession s)
+        {
+            var mem = Memory;
+            if (mem == null)
+                return null;
+            var turn = TurnCancel;
+            var made = TurnMemory;
+            if ((made != null) && turn.CanBeCanceled && (made.Item1 == turn))
+                return made.Item2;
+            String res;
+            var r = await mem.GetMemoryEntries(s).ConfigureAwait(false);
+            if ((r?.Length ?? 0) <= 0)
+                res = MemSection + "\n" + MemInstruction;
+            else
+            {
+                res = String.Concat(MemSection + "\n" + MemHeader, "\n", String.Join("\n", r.OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => x.MdTableRow)), "\n\n" + MemInstruction);
+                var gmem = await mem.GetMemory(s, "Global").ConfigureAwait(false);
+                if (!String.IsNullOrEmpty(gmem))
+                    res = String.Concat(res, "\n" + MemGlobal, "\n", gmem);
+            }
+            TurnMemory = Tuple.Create(turn, res);
+            return res;
+        }
+
+        /// <summary>
+        /// Build the complete system prompt (user supplied prompt, prompt enhancer, memory and REST API instructions)
         /// </summary>
         /// <param name="s">The http session</param>
         /// <returns>The system prompt</returns>
@@ -526,41 +598,12 @@ namespace SysWeaver.AI
         {
             var gs = GetSystemPrompt;
             var p = gs == null ? null : gs(s);
-            var mem = Memory;
+            var enhancer = Enhancer?.ToPrompt();
+            if (enhancer != null)
+                p = String.IsNullOrEmpty(p) ? enhancer : String.Concat(p, "\n\n", enhancer);
+            var mem = await GetMemoryPrompt(s).ConfigureAwait(false);
             if (mem != null)
-            {
-                var r = await mem.GetMemoryEntries(s).ConfigureAwait(false);
-                if ((r != null) && (r.Length > 0))
-                {
-                    var data = String.Join("\n", r.Select(x => x.MdTableRow));
-                    var gmem = await mem.GetMemory(s, "Global").ConfigureAwait(false);
-
-                    if (String.IsNullOrEmpty(p))
-                    {
-                        if (String.IsNullOrEmpty(gmem))
-                            p = String.Concat(MemSection + "\n" + MemHeader, "\n", data, "\n\n" + MemInstruction);
-                        else
-                            p = String.Concat(MemSection + "\n" + MemHeader, "\n", data, "\n\n" + MemInstruction, "\n" + MemGlobal, "\n", gmem);
-                    }
-                    else
-                    {
-                        if (String.IsNullOrEmpty(gmem))
-                            p = String.Concat(p, "\n\n", MemSection + "\n" + MemHeader, "\n", data, "\n\n" + MemInstruction);
-                        else
-                            p = String.Concat(p, "\n\n", MemSection + "\n" + MemHeader, "\n", data, "\n\n" + MemInstruction, "\n" + MemGlobal, "\n", gmem);
-                    }
-                }else
-                {
-                    if (String.IsNullOrEmpty(p))
-                    {
-                        p = MemSection + "\n" + MemInstruction;
-                    }
-                    else
-                    {
-                        p = String.Concat(p, "\n\n", MemSection + "\n" + MemInstruction);
-                    }
-                }
-            }
+                p = String.IsNullOrEmpty(p) ? mem : String.Concat(p, "\n\n", mem);
             if (IncludeRestApi)
                 p = String.Concat(p, "\n\n", RestAPI.Replace("[ROOT]", StringTools.EscapeMD(s.SiteRoot)));
             //  The agents it can create (one line each), last: what to delegate
@@ -615,7 +658,7 @@ namespace SysWeaver.AI
         /// <param name="onUpdate">Called with the accumulated text and links whenever they change</param>
         /// <param name="saveFile">Function used by tools to save a file (mime type, data, file name), returns the url</param>
         /// <param name="saveData">Function used by tools to save data, returns the url</param>
-        /// <param name="onTools">Optional callback with a summary (icons) of the tools being called, null when a batch ends</param>
+        /// <param name="onTools">Optional callback with the tools being called (icons and calls): called again with the same instance when a call of the batch starts or ends (from any thread), null when the batch ends</param>
         /// <param name="debug">An optional obejct used to track tool calls etc</param>
         /// <param name="from">Optional name of the user</param>
         /// <param name="onUsage">An optional function to call when token in/out usage is changed</param>
@@ -628,7 +671,7 @@ namespace SysWeaver.AI
             Func<String, String, Task> onUpdate,
             Func<String, String, String, String> saveFile,
             Func<Object, String> saveData,
-            Action<String> onTools,
+            Action<AiToolBatch> onTools,
             AiDebugMessage debug,
             String from,
             Func<String, long, long, Task> onUsage,
@@ -648,7 +691,7 @@ namespace SysWeaver.AI
         /// <param name="onUpdate">Called with the accumulated text and links whenever they change</param>
         /// <param name="saveFile">Function used by tools to save a file (mime type, data, file name), returns the url</param>
         /// <param name="saveData">Function used by tools to save data, returns the url</param>
-        /// <param name="onTools">Optional callback with a summary (icons) of the tools being called, null when a batch ends</param>
+        /// <param name="onTools">Optional callback with the tools being called (icons and calls): called again with the same instance when a call of the batch starts or ends (from any thread), null when the batch ends</param>
         /// <param name="debug">An optional obejct used to track tool calls etc</param>
         /// <param name="from">Optional name of the user</param>
         /// <param name="onUsage">An optional function to call when token in/out usage is changed</param>
@@ -660,7 +703,7 @@ namespace SysWeaver.AI
             Func<String, String, Task> onUpdate,
             Func<String, String, String, String> saveFile,
             Func<Object, String> saveData,
-            Action<String> onTools,
+            Action<AiToolBatch> onTools,
             AiDebugMessage debug,
             String from,
             Func<String, long, long, Task> onUsage,
@@ -935,7 +978,68 @@ namespace SysWeaver.AI
         /// </summary>
         public IReadOnlyList<AiConversationMessage> ConversationMessages => Conversation;
 
-        internal void SetConversation(List<AiConversationMessage> messages) => Conversation = messages.ToArray();
+        internal void SetConversation(List<AiConversationMessage> messages)
+        {
+            Conversation = messages.ToArray();
+            LastRequestTicks = DateTime.UtcNow.Ticks;
+        }
+
+        long LastRequestTicks;
+
+        /// <summary>
+        /// True to hide the large old tool results when a new user message comes, when that costs less than sending them again (see <see cref="HideOldResults"/>)
+        /// </summary>
+        public bool HidesOldResults = true;
+
+        /// <summary>
+        /// The least characters of a tool result that is hidden when it's old
+        /// </summary>
+        const int OldResultChars = 4000;
+
+        /// <summary>
+        /// The last messages of the conversation, which are never hidden
+        /// </summary>
+        const int KeptMessages = 20;
+
+        /// <summary>
+        /// How long an AI service keeps a conversation in its prompt cache after a request (the shortest of the services)
+        /// </summary>
+        static readonly TimeSpan PromptCacheTime = TimeSpan.FromMinutes(5);
+
+        /// <summary>
+        /// Hide the large tool results that are far back in the conversation. Called before the first request of a turn only. A change makes the
+        /// service read what follows it at full price once (about 10 times the cached price), so it's done when the cache is gone anyway, or when
+        /// what is hidden is at least half of what follows (it then pays off within a turn of 20 requests).
+        /// </summary>
+        internal void HideOldResults()
+        {
+            var c = Conversation;
+            var end = c.Length - KeptMessages;
+            if (!HidesOldResults || (end <= 0))
+                return;
+            var first = -1;
+            long hidden = 0, after = 0;
+            bool Old(int i) => (i < end) && (c[i].Kind == AiMessageKind.ToolResult) && (c[i].Hide == null) && !c[i].Wanted && (c[i].Body.Length >= OldResultChars);
+            for (int i = 0; i < c.Length; ++i)
+            {
+                if (Old(i))
+                {
+                    if (first < 0)
+                        first = i;
+                    hidden += c[i].Body.Length;
+                }
+                else if (first >= 0)
+                    after += c[i].Hide?.Length ?? c[i].Body.Length;
+            }
+            if (first < 0)
+                return;
+            var cached = (DateTime.UtcNow.Ticks - LastRequestTicks) < PromptCacheTime.Ticks;
+            if (cached && (hidden * 2 < after))
+                return;
+            for (int i = first; i < end; ++i)
+                if (Old(i))
+                    c[i].Hide = String.Concat("an old result", c[i].Tool == null ? "" : " of " + c[i].Tool, ", ", c[i].Body.Length.ToString(), " characters (ShowMessage gets it back)");
+        }
 
         /// <summary>
         /// Forget the conversation messages (call when the API messages are cleared)
@@ -979,7 +1083,7 @@ namespace SysWeaver.AI
 
         #region Properties
 
-        readonly ConcurrentDictionary<String, Object> Props = new ConcurrentDictionary<string, object>(StringComparer.Ordinal);
+        ConcurrentDictionary<String, Object> Props = new ConcurrentDictionary<string, object>(StringComparer.Ordinal);
 
         internal void SetProperty<T>(String key, T value) => Props[key] = value;
 
@@ -1012,17 +1116,17 @@ namespace SysWeaver.AI
         /// <summary>
         /// The agent templates of this chat (in addition to the templates of the AI service)
         /// </summary>
-        internal readonly AiAgentTemplates AgentTemplates = new AiAgentTemplates();
+        internal AiAgentTemplates AgentTemplates { get; private set; } = new AiAgentTemplates();
 
         /// <summary>
         /// The ids of the AI service's agent templates that this chat can't use (<see cref="RemoveAgentTemplate(String)"/>)
         /// </summary>
-        readonly ConcurrentDictionary<String, Byte> HiddenTemplateIds = new(StringComparer.OrdinalIgnoreCase);
+        ConcurrentDictionary<String, Byte> HiddenTemplateIds = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
         /// The agent types whose templates of the AI service this chat can't use (<see cref="RemoveAgentTemplate{T}"/>)
         /// </summary>
-        readonly ConcurrentDictionary<Type, Byte> HiddenTemplateTypes = new();
+        ConcurrentDictionary<Type, Byte> HiddenTemplateTypes = new();
 
         /// <summary>
         /// True if this chat can't use a template of the AI service (it was removed from the chat)
@@ -1039,7 +1143,7 @@ namespace SysWeaver.AI
         /// <summary>
         /// 0 for a chat, 1 for the chat of an agent, 2 for the chat of an agent created by an agent ...
         /// </summary>
-        internal int AgentDepth;
+        public int AgentDepth { get; internal set; }
 
         /// <summary>
         /// The chat whose agent this chat is (the chat that created the agent), null for a chat that isn't an agent's
@@ -1065,7 +1169,7 @@ namespace SysWeaver.AI
         internal AiServiceBase OwnerService;
 
         /// <summary>
-        /// The reasoning effort that the session was created with, null for the default of its AI service
+        /// The reasoning effort that the session was created with (or that a user selected), null for the default of its AI service
         /// </summary>
         internal AiReasoning? Reasoning;
 

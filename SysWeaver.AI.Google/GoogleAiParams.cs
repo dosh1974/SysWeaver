@@ -32,11 +32,10 @@ namespace SysWeaver.AI
     public sealed class GoogleAiParams : AiServiceParams
     {
         /// <summary>
-        /// Create parameters with the default chat and image models set.
+        /// Create parameters with the default image models set.
         /// </summary>
         public GoogleAiParams()
         {
-            DefaultChatModel = "gemini-3.8-flash";
             DefaultImageModel = "gemini-3.1-flash-lite-image";
             DefaultImageEditModel = "gemini-3.1-flash-lite-image";
         }
@@ -79,7 +78,7 @@ namespace SysWeaver.AI
 
     /// <summary>
     /// Parameters for a Google (Gemini) session.
-    /// The model defaults to <see cref="AiServiceParams.DefaultChatModel"/> of <see cref="GoogleAiParams"/> ("gemini-3.8-flash");
+    /// The model defaults to <see cref="AiServiceParams.DefaultChatModel"/> of <see cref="GoogleAiParams"/>;
     /// any Gemini model id the API accepts can be used (see https://ai.google.dev/gemini-api/docs/models).
     /// </summary>
     public class GoogleSessionParams : AiSessionParams

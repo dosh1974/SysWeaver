@@ -9,6 +9,7 @@ namespace SysWeaver.AI
     /// </summary>
     [SysWeaver.Data.TableDataCard("+info@ai/cards/models")]
     [SysWeaver.Data.TableDataPrimaryKey(nameof(Id))]
+    [SysWeaver.Data.TableDataDefaultOrder("-" + nameof(Released), nameof(Provider), nameof(Id))]
     public sealed class AiModelCatalogEntry
     {
         /// <inheritdoc />
@@ -41,6 +42,12 @@ namespace SysWeaver.AI
         public String Name;
 
         /// <summary>
+        /// The day the model was released (if known), or the day it was first seen
+        /// </summary>
+        [SysWeaver.Data.TableDataSortDesc]
+        public DateOnly? Released;
+
+        /// <summary>
         /// Comma separated feature tags, see <see cref="AiModelFeatures"/>, ex: "text,image,pdf,reasoning,tools".
         /// When pushed to the catalog a tag can be prefixed with a '-' to state that the model doesn't have that feature (ex: "-audio").
         /// </summary>
@@ -66,7 +73,7 @@ namespace SysWeaver.AI
         public long? OutputTokenLimit;
 
         /// <summary>
-        /// The cost in USD of a reference request (<see cref="AiReferenceCost"/>: 10,000 input, 100,000 cached input and 1,000 output tokens), if known
+        /// The cost in USD of a reference request (<see cref="AiReferenceCost"/>: 1,000,000 input, 10,000,000 cached input and 100,000 output tokens), if known
         /// </summary>
         [TableDataReferenceCost]
         public double? ReferenceCost;
@@ -166,6 +173,7 @@ namespace SysWeaver.AI
                 Id = m.Id,
                 Provider = m.Provider,
                 Name = m.Name,
+                Released = AiModelCatalog.GetReleased(m.Id),
                 Features = m.Features,
                 ReasoningEfforts = m.ReasoningEfforts,
                 InputTokenLimit = m.InputTokenLimit,

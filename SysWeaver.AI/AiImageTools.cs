@@ -244,8 +244,12 @@ namespace SysWeaver.AI
                 var mime = MimeTypeMap.TryGetExtensions(ext, out var xx) ? xx.FirstOrDefault() : null;
                 return new MemoryFile(fns, mime ?? MimeTypeMap.Data, data);
             }
+            var given = s;
             s = request.MakeRequestAbsolute(s);
             var rr = await request.Server.InternalRead(s, request.Session).ConfigureAwait(false);
+            //  (an url that lacks its "../", ex: "storage/..." as the user storage lists its files: from the server's root)
+            if ((rr == null) && !String.IsNullOrEmpty(own) && !given.Contains("://", StringComparison.Ordinal))
+                rr = await request.Server.InternalRead(String.Concat(own, given.TrimStart('.', '/')), request.Session).ConfigureAwait(false);
             if (rr == null)
                 throw new Exception("Don't know how to read the file " + s.ToQuoted());
             {

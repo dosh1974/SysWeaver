@@ -330,6 +330,16 @@ namespace SysWeaver.Chat
                 Service.PushMessage(new PushMessage(MessageName("Clear", providerChatId)), session, scope);
             }
 
+            public void MenusChanged(string providerChatId, HttpSession session, ChatScopes scope)
+            {
+                Service.PushMessage(new PushMessage(MessageName("Menus", providerChatId)), session, scope);
+            }
+
+            public void Notify(string providerChatId, string type, HttpSession session, ChatScopes scope)
+            {
+                Service.PushMessage(new PushMessage(MessageName(type, providerChatId)), session, scope);
+            }
+
             public void PostMessage(string providerChatId, ChatMessage message, HttpSession session, ChatScopes scope)
             {
                 ChatDataViews.Fill(Service.Manager, message);
@@ -702,6 +712,22 @@ namespace SysWeaver.Chat
             if (!await c.Provider.SetValue(pid, context, request.Id, key, request.Value).ConfigureAwait(false))
                 throw HttpResponseException.Refused("Can't set the value " + key.ToQuoted() + " in the chat " + request.ChatId.ToQuoted() + ": the chat refused it");
             return true;
+        }
+
+
+        /// <summary>
+        /// Get the current chat menus of the user (what Join answers as Menus), ex: after the push message "chat.menus" told that they changed
+        /// </summary>
+        /// <param name="chatId">The unique id of the chat session, as returned by the CreateNewChat method (or any static chat "channels" available)</param>
+        /// <param name="context">The context for the http request (ignore)</param>
+        /// <returns>The menu items, null for none</returns>
+        /// <exception cref="ArgumentException">Unknown chat id</exception>
+        [WebApi]
+        public Task<ChatMenuItem[]> GetMenus(String chatId, HttpServerRequest context)
+        {
+            if (!TryGetController(chatId, out var c, out var pid))
+                throw new ArgumentException("Unknown chat id!", nameof(chatId));
+            return c.Provider.GetMenus(pid, context);
         }
 
 

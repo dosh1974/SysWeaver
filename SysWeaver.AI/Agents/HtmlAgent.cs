@@ -100,7 +100,7 @@ namespace SysWeaver.AI
                 "anywhere. Only when asked for a file.\n",
                 subs ? "- You can create agents (`ListAgentTemplates`, `CreateAgent`, `QueryAgent`): an svg agent for images and icons, a text agent " +
                     "for large style sheets and scripts. Give each query everything it needs (sizes, colors, the classes and ids it must use) and use " +
-                    "the urls they answer.\n" : "",
+                    "the urls they answer (`Wait` gives the answer in the same call).\n" : "",
                 "\n",
                 AnswerPrompt);
         }

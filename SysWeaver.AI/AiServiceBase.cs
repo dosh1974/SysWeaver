@@ -44,16 +44,17 @@ namespace SysWeaver.AI
             Msg = msg;
             Manager = sm;
             PerfMon = new PerfMonitor(defaultName);
-            var m = p.DefaultChatModel;
-            if (String.IsNullOrEmpty(m))
-                m = defaultChatModel;
+            ConfiguredChatModel = String.IsNullOrWhiteSpace(p.DefaultChatModel) ? null : p.DefaultChatModel.Trim();
+            FallbackChatModel = defaultChatModel;
+            DefaultModelMinCost = p.DefaultModelMinCost;
+            DefaultModelMaxCost = p.DefaultModelMaxCost;
+            DefaultModelMaxMonths = p.DefaultModelMaxMonths;
             var n = p.ChatName;
             if (String.IsNullOrEmpty(n))
                 n = defaultName;
             QrCode = sm?.TryGet<IQrCodeService>();
             Name = n;
             SessionChatPrefix = n + ".ChatSession.";
-            DefaultChatModel = m;
             DefaultReasoning = p.DefaultReasoning;
             OptimizePrompt = p.OptimizePrompt;
             MaxAgentsPerChat = p.MaxAgentsPerChat;
@@ -63,7 +64,7 @@ namespace SysWeaver.AI
             FileStoreParams = p;
             FileStoreLimits = AiFileStoreLimits.From(p, null);
 
-            m = p.DefaultImageModel;
+            var m = p.DefaultImageModel;
             if (String.IsNullOrEmpty(m))
                 m = defaultImageModel;
             DefaultImageModel = m;
@@ -82,8 +83,8 @@ namespace SysWeaver.AI
 
             ModelFilter = new AiModelFilter(p.AllowedModels, p.BlockedModels, p.MaxReferenceCost, p.AllowUnknownCost);
             ImageModelFilter = new AiModelFilter(p.AllowedImageModels, p.BlockedImageModels);
-            if (!ModelFilter.IsAllowed(DefaultChatModel))
-                Msg?.AddMessage(MessageLevels.Warning, $"{Name}: The default chat model {DefaultChatModel.ToQuoted()} isn't allowed (MaxReferenceCost / AllowUnknownCost / AllowedModels / BlockedModels), a model must be given for every session");
+            if ((ConfiguredChatModel != null) && !ModelFilter.IsAllowed(ConfiguredChatModel))
+                Msg?.AddMessage(MessageLevels.Warning, $"{Name}: The default chat model {ConfiguredChatModel.ToQuoted()} isn't allowed (MaxReferenceCost / AllowUnknownCost / AllowedModels / BlockedModels), a model must be given for every session");
 
             Api = sm?.TryGet<ApiHttpServerModule>();
 
@@ -107,9 +108,10 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
-        /// The model used when not supplying a model in a session (can be configured)
+        /// The model used when not supplying a model in a session: the configured one (<see cref="AiServiceParams.DefaultChatModel"/>), else the latest one in a cost range
+        /// (it can change while the service runs, when a new model is found)
         /// </summary>
-        public String DefaultChatModel { get; }
+        public String DefaultChatModel => ConfiguredChatModel ?? SelectDefaultChatModel();
 
         /// <summary>
         /// The reasoning effort used when not supplying a reasoning effort in a session (can be configured)

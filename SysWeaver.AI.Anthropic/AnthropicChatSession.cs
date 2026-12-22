@@ -20,7 +20,7 @@ namespace SysWeaver.AI
     public sealed class AnthropicChatSession : AiChatSessionBase
     {
         internal AnthropicChatSession(bool isPrivate, IAnthropicClient c, AnthropicSessionParams p, bool promptCaching, IAiToolCache toolCache, String joinAuth, String clearAuth, PerfMonitor monitor, AsyncLock chatLock, IAiMemory memory, bool optimizePrompt)
-            : this(isPrivate, c, p, promptCaching, AnthropicModels.GetSettings(AnthropicModels.GetOptions(p.Model), p.Reasoning ?? AiReasoning.Low, p.MaxTokens ?? 32000), toolCache, joinAuth, clearAuth, monitor, chatLock, memory, optimizePrompt)
+            : this(isPrivate, c, p, promptCaching, AnthropicModels.GetSettings(AnthropicModels.GetOptions(p.Model), p.Reasoning ?? AiReasoning.Low, p.MaxTokens ?? DefaultMaxTokens), toolCache, joinAuth, clearAuth, monitor, chatLock, memory, optimizePrompt)
         {
         }
 
@@ -29,13 +29,48 @@ namespace SysWeaver.AI
         {
             Tracked = new AiConversationMessages<MessageParam>(this, DescribeMessage, LabelMessage, HideMessage);
             Settings = s;
+            MaxTokens = p.MaxTokens ?? DefaultMaxTokens;
             PromptCaching = promptCaching;
             Client = c;
         }
 
         readonly IAnthropicClient Client;
-        readonly AnthropicModels.Settings Settings;
+        /// <summary>
+        /// The highest number of output tokens of a response (thinking included) unless the session parameters have one
+        /// </summary>
+        const int DefaultMaxTokens = 32000;
+
+        readonly int MaxTokens;
+        AnthropicModels.Settings Settings;
         readonly bool PromptCaching;
+
+        /// <inheritdoc />
+        protected override void ApplyModel(String model, AiReasoning reasoning)
+        {
+            //  (thinking is signed for the model that made it)
+            if (model != Model)
+                AnthropicModels.StripThinking(ApiMessages, Tracked.Moved);
+            Settings = AnthropicModels.GetSettings(AnthropicModels.GetOptions(model), reasoning, MaxTokens);
+            SetModel(model, Settings.Temp, true, true);
+        }
+
+        /// <inheritdoc />
+        public override AiMessageUsageFlags GetMessageUsageFlags()
+        {
+            var res = AiMessageUsageFlags.None;
+            foreach (var m in ApiMessages)
+            {
+                res |= AiMessageUsageFlags.Text;
+                foreach (var b in AnthropicModels.GetBlocks(m))
+                {
+                    if (b.TryPickImage(out var _))
+                        res |= AiMessageUsageFlags.Image;
+                    else if (b.TryPickDocument(out var _))
+                        res |= AiMessageUsageFlags.Data;
+                }
+            }
+            return res;
+        }
 
         /// <summary>
         /// The conversation history (excluding the system prompt), sent on every request.
@@ -213,7 +248,7 @@ namespace SysWeaver.AI
             Func<String, String, Task> onUpdate,
             Func<String, String, String, String> saveFile,
             Func<Object, String> saveData,
-            Action<String> onTools,
+            Action<AiToolBatch> onTools,
             AiDebugMessage debug,
             String from,
             Func<String, long, long, Task> onUsage,

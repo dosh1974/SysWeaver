@@ -13,13 +13,18 @@
  * - `MessageList`    the scrolling list: stick to bottom, lazy loading of older messages, lookup by id.
  * - `Composer`       the input: textarea, send / mic buttons, history, draft, drag and drop, uploads, language, speech input.
  * - `ChatView`       one chat: Join, menus, server push messages, postMessage commands, speech output.
+ * - `AddActions(...)` registers the functions of server menu items (ChatMenuItem.Action), called by the scripts of a chat.
  * - `Add(...)`       creates a ChatView (legacy `Chat.addChat`), `Color(name)` (legacy `Chat.chatColor`), `Main()` (legacy `chatMain`).
  *
  * Server: `ChatService` api methods relative to the page (`apiBase` + Join, GetMessages, UserMessage, RemoveMessage, ClearAllMessages,
- * StopResponse (only when the chat joins with CanStop), SetValue, Translate, StoreFile, StoreLink, GetInputLanguages) and `../Api/UserStorage/DeleteStoredFile`; live updates are the
- * session messages `chat.post|replace|remove|clear.<provider>.<chatId lower cased>` (Sw.Session). Uploads use the FileUploader
+ * StopResponse (only when the chat joins with CanStop), SetValue, GetMenus, Translate, StoreFile, StoreLink, GetInputLanguages) and `../Api/UserStorage/DeleteStoredFile`; live updates are the
+ * session messages `chat.post|replace|remove|clear|menus.<provider>.<chatId lower cased>` (Sw.Session). Uploads use the FileUploader
  * library `common/fileUploader.js` (`Sw.Upload`, or the legacy global `fileUploader` of an older copy; loaded on demand when the
  * chat has an `UploadRepo`).
+ *
+ * Scripts of a chat: the Join response can name JavaScript files (`Scripts`, chat page relative urls of this site) that extend the client for
+ * that kind of chat. They are loaded once, before the chat is built, and register functions with `Sw.Chat.AddActions({ name(view, item, messageId) })`:
+ * a server menu item with that `Action` calls the function instead of the SetValue api (ex: `ai/ai_chat.js`, the model dialog of AI chats).
  *
  * Frame contract: commands from the parent window `{Type: "chat.scrolltop" | "chat.scrollbottom" | "chat.showall" | "chat.hideall" |
  * "chat.clear"}`, and from a hosting window of the same origin `{Type: "chat.compose", Text, Files, Send}` (writes a message: the text
@@ -45,6 +50,34 @@
 
     /** @type {string} The url of this script (base for loading speech.js on demand). */
     const ScriptUrl = (document.currentScript && document.currentScript.src) || (Sw.Url ? Sw.Url.Root + "chat/chat.js" : "chat.js");
+
+    /** @type {Map<string, function(ChatView, object, number): *>} The functions of server menu items by name (ChatMenuItem.Action). */
+    const actions = new Map();
+
+    /**
+     * Register functions that server menu items call (ChatMenuItem.Action), for the scripts of a chat (ChatJoinResponse.Scripts).
+     * @param {Object<string, function(ChatView, object, number): *>} functions The functions by name, each gets the chat, the server menu item
+     * and the message id (0 = the chat menu). A name that is already registered is replaced.
+     */
+    C.AddActions = functions => {
+        for (const [name, fn] of Object.entries(functions))
+            actions.set(name, fn);
+    };
+
+    /** @type {{Path: string, Fn: function(ChatView): *}[]} What the scripts of chats do when a chat that uses them is built (OnChat). */
+    const chatHooks = [];
+
+    /**
+     * Run a function for every chat that uses the calling script (ChatJoinResponse.Scripts), once the chat is built: to add to it (ex:
+     * `view.Composer.SetNote(text)`) or to follow it (`view.On(type, fn)`). Call it while the script loads.
+     * @param {function(ChatView): *} fn The function, gets the chat.
+     */
+    C.OnChat = fn => {
+        const script = document.currentScript;
+        if (!script || !script.src)
+            throw new Error("Sw.Chat.OnChat must be called while a script of a chat loads");
+        chatHooks.push({ Path: new URL(script.src).pathname, Fn: fn });
+    };
 
     /** Message flags (C# ChatMessageFlags). */
     const Flags = Object.freeze({
@@ -861,6 +894,208 @@
         }
     }
 
+    // ------------------------------------------------------------------ tool icons and text infos
+
+    /** The longest value in a tool tip with rows (the dialog shows all of it). */
+    const maxTipValue = 200;
+
+    /**
+     * The text of a tool tip with rows, one line per row (a long value is cut).
+     * @param {{Key: string, Value: string}[]} rows The rows.
+     * @returns {string} The text.
+     */
+    const rowsTip = rows => rows.map(row => {
+        const value = row.Value.replace(/\s+/g, " ");
+        return row.Key + ": " + (value.length > maxTipValue ? value.substring(0, maxTipValue).trimEnd() + "…" : value);
+    }).join("\n");
+
+    /**
+     * Show some elements with information in a dialog with a Close button.
+     * @param {string} title The title.
+     * @param {HTMLElement[]} content The elements.
+     * @returns {Promise<void>} Resolves when it is closed.
+     */
+    async function showInfoDialog(title, content) {
+        Sw.Hint.Hide();
+        await Sw.Dialog.Show({
+            Title: title,
+            Id: "chat.tool",
+            Content: el("div", null, content),
+            Buttons: [{ Text: _TF("Close", "The text of the button that closes a message dialog"), Kind: "primary", Value: null }],
+        });
+    }
+
+    /**
+     * A bold text of a markdown message with more information (ChatMessage.TextInfos), ex: the name of a tool in the list of the command
+     * "/tools": the tool tip shows the information, a click shows it in a dialog.
+     */
+    class TextInfo {
+        /**
+         * @param {HTMLElement} bold The element of the bold text, its content is moved into a button.
+         * @param {object} info The ChatTextInfo { Text, Title, Rows: [{ Name, Value, Time }] }.
+         */
+        constructor(bold, info) {
+            const t = this;
+            t.Info = info;
+            t.Rows = (info.Rows || []).map(row => ({ Key: row.Name, Value: (row.Time ? Sw.Format.TimeStamp(row.Time)[1] : row.Value) || "-" }));
+            t.E = el("button.chat-tool.chat-text-info", { type: "button", title: rowsTip(t.Rows), attrs: { "aria-haspopup": "dialog" } }, ...bold.childNodes);
+            bold.append(t.E);
+            t.E.addEventListener("click", ev => {
+                ev.stopPropagation();
+                t.ShowDialog();
+            });
+            Sw.Hint.Attach(t.E);
+        }
+
+        /**
+         * Show the information in a dialog, the text can be selected.
+         * @returns {Promise<void>} Resolves when it is closed.
+         */
+        ShowDialog() {
+            const rows = this.Rows.map(row => el("div", null, el("b", { text: row.Key + ": " }), el("span", { text: row.Value })));
+            return showInfoDialog(this.Info.Title || this.Info.Text, [el("div.sw-dialog-text", null, rows)]);
+        }
+
+        /**
+         * Find the texts in a rendered message (both are in text order; a text that isn't found stays as it is) and make them buttons. They
+         * are one tab stop, the up and down keys move between them.
+         * @param {HTMLElement} body The rendered markdown.
+         * @param {object[]} infos The ChatTextInfos.
+         */
+        static Attach(body, infos) {
+            const buttons = [];
+            const bolds = Array.from(body.querySelectorAll("strong"));
+            let next = 0;
+            for (const info of infos) {
+                const index = bolds.findIndex((e, i) => i >= next && e.textContent === info.Text);
+                if (index < 0)
+                    continue;
+                next = index + 1;
+                buttons.push(new TextInfo(bolds[index], info).E);
+            }
+            buttons.forEach((button, i) => {
+                button.tabIndex = i ? -1 : 0;
+                button.addEventListener("keydown", ev => {
+                    const step = ev.key === "ArrowDown" ? 1 : ev.key === "ArrowUp" ? -1 : 0;
+                    const other = step && !ev.ctrlKey && !ev.altKey && !ev.shiftKey && !ev.metaKey ? buttons[i + step] : null;
+                    if (!other)
+                        return;
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    other.focus();
+                });
+                button.addEventListener("focus", () => buttons.forEach(x => {
+                    x.tabIndex = x === button ? 0 : -1;
+                }));
+            });
+        }
+    }
+
+    /**
+     * The icon of some AI tools that run, in the text of a message that is still being produced (ChatMessage.ToolIcons): the tool tip shows
+     * the calls (name, start time, duration, description), a click shows them in a dialog.
+     */
+    class ToolIcon {
+        /**
+         * @param {string} text The icon as written in the message, ex: "🧰x2".
+         * @param {object} icon The ChatToolIcon { Pos, Length, Calls: [{ Name, Description, Start, Duration }] }.
+         */
+        constructor(text, icon) {
+            const t = this;
+            /** @type {HTMLElement[]} The duration texts of the open dialog (one per call), updated while the tools run. */
+            t.DurationsE = [];
+            t.E = el("button.chat-tool", { type: "button", text, attrs: { "aria-haspopup": "dialog" } });
+            t.E.addEventListener("click", ev => {
+                ev.stopPropagation();
+                t.ShowDialog();
+            });
+            Sw.Hint.Attach(t.E);
+            t.Update(icon);
+        }
+
+        /**
+         * The rows of a call.
+         * @param {object} call The ChatToolInfo.
+         * @returns {{Key: string, Value: string, IsDuration: boolean}[]} The rows.
+         */
+        static Rows(call) {
+            const running = !(call.Duration >= 0);
+            return [
+                { Key: _TF("Tool name", "Row name in the information about a tool that an AI uses: the name of the tool"), Value: call.Name || "-" },
+                { Key: _TF("Start time", "Row name in the information about a tool that an AI uses: when the tool was started"), Value: call.Start ? Sw.Format.TimeStamp(call.Start)[1] : "-" },
+                { Key: _TF("Duration", "Row name in the information about a tool that an AI uses: how long the tool ran"), Value: running ? "-" : Sw.Format.DurationMs(call.Duration), IsDuration: true },
+                { Key: _TF("Description", "Row name in the information about a tool that an AI uses: what the tool does"), Value: call.Description || "-" },
+            ];
+        }
+
+        /**
+         * Show new information about the calls (they started or ended): the tool tip, and the durations of an open dialog.
+         * @param {object} icon The ChatToolIcon.
+         */
+        Update(icon) {
+            const t = this;
+            t.Calls = icon.Calls || [];
+            const tip = t.Calls.map(call => rowsTip(ToolIcon.Rows(call))).join("\n\n");
+            if (t.E.title !== tip)
+                t.E.title = tip;
+            //  (only the text that changed: a selection in the dialog stays)
+            t.DurationsE.forEach((e, i) => {
+                const row = t.Calls[i] && ToolIcon.Rows(t.Calls[i]).find(x => x.IsDuration);
+                if (row && e.textContent !== row.Value)
+                    e.textContent = row.Value;
+            });
+        }
+
+        /**
+         * Show the calls in a dialog, the text can be selected.
+         * @returns {Promise<void>} Resolves when it is closed.
+         */
+        async ShowDialog() {
+            const t = this;
+            const durations = [];
+            const calls = t.Calls.map((call, i) => el("div.sw-dialog-text", { style: { marginTop: i ? "1em" : "0" } }, ToolIcon.Rows(call).map(row => {
+                const value = el("span", { text: row.Value });
+                if (row.IsDuration)
+                    durations.push(value);
+                return el("div", null, el("b", { text: row.Key + ": " }), value);
+            })));
+            t.DurationsE = durations;
+            await showInfoDialog(calls.length > 1 ? _TF("Tool calls", "Title of a dialog with information about some tools that an AI uses") : _TF("Tool call", "Title of a dialog with information about a tool that an AI uses"), calls);
+            if (t.DurationsE === durations)
+                t.DurationsE = [];
+        }
+
+        /**
+         * Render a plain text with tool icons.
+         * @param {HTMLElement} body The element that gets the text.
+         * @param {string} text The text.
+         * @param {object[]} icons The ChatToolIcons in text order.
+         * @returns {ToolIcon[]} The icons.
+         */
+        static Render(body, text, icons) {
+            const parts = [];
+            let pos = 0;
+            const addText = end => {
+                if (end > pos) {
+                    const e = el("span");
+                    e.innerText = text.substring(pos, end);
+                    parts.push(e);
+                }
+            };
+            const res = icons.map(icon => {
+                const start = icon.Pos || 0;
+                addText(start);
+                pos = start + icon.Length;
+                const toolIcon = new ToolIcon(text.substring(start, pos), icon);
+                parts.push(toolIcon.E);
+                return toolIcon;
+            });
+            addText(text.length);
+            body.replaceChildren(...parts);
+            return res;
+        }
+    }
+
     // ------------------------------------------------------------------ message row
 
     /** One message row (also the draft preview row): header (flag, name, time, sender image / menu button), content, attachments. */
@@ -891,6 +1126,8 @@
             t.Seq = 0;
             /** @type {?string|undefined} The rendered text (to skip unchanged updates). */
             t.CurText = undefined;
+            /** @type {ToolIcon[]} The tool icons in the shown text. */
+            t.ToolIcons = [];
             /** @type {?number|undefined} The rendered format. */
             t.CurFormat = undefined;
             /** @type {?string|undefined} The rendered attachments. */
@@ -1083,13 +1320,22 @@
          * @param {?string} text The text.
          * @param {number} format The format (Formats).
          * @param {boolean} isWorking The message is still being produced (row class chat-working).
+         * @param {?object[]} [toolIcons] The tool icons in the text (ChatMessage.ToolIcons, plain text only).
+         * @param {?object[]} [textInfos] More information about bold texts (ChatMessage.TextInfos, markdown only).
          * @returns {Promise<void>}
          */
-        async UpdateBody(text, format, isWorking) {
+        async UpdateBody(text, format, isWorking, toolIcons, textInfos) {
             const t = this;
             t.E.classList.toggle("chat-working", !!isWorking);
-            if (t.CurText === text && t.CurFormat === format)
+            if (t.CurText === text && t.CurFormat === format) {
+                //  The same icons: their tools started or ended
+                if (toolIcons)
+                    t.ToolIcons.forEach((x, i) => toolIcons[i] && x.Update(toolIcons[i]));
                 return;
+            }
+            //  The text grew: a dialog of an icon stays open and up to date (the new icon gets it)
+            const oldIcons = t.ToolIcons;
+            t.ToolIcons = [];
             t.CurText = text;
             t.CurFormat = format;
             const seq = ++t.Seq;
@@ -1108,6 +1354,8 @@
                             return;
                         body.title = _TF("Message is markdown", "A tool tip for a chat message that is written using Markdown (MD)");
                         body.innerHTML = html;
+                        if (textInfos)
+                            TextInfo.Attach(body, textInfos);
                         break;
                     }
                     case Formats.Html:
@@ -1120,7 +1368,17 @@
                         break;
                     default:
                         body.title = _TF("Message is plain text", "A tool tip for a chat message that is written using plain text");
-                        body.innerText = text;
+                        if (toolIcons && toolIcons.length) {
+                            t.ToolIcons = ToolIcon.Render(body, text, toolIcons);
+                            t.ToolIcons.forEach((x, i) => {
+                                if (oldIcons[i]) {
+                                    x.DurationsE = oldIcons[i].DurationsE;
+                                    x.Update(toolIcons[i]);
+                                }
+                            });
+                        }
+                        else
+                            body.innerText = text;
                         break;
                 }
             }
@@ -1163,7 +1421,7 @@
                 this.E.classList.toggle("chat-working", (m.Flags & Flags.IsWorking) !== 0);
                 return;
             }
-            await this.UpdateBody(m.Text, m.Format, (m.Flags & Flags.IsWorking) !== 0);
+            await this.UpdateBody(m.Text, m.Format, (m.Flags & Flags.IsWorking) !== 0, m.ToolIcons, m.TextInfos);
             //  A streamed answer is done: the list (role log, aria-relevant additions) only announced the row when it was added (often
             //  still empty), so read the finished text once (the start of a long answer)
             if (wasWorking && (m.Flags & Flags.IsWorking) === 0 && !this.IsPreview && Sw.Page && Sw.Page.Announce) {
@@ -1231,7 +1489,7 @@
             try {
                 if (t.IsTranslated) {
                     t.IsTranslated = false;
-                    await t.UpdateBody(m.Text, m.Format, working);
+                    await t.UpdateBody(m.Text, m.Format, working, m.ToolIcons, m.TextInfos);
                 }
                 else {
                     if (!t.Translated) {
@@ -1599,7 +1857,8 @@
             t.StopRecognition = null;
 
             /** The input element. */
-            t.E = el("div.chat-input");
+            //  (data-sw-toastavoid: toasts stay above the text box and its buttons)
+            t.E = el("div.chat-input", { attrs: { "data-sw-toastavoid": "" } });
             /** The textarea. */
             t.Write = el("textarea.chat-write", { maxLength: data.MaxTextLength || 4096, attrs: { "aria-label": _TF("Message", "Accessible name of the text box where a chat message is written"), "aria-keyshortcuts": "Alt+Enter" } });
             /** The send button. */
@@ -1670,7 +1929,10 @@
              * A row below the text box when the input is narrow (.chat-pad-row, Composer.WatchSize).
              */
             t.Pad = el("div.chat-input-pad", null, ...[t.Attach && t.Attach.E, t.Flag, t.Mic && t.Mic.E, t.Send.E, t.Stop && t.Stop.E].filter(x => x));
-            t.E.append(el("div.chat-write-box", null, t.Write), t.Pad);
+            /** A small dimmed text behind the text, in the lower right corner of the text box (SetNote). */
+            t.NoteE = el("div.chat-note");
+            t.NoteE.hidden = true;
+            t.E.append(el("div.chat-write-box", null, t.NoteE, t.Write), t.Pad);
             t.UpdateFlag();
             /** True while the stop button is enabled (UpdateStop). */
             t.StopEnabled = null;
@@ -1755,6 +2017,16 @@
             if (typeof ResizeObserver === "function")
                 new ResizeObserver(update).observe(c);
             update();
+        }
+
+        /**
+         * Show a small dimmed text in the lower right corner of the text box, behind the text that the user writes (one line, not in a very low
+         * chat). It must not be needed to use the chat: it is easily covered by the text.
+         * @param {?string} text The text, null or empty for none.
+         */
+        SetNote(text) {
+            this.NoteE.textContent = text || "";
+            this.NoteE.hidden = !text;
         }
 
         /**
@@ -1863,6 +2135,7 @@
          */
         UpdateStop() {
             const t = this;
+            t.View.UpdateAnswering();
             const stop = t.Stop;
             if (!stop)
                 return;
@@ -1925,6 +2198,7 @@
             }
             if (t.Sending === job)
                 t.Sending = null;
+            t.View.UpdateAnswering();
             t.Send.SetWorking(false);
             w.placeholder = job.Placeholder;
             t.Changed();
@@ -2036,6 +2310,7 @@
                 return;
             const job = { Text: text, Data: d, Placeholder: w.placeholder, NoFocus: !!noFocus, Done: false };
             t.Sending = job;
+            view.UpdateAnswering();
             t.Send.SetWorking(true);
             t.History.push(text);
             if (t.History.length > 100)
@@ -2525,6 +2800,12 @@
             t.Composer = null;
             /** @type {Array<function():void>} Removers of the push / frame handlers. */
             t.Offs = [];
+            /** @type {Set<function(string, string, number): *>} Called when the user has set a server value with a menu item (OnValue). */
+            t.ValueFns = new Set();
+            /** @type {Set<function(boolean): *>} Called when an AI answer starts or ends (OnAnswering). */
+            t.AnsweringFns = new Set();
+            /** The state that the OnAnswering functions know. */
+            t.Answering = false;
         }
 
         /**
@@ -2654,6 +2935,98 @@
         }
 
         /**
+         * Load the scripts of this kind of chat (ChatJoinResponse.Scripts), in order. A script that fails to load is reported in the console:
+         * the menu items that need it are not shown.
+         * @returns {Promise<void>}
+         */
+        async LoadScripts() {
+            for (const script of this.Data.Scripts || []) {
+                //  (relative to the chat page, wherever the chat is hosted)
+                const r = await Sw.Net.IncludeJs(null, new URL(script, Sw.Url.Root + "chat/").href, true);
+                if (r.error)
+                    console.warn("Chat: failed to load the script \"" + script + "\": " + r.error);
+            }
+        }
+
+        /** Run what the scripts of this kind of chat do with a chat (Sw.Chat.OnChat), a failure is reported in the console. */
+        RunHooks() {
+            const paths = new Set((this.Data.Scripts || []).map(script => new URL(script, Sw.Url.Root + "chat/").pathname));
+            for (const hook of chatHooks)
+                if (paths.has(hook.Path))
+                    Promise.resolve().then(() => hook.Fn(this)).catch(e => console.warn("Chat: a script of the chat failed: " + e.message));
+        }
+
+        /**
+         * Subscribe a push message of this chat, until the chat is disposed.
+         * @param {string} type The message type, ex: "clear", or one of the provider's own (C# IChatController.Notify).
+         * @param {function(object):*} fn The handler.
+         */
+        On(type, fn) {
+            const name = "chat." + type + "." + this.ChatId.toLowerCase();
+            Sw.Session.Subscribe(name, fn);
+            this.Offs.push(() => Sw.Session.Unsubscribe(name, fn));
+        }
+
+        /** @returns {boolean} True while an AI answer is pending: a message is being sent or an answer is written. */
+        IsAnswering() {
+            return !!(this.Composer && this.Composer.Sending) || (!!this.List && this.List.HasRunningAnswer());
+        }
+
+        /**
+         * Call a function when an answer starts or ends (IsAnswering changed).
+         * @param {function(boolean): *} fn The function, gets the new state.
+         * @returns {function(): void} Stops the calls.
+         */
+        OnAnswering(fn) {
+            this.AnsweringFns.add(fn);
+            return () => this.AnsweringFns.delete(fn);
+        }
+
+        /**
+         * Call a function when the user has set a server value of the chat with a menu item (ChatMenuItem without an Action).
+         * @param {function(string, string, number): *} fn The function, gets the key (ChatMenuItem.Id), the value and the message id (0 = the chat).
+         * @returns {function(): void} Stops the calls.
+         */
+        OnValue(fn) {
+            this.ValueFns.add(fn);
+            return () => this.ValueFns.delete(fn);
+        }
+
+        /**
+         * Set a server value (SetValue api) and tell the OnValue functions; a failure shows a fail toast.
+         * @param {string} key The key.
+         * @param {string} value The value.
+         * @param {number} messageId The message id, 0 = the chat.
+         * @param {string} failText The fail text.
+         * @returns {Promise<void>} Resolves when it's done.
+         */
+        async SetValue(key, value, messageId, failText) {
+            if (await call(this.Api("SetValue"), { ChatId: this.ChatId, Key: key, Value: value, Id: messageId }, failText))
+                for (const fn of this.ValueFns)
+                    fn(key, value, messageId);
+        }
+
+        /** Tell the OnAnswering functions if the state changed (the messages or the sent message changed). */
+        UpdateAnswering() {
+            const answering = this.IsAnswering();
+            if (this.Answering === answering)
+                return;
+            this.Answering = answering;
+            for (const fn of [...this.AnsweringFns])
+                fn(answering);
+        }
+
+        /** @returns {string} Why something can't be changed while an answer is pending. */
+        get AnsweringText() {
+            return _TF("The AI is answering: wait until it's done, or stop it", "Tool tip of a menu item or button of an AI chat that is disabled while the AI writes an answer");
+        }
+
+        /** Get the server's chat menus again (they changed), the next time the menu opens it shows them. */
+        async UpdateMenus() {
+            this.Data.Menus = await Sw.Net.Send(this.Api("GetMenus"), this.ChatId);
+        }
+
+        /**
          * Build the chat: Join, optional dependencies, list, composer, menu, push messages, frame commands.
          * @returns {Promise<HTMLElement>} The message list element.
          */
@@ -2693,7 +3066,7 @@
             t.Voices = new Map((data.Voices || []).map(v => [v.Name ?? null, v]));
 
             //  Optional dependencies
-            const deps = [];
+            const deps = [t.LoadScripts()];
             if (t.CanTranslate)
                 deps.push(t.GetLanguages().catch(e => console.warn("Chat: failed to load languages: " + e.message)));
             if (data.UploadRepo && t.CanPost)
@@ -2744,6 +3117,7 @@
                 if (t.CanOpenMic && data.SpeechName && t.Settings.Bool("Listen", t.ListenDefault, true))
                     t.Composer.StartListening();
             }
+            t.RunHooks();
             t.List.StickForAwhile(true);
             if (t.Composer)
                 t.Composer.Ready(t.Options.AutoFocus !== false);
@@ -2845,20 +3219,10 @@
                 this.SetListHeight(f * this.Container.offsetHeight);
         }
 
-        /** Subscribe to the server push messages of this chat (post, replace, remove, clear). */
+        /** Subscribe to the server push messages of this chat (post, replace, remove, clear, menus). */
         InitPush() {
             const t = this;
-            const id = t.ChatId.toLowerCase();
-            /**
-             * Subscribe one message type.
-             * @param {string} type The operation.
-             * @param {function(object):*} fn The handler.
-             */
-            const on = (type, fn) => {
-                const name = "chat." + type + "." + id;
-                Sw.Session.Subscribe(name, fn);
-                t.Offs.push(() => Sw.Session.Unsubscribe(name, fn));
-            };
+            const on = (type, fn) => t.On(type, fn);
             on("post", async m => {
                 const c = m.Chat;
                 if (!c || t.List.Get(c.Id))
@@ -2878,6 +3242,7 @@
             });
             on("remove", m => t.List.Remove(m.Value));
             on("clear", () => t.List.Clear());
+            on("menus", () => t.UpdateMenus().catch(e => console.warn("Chat: failed to update the menus: " + e.message)));
         }
 
         /**
@@ -2975,25 +3340,31 @@
         }
 
         /**
-         * Convert server menu items (ChatMenuItem {Id, Name, Desc, Icon, Value, Checked, Radio, Children}) to menu items; a leaf sends
-         * `SetValue {ChatId, Key: Id, Value, Id: messageId}`. Checked (true / false) makes a check box item (with Radio a radio item).
+         * Convert server menu items (ChatMenuItem {Id, Name, Desc, Icon, Value, Action, Checked, Radio, WhenIdle, Children}) to menu items; a leaf sends
+         * `SetValue {ChatId, Key: Id, Value, Id: messageId}`, or calls its Action (AddActions; without the function it is left out). Checked (true / false) makes a check box item (with Radio a radio item).
+         * WhenIdle items are disabled while an AI answer is pending.
          * @param {?object[]} list The server items.
          * @param {number} [messageId=0] The message id (0 = the chat menu).
          * @returns {object[]} The menu items.
          */
         ServerItems(list, messageId) {
             const t = this;
-            return (list || []).map(mi => {
+            return (list || []).filter(mi => !mi.Action || actions.has(mi.Action)).map(mi => {
                 const sub = mi.Children && mi.Children.length;
+                const wait = !!mi.WhenIdle && t.IsAnswering();
+                const run = mi.Action
+                    ? () => actions.get(mi.Action)(t, mi, messageId || 0)
+                    : () => t.SetValue(mi.Id, mi.Value, messageId || 0,
+                        _T("Failed to set chat value \"{0}\".", mi.Id, "An error message shown when a user tries to set a server side value but the server returns a failure.{0} is replaced by the value key name."));
                 return {
                     Text: mi.Name,
                     Icon: mi.Icon || undefined,
-                    Title: mi.Desc,
+                    Title: wait ? t.AnsweringText : mi.Desc,
+                    Disabled: wait,
                     Checked: (mi.Checked === true || mi.Checked === false) ? mi.Checked : undefined,
                     Radio: !!mi.Radio,
                     Items: sub ? t.ServerItems(mi.Children, messageId) : undefined,
-                    OnClick: sub ? undefined : () => call(t.Api("SetValue"), { ChatId: t.ChatId, Key: mi.Id, Value: mi.Value, Id: messageId || 0 },
-                        _T("Failed to set chat value \"{0}\".", mi.Id, "An error message shown when a user tries to set a server side value but the server returns a failure.{0} is replaced by the value key name.")),
+                    OnClick: sub ? undefined : run,
                 };
             });
         }

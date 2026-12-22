@@ -33,11 +33,8 @@ namespace SysWeaver.AI
             : base(isPrivate, p.Model, o.Temp, o.System, o.PTools, toolCache, joinAuth, clearAuth, monitor, chatLock, memory, OpenAiService.ServiceName + ".svg", optimizePrompt) 
         {
             Tracked = new AiConversationMessages<ResponseItem>(this, DescribeItem, LabelItem, HideItem);
-            CanReason = o.CanReason;
-            if (CanReason)
-                ReasonigLevel = OpenAiModels.ResponseReasoningLevels[(int)o.GetReasoning(p.Reasoning ?? AiReasoning.Low)];
-            if (o.HaveTiers)
-                Tier = OpenAiModels.ResponseTiers[(int)(p.Tier ?? OpenAiServiceTier.Auto)];
+            WantedTier = p.Tier ?? OpenAiServiceTier.Auto;
+            UseOptions(o, p.Reasoning ?? AiReasoning.Low);
             if (p.ExtendedPromptCache == true)
                 CacheRetention = ResponsePromptCacheRetentionPolicy.Max24Hours;
             Client = c;
@@ -57,9 +54,77 @@ namespace SysWeaver.AI
         #region Options
 
         readonly ResponsesClient Client;
-        readonly bool CanReason;
-        readonly ResponseReasoningEffortLevel? ReasonigLevel;
-        readonly ResponseServiceTier? Tier;
+        bool CanReason;
+        ResponseReasoningEffortLevel? ReasonigLevel;
+        ResponseServiceTier? Tier;
+
+        /// <summary>
+        /// The tier of the requests to the models that have tiers
+        /// </summary>
+        readonly OpenAiServiceTier WantedTier;
+
+        /// <summary>
+        /// Make the options that depend on the model
+        /// </summary>
+        void UseOptions(OpenAiModels.Opt o, AiReasoning reasoning)
+        {
+            CanReason = o.CanReason;
+            //  (default, not null: null is converted to a level by the string conversion of the type)
+            ReasonigLevel = o.CanReason ? OpenAiModels.ResponseReasoningLevels[(int)o.GetReasoning(reasoning)] : default(ResponseReasoningEffortLevel?);
+            Tier = o.HaveTiers ? OpenAiModels.ResponseTiers[(int)WantedTier] : default(ResponseServiceTier?);
+        }
+
+        /// <inheritdoc />
+        protected override void ApplyModel(String model, AiReasoning reasoning)
+        {
+            var o = OpenAiModels.GetOptions(model);
+            if (model != Model)
+                StripReasoning();
+            UseOptions(o, reasoning);
+            SetModel(model, o.Temp, o.System, o.PTools);
+        }
+
+        /// <summary>
+        /// Remove the reasoning items from the conversation (they are encrypted for the model that made them). The API refuses an answer or a call that is
+        /// sent without the reasoning it was made with, recognized by its id: they are replaced by copies without an id.
+        /// </summary>
+        void StripReasoning()
+        {
+            var messages = ApiMessages;
+            messages.RemoveAll(x => x is ReasoningResponseItem);
+            for (int i = 0; i < messages.Count; ++i)
+            {
+                var x = messages[i];
+                ResponseItem n = x switch
+                {
+                    MessageResponseItem m when m.Role == MessageRole.Assistant => ResponseItem.CreateAssistantMessageItem(TextOf(m)),
+                    FunctionCallResponseItem f => ResponseItem.CreateFunctionCallItem(f.CallId, f.FunctionName, f.FunctionArguments),
+                    _ => x,
+                };
+                Tracked.Moved(x, n);
+                messages[i] = n;
+            }
+        }
+
+        /// <inheritdoc />
+        public override AiMessageUsageFlags GetMessageUsageFlags()
+        {
+            var res = AiMessageUsageFlags.None;
+            foreach (var x in ApiMessages)
+            {
+                res |= AiMessageUsageFlags.Text;
+                if (x is not MessageResponseItem m)
+                    continue;
+                foreach (var p in m.Content)
+                {
+                    if (p.Kind == ResponseContentPartKind.InputImage)
+                        res |= AiMessageUsageFlags.Image;
+                    else if (p.Kind == ResponseContentPartKind.InputFile)
+                        res |= AiMessageUsageFlags.Data;
+                }
+            }
+            return res;
+        }
 
         volatile ResponseTool[] ApiTools;
 
@@ -202,7 +267,7 @@ namespace SysWeaver.AI
 
         #endregion//Conversation messages
 
-        async Task AiCalls(IReadOnlyList<FunctionCallResponseItem> tcs, HttpServerRequest request, AiDebugMessage debugMsg, Action<String> onToolCalls, List<ResponseItem> messages, CancellationToken cancel)
+        async Task AiCalls(IReadOnlyList<FunctionCallResponseItem> tcs, HttpServerRequest request, AiDebugMessage debugMsg, Action<AiToolBatch> onToolCalls, List<ResponseItem> messages, CancellationToken cancel)
         {
             var tcl = tcs.Count;
             if (tcl <= 0)
@@ -431,7 +496,7 @@ namespace SysWeaver.AI
             Func<String, String, Task> onUpdate,
             Func<String, String, String, String> saveFile,
             Func<Object, String> saveData,
-            Action<String> onTools,
+            Action<AiToolBatch> onTools,
             AiDebugMessage debug,
             String from,
             Func<String, long, long, Task> onUsage,

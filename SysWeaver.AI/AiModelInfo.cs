@@ -53,6 +53,16 @@ namespace SysWeaver.AI
         /// </summary>
         public long? OutputTokenLimit;
 
+        /// <summary>
+        /// The day the model was released (if known)
+        /// </summary>
+        public DateOnly? Released;
+
+        /// <summary>
+        /// The day the model was first seen, only set for a model whose release day wasn't known when it was added to the catalog
+        /// </summary>
+        public DateOnly? FirstSeen;
+
         #region Costs (USD per 1M tokens)
 
         /// <summary>

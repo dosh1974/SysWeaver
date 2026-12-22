@@ -31,6 +31,8 @@
 		<Exec Command="..\_tools\compress\Compress.exe -Methods br .\srcWeb\ai\icons\.opt\* .\web\ai\icons" />
 		<Exec Command="..\_tools\compress\Compress.exe -Methods br .\srcWeb\ai\icons\no_opt\* .\web\ai\icons" />
 		<Exec Command="..\_tools\compress\Compress.exe -Methods br .\srcWeb\ai\cards\* .\web\ai\cards" />
+		<Exec Command="..\_tools\compress\Compress.exe -Methods br .\srcWeb\ai\*.js .\web\ai" />
+		<Exec Command="..\_tools\compress\Compress.exe -Methods br .\srcWeb\ai\*.html .\web\ai" />
 		<!-- The compiled AI model catalog (AiModelCatalog reads SysWeaver.AI.data.AiModels.json.br) -->
 		<Exec Command="..\_tools\compress\Compress.exe -Methods br .\srcData\* .\data" />
 		<ItemGroup>

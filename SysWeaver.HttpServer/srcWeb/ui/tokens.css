@@ -15,7 +15,7 @@
  * Design v2 roles (everything computed from the 4 colors with color-mix; see ui/README.md "Theming" for the full list):
  *  - Surfaces (tonal layering, no shadows on permanent chrome): --sw-canvas (page, top bar), --sw-nav (sidebar), --sw-surface (cards,
  *    tables, forms, buttons, inputs), --sw-surface-sunken (table head, wells, code, tracks), --sw-surface-raised (menus, dialogs,
- *    tooltips), --sw-surface-strong (a visible neutral fill: neutral badges, pressed), --sw-surface-inverse / --sw-on-inverse (toasts).
+ *    tooltips), --sw-surface-strong (a visible neutral fill: neutral badges, pressed), --sw-surface-inverse / --sw-on-inverse (inverted surfaces).
  *  - Lines: --sw-border (every hairline), --sw-border-strong (button borders, hover), --sw-border-input (inputs, >= 3:1).
  *  - Text: --sw-text, --sw-text-2 (secondary, >= 4.5:1), --sw-text-3 (icons, placeholders, axis; >= 3:1, never essential text),
  *    --sw-text-accent (links, current item), --sw-on-accent (text on accent fills), --sw-on-danger.

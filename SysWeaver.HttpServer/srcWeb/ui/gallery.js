@@ -102,7 +102,7 @@
                 '    Buttons: [{ Text: "Later", Value: 1 }, { Text: "Now", Kind: "primary", Value: 2 }] });',
         },
         overlays: {
-            Api: ["Sw.Toast", "Sw.Info", "Sw.Fail", "Sw.Loader", "Sw.ServerBlock", "Sw.FullScreen"], Doc: "#toasts",
+            Api: ["Sw.Toast", "Sw.Info", "Sw.Warn", "Sw.Fail", "Sw.Loader", "Sw.ServerBlock", "Sw.FullScreen"], Doc: "#toasts",
             Code: 'Sw.Info("Saved 3 files");\n' +
                 'Sw.Fail("Failed to save");\n' +
                 'Sw.Toast("Disk almost full", { Kind: "warning" });\n' +
@@ -716,7 +716,7 @@
         return section("overlays", "Toasts and overlays",
             row("Toasts", tag(new Sw.Button({ Text: "Info", OnClick: () => Sw.Info("Saved 3 files (click to copy)") }), "toast-info"),
                 tag(new Sw.Button({ Text: "Fail", Kind: "danger", OnClick: () => Sw.Fail("Failed to save: the server said no") }), "toast-fail"),
-                new Sw.Button({ Text: "Success", OnClick: () => Sw.Toast("All good", { Kind: "ok" }) }), new Sw.Button({ Text: "Warning", OnClick: () => Sw.Toast("Disk almost full", { Kind: "warning" }) }),
+                new Sw.Button({ Text: "Success", OnClick: () => Sw.Toast("All good", { Kind: "ok" }) }), new Sw.Button({ Text: "Warning", OnClick: () => Sw.Warn("Disk almost full") }), new Sw.Button({ Text: "Debug", OnClick: () => Sw.Toast("Cache miss for user:42", { Kind: "debug" }) }),
                 new Sw.Button({ Text: "Long", OnClick: () => Sw.Info("A long message that wraps over several lines. ".repeat(6)) }),
                 new Sw.Button({ Text: "Copy text", Icon: "copy", OnClick: () => Sw.Clipboard.Copy("Copied from the gallery") })),
             row("Loaders", tag(new Sw.Button({ Text: "Page loader 2 s", OnClick: async () => { const r = Sw.Loader.Show({ Text: "Loading the gallery..." }); await wait(2000); r(); } }), "loader-page"),

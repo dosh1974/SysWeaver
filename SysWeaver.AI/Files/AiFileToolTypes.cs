@@ -223,6 +223,9 @@ namespace SysWeaver.AI
 
         /// <summary>The urls that weren't found (already deleted, or not files of the store)</summary>
         public String[] NotFound;
+
+        /// <summary>The files that are in use and weren't deleted, with the reason, null if none</summary>
+        public String[] Kept;
     }
 
     /// <summary>
@@ -274,6 +277,38 @@ namespace SysWeaver.AI
 
         /// <summary>True for an intermediate file that may be removed first when the store is full</summary>
         public bool Temporary;
+    }
+
+    /// <summary>
+    /// A file of a list for the model (ListFiles): what it needs to use it
+    /// </summary>
+    public sealed class AiListedFile
+    {
+        /// <summary>The url</summary>
+        public String Url;
+
+        /// <summary>The size in bytes</summary>
+        public long Size;
+
+        /// <summary>The version of a document, left out for 1</summary>
+        [AiOptional]
+        public int? Version;
+
+        /// <summary>What made it</summary>
+        public String CreatedBy;
+    }
+
+    /// <summary>
+    /// The answer of ListFiles
+    /// </summary>
+    public sealed class AiListedFiles
+    {
+        /// <summary>The files</summary>
+        public AiListedFile[] Files;
+
+        /// <summary>How many there are when not all are listed</summary>
+        [AiOptional]
+        public String Notice;
     }
 
     /// <summary>

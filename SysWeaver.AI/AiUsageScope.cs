@@ -28,11 +28,17 @@ namespace SysWeaver.AI
         /// </summary>
         readonly AiUsageScope Outer;
 
-        AiUsageScope(AiUsageScope outer, String user)
+        AiUsageScope(AiUsageScope outer, String user, AiChatSessionBase chat = null)
         {
             Outer = outer;
+            Chat = chat ?? outer?.Chat;
             User = String.IsNullOrEmpty(user) ? outer?.User : user;
         }
+
+        /// <summary>
+        /// The chat that the requests are made for (from the outer scope when not given): their cost is a part of the cost of the chat, null if none
+        /// </summary>
+        readonly AiChatSessionBase Chat;
 
         long Cached;
 
@@ -61,9 +67,10 @@ namespace SysWeaver.AI
         /// Begin the scope of a request whose usage the caller records in <see cref="AiModelUsage"/> (its cached tokens are counted apart from the outer scope's)
         /// </summary>
         /// <param name="user">The name of the user that the requests are made for, null to keep the user of the outer scope</param>
-        internal static AiUsageScope BeginRecording(String user = null)
+        /// <param name="chat">The chat that the requests are made for, null to keep the chat of the outer scope</param>
+        internal static AiUsageScope BeginRecording(String user = null, AiChatSessionBase chat = null)
         {
-            var s = new AiUsageScope(Current.Value, user);
+            var s = new AiUsageScope(Current.Value, user, chat);
             Current.Value = s;
             return s;
         }
@@ -72,6 +79,11 @@ namespace SysWeaver.AI
         /// The name of the user of the current scope, null if unknown
         /// </summary>
         public static String CurrentUser => Current.Value?.User;
+
+        /// <summary>
+        /// The chat of the current scope, null if none
+        /// </summary>
+        internal static AiChatSessionBase CurrentChat => Current.Value?.Chat;
 
         /// <summary>
         /// Add cached input tokens of a response to the current scope (nothing happens if there is none)

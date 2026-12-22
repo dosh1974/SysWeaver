@@ -66,7 +66,7 @@ namespace SysWeaver.AI
         String InternalHide;
 
         /// <summary>
-        /// If not null, the message is hidden: the model gets "Hidden by you: " and this text in place of its content (and no attachments).
+        /// If not null, the message is hidden: the model gets "Hidden: " and this text in place of its content (and no attachments).
         /// Set by the HideMessage tool, cleared by the ShowMessage tool.
         /// </summary>
         public String Hide
@@ -76,6 +76,11 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
+        /// True once the model has asked for the hidden message again: it isn't hidden for it any more (see <see cref="AiChatSessionBase.HideOldResults"/>)
+        /// </summary>
+        internal volatile bool Wanted;
+
+        /// <summary>
         /// The hide reason of the requests that are sent (a change of <see cref="Hide"/> is applied when the session's next request or next turn is built)
         /// </summary>
         internal String Applied;
@@ -83,7 +88,7 @@ namespace SysWeaver.AI
         /// <summary>
         /// The prefix of the text that replaces the content of a hidden message
         /// </summary>
-        public const String HiddenPrefix = "Hidden by you: ";
+        public const String HiddenPrefix = "Hidden: ";
 
         /// <summary>
         /// The text that replaces the content of a hidden message
@@ -170,6 +175,8 @@ namespace SysWeaver.AI
             var res = new List<T>();
             var sent = new List<AiConversationMessage>();
             var apply = newTurn || Session.HideWithinTurn;
+            if (newTurn)
+                Session.HideOldResults();
             hiddenAt?.Clear();
             foreach (var item in items)
             {

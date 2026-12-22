@@ -44,7 +44,7 @@ The Anthropic provider for [SysWeaver.AI](../SysWeaver.AI/README.md), built on t
 ## Using it
 
 ```json
-{ "Type": "SysWeaver.AI.AnthropicAiService, SysWeaver.AI.Anthropic", "Params": { "CredFile": "$(KeyFolder)/Anthropic.txt", "DefaultChatModel": "claude-opus-5-5" } }
+{ "Type": "SysWeaver.AI.AnthropicAiService, SysWeaver.AI.Anthropic", "Params": { "CredFile": "$(KeyFolder)/Anthropic.txt" } }
 ```
 ```csharp
 IAiService ai = manager.Get<AnthropicAiService>();

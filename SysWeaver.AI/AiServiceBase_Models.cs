@@ -58,6 +58,7 @@ namespace SysWeaver.AI
         {
             var m = await FetchModels().ConfigureAwait(false);
             AddCatalogInfo(m.LlmModels);
+            LastLlmModels = m.LlmModels;
             return m;
         }
 

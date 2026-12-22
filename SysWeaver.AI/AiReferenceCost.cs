@@ -43,7 +43,7 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
-        /// What a reference request is, ex: "a request of 10,000 input, 100,000 cached input and 1,000 output tokens"
+        /// What a reference request is, ex: "a request of 1,000,000 input, 10,000,000 cached input and 100,000 output tokens"
         /// </summary>
         public static readonly String Description = String.Format(CultureInfo.InvariantCulture,
             "a request of {0:#,0} input, {1:#,0} cached input and {2:#,0} output tokens", InputTokens, CachedTokens, OutputTokens);

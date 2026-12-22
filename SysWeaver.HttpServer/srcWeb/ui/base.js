@@ -280,6 +280,8 @@
         format: '<path d="M4 6h16M4 10h10M4 14h16M4 18h10"/>',
         density: '<path d="M4 5h16M4 9.5h16M4 14h16M4 18.5h16"/><path d="M2 3v18M22 3v18" stroke-opacity=".45"/>',
         circle: '<circle cx="12" cy="12" r="9"/>',
+        error: '<path d="M8.3 3h7.4L21 8.3v7.4L15.7 21H8.3L3 15.7V8.3z"/><path d="M9 9l6 6M15 9l-6 6"/>',
+        bug: '<path d="M8 9a4 4 0 0 1 8 0v6a4 4 0 0 1-8 0z"/><path d="M8 12H4M20 12h-4M8 8.5 5 6M16 8.5 19 6M8 15.5 5 18M16 15.5l3 2.5M10 5.4 8.5 3M14 5.4 15.5 3"/>',
         //  Line twins of the IconModule menu icons (LineIcons): the menu and the rail draw every framework page in this one outline style
         chat: '<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9.5h8M8 12.5h5"/>',
         gradient: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 15 15 3M3 21 21 3M9 21 21 9"/>',

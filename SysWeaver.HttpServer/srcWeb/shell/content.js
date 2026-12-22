@@ -1,5 +1,5 @@
 /**
- * @file shell/content.js - SysWeaver app shell (Sw.Shell), part 2 of 3: the content frame host and the shell history.
+ * @file shell/content.js - SysWeaver app shell (Sw.Shell), part 2 of 4: the content frame host and the shell history.
  *
  * Sw.Shell.ContentHost shows one page at a time in an iframe inside a host element (the shell's <app-content>):
  *  - Navigate(url): a new iframe is created hidden (class "Hidden", no generic load fade); the previous one is hidden and removed 25 ms later.

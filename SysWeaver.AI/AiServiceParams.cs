@@ -63,9 +63,26 @@ namespace SysWeaver.AI
         #region Chat
 
         /// <summary>
-        /// The default model to use for chat
+        /// The default model to use for chat.
+        /// Null or empty to select it: the latest model that costs between <see cref="DefaultModelMinCost"/> and <see cref="DefaultModelMaxCost"/> and isn't older than
+        /// <see cref="DefaultModelMaxMonths"/>. If there is none, the cost range is widened by $1 in both directions and the age by a month until there is one.
         /// </summary>
         public String DefaultChatModel;
+
+        /// <summary>
+        /// The lowest reference cost in USD (<see cref="AiModelInfo.ReferenceCost"/>) of a selected default model, see <see cref="DefaultChatModel"/>
+        /// </summary>
+        public double DefaultModelMinCost = 2;
+
+        /// <summary>
+        /// The highest reference cost in USD (<see cref="AiModelInfo.ReferenceCost"/>) of a selected default model, see <see cref="DefaultChatModel"/>
+        /// </summary>
+        public double DefaultModelMaxCost = 4;
+
+        /// <summary>
+        /// The highest age in months of a selected default model, see <see cref="DefaultChatModel"/>
+        /// </summary>
+        public int DefaultModelMaxMonths = 6;
 
         /// <summary>
         /// The name of chat's using this chat provider

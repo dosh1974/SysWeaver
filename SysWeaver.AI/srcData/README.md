@@ -17,11 +17,11 @@ The `EmbedLocal` target in [`SysWeaver.AI.csproj`](../SysWeaver.AI.csproj) passe
 
 | Item | Description |
 |---|---|
-| [`AiModels.json`](AiModels.json) | The compiled list: an object keyed by model id (sorted by provider and id), every model with `Provider`, `Name`, `Features` (comma separated tags, see [`AiModelFeatures`](../AiModelFeatures.cs)), `ReasoningEfforts` (comma separated, the provider's names), `InputTokenLimit`, `OutputTokenLimit` and `Costs` (USD per 1M tokens: `Input`, `Output`, `CachedInput`, `CacheWrite`, `CacheWriteLong`, `AudioInput`, `AudioOutput`, `ImageInput`, `ImageOutput`, and `LongInput`, `LongOutput`, `LongCachedInput` for prompts above `LongContextAbove` tokens). Unknown values are left out |
+| [`AiModels.json`](AiModels.json) | The compiled list: an object keyed by model id (sorted by provider and id), every model with `Provider`, `Name`, `Features` (comma separated tags, see [`AiModelFeatures`](../AiModelFeatures.cs)), `ReasoningEfforts` (comma separated, the provider's names), `InputTokenLimit`, `OutputTokenLimit`, `Released` (the release day, `yyyy-MM-dd`; `FirstSeen` instead when it isn't known: the day the model was added) and `Costs` (USD per 1M tokens: `Input`, `Output`, `CachedInput`, `CacheWrite`, `CacheWriteLong`, `AudioInput`, `AudioOutput`, `ImageInput`, `ImageOutput`, and `LongInput`, `LongOutput`, `LongCachedInput` for prompts above `LongContextAbove` tokens). Unknown values are left out |
 
 ## Updating
 
-The AI services update the catalog in memory from the provider API's, the official documentation pages and models.dev, and report a warning when the data differs from this file. Download the updated list with `Api/aimodels/GetModelCatalogJson` of `AiModelsService` (admins; with `update` true to refresh from all AI services first) and replace `AiModels.json` with it. The file is written by `AiModelCatalog.ToJson`, so a download only differs where the data changed.
+The AI services update the catalog in memory from the provider API's, the official documentation pages and models.dev, and report a warning when the data differs from this file. Download the updated list with the *Download catalog* button of the *LLM models* and *Model catalog* pages, or `Api/aimodels/GetModelCatalogJson` of `AiModelsService` (`Roles.AdminOps`; with `update` true to refresh from all AI services first) and replace `AiModels.json` with it. The file is written by `AiModelCatalog.ToJson`, so a download only differs where the data changed.
 
 ## Relationships
 

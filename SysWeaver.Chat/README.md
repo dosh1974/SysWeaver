@@ -32,6 +32,7 @@ flowchart TB
 - Pluggable providers (`IChatProvider`): [SysWeaver.Chat.MySql](../SysWeaver.Chat.MySql/README.md) for persisted rooms, the AI services of [SysWeaver.AI](../SysWeaver.AI/README.md) for AI assistants, `SimpleChatService` for configured in-memory rooms
 - Per room permissions (`ChatSessionParams`): join, post, clear, remove own / any message, including anonymous rooms
 - Stopping a running response (an AI answer): a provider that can stop one joins with `ChatJoinResponse.CanStop` and implements `IChatProvider.Stop` (the default refuses), the `StopResponse` api calls it, and the chat page shows a stop button in the place of the send button while an answer runs
+- Extending the chat page per chat: `ChatJoinResponse.Scripts` (`ChatSessionParams.Scripts`) are .js files that the page loads before it shows the chat, they register functions with `Sw.Chat.AddActions` and the menu items of the server (`ChatMenuItem.Action`) run them. A provider whose chat menu changes implements `IChatProvider.GetMenus` and calls `IChatController.MenusChanged`, the open pages then read the new menu. A script adds to a chat or follows it with `Sw.Chat.OnChat`, `IChatController.Notify` sends it messages of the provider's own
 - Text, Markdown and HTML messages (HTML only from the server), message and chat menus, user profiles; AI answers are tagged as such (`ChatMessageFlags.FromAi`)
 - On-demand translation of messages into the user's language (when the server has a translator)
 - Optional continuous speech input with a wake word
@@ -45,7 +46,9 @@ flowchart TB
 - [`IChatProvider`](IChatProvider.cs) / [`IChatController`](IChatController.cs) — the provider contract and the controller a provider uses to push changes
 - [`SimpleChatService`](SimpleChatService.cs) — a provider with rooms configured in the manifest (kept in memory)
 - [`ChatDataView`](ChatDataView.cs) — how a message's attached data is shown: `ChatMessage.DataViews` has one `{Raw, Viewer, Source}` per `Data` entry, filled by `ChatService` from the extension viewers / editors (`ChatDataViews.Fill`); providers may set their own
-- [`ChatMenuItem`](ChatMenuItem.cs) — a server menu item; `Checked` / `Radio` make check box / radio items
+- [`ChatToolIcon`](ChatToolIcon.cs) — the icon of running AI tools in the text of an unfinished message (`ChatMessage.ToolIcons`): its position and its calls (`ChatToolInfo`: name, description, start, duration), shown as a tool tip and, on a click, as a dialog
+- [`ChatTextInfo`](ChatTextInfo.cs) — more information about a bold text of a markdown message (`ChatMessage.TextInfos`, in text order), ex: the names in the lists of `/tools` and `/agents`: rows of a name and a value (`ChatTextInfoRow`), shown as a tool tip and, on a click, as a dialog
+- [`ChatMenuItem`](ChatMenuItem.cs) — a server menu item; `Checked` / `Radio` make check box / radio items, `Action` runs a function of a script of the chat (see `ChatJoinResponse.Scripts`) instead of sending the value to the server, `WhenIdle` disables it while an AI answer is pending
 - [`ChatSessionParams`](ChatSessionParams.cs) — permissions and options of a room / session
 - [`ChatServiceParams`](ChatServiceParams.cs) — service parameters: `AllowPublicStore` (default true), `AiCanDeleteStored` (default true: the AI tool `DeleteStoredFilesAndLinks` is available) and the selectable input languages (`InputLanguages`, null: the languages of the HTTP server)
 - [`ChatMessage`](ChatMessage.cs) / [`ChatMessageFlags`](ChatMessageFlags.cs) — a message; flags mark unfinished messages, AI answers (shown with an "AI" tag) and messages the user can remove

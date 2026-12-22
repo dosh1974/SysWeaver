@@ -29,6 +29,29 @@ namespace SysWeaver.AI
         public AiReasoning? Reasoning;
 
         /// <summary>
+        /// If true, "Model" is in the chat menu: the user can select another model, of those that the AI services allow and
+        /// <see cref="MaxUserReferenceCost"/> permits (models of another provider only while the chat has no conversation).
+        /// </summary>
+        public bool ModelMenu = true;
+
+        /// <summary>
+        /// If true, "Reasoning level" is in the chat menu: the user can select the reasoning effort of the model.
+        /// </summary>
+        public bool ReasoningMenu = true;
+
+        /// <summary>
+        /// If true, the text box of the chat shows the model, the reasoning effort and the estimated cost of the conversation (small and dimmed, in the
+        /// lower right corner).
+        /// </summary>
+        public bool StatusLine = true;
+
+        /// <summary>
+        /// The highest reference cost (USD, see <see cref="AiReferenceCost"/>) of a model that users without an admin role (Admin or Debug) can select,
+        /// in addition to the limits of the AI services, 0 or less for no limit. The model that new chats use (<see cref="Model"/>) isn't limited by it.
+        /// </summary>
+        public double MaxUserReferenceCost = 3;
+
+        /// <summary>
         /// The temperature (0 to 2), negative for the default of the AI service.
         /// </summary>
         public float Temperature = -1;

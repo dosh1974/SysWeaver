@@ -242,10 +242,13 @@ namespace SysWeaver.AI
                     if (String.IsNullOrEmpty(m?.Id))
                         continue;
                     var hm = new HostModel(m, services[i]);
-                    //  The default is the last model of the last AI service (that have any models)
-                    def = hm;
+                    //  A deprecated model isn't listed, but clients that ask for it by id still get it
+                    var listed = !AiModelFeatures.IsDeprecated(m.Features);
+                    //  The default is the last listed model of the last AI service (that have any models)
+                    if (listed)
+                        def = hm;
                     //  If several services provide the same model, the first one is used
-                    if (lookup.TryAdd(m.Id, hm))
+                    if (lookup.TryAdd(m.Id, hm) && listed)
                         models.Add(hm);
                 }
             }

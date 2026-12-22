@@ -14,8 +14,9 @@ namespace SysWeaver.AI
         /// <inheritdoc />
         public override string ToString() => MdTableRow;
 
+        //  (the day only: the row is part of the system prompt, which a provider's prompt cache only matches while it is the same)
         internal String MdTableRow => String.Concat(
-            "| ", StringTools.EscapeMD(Key), " | ", StringTools.EscapeMD(new DateTime(Interlocked.Read(ref Last), DateTimeKind.Utc).ToString("yy-MM-dd HH:mm:ss")), " | ", StringTools.EscapeMD(Desc ?? ""), " |");
+            "| ", StringTools.EscapeMD(Key), " | ", StringTools.EscapeMD(new DateTime(Interlocked.Read(ref Last), DateTimeKind.Utc).ToString("yy-MM-dd")), " | ", StringTools.EscapeMD(Desc ?? ""), " |");
 
         /// <summary>
         /// The unique key of the memory

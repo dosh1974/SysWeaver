@@ -572,15 +572,23 @@ namespace SysWeaver.AI
                 CanShowProfile = s.CanShowProfile,
                 UploadRepo = s.CanUpload ? "UserPrivate" : null,
                 DoNotConfirmClear = true,
-                Menus = s.GetMenu(session, false)
+                Menus = GetChatMenus(s, scope, session),
+                Scripts = [ChatScript, .. s.Scripts ?? []],
             });
         }
 
         /// <inheritdoc />
-        public Task<bool> SetValue(String providerChatId, HttpServerRequest request, long messageId, String key, String value)
+        public async Task<bool> SetValue(String providerChatId, HttpServerRequest request, long messageId, String key, String value)
         {
             var s = GetValidatedSession(out var c, out var scope, providerChatId, request);
-            return s.SetValue(c, providerChatId, scope, request.Session, messageId, key, value);
+            if ((key == ReasoningKey) && (s.ModelOptions?.ReasoningMenu ?? false))
+            {
+                if (!Enum.TryParse<AiReasoning>(value, out var level))
+                    throw HttpResponseException.Refused(value.ToQuoted() + " is not a reasoning level");
+                await SetChatModel(providerChatId, new AiChatModelRequest { Reasoning = level }, request).ConfigureAwait(false);
+                return true;
+            }
+            return await s.SetValue(c, providerChatId, scope, request.Session, messageId, key, value).ConfigureAwait(false);
         }
 
         /// <inheritdoc />
@@ -989,9 +997,10 @@ namespace SysWeaver.AI
                             if (n == null)
                                 return true;
                             m.From = n.From ?? "System";
-                            m.FromImage = n.FromImage ?? "IconChatSystem";
+                            m.FromImage = n.FromImage;
                             m.Text = n.Text;
                             m.Format = n.Format;
+                            m.TextInfos = n.TextInfos;
                             if (link.Length > 0)
                                 m.Data = link.ToString();
                         }
@@ -1015,6 +1024,36 @@ namespace SysWeaver.AI
                 c.PostMessage(providerChatId, m, session, scope);
                 return true;
             }
+            //  (the model that the user sent the message to answers it: it can't be changed from here on)
+            var pending = s as AiChatSessionBase;
+            pending?.BeginUserMessage();
+            try
+            {
+                return await HandleUserMessage(s, c, scope, providerChatId, request, message, body, from).ConfigureAwait(false);
+            }
+            finally
+            {
+                pending?.EndUserMessage();
+            }
+        }
+
+        /// <summary>
+        /// Handle a user message that the AI answers: wait for its turn and answer it
+        /// </summary>
+        /// <param name="s">The chat session</param>
+        /// <param name="c">The chat controller</param>
+        /// <param name="scope">The scope of the chat</param>
+        /// <param name="providerChatId">The chat id</param>
+        /// <param name="request">The request that sent the message</param>
+        /// <param name="message">The message</param>
+        /// <param name="body">The text of the message</param>
+        /// <param name="from">The name of the user</param>
+        /// <returns>True if the model got the message</returns>
+        async Task<bool> HandleUserMessage(IAiChatSession s, IChatController c, ChatScopes scope, String providerChatId, HttpServerRequest request, ChatMessageBody message, String body, String from)
+        {
+            var session = request.Session;
+            var auth = session?.Auth;
+            var currentUserGuid = auth?.Guid;
             s.InvokeOnUserMessageBegin(body, request);
             //  The text the model gets: minimized (OptimizePrompt, the chat shows it as written), the attachments that aren't images listed
             //  before FormatUserMessage (so the formatter sees them, and what it appends comes last)
@@ -1027,7 +1066,7 @@ namespace SysWeaver.AI
                 modelText = f(session, from, modelText);
             var extraData = await GetData(message, request).ConfigureAwait(false);
             //  The chat message, posted when the model gets the message (PostUserMessage)
-            m = new Chat.ChatMessage
+            var m = new Chat.ChatMessage
             {
                 From = from,
                 FromImage = auth?.GetUserImage(),
@@ -1113,6 +1152,8 @@ namespace SysWeaver.AI
             var gate = new Object();
             bool didChange = false;
             DateTime sendNext = DateTime.MinValue;
+            //  The tools that run, null between the batches
+            AiToolBatch shownTools = null;
 
             //  A new AI message, working
             Chat.ChatMessage NewAiMessage()
@@ -1140,11 +1181,15 @@ namespace SysWeaver.AI
 
             var m = NewAiMessage();
 
+            //  The links of the answers that were sent back (AiChatSessionBase.CheckAnswer)
+            String keptLinks = null;
+
             //  Show the answer so far in the AI message (gate held)
             void Show(String text, String link)
             {
+                m.ToolIcons = null;
                 m.Text = ReplaceSandbox(text);
-                m.Data = ReplaceSandbox(link?.TrimStart(';'));
+                m.Data = ReplaceSandbox(String.Concat(keptLinks, link).TrimStart(';'));
                 didChange = true;
             }
 
@@ -1153,6 +1198,7 @@ namespace SysWeaver.AI
             {
                 x.Format = ChatMessageFormats.MarkDown;
                 x.Flags &= ~ChatMessageFlags.IsWorking;
+                x.ToolIcons = null;
                 x.MenuItems = s.GetMenu(session, true, AiTools.EmptyStringSet);
                 c.ReplaceMessage(providerChatId, x, session, scope);
             }
@@ -1175,6 +1221,7 @@ namespace SysWeaver.AI
                         PostUserMessage(s, c, scope, providerChatId, x);
                     m = NewAiMessage();
                     m.Text = old.Text;
+                    m.ToolIcons = old.ToolIcons;
                     m.Data = old.Data;
                     didChange = false;
                     c.ReplaceMessage(providerChatId, m, session, scope);
@@ -1203,9 +1250,9 @@ namespace SysWeaver.AI
                 }, 50))
                 {
                     //  The providers add the cached input tokens of their responses to this scope, the usage is recorded here (not again by queries made in it)
-                    using var usageScope = AiUsageScope.BeginRecording(session?.Auth?.Username);
+                    using var usageScope = AiUsageScope.BeginRecording(session?.Auth?.Username, s as AiChatSessionBase);
                     long reportedCached = 0;
-                    error = await s.CompleteUpdate(input.Text, input.ExtraData, request, (text, link) =>
+                    Task<String> Complete(String message, IReadOnlyList<ValueTuple<AiContentPart, String>> attached) => s.CompleteUpdate(message, attached, request, (text, link) =>
                     {
                         //  (a stopped turn stops streaming its text)
                         s.TurnCancel.ThrowIfCancellationRequested();
@@ -1245,32 +1292,67 @@ namespace SysWeaver.AI
                                 x = m;
                             return x.AddData(data, Name, providerChatId, request);
                         },
-                        (toolCode) =>
+                        tools =>
                         {
                             lock (gate)
                             {
                                 if (m.Data == loadingData)
                                 {
-                                    if (toolCode == null)
+                                    if (tools == null)
                                         m.Text += "] ";
-                                    else
-                                        m.Text += "[" + toolCode;
+                                    else if (tools != shownTools)
+                                    {
+                                        m.Text += "[";
+                                        m.ToolIcons = [.. m.ToolIcons ?? [], .. tools.IconsAt(m.Text.Length)];
+                                        m.Text += tools.Text;
+                                    }
+                                    //  (else a call started or ended: its information, shared with the message, was updated)
                                     didChange = true;
                                 }
+                                shownTools = tools;
                             }
 
                         },
                         debug, input.From,
                         async (model, inputCount, outputCount) =>
                         {
-                            var cached = usageScope.CachedTokens;
-                            AiModelUsage.RecordTokens(Name, s.Model ?? model, inputCount, cached - reportedCached, outputCount, usageScope.User);
-                            (s as AiChatSessionBase)?.AddUsage(inputCount, cached - reportedCached, outputCount);
-                            reportedCached = cached;
+                            //  (the cached tokens since the last report)
+                            var allCached = usageScope.CachedTokens;
+                            var cached = allCached - reportedCached;
+                            reportedCached = allCached;
+                            //  (the model may be of another AI service, see AiChatSessionBase.ModelService)
+                            AiModelUsage.RecordTokens((s as AiQuerySessionBase)?.UsageService ?? Name, s.Model ?? model, inputCount, cached, outputCount, usageScope.User);
+                            (s as AiChatSessionBase)?.AddUsage(inputCount, cached, outputCount);
                             await OnUse.RaiseEvents(request, model, inputCount, outputCount).ConfigureAwait(false);
-                            await OnTokenUse.RaiseEvents(request, new AiTokenUse(model, inputCount, usageScope.CachedTokens, outputCount)).ConfigureAwait(false);
+                            await OnTokenUse.RaiseEvents(request, new AiTokenUse(model, inputCount, cached, outputCount)).ConfigureAwait(false);
                         }
-                    ).ConfigureAwait(false);
+                    );
+                    error = await Complete(input.Text, input.ExtraData).ConfigureAwait(false);
+                    //  (the chat's own check of the answer: it may send the AI back to work)
+                    for (int sentBack = 0; (error == null) && ((s as AiChatSessionBase)?.CheckAnswer is { } check); ++sentBack)
+                    {
+                        String answered;
+                        lock (gate)
+                            answered = m.Text;
+                        var (forAi, forUser) = await check(request, answered, sentBack).ConfigureAwait(false);
+                        s.TurnCancel.ThrowIfCancellationRequested();
+                        if (String.IsNullOrEmpty(forAi) || (sentBack >= AiChatSessionBase.MaxAnswerChecks))
+                        {
+                            if (!String.IsNullOrEmpty(forUser))
+                                lock (gate)
+                                    m.Text = String.Concat(m.Text?.TrimEnd(), "\n\n", forUser);
+                            break;
+                        }
+                        lock (gate)
+                        {
+                            if (!String.IsNullOrEmpty(m.Data) && (m.Data != loadingData))
+                                keptLinks = m.Data + ";";
+                            m.Text = s.ThinkMessage;
+                            m.Data = loadingData;
+                            didChange = true;
+                        }
+                        error = await Complete(forAi, null).ConfigureAwait(false);
+                    }
                     lock (gate)
                     {
                         didChange = false;

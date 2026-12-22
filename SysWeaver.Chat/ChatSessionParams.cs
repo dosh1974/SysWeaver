@@ -89,6 +89,11 @@ namespace SysWeaver.Chat
         /// </summary>
         public int MaxDataCount = 10;
 
+        /// <summary>
+        /// Optional urls of JavaScript files that extend the chat client (see <see cref="ChatJoinResponse.Scripts"/>), relative to the chat page
+        /// </summary>
+        public String[] Scripts;
+
 
 
 

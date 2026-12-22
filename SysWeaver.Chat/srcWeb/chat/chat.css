@@ -1000,6 +1000,38 @@ html:has(body.ChatMain), body.ChatMain {
         font-style: italic;
     }
 
+/* The icon of running AI tools in the text of a message (a button that looks like the text: the tool tip and a dialog show the calls) */
+.chat-tool {
+    display: inline;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--sw-radius-sm);
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+
+    /* (a name in a list: marked as something that has more) */
+    .chat-tool.chat-text-info {
+        text-align: start;
+        text-decoration: underline dotted var(--sw-text-2);
+        text-underline-offset: 0.2em;
+    }
+
+    .chat-tool:focus-visible {
+        outline: 2px solid var(--sw-accent1);
+        outline-offset: 1px;
+    }
+
+@media (hover: hover) {
+    .chat-tool:hover {
+        outline: 1px solid var(--sw-text-2);
+        outline-offset: 1px;
+    }
+}
+
 /* A message that is still being produced: small attachments, no attachment menus */
 .chat-working .chat-att {
     max-height: 32px;
@@ -1205,6 +1237,41 @@ html:has(body.ChatMain), body.ChatMain {
     align-self: stretch;
     min-width: 0;
     min-height: 0;
+}
+
+/* A small dimmed text in the lower right corner of the text box, behind the text that the user writes (Composer.SetNote): the box has the
+   background then, the text area over it is transparent (it gets every click) */
+.chat-note {
+    position: absolute;
+    right: calc(0.75em + 2px);
+    bottom: calc(0.3em + 2px);
+    max-width: calc(100% - 1.5em - 4px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.7em;
+    color: var(--sw-text-2);
+    opacity: 0.6;
+    pointer-events: none;
+}
+
+    .chat-note[hidden] {
+        display: none;
+    }
+
+.chat-write-box:has(> .chat-note:not([hidden])) {
+    background-color: color-mix(in srgb, var(--sw-bg) 85%, transparent);
+    border-radius: var(--sw-radius-lg);
+}
+
+    .chat-write-box > .chat-note:not([hidden]) + .chat-write {
+        position: relative;
+        background-color: transparent;
+    }
+
+/* (one line high: the text would always be over it) */
+.chat-tight .chat-note {
+    display: none;
 }
 
 .chat-input.chat-pad-row {

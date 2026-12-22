@@ -39,6 +39,13 @@ namespace SysWeaver.Chat
         public String Value;
 
         /// <summary>
+        /// The name of a client function that runs when this is clicked (only valid if there are no children), instead of sending the value to the
+        /// provider. A script of the chat (<see cref="ChatJoinResponse.Scripts"/>) registers it with <c>Sw.Chat.AddActions</c>, ex: "modelSelect".
+        /// The item isn't shown when no loaded script has the function.
+        /// </summary>
+        public String Action;
+
+        /// <summary>
         /// The auth required for this
         /// </summary>
         public String Auth;
@@ -53,6 +60,12 @@ namespace SysWeaver.Chat
         /// With <see cref="Checked"/>: a radio item (one of a group of choices, the checked one is the current choice).
         /// </summary>
         public bool Radio;
+
+        /// <summary>
+        /// True for an item that can't be used while an AI answer is pending (a message is being sent or an answer is written): the menu shows it
+        /// disabled then, with the reason. The provider must refuse the change too.
+        /// </summary>
+        public bool WhenIdle;
 
         /// <summary>
         /// Any child items
@@ -81,9 +94,11 @@ namespace SysWeaver.Chat
             dest.Desc = Desc;
             dest.Icon = Icon;
             dest.Value = Value;
+            dest.Action = Action;
             dest.Auth = Auth;
             dest.Checked = Checked;
             dest.Radio = Radio;
+            dest.WhenIdle = WhenIdle;
         }
 
         /// <summary>

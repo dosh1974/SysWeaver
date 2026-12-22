@@ -4,10 +4,13 @@ using SysWeaver.AI;
 namespace SysWeaver.Data
 {
     /// <summary>
-    /// Describes a new (computed) column to add to a table, see <see cref="TableDataEdit.AddColumns(BaseTableData, NewTableDataColumn[])"/>.
+    /// Describes a new (computed) column to add to a table.
+    /// </summary>
+    /// <remarks>
+    /// See <see cref="TableDataEdit.AddColumns(BaseTableData, NewTableDataColumn[])"/>.
     /// The inherited <see cref="TableDataBaseColumn.Name"/> must be unique and <see cref="TableDataBaseColumn.Type"/> must be a resolvable type name.
     /// If no <see cref="TableDataBaseColumn.Desc"/> is given the expression is used, if no <see cref="TableDataColumn.Title"/> is given it's derived from the name.
-    /// </summary>
+    /// </remarks>
     public sealed class NewTableDataColumn : TableDataColumn
     {
         /// <summary>
@@ -22,6 +25,7 @@ namespace SysWeaver.Data
         /// A constant expression (ex: "1 + 2") gives that value on every row.
         /// </summary>
         [EditMin(1)]
+        [AiDescription("The value of each row, for numeric column types: an expression of other columns by name (new ones defined before it too) or a constant, ex: \"Min(Col1 + Col2, Col3 * Col4)\". Empty: the type's default value.")]
         public String Expression;
 
         /// <summary>
@@ -37,6 +41,7 @@ namespace SysWeaver.Data
         /// </summary>
         [AiOptional]
         [EditAllowNull]
+        [AiDescription("Without InsertBefore: the new column is inserted after this one, last if neither is set.")]
         public String InsertAfter;
     }
 

@@ -80,9 +80,17 @@ namespace SysWeaver.AI
             try
             {
                 List<AiModelInfo> api = null;
+                var created = new Dictionary<String, DateTime>(StringComparer.OrdinalIgnoreCase);
                 try
                 {
-                    api = (await ModelCache.GetOrUpdate(FetchModelsWithInfo).ConfigureAwait(false)).Infos;
+                    var models = await ModelCache.GetOrUpdate(FetchModelsWithInfo).ConfigureAwait(false);
+                    api = models.Infos;
+                    foreach (var m in models.LlmModels)
+                        if (!String.IsNullOrEmpty(m?.Id) && m.Created.HasValue)
+                            created[m.Id] = m.Created.Value;
+                    foreach (var m in models.ImageModels)
+                        if (!String.IsNullOrEmpty(m?.Id) && m.Created.HasValue)
+                            created[m.Id] = m.Created.Value;
                 }
                 catch (Exception ex)
                 {
@@ -97,7 +105,7 @@ namespace SysWeaver.AI
                 {
                     Msg?.AddMessage(MessageLevels.Warning, $"{Name}: Failed to read the model documentation pages (the parser may need to be updated): {ex.Message}");
                 }
-                var changes = await AiModelCatalog.Update(provider, api, docs, UseModelsDev, Name, Msg).ConfigureAwait(false);
+                var changes = await AiModelCatalog.Update(provider, api, docs, UseModelsDev, Name, Msg, created).ConfigureAwait(false);
                 if (changes > 0)
                     ModelCache.Clear();
                 return changes;
@@ -118,7 +126,10 @@ namespace SysWeaver.AI
                 return;
             foreach (var m in models)
             {
-                var i = AiModelCatalog.Get(m?.Id);
+                if (m == null)
+                    continue;
+                m.Released = AiModelCatalog.GetReleased(m.Id, m.Created);
+                var i = AiModelCatalog.Get(m.Id);
                 if (i == null)
                     continue;
                 m.Name ??= i.Name;

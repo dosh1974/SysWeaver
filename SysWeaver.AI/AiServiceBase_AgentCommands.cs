@@ -20,11 +20,12 @@ namespace SysWeaver.AI
             AddCommand("agent", CmdAgent, "<agent id or template id> [/command arguments]", "Show all details of an agent, or run a command (ex: /tools, /agents, /agent) against its chat");
         }
 
-        static Chat.ChatMessage Md(StringBuilder p)
+        static Chat.ChatMessage Md(StringBuilder p, List<Chat.ChatTextInfo> infos)
             => new Chat.ChatMessage
             {
                 Text = p.ToString(),
                 Format = Chat.ChatMessageFormats.MarkDown,
+                TextInfos = infos.Count > 0 ? infos.ToArray() : null,
             };
 
         /// <summary>
@@ -33,32 +34,13 @@ namespace SysWeaver.AI
         static String MdText(String text)
             => String.IsNullOrEmpty(text) ? "" : AiTools.MdEscape(text.Trim()).Replace("\r\n", "\n").Replace("\n", "  \n");
 
-        /// <summary>
-        /// The first line of a text, cut at the end of its first sentence if that is long
-        /// </summary>
-        static String FirstLine(String text)
-        {
-            if (String.IsNullOrWhiteSpace(text))
-                return "";
-            text = text.Trim();
-            var nl = text.IndexOfAny(['\r', '\n']);
-            if (nl >= 0)
-                text = text.Substring(0, nl).TrimEnd();
-            if (text.Length > 200)
-            {
-                var dot = text.IndexOf(". ", StringComparison.Ordinal);
-                text = (dot > 0) && (dot < 200) ? text.Substring(0, dot + 1) : text.Substring(0, 200) + "...";
-            }
-            return text;
-        }
-
         static AiChatSessionBase AsChat(IAiChatSession s)
             => s as AiChatSessionBase ?? throw new Exception("Agent commands need an AI chat session");
 
         /// <summary>
-        /// The usable models of a template, the default (the first) first, the others of the template after them
+        /// The models of a template in order, as markdown: the default (the first usable one) is bold, the ones that can't be used are struck out
         /// </summary>
-        String DescribeModels(AiAgentTemplate t, bool details)
+        String DescribeModels(AiAgentTemplate t)
         {
             var models = t.Models;
             if ((models == null) || (models.Length <= 0))
@@ -70,8 +52,6 @@ namespace SysWeaver.AI
                 if (m == null)
                     continue;
                 var usable = IsUsable(m);
-                if (!details && !usable)
-                    continue;
                 if (sb.Length > 0)
                     sb.Append(", ");
                 var name = AiTools.MdEscape(m.ToString());
@@ -89,9 +69,21 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
-        /// Append the templates that a chat can create agents from, and its open agents
+        /// The usable models of a template as plain text, the default first
         /// </summary>
-        void AppendAgents(StringBuilder p, AiChatSessionBase s, HttpServerRequest r)
+        String UsableModels(AiAgentTemplate t)
+        {
+            var models = t.Models;
+            if ((models == null) || (models.Length <= 0))
+                return "the default model of the service";
+            var usable = models.Where(IsUsable).Select(m => m.Reasoning == null ? m.ToString() : String.Concat(m, " (", m.Reasoning.Value, " reasoning)")).ToArray();
+            return usable.Length <= 0 ? "none available" : String.Join(", ", usable);
+        }
+
+        /// <summary>
+        /// Append the templates that a chat can create agents from, and its open agents: one line each, the details are in the text infos
+        /// </summary>
+        void AppendAgents(StringBuilder p, List<Chat.ChatTextInfo> infos, AiChatSessionBase s, HttpServerRequest r)
         {
             var haveDebug = r.Session.IsValid(["debug"]);
             var service = s.OwnerService ?? this;
@@ -102,14 +94,17 @@ namespace SysWeaver.AI
             foreach (var e in templates)
             {
                 var t = e.Template;
-                p.Append("- **").Append(AiTools.MdEscape(t.Id)).Append("** `").Append(e.Type.Name).Append('`');
-                var d = FirstLine(t.Description);
-                if (d.Length > 0)
-                    p.Append(" **\\-** ").Append(AiTools.MdEscape(d));
-                p.Append("  \n  Models: ").Append(service.DescribeModels(t, false));
+                p.Append("- **").Append(AiTools.MdEscape(t.Id)).AppendLine("**");
+                var rows = new List<Chat.ChatTextInfoRow>
+                {
+                    new("Agent template", t.Id),
+                    new("Type", haveDebug ? e.Type.FullName : e.Type.Name),
+                    new("Models", service.UsableModels(t)),
+                };
                 if (haveDebug)
-                    p.Append("  \n  *").Append(AiTools.MdEscape(e.Where)).Append(", ").Append(AiTools.MdEscape(e.Type.FullName)).Append('*');
-                p.AppendLine();
+                    rows.Add(new("Added by", e.Where));
+                rows.Add(new("Description", t.Description?.Trim()));
+                infos.Add(new Chat.ChatTextInfo { Text = t.Id, Title = "Agent template", Rows = rows.ToArray() });
             }
             var agents = s.Agents.All.OrderBy(x => x.Created).ToList();
             p.AppendLine();
@@ -117,11 +112,24 @@ namespace SysWeaver.AI
             foreach (var a in agents)
             {
                 var o = a.Options;
-                p.Append("- **").Append(AiTools.MdEscape(a.Id)).Append("** (").Append(AiTools.MdEscape(a.Template.Id)).Append("), ")
-                    .Append(AiTools.MdEscape(o.Provider ?? a.Service.Name)).Append('/').Append(AiTools.MdEscape(o.ModelId ?? "?"));
-                if (o.ReasoningLevel != null)
-                    p.Append(", reasoning ").Append(o.ReasoningLevel.Value);
-                p.Append(", ").Append(a.IsRunning ? "running" : "idle").Append(", created ").Append(a.Created.ToString("yyyy-MM-ddTHH:mm:ssZ")).AppendLine();
+                var state = a.IsRunning ? "running" : "idle";
+                p.Append("- **").Append(AiTools.MdEscape(a.Id)).Append("** (").Append(AiTools.MdEscape(a.Template.Id)).Append("), ").AppendLine(state);
+                infos.Add(new Chat.ChatTextInfo
+                {
+                    Text = a.Id,
+                    Title = "Agent",
+                    Rows =
+                    [
+                        new("Agent", a.Id),
+                        new("Agent template", a.Template.Id),
+                        new("Provider", o.Provider ?? a.Service.Name),
+                        new("Model", o.ModelId ?? a.Session.Model),
+                        new("Reasoning", o.ReasoningLevel?.ToString() ?? "default"),
+                        new("State", state),
+                        new("Created", null) { Time = a.Created },
+                        new("Description", a.Template.Description?.Trim()),
+                    ],
+                });
             }
         }
 
@@ -129,10 +137,11 @@ namespace SysWeaver.AI
         {
             var s = AsChat(cs);
             var p = new StringBuilder();
+            var infos = new List<Chat.ChatTextInfo>();
             p.AppendLine("Agents in this session:");
             p.AppendLine();
-            AppendAgents(p, s, r);
-            return Task.FromResult(Md(p));
+            AppendAgents(p, infos, s, r);
+            return Task.FromResult(Md(p, infos));
         }
 
         async Task<Chat.ChatMessage> CmdAgent(String args, IAiChatSession cs, HttpServerRequest r)
@@ -153,9 +162,10 @@ namespace SysWeaver.AI
                 if (rest.Length <= 0)
                 {
                     var p = new StringBuilder();
+                    var infos = new List<Chat.ChatTextInfo>();
                     AppendOpenAgentHeader(p, open);
-                    await AppendTemplateDetails(p, GetOpenEntry(s, open), chat, r).ConfigureAwait(false);
-                    return Md(p);
+                    await AppendTemplateDetails(p, infos, GetOpenEntry(s, open), chat, r).ConfigureAwait(false);
+                    return Md(p, infos);
                 }
                 return await RunNested(rest, chat, open.Service, r).ConfigureAwait(false);
             }
@@ -166,8 +176,9 @@ namespace SysWeaver.AI
                 if (rest.Length <= 0)
                 {
                     var p = new StringBuilder();
-                    await AppendTemplateDetails(p, entry, chat, r).ConfigureAwait(false);
-                    return Md(p);
+                    var infos = new List<Chat.ChatTextInfo>();
+                    await AppendTemplateDetails(p, infos, entry, chat, r).ConfigureAwait(false);
+                    return Md(p, infos);
                 }
                 return await RunNested(rest, chat, chat.OwnerService ?? this, r).ConfigureAwait(false);
             }).ConfigureAwait(false);
@@ -225,7 +236,7 @@ namespace SysWeaver.AI
         /// <summary>
         /// The details of a template and of the agent chat made from it (its tools, agent templates and system prompt)
         /// </summary>
-        async Task AppendTemplateDetails(StringBuilder p, AiAgentTemplates.Entry entry, AiChatSessionBase chat, HttpServerRequest r)
+        async Task AppendTemplateDetails(StringBuilder p, List<Chat.ChatTextInfo> infos, AiAgentTemplates.Entry entry, AiChatSessionBase chat, HttpServerRequest r)
         {
             var t = entry.Template;
             var service = chat.OwnerService ?? this;
@@ -233,7 +244,7 @@ namespace SysWeaver.AI
             p.Append("## Template ").AppendLine(AiTools.MdEscape(t.Id));
             p.Append("- C# type: `").Append(entry.Type.FullName).AppendLine("`");
             p.Append("- Added by: ").AppendLine(AiTools.MdEscape(entry.Where));
-            p.Append("- Models: ").AppendLine(service.DescribeModels(t, true));
+            p.Append("- Models: ").AppendLine(service.DescribeModels(t));
             p.Append("- Minimize response: ").AppendLine(t.MinimizeResponse ? "yes" : "no");
             var subs = t.SubAgents?.Where(x => x?.Template != null).Select(x => AiTools.MdEscape(x.Template.Id)).ToList();
             p.Append("- Sub agents: ").AppendLine(subs?.Count > 0 ? String.Join(", ", subs) : "none");
@@ -245,10 +256,12 @@ namespace SysWeaver.AI
             {
                 var m = await tools.Fn(null, chat, r).ConfigureAwait(false);
                 p.AppendLine(m?.Text ?? "");
+                if (m?.TextInfos != null)
+                    infos.AddRange(m.TextInfos);
             }
             p.AppendLine();
             var inner = new StringBuilder();
-            service.AppendAgents(inner, chat, r);
+            service.AppendAgents(inner, infos, chat, r);
             p.AppendLine("### Agents of this agent");
             p.AppendLine(inner.ToString());
             string prompt = null;

@@ -155,6 +155,14 @@ namespace SysWeaver.AI
                 c.AgentName = p.AgentName;
             if (!String.IsNullOrEmpty(p.AgentImageUrl))
                 c.AgentImageUrl = p.AgentImageUrl;
+            if (p.ModelMenu || p.ReasoningMenu || p.StatusLine)
+                c.ModelOptions = new AiChatModelOptions
+                {
+                    ModelMenu = p.ModelMenu,
+                    ReasoningMenu = p.ReasoningMenu,
+                    StatusLine = p.StatusLine,
+                    MaxReferenceCost = p.MaxUserReferenceCost,
+                };
             AddTools(c);
             return c;
         }

@@ -204,6 +204,23 @@ namespace SysWeaver.AI
         /// <returns>The menu items (with children), filtered by the auth of the user</returns>
         Chat.ChatMenuItem[] GetMenu(HttpSession session, bool isMessage, IReadOnlySet<String> exclude = null);
 
+        /// <summary>
+        /// How the users of the chat may change its model and reasoning effort (items in the chat menu), null (the default) if they can't
+        /// </summary>
+        AiChatModelOptions ModelOptions { get; set; }
+
+        /// <summary>
+        /// Urls of JavaScript files that extend the chat client of this chat in addition to the one of all AI chats (ai/ai_chat.js), relative to the
+        /// chat page, null for none. They register the functions of menu items (<see cref="Chat.ChatMenuItem.Action"/>), see <see cref="Chat.ChatJoinResponse.Scripts"/>.
+        /// </summary>
+        String[] Scripts { get; set; }
+
+        /// <summary>
+        /// Get what the messages that the model got contain: another model can only continue the conversation if it understands all of it
+        /// </summary>
+        /// <returns>The kinds of content, <see cref="AiMessageUsageFlags.None"/> if the conversation is empty</returns>
+        AiMessageUsageFlags GetMessageUsageFlags();
+
         #endregion//Menu
 
         #region Appearance
@@ -395,7 +412,7 @@ namespace SysWeaver.AI
         /// <param name="onUpdate">Called with the accumulated text and links whenever they change</param>
         /// <param name="saveFile">Function used by tools to save a file (mime type, data, file name), returns the url</param>
         /// <param name="saveData">Function used by tools to save data, returns the url</param>
-        /// <param name="onTools">Optional callback with a summary (icons) of the tools being called, null when a batch ends</param>
+        /// <param name="onTools">Optional callback with the tools being called (icons and calls): called again with the same instance when a call of the batch starts or ends (from any thread), null when the batch ends</param>
         /// <param name="debug">An optional obejct used to track tool calls etc</param>
         /// <param name="from">Optional name of the user</param>
         /// <param name="onUsage">An optional function to call when token in/out usage is changed</param>
@@ -408,7 +425,7 @@ namespace SysWeaver.AI
             Func<String, String, Task> onUpdate,
             Func<String, String, String, String> saveFile,
             Func<Object, String> saveData,
-            Action<String> onTools,
+            Action<AiToolBatch> onTools,
             AiDebugMessage debug,
             String from,
             Func<String, long, long, Task> onUsage,

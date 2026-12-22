@@ -8,7 +8,7 @@ namespace SysWeaver.AI
     /// </summary>
     [TableDataCard("llm@ai/cards/models")]
     [TableDataPrimaryKey(nameof(Service), nameof(Id))]
-    [TableDataDefaultOrder("-" + nameof(LastUsed), nameof(Blocked), nameof(Service), nameof(Id))]
+    [TableDataDefaultOrder("-" + nameof(Released), nameof(Blocked), nameof(Service), nameof(Id))]
     public sealed class AiLlmModelEntry
     {
         /// <inheritdoc />
@@ -50,6 +50,12 @@ namespace SysWeaver.AI
         public String Name;
 
         /// <summary>
+        /// The day the model was released (if known), or the day it was first seen
+        /// </summary>
+        [TableDataSortDesc]
+        public DateOnly? Released;
+
+        /// <summary>
         /// Comma separated feature tags (see <see cref="AiModelFeatures"/>), ex: "text,image,pdf,reasoning,tools", empty if unknown
         /// </summary>
         [TableDataTags]
@@ -74,7 +80,7 @@ namespace SysWeaver.AI
         public int? OutputTokenLimit;
 
         /// <summary>
-        /// The cost in USD of a reference request (<see cref="AiReferenceCost"/>: 10,000 input, 100,000 cached input and 1,000 output tokens), if known
+        /// The cost in USD of a reference request (<see cref="AiReferenceCost"/>: 1,000,000 input, 10,000,000 cached input and 100,000 output tokens), if known
         /// </summary>
         [TableDataReferenceCost]
         public double? ReferenceCost;
@@ -196,6 +202,7 @@ namespace SysWeaver.AI
                 Owner = m.Owner,
                 CanReason = m.CanReason,
                 Created = m.Created,
+                Released = AiModelCatalog.GetReleased(m.Id, m.Created),
                 Description = m.Description,
             };
             if ((usage != null) && ((usage.InputTokens + usage.OutputTokens) > 0))
@@ -218,7 +225,7 @@ namespace SysWeaver.AI
     /// </summary>
     [TableDataCard("+image@ai/cards/models")]
     [TableDataPrimaryKey(nameof(Service), nameof(Id))]
-    [TableDataDefaultOrder("-" + nameof(LastUsed), nameof(Blocked), nameof(Service), nameof(Id))]
+    [TableDataDefaultOrder("-" + nameof(Released), nameof(Blocked), nameof(Service), nameof(Id))]
     public sealed class AiImageModelEntry
     {
         /// <inheritdoc />
@@ -258,6 +265,12 @@ namespace SysWeaver.AI
         /// A human readable name of the model (if available)
         /// </summary>
         public String Name;
+
+        /// <summary>
+        /// The day the model was released (if known), or the day it was first seen
+        /// </summary>
+        [TableDataSortDesc]
+        public DateOnly? Released;
 
         /// <summary>
         /// True if the model can edit images (image to image)
@@ -321,6 +334,7 @@ namespace SysWeaver.AI
                 CanEdit = canEdit,
                 Owner = m.Owner,
                 Created = m.Created,
+                Released = AiModelCatalog.GetReleased(m.Id, m.Created),
                 Description = m.Description,
             };
             if ((usage != null) && (usage.Images > 0))

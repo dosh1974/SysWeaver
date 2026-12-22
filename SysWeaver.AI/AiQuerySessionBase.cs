@@ -6,6 +6,7 @@ using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using SysWeaver.Chat;
 using SysWeaver.Net;
 
 namespace SysWeaver.AI
@@ -206,6 +207,11 @@ namespace SysWeaver.AI
         Task<bool> SetMemory(AiMemorySet data, HttpServerRequest context)
            => Memory.SetMemory(context.Session, data.Key, data.Value);
 
+        /// <summary>
+        /// The names of the memory tools
+        /// </summary>
+        static readonly IReadOnlySet<String> MemoryTools = ReadOnlyData.Set(StringComparer.Ordinal, nameof(AddMemory), nameof(GetMemory), nameof(RemoveMemory), nameof(SetMemory));
+
         static readonly MethodInfo Method_AddMemory = typeof(AiQuerySessionBase).GetMethod(nameof(AddMemory), BindingFlags.NonPublic | BindingFlags.Instance);
         static readonly MethodInfo Method_GetMemory = typeof(AiQuerySessionBase).GetMethod(nameof(GetMemory), BindingFlags.NonPublic | BindingFlags.Instance);
         static readonly MethodInfo Method_RemoveMemory = typeof(AiQuerySessionBase).GetMethod(nameof(RemoveMemory), BindingFlags.NonPublic | BindingFlags.Instance);
@@ -228,22 +234,61 @@ namespace SysWeaver.AI
         /// <summary>
         /// The model name
         /// </summary>
-        public String Model { get; }
+        public String Model { get; private set; }
 
         /// <summary>
         /// True if the model supports setting the temperature
         /// </summary>
-        public bool HaveTemperature { get; }
+        public bool HaveTemperature { get; private set; }
 
         /// <summary>
         /// True if the model supports a system role (else the system prompt is sent as a user message)
         /// </summary>
-        public bool SupportSystemRole { get; }
+        public bool SupportSystemRole { get; private set; }
 
         /// <summary>
         /// True if the model supports parallel tool calls, false if not, null if unknown or not applicable
         /// </summary>
-        public bool? SupportParallelToolCalls { get; }
+        public bool? SupportParallelToolCalls { get; private set; }
+
+        /// <summary>
+        /// Use another model (or the same one with other settings) for the coming requests, no request may run. What a derived class made from the model
+        /// is made again: <see cref="OnToolsChanged"/> and <see cref="OnSystemPromptChanged"/> are called.
+        /// </summary>
+        /// <param name="model">The model name</param>
+        /// <param name="haveTemperature">True if the model supports setting the temperature</param>
+        /// <param name="supportSystemRole">True if the model supports a system role (else the system prompt is sent as a user message)</param>
+        /// <param name="supportParallelToolCalls">True if the model supports parallel tool calls, false if not, null if unknown or not applicable</param>
+        protected void SetModel(String model, bool haveTemperature, bool supportSystemRole, bool? supportParallelToolCalls)
+        {
+            Model = model;
+            HaveTemperature = haveTemperature;
+            SupportSystemRole = supportSystemRole;
+            SupportParallelToolCalls = supportParallelToolCalls;
+            OnToolsChanged();
+            OnSystemPromptChanged(SystemPrompt);
+        }
+
+        /// <summary>
+        /// Take over the tools (and their handlers), the system prompt and the temperature of a session that this one replaces.
+        /// The memory tools are bound to their session: this session keeps its own.
+        /// </summary>
+        /// <param name="from">The session to replace</param>
+        internal void TakeSetup(AiQuerySessionBase from)
+        {
+            Temperature = from.Temperature;
+            SystemPrompt = from.InternalSystemPrompt;
+            OnToolResult = from.OnToolResult;
+            ResultFilter = from.ResultFilter;
+            var own = Tools.Where(x => MemoryTools.Contains(x.Key) && from.Tools.ContainsKey(x.Key)).ToArray();
+            Tools.Clear();
+            foreach (var x in from.Tools)
+                Tools[x.Key] = x.Value;
+            foreach (var x in own)
+                Tools[x.Key] = x.Value;
+            ToolArray = null;
+            OnToolsChanged();
+        }
 
         /// <summary>
         /// Temperature of the AI model, lower is more consistent and less random [0, 2] (the default of this class is 0.2).
@@ -386,11 +431,37 @@ namespace SysWeaver.AI
         public bool AddTool(Object instance, MethodInfo method, String fn = null, PerfMonitor perfMonitor = null, String defaultAuth = ApiHttpEntry.DefaultAuth, String defaultCachedCompression = ApiHttpEntry.DefaultCachedCompression, String defaultCompression = ApiHttpEntry.DefaultCompression)
             => InternalAddTool(ToolCache.GetTool(instance, method, fn, perfMonitor, defaultAuth, defaultCachedCompression, defaultCompression));
 
-        async Task<AiCallInstance> AiCall(String name, BinaryData b, HttpServerRequest request, Task after = null)
+        /// <summary>
+        /// Make a tool call
+        /// </summary>
+        /// <param name="name">The name of the tool</param>
+        /// <param name="b">The arguments (json)</param>
+        /// <param name="request">The request</param>
+        /// <param name="after">Optional task to wait for before the call starts</param>
+        /// <param name="info">Optional information to update when the call starts and ends</param>
+        /// <param name="onProgress">Called after <paramref name="info"/> was updated</param>
+        /// <returns>The result, an exception of the tool is in it</returns>
+        async Task<AiCallInstance> AiCall(String name, BinaryData b, HttpServerRequest request, Task after, ChatToolInfo info, Action onProgress)
         {
             if (after != null)
                 await after.ConfigureAwait(false);
             var start = DateTime.UtcNow;
+            if (info != null)
+            {
+                info.Start = start;
+                onProgress();
+            }
+            var res = await AiCall(name, b, request, start).ConfigureAwait(false);
+            if (info != null)
+            {
+                info.Duration = (res.End - start).TotalMilliseconds;
+                onProgress();
+            }
+            return res;
+        }
+
+        async Task<AiCallInstance> AiCall(String name, BinaryData b, HttpServerRequest request, DateTime start)
+        {
             if (!Tools.TryGetValue(name, out var tool))
                 return new AiCallInstance(null, b, start, DateTime.UtcNow, new Exception("The tool " + name.ToQuoted() + " is unknown!"), name);
             if (!(request?.Session.IsValid(tool.Auth) ?? false))
@@ -430,11 +501,11 @@ namespace SysWeaver.AI
         /// <param name="calls">The calls to perform</param>
         /// <param name="request">The request</param>
         /// <param name="debugMsg">Optional debug tracking</param>
-        /// <param name="onToolCalls">Optional callback with a summary (icons) of the tools being called</param>
+        /// <param name="onToolCalls">Optional callback with the tools being called (icons and calls), called again with the same instance when a call starts or ends</param>
         /// <param name="cancel">The cancellation of the call: no tools are started once it is cancelled (each gets <see cref="StoppedToolResult"/>; a tool that runs finishes first).
         /// The results are still returned, so the conversation stays valid (every tool call has a result); the next request to the AI then stops the call</param>
         /// <returns>The output for each call (in the same order as the input), to be sent back to the AI</returns>
-        protected async Task<String[]> AiCalls(IReadOnlyList<AiFunctionCall> calls, HttpServerRequest request, AiDebugMessage debugMsg, Action<String> onToolCalls, CancellationToken cancel)
+        protected async Task<String[]> AiCalls(IReadOnlyList<AiFunctionCall> calls, HttpServerRequest request, AiDebugMessage debugMsg, Action<AiToolBatch> onToolCalls, CancellationToken cancel)
         {
             var tcl = calls.Count;
             if (tcl <= 0)
@@ -450,43 +521,36 @@ namespace SysWeaver.AI
             if ((request != null) && (this is AiChatSessionBase cs) && (!request.Properties.ContainsKey(OpenAiToolExt.RequestAiToolContext)))
                 request.Properties[OpenAiToolExt.RequestAiToolContext] = new AiToolContext(cs, new StringBuilder(), null, null, request);
             debugMsg?.StartBatch();
-            Dictionary<String, int> icons = new (StringComparer.Ordinal);
+            var infos = onToolCalls == null ? null : new List<ValueTuple<String, ChatToolInfo>>(tcl);
+            //  (set when the batch is shown, a call that starts or ends before that needs no update)
+            AiToolBatch batch = null;
+            void OnProgress()
+            {
+                var b = Volatile.Read(ref batch);
+                if (b != null)
+                    onToolCalls(b);
+            }
             Task<AiCallInstance>[] tasks = new Task<AiCallInstance>[tcl];
             //  (a call never fails: its exception is in its result)
             Task<AiCallInstance> change = null;
             for (int i = 0; i < tcl; ++i)
             {
                 var tc = calls[i];
-                if (Tools.TryGetValue(tc.Name, out var tool))
-                    icons[tool.Icon] = icons.GetValueOrDefault(tool.Icon) + 1;
-                tasks[i] = AiCall(tc.Name, tc.Arguments, request, change);
+                ChatToolInfo info = null;
+                if ((infos != null) && Tools.TryGetValue(tc.Name, out var tool))
+                {
+                    info = AiToolBatch.CreateInfo(tool);
+                    infos.Add((tool.Icon, info));
+                }
+                tasks[i] = AiCall(tc.Name, tc.Arguments, request, change, info, OnProgress);
                 if (DocumentChangers.Contains(tc.Name))
                     change = tasks[i];
             }
-            StringBuilder sb = new StringBuilder();
-            bool prevIsDigit = false;
-            foreach (var x in icons.OrderByDescending(x => x.Value))
+            if (infos != null)
             {
-                if (sb.Length > 0)
-                    sb.Append('-');
-                if (prevIsDigit)
-                    sb.Append(' ');
-                var c = x.Key;
-                var v = x.Value;
-                if (c == "")
-                {
-                    prevIsDigit = true;
-                    sb.Append('x').Append(v);
-                }
-                else
-                {
-                    sb.Append(x.Key);
-                    prevIsDigit = v > 1;
-                    if (prevIsDigit)
-                        sb.Append('x').Append(v);
-                }
+                Volatile.Write(ref batch, new AiToolBatch(infos));
+                onToolCalls(batch);
             }
-            onToolCalls?.Invoke(sb.ToString());
             await Task.WhenAll(tasks).ConfigureAwait(false);
             var ret = new String[tcl];
             for (int i = 0; i < tcl; ++i)

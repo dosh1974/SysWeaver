@@ -192,7 +192,7 @@ namespace SysWeaver.AI
         sealed class ModelData
         {
             /// <summary>
-            /// All models of all services
+            /// The models of all services, without the deprecated ones
             /// </summary>
             public ChatMcpLlmModel[] Models;
 
@@ -287,7 +287,9 @@ namespace SysWeaver.AI
                                     continue;
                         }
                         var model = ChatMcpLlmModel.From(m, provider, instance);
-                        models.Add(model);
+                        //  A deprecated model isn't listed, but can still be asked for by id
+                        if (!AiModelFeatures.IsDeprecated(m.Features))
+                            models.Add(model);
                         var e = new ModelEntry(model, service);
                         lookup.TryAdd(GetKey(provider, instance, id), e);
                         lookup.TryAdd(GetKey(provider, null, id), e);
@@ -354,6 +356,7 @@ namespace SysWeaver.AI
         /// <summary>
         /// List the large language models (chat / text generation) of all registered AI services.
         /// Use the Provider, Instance and Id of a model as the Provider, Instance and Model of a <see cref="Complete"/> request.
+        /// Models that their provider has deprecated aren't listed.
         /// The list is updated periodically (and when an AI service is registered or unregistered).
         /// </summary>
         /// <returns>All models, ordered by service (newest first)</returns>

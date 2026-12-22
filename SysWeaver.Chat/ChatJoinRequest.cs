@@ -110,6 +110,13 @@ namespace SysWeaver.Chat
         public ChatMenuItem[] Menus;
 
         /// <summary>
+        /// Optional urls of JavaScript files that extend the chat client for this kind of chat (ex: the functions of menu items, see
+        /// <see cref="ChatMenuItem.Action"/>), relative to the chat page, ex: "../ai/ai_chat.js".
+        /// They are loaded once, before the chat is shown (only files of this site).
+        /// </summary>
+        public String[] Scripts;
+
+        /// <summary>
         /// If this is non-null speech input will be enabled, listening to this name.
         /// Every string can optionally have a prefix that is added to the spoken text, by adding a | and the text, ex:
         /// "All|-" will add the "-" prefix to any spoken text.
@@ -191,6 +198,7 @@ namespace SysWeaver.Chat
             Messages = messages;
             CanClear = canPost && r.CanClear(a);
             CanRemove = r.CanRemove(a);
+            Scripts = r.Scripts;
             CanPost = canPost;
             SpeechName = String.IsNullOrEmpty(r.SpeechName) ? null : [r.SpeechName];
             EnableSpeechByDefault = r.EnableSpeechByDefault;

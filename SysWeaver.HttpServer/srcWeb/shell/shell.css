@@ -151,13 +151,8 @@ app-header {
     margin-left: auto;
 }
 
-app-MenuButton, app-BackButton, app-PinButton, app-UserButton, app-SettingsButton, app-ThemeButton, app-ActivityButton {
+app-MenuButton, app-BackButton, app-PinButton, app-UserButton, app-SettingsButton, app-ThemeButton, app-MessagesButton {
     display: contents;
-}
-
-/* The activity button is shown only while the session has activity (shell.js UpdateActivityButton) */
-app-ActivityButton[hidden] {
-    display: none;
 }
 
 /* Ghost icon buttons (top bar) */
@@ -1681,9 +1676,9 @@ html.SwKeyboard body.sw-shell app-menu {
 }
 
 
-/* ---------- Activity list (shell.js CreateActivityButton / ShowActivity; Sw.Activity, UX guide FBK-4) ---------- */
+/* ---------- Activity list (shell.js ShowActivity, opened from the pinned message; Sw.Activity, UX guide FBK-4) ---------- */
 
-/* The badge: only while work runs or a failure was not opened yet; it floats on the button, so its space never changes the top bar */
+/* The badge of the messages button; it floats on the button, so its space never changes the top bar */
 .sw-shell-actbadge {
     position: absolute;
     top: 3px;
@@ -1712,10 +1707,189 @@ html.SwKeyboard body.sw-shell app-menu {
         transform: none;
     }
 
-    /* A failure: "!" and the danger colour (never colour alone, UX guide ACC-2) */
-    .sw-shell-actbadge.sw-shell-actbadge-failed {
-        background-color: var(--sw-danger);
-        color: var(--sw-on-danger, #fff);
+/* ---------- Messages (shell/messages.js: the button, the list dialog and the pop-up of a kept message) ---------- */
+
+/* No messages: dimmed, a click does nothing (the tool tip says why) */
+.sw-shell-hbutton[aria-disabled="true"] {
+    opacity: 0.4;
+    cursor: default;
+}
+
+    .sw-shell-hbutton[aria-disabled="true"]:is(:hover, :active) {
+        background-color: transparent;
+        color: var(--sw-shell-text2);
+    }
+
+/* The badge takes the colour of the worst recent message */
+.sw-shell-actbadge[data-level="error"] {
+    background-color: var(--sw-danger);
+    color: var(--sw-on-danger, #fff);
+}
+
+.sw-shell-actbadge[data-level="warning"] {
+    background-color: var(--sw-warning);
+    color: var(--sw-canvas);
+}
+
+/* (it leaves the envelope readable) */
+.sw-shell-msgbtn > .sw-shell-actbadge {
+    top: 0;
+    right: -1px;
+}
+
+/* (phones: the dialog is a sheet over the full width) */
+@media (min-width: 760px) {
+    .sw-shell-messages {
+        width: min(40rem, calc(100vw - 32px));
+    }
+}
+
+.sw-shell-msgbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sw-space-2, 0.5rem);
+    margin-bottom: var(--sw-space-3, 0.75rem);
+}
+
+    .sw-shell-msgbar > .sw-shell-msgsearch {
+        flex: 1 1 12rem;
+        min-width: 0;
+    }
+
+.sw-shell-msglist {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    overflow: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--sw-border);
+    border-radius: var(--sw-radius);
+}
+
+.sw-shell-msg {
+    --sw-shell-msglevel: var(--sw-info);
+    display: flex;
+    align-items: center;
+    gap: var(--sw-space-1, 0.25rem);
+    padding-right: var(--sw-space-2, 0.5rem);
+    border-bottom: 1px solid var(--sw-border);
+}
+
+    .sw-shell-msg:last-child {
+        border-bottom: none;
+    }
+
+    .sw-shell-msg[hidden] {
+        display: none;
+    }
+
+    .sw-shell-msg[data-level="error"] {
+        --sw-shell-msglevel: var(--sw-danger);
+    }
+
+    .sw-shell-msg[data-level="warning"] {
+        --sw-shell-msglevel: var(--sw-warning);
+    }
+
+    .sw-shell-msg[data-level="ok"] {
+        --sw-shell-msglevel: var(--sw-ok);
+    }
+
+    .sw-shell-msg[data-level="debug"] {
+        --sw-shell-msglevel: var(--sw-text-2);
+    }
+
+/* The pinned message (the background work): stays at the top while the messages scroll */
+.sw-shell-msgpinned {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding-right: 0;
+    background: color-mix(in oklab, var(--sw-surface-raised), var(--sw-shell-msglevel) 12%);
+}
+
+/* The message: opens it as a pop-up */
+.sw-shell-msgopen {
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: 1.5rem 1fr;
+    align-items: start;
+    gap: var(--sw-space-2, 0.5rem);
+    padding: var(--sw-space-2, 0.5rem) var(--sw-space-3, 0.75rem);
+    cursor: pointer;
+    transition: background-color var(--sw-dur-1) var(--sw-ease);
+}
+
+    .sw-shell-msgopen:focus-visible {
+        outline: 2px solid var(--sw-focus);
+        outline-offset: -2px;
+    }
+
+@media (hover: hover) {
+    .sw-shell-msgopen:hover {
+        background-color: var(--sw-hover);
+    }
+}
+
+.sw-shell-msgicon {
+    display: grid;
+    place-items: center;
+    height: 1.4em;
+    color: var(--sw-shell-msglevel);
+}
+
+    .sw-shell-msgicon > * {
+        width: 1.25rem;
+        height: 1.25rem;
+    }
+
+/* At most two lines of the text (the pop-up shows all of it) */
+.sw-shell-msgtext {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    user-select: text;
+    -webkit-user-select: text;
+}
+
+.sw-shell-msginfo {
+    color: var(--sw-text-2);
+    font-size: var(--sw-text-sm);
+    font-variant-numeric: tabular-nums;
+    user-select: text;
+    -webkit-user-select: text;
+}
+
+.sw-shell-msgempty {
+    padding: var(--sw-space-4, 1rem);
+    color: var(--sw-text-2);
+}
+
+/* A kept message, shown as it looked when it arrived: the card is the pop-up */
+.sw-shell-msgpop {
+    width: min(26rem, calc(100vw - 16px));
+    padding: 0;
+    border: none;
+    background: transparent;
+    box-shadow: none;
+}
+
+    .sw-shell-msgpop > .sw-toast {
+        cursor: default;
+        animation: none;
+        box-shadow: none;
+    }
+
+    .sw-shell-msgpop .sw-toast-text {
+        max-height: 60vh;
+    }
+
+    .sw-shell-msgpop .sw-shell-msginfo {
+        margin-top: var(--sw-space-1, 0.25rem);
     }
 
 .sw-shell-activity-pop {

@@ -149,6 +149,35 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
+        /// The longest text that is told with an edit that failed (it saves the request that reads it)
+        /// </summary>
+        const int MaxTextNow = 4000;
+
+        /// <summary>
+        /// The text as it is now, for an edit that failed: with line numbers, empty for a long one
+        /// </summary>
+        static String TextNow(String text)
+        {
+            if (text.Length > MaxTextNow)
+                return "";
+            var lines = text.TrimEnd('\n').Split('\n');
+            return "\nThe document as it is now:\n" + String.Join('\n', lines.Select((x, i) => (i + 1) + "\t" + x.TrimEnd('\r')));
+        }
+
+        /// <summary>
+        /// A text of an edit whose every quote is escaped (\"), copied from the json of a tool's answer: unescaped. Others as they are.
+        /// </summary>
+        static String Unescaped(String text)
+        {
+            if ((text == null) || !text.Contains("\\\"", StringComparison.Ordinal))
+                return text;
+            for (int i = 0; i < text.Length; ++i)
+                if ((text[i] == '"') && ((i == 0) || (text[i - 1] != '\\')))
+                    return text;
+            return text.Replace("\\\"", "\"", StringComparison.Ordinal);
+        }
+
+        /// <summary>
         /// Apply edits to a text
         /// </summary>
         /// <returns>The new text</returns>
@@ -181,24 +210,31 @@ namespace SysWeaver.AI
                 if (!String.IsNullOrEmpty(e.Find))
                 {
                     var rep = insert ?? e.Replace ?? "";
-                    var n = Count(text, e.Find);
+                    var find = e.Find;
+                    var n = Count(text, find);
+                    if ((n <= 0) && (Unescaped(find) is { } plain) && (plain != find) && (FindLoose(text, plain).Count > 0))
+                    {
+                        find = plain;
+                        rep = insert ?? Unescaped(rep);
+                        n = Count(text, find);
+                    }
                     if ((n > 1) && !e.All)
                         throw new ArgumentException(no + "the Find text occurs " + n + " times, add more of the text around it to make it unique (or set All to replace all), nothing was changed");
                     if (n > 0)
                     {
                         if (e.All)
                         {
-                            text = text.Replace(e.Find, rep, StringComparison.Ordinal);
+                            text = text.Replace(find, rep, StringComparison.Ordinal);
                         }
                         else
                         {
-                            var p = text.IndexOf(e.Find, StringComparison.Ordinal);
-                            text = String.Concat(text.AsSpan(0, p), rep, text.AsSpan(p + e.Find.Length));
+                            var p = text.IndexOf(find, StringComparison.Ordinal);
+                            text = String.Concat(text.AsSpan(0, p), rep, text.AsSpan(p + find.Length));
                         }
                         continue;
                     }
                     //  Not as it is: with any white space (the AI's copy of a text is often indented or wrapped differently)
-                    var loose = FindLoose(text, e.Find);
+                    var loose = FindLoose(text, find);
                     if (loose.Count <= 0)
                         throw new ArgumentException(no + "the Find text isn't in the document (GetDocument shows the text as it is now), nothing was changed");
                     if ((loose.Count > 1) && !e.All)
@@ -221,6 +257,9 @@ namespace SysWeaver.AI
                 var start = e.FromLine <= lines ? starts[e.FromLine - 1] : text.Length;
                 var end = last < lines ? starts[last] : text.Length;
                 var ins = insert ?? e.Text ?? "";
+                //  (json lines with every quote escaped, between lines whose quotes aren't)
+                if ((insert == null) && !text.Contains("\\\"", StringComparison.Ordinal))
+                    ins = Unescaped(ins);
                 var nl = LineBreak(text);
                 if (ins.Length > 0)
                 {
@@ -437,6 +476,14 @@ namespace SysWeaver.AI
         async Task<AiDocumentResult> OpenDocument(AiOpenDocument args, HttpServerRequest request)
         {
             ArgumentNullException.ThrowIfNull(args);
+            return await OpenAsDocument(args, request).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Open a text file as a document of the chat's file store, see <see cref="OpenDocument"/>
+        /// </summary>
+        async Task<AiDocumentResult> OpenAsDocument(AiOpenDocument args, HttpServerRequest request)
+        {
             var (c, store) = GetStore(request);
             var url = args.Url?.Trim().Trim('"') ?? throw new ArgumentException("No url");
             var have = store.Find(url);
@@ -498,7 +545,7 @@ namespace SysWeaver.AI
             }
             catch (ArgumentException ex)
             {
-                return Result(e, prev, version, false, false, [ex.Message], default);
+                return Result(e, prev, version, false, false, [ex.Message + TextNow(prev)], default);
             }
             var (isChecked, errors, problems) = await ValidateText(text, e.Name, c, e.Type).ConfigureAwait(false);
             if (errors && args.Validate)
@@ -510,18 +557,22 @@ namespace SysWeaver.AI
 
         /// <summary>
         /// Read a document of the file store (or a range of its lines, or an earlier version). Line numbers are put in front of the lines by default:
-        /// they aren't part of the text, leave them out of Find texts.
+        /// they aren't part of the text, leave them out of Find texts. Any other text file (one the user attached, a tool's result) is opened as a document
+        /// first: the answer has the url to change it by.
         /// </summary>
         /// <param name="args">The url and what to read</param>
         /// <param name="request"></param>
         /// <returns>The text</returns>
         [AiTool("📝📖")]
         [AiHideMcp]
-        AiDocumentText GetDocument(AiGetDocument args, HttpServerRequest request)
+        async Task<AiDocumentText> GetDocument(AiGetDocument args, HttpServerRequest request)
         {
             ArgumentNullException.ThrowIfNull(args);
             var (_, store) = GetStore(request);
-            var e = store.GetDocument(args.Url);
+            var url = args.Url?.Trim().Trim('"');
+            if (!String.IsNullOrEmpty(url) && !store.IsStoreUrl(url) && (store.Find(url) == null))
+                url = (await OpenAsDocument(new AiOpenDocument { Url = url }, request).ConfigureAwait(false)).Url;
+            var e = store.GetDocument(url);
             var (text, version) = store.GetDocumentText(e, args.Version);
             var starts = LineStarts(text);
             var lines = starts.Count;
@@ -699,18 +750,28 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
-        /// List the files of the file store of this chat (documents, images, renders, models, sounds ... that tools made here or in your agents),
-        /// with their urls, sizes and versions
+        /// The most files ListFiles answers when the model doesn't say how many
         /// </summary>
-        /// <param name="r">Optional filters</param>
+        const int MaxListedFiles = 50;
+
+        /// <summary>
+        /// The row count of a request that doesn't say it
+        /// </summary>
+        static readonly long DefaultTableRows = new TableDataRequest().MaxRowCount;
+
+        /// <summary>
+        /// List the files of the file store of this chat (documents, images, renders, models, sounds ... that tools made here or in your agents),
+        /// the last changed first. Tools and agents answer the urls of what they make: list only when you have lost one, or to clean up.
+        /// </summary>
+        /// <param name="r">Optional filters and order on the columns Url, Name, Mime, Size, Version, CreatedBy, Created, Modified, Temporary; 50 files unless MaxRowCount says more</param>
         /// <param name="request"></param>
         /// <returns>The files</returns>
         [AiTool("🗂️📋")]
         [AiHideMcp]
-        TypedTableData<AiStoredFileInfo> ListFiles(TableDataRequest r, HttpServerRequest request)
+        AiListedFiles ListFiles(TableDataRequest r, HttpServerRequest request)
         {
             var (_, store) = GetStore(request);
-            var rows = store.GetEntries().OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => new AiStoredFileInfo
+            var rows = store.GetEntries().OrderByDescending(x => x.Modified).ThenBy(x => x.Key, StringComparer.Ordinal).Select(x => new AiStoredFileInfo
             {
                 Url = x.Url,
                 Name = x.Name,
@@ -723,7 +784,22 @@ namespace SysWeaver.AI
                 Modified = x.Modified,
                 Temporary = x.Temporary,
             });
-            return ChatTools.TrimDataTable(TableDataTools.GetTyped(r, rows, "Files"));
+            r ??= new TableDataRequest();
+            //  (the default of the request is for a page, not for a model's context)
+            var max = r.MaxRowCount <= 0 || r.MaxRowCount == DefaultTableRows ? MaxListedFiles : r.MaxRowCount;
+            r.MaxRowCount = 0;
+            var found = TableDataTools.GetTyped(r, rows, "Files").Rows ?? [];
+            return new AiListedFiles
+            {
+                Files = found.Take((int)Math.Min(max, int.MaxValue)).Select(x => new AiListedFile
+                {
+                    Url = x.Url,
+                    Size = x.Size,
+                    Version = x.Version > 1 ? x.Version : null,
+                    CreatedBy = x.CreatedBy,
+                }).ToArray(),
+                Notice = found.Length > max ? String.Concat(max.ToString(), " of ", found.Length.ToString(), " files: filter on Name or CreatedBy, or ask for more with Row and MaxRowCount") : null,
+            };
         }
 
         /// <summary>
@@ -741,9 +817,19 @@ namespace SysWeaver.AI
             var (_, store) = GetStore(request);
             List<String> deleted = new();
             List<String> notFound = new();
+            List<String> kept = new();
+            //  (the work itself isn't a temporary file)
+            bool Keep(String url)
+            {
+                var why = store.GetDocumentType(url)?.InUse?.Invoke(store, store.GetUrl(url));
+                if (why == null)
+                    return false;
+                kept.Add(url + ": " + why);
+                return true;
+            }
             foreach (var u in args.Urls ?? [])
             {
-                if (String.IsNullOrWhiteSpace(u))
+                if (String.IsNullOrWhiteSpace(u) || Keep(u))
                     continue;
                 if (store.Delete(u))
                     deleted.Add(u);
@@ -751,11 +837,12 @@ namespace SysWeaver.AI
                     notFound.Add(u);
             }
             if (!String.IsNullOrWhiteSpace(args.Pattern))
-                deleted.AddRange(store.DeleteMatching(args.Pattern));
+                deleted.AddRange(store.DeleteMatching(args.Pattern, Keep));
             return new AiDeleteFilesResult
             {
                 Deleted = deleted.ToArray(),
                 NotFound = notFound.Count > 0 ? notFound.ToArray() : null,
+                Kept = kept.Count > 0 ? kept.ToArray() : null,
             };
         }
 

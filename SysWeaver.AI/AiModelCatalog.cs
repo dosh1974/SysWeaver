@@ -112,6 +112,34 @@ namespace SysWeaver.AI
             return l.ToArray();
         }
 
+        /// <summary>
+        /// The current catalog, another instance after every change (to detect that something made from the catalog is out of date)
+        /// </summary>
+        internal static Object Snapshot => Models;
+
+        static readonly Regex DateInId = new Regex(@"-(\d{4})-?(\d{2})-?(\d{2})(?!\d)", RegexOptions.CultureInvariant);
+
+        /// <summary>
+        /// Get the day a model was released: from the catalog, the date in the id of a snapshot (ex: "gpt-4o-2024-08-06"), the model that it's a snapshot of,
+        /// or when the provider's API says that it was created. The day it was first seen if none of these is known.
+        /// </summary>
+        /// <param name="modelId">The model id</param>
+        /// <param name="created">When the model was created according to the provider's API, null if unknown</param>
+        /// <returns>The day, null if nothing is known</returns>
+        public static DateOnly? GetReleased(String modelId, DateTime? created = null)
+        {
+            if (String.IsNullOrWhiteSpace(modelId))
+                return null;
+            modelId = modelId.Trim();
+            if (Models.TryGetValue(modelId, out var exact) && (exact.Released != null))
+                return exact.Released;
+            var m = DateInId.Match(modelId);
+            if (m.Success && DateOnly.TryParseExact(String.Concat(m.Groups[1].Value, m.Groups[2].Value, m.Groups[3].Value), "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d))
+                return d;
+            var info = Get(modelId);
+            return info?.Released ?? (created.HasValue ? DateOnly.FromDateTime(created.Value) : info?.FirstSeen);
+        }
+
         static readonly Regex[] VersionSuffixes =
         [
             new Regex(@"-\d{8}$", RegexOptions.CultureInvariant),
@@ -168,7 +196,7 @@ namespace SysWeaver.AI
         /// <summary>
         /// Push information about models to the in memory catalog.
         /// Only values that are known (non-null) are used, feature tags are added (or removed if prefixed with '-').
-        /// Models that aren't in the catalog are added.
+        /// Models that aren't in the catalog are added, first seen today if their release day isn't known.
         /// If any actual data is changed, a warning is reported that the embedded list is out of date.
         /// </summary>
         /// <param name="infos">The information to push (the Id must be set)</param>
@@ -197,6 +225,8 @@ namespace SysWeaver.AI
                         var n = Update(cur, x, null);
                         if (n == null)
                             continue;
+                        if (cur.Released == null)
+                            cur.FirstSeen ??= Today;
                         models[id] = cur;
                         changes.Add(String.Concat(id, ": added (", n, ')'));
                         continue;
@@ -279,10 +309,16 @@ namespace SysWeaver.AI
             return sb?.ToString();
         }
 
+        static DateOnly Today => DateOnly.FromDateTime(DateTime.UtcNow);
+
+        const String DateFormat = "yyyy-MM-dd";
+
         static String Format(Object v)
         {
             if (v == null)
                 return "null";
+            if (v is DateOnly day)
+                return day.ToString(DateFormat, CultureInfo.InvariantCulture);
             if (v is double d)
                 return d.ToString("R", CultureInfo.InvariantCulture);
             if (v is IFormattable f)
@@ -377,8 +413,9 @@ namespace SysWeaver.AI
         /// <param name="useModelsDev">True to fill in what's missing from models.dev</param>
         /// <param name="source">The name of the source (used in the messages)</param>
         /// <param name="msg">Optional message host used to report changes and errors</param>
+        /// <param name="created">When the models were created according to the API, by model id: the release day of a model that has no other one, may be null</param>
         /// <returns>The number of changed values</returns>
-        public static async Task<int> Update(String provider, IEnumerable<AiModelInfo> api, IEnumerable<AiModelInfo> docs, bool useModelsDev, String source, IMessageHost msg = null)
+        public static async Task<int> Update(String provider, IEnumerable<AiModelInfo> api, IEnumerable<AiModelInfo> docs, bool useModelsDev, String source, IMessageHost msg = null, IReadOnlyDictionary<String, DateTime> created = null)
         {
             var ids = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
             if (api != null)
@@ -401,10 +438,52 @@ namespace SysWeaver.AI
                     msg?.AddMessage(String.Concat(source, ": Failed to read models.dev: ", ex.Message), MessageLevels.Debug);
                 }
             }
-            var merged = Merge(api, docs, third);
+            //  Without the documentation the catalog goes before models.dev, which then only fills in what the catalog doesn't have
+            var catalog = Models;
+            var known = docs != null ? null : ids.Select(x => catalog.GetValueOrDefault(x)).Where(x => x != null).ToList();
+            var merged = Merge(api, docs, known, third);
+            //  Models that only the list of the API has (ex: not documented any more) get their release day
+            if (created != null)
+                foreach (var x in created)
+                    if (!ids.Contains(x.Key) && catalog.TryGetValue(x.Key, out var m) && (m.Released == null))
+                        merged.Add(new AiModelInfo { Id = m.Id });
             foreach (var x in merged)
+            {
                 x.Provider ??= provider;
+                if (x.Released != null)
+                    continue;
+                var current = catalog.GetValueOrDefault(x.Id);
+                //  (a known release day is kept, ex: when models.dev couldn't be read now)
+                if (current?.Released != null)
+                    continue;
+                if ((created != null) && created.TryGetValue(x.Id, out var c))
+                    x.Released = DateOnly.FromDateTime(c);
+                else if (current == null)
+                    x.FirstSeen = await GetFirstSeen(provider, x.Id).ConfigureAwait(false);
+            }
             return Push(merged, source, msg);
+        }
+
+        /// <summary>
+        /// Get the day a model that isn't in the embedded list was first seen on this computer (today if it's new), kept between runs
+        /// </summary>
+        static async Task<DateOnly> GetFirstSeen(String provider, String id)
+        {
+            var today = Today;
+            try
+            {
+                var store = KeyValueStore.AllShared;
+                var key = String.Concat("AiModelFirstSeen_", provider, "_", id);
+                var text = await store.TryGetAsync<String>(key).ConfigureAwait(false);
+                if (DateOnly.TryParseExact(text, DateFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d))
+                    return d;
+                await store.SetAsync(key, today.ToString(DateFormat, CultureInfo.InvariantCulture)).ConfigureAwait(false);
+            }
+            catch
+            {
+                //  (not saved: it's first seen today)
+            }
+            return today;
         }
 
         #endregion//Merge
@@ -458,6 +537,9 @@ namespace SysWeaver.AI
                             continue;
                         if (v == null)
                             continue;
+                        //  (of no use when the release day is known)
+                        if ((f.Name == nameof(AiModelInfo.FirstSeen)) && (x.Released != null))
+                            continue;
                         if (isCost && !costs)
                         {
                             w.WritePropertyName("Costs");
@@ -475,6 +557,9 @@ namespace SysWeaver.AI
                                 break;
                             case long n:
                                 w.WriteNumber(name, n);
+                                break;
+                            case DateOnly day:
+                                w.WriteString(name, day.ToString(DateFormat, CultureInfo.InvariantCulture));
                                 break;
                             default:
                                 w.WriteString(name, v.ToString());
@@ -541,6 +626,8 @@ namespace SysWeaver.AI
                 f.SetValue(x, v.GetDouble());
             else if (t == typeof(long?))
                 f.SetValue(x, v.GetInt64());
+            else if ((t == typeof(DateOnly?)) && DateOnly.TryParseExact(v.GetString(), DateFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var d))
+                f.SetValue(x, d);
         }
 
         static bool IsCostField(FieldInfo f) => f.Name.EndsWith("Cost", StringComparison.Ordinal) || (f.Name == nameof(AiModelInfo.LongContextAbove));

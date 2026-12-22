@@ -170,7 +170,7 @@ namespace SysWeaver.AI
         /// A dummy thought signature, used for function calls that have no signature (ex: created by the caller or by another model).
         /// See: https://ai.google.dev/gemini-api/docs/thought-signatures
         /// </summary>
-        static readonly Byte[] DummySignature = Convert.FromBase64String("skip/thought/signature/validator");
+        internal static readonly Byte[] DummySignature = Convert.FromBase64String("skip/thought/signature/validator");
 
         static bool IsText(Part p)
             => (!(p.Thought ?? false)) && (!String.IsNullOrEmpty(p.Text));

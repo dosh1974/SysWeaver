@@ -125,6 +125,14 @@ namespace SysWeaver.AI
         /// </summary>
         public const String Deprecated = "deprecated";
 
+        /// <summary>
+        /// Check if a model is deprecated (or retired) by its provider. Such a model still works when it's asked for by id, but is only
+        /// listed by the "LLM models" and "Model catalog" pages of <see cref="AiModelsService"/>.
+        /// </summary>
+        /// <param name="features">The comma separated features of the model (null for none)</param>
+        /// <returns>True if it's deprecated</returns>
+        public static bool IsDeprecated(String features) => Has(features, Deprecated);
+
         #endregion//Capabilities
 
         /// <summary>

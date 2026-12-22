@@ -32,8 +32,68 @@ namespace SysWeaver.AI
         }
 
         readonly Client Client;
-        readonly ThinkingConfig Thinking;
+        ThinkingConfig Thinking;
         readonly ServiceTier? Tier;
+
+        /// <inheritdoc />
+        protected override void ApplyModel(String model, AiReasoning reasoning)
+        {
+            var o = GoogleModels.GetOptions(model);
+            if (model != Model)
+                StripThoughts();
+            Thinking = GoogleModels.GetThinking(o.Thinking, reasoning);
+            SetModel(model, o.Temp, o.System, o.PTools);
+        }
+
+        /// <summary>
+        /// Remove the thoughts and the thought signatures from the conversation (they are of the model that made them), a signed function call gets the
+        /// signature that isn't checked
+        /// </summary>
+        void StripThoughts()
+        {
+            var messages = ApiMessages;
+            for (int i = 0; i < messages.Count; ++i)
+            {
+                var m = messages[i];
+                var parts = m.Parts;
+                if ((parts == null) || !parts.Any(x => (x.Thought ?? false) || (x.ThoughtSignature != null)))
+                    continue;
+                var keep = new List<Part>(parts.Count);
+                foreach (var x in parts)
+                {
+                    if (x.Thought ?? false)
+                        continue;
+                    if (x.ThoughtSignature == null)
+                        keep.Add(x);
+                    else if (x.FunctionCall != null)
+                        keep.Add(new Part { FunctionCall = x.FunctionCall, ThoughtSignature = GoogleAiService.DummySignature });
+                    else if (!String.IsNullOrEmpty(x.Text))
+                        keep.Add(new Part { Text = x.Text });
+                }
+                if (keep.Count <= 0)
+                    keep.Add(new Part { Text = "" });
+                var n = new Content { Role = m.Role, Parts = keep };
+                Tracked.Moved(m, n);
+                messages[i] = n;
+            }
+        }
+
+        /// <inheritdoc />
+        public override AiMessageUsageFlags GetMessageUsageFlags()
+        {
+            var res = AiMessageUsageFlags.None;
+            foreach (var m in ApiMessages)
+            {
+                res |= AiMessageUsageFlags.Text;
+                foreach (var p in m.Parts ?? [])
+                {
+                    var mime = p.InlineData?.MimeType ?? p.FileData?.MimeType;
+                    if ((p.InlineData != null) || (p.FileData != null))
+                        res |= AiMessageUsage.FromMime(mime);
+                }
+            }
+            return res;
+        }
 
         /// <summary>
         /// The conversation history (excluding the system prompt), sent on every request.
@@ -196,7 +256,7 @@ namespace SysWeaver.AI
             Func<String, String, Task> onUpdate,
             Func<String, String, String, String> saveFile,
             Func<Object, String> saveData,
-            Action<String> onTools,
+            Action<AiToolBatch> onTools,
             AiDebugMessage debug,
             String from,
             Func<String, long, long, Task> onUsage,

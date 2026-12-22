@@ -2,6 +2,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -36,7 +37,7 @@ namespace SysWeaver.AI
             type = Nullable.GetUnderlyingType(type) ?? type;
             var cache = Cache;
             if (isOptional)
-                description = String.IsNullOrEmpty(description) ? OptPrefix : String.Join(" \n", OptPrefix, description);
+                description = OptPrefix + description?.Trim();
             var key = (type, description, isOutput);
             if (cache.TryGetValue(key, out var s))
                 return s;
@@ -53,6 +54,7 @@ namespace SysWeaver.AI
 
         static readonly JsonSerializerOptions SerOptions = new()
         {
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
             DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         };
 
@@ -60,6 +62,7 @@ namespace SysWeaver.AI
         static readonly JsonSerializerOptions SerVerboseOptions = new()
         {
             DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
             WriteIndented = true,
             IndentCharacter = ' ',
             IndentSize = 2,
@@ -146,7 +149,7 @@ namespace SysWeaver.AI
         {
             if (String.IsNullOrEmpty(s))
                 return null;
-            s = s.Trim();
+            s = Unindent(s.Trim());
             if (s.Length <= 0)
                 return null;
             if (!s.FastEndsWith("."))
@@ -154,39 +157,162 @@ namespace SysWeaver.AI
             return s;
         }
 
+        /// <summary>
+        /// Remove the source's indentation and the blank ends from the lines after the first (a documentation comment keeps them), relative indentation stays
+        /// </summary>
+        internal static String Unindent(String text)
+        {
+            if (String.IsNullOrEmpty(text) || (text.IndexOf('\n') < 0))
+                return text;
+            var lines = text.Replace("\r\n", "\n").Split('\n');
+            int indent = int.MaxValue;
+            for (int i = 1; i < lines.Length; ++i)
+            {
+                var l = lines[i];
+                var w = 0;
+                while ((w < l.Length) && ((l[w] == ' ') || (l[w] == '\t')))
+                    ++w;
+                if (w < l.Length)
+                    indent = Math.Min(indent, w);
+            }
+            if (indent == int.MaxValue)
+                indent = 0;
+            for (int i = 1; i < lines.Length; ++i)
+                lines[i] = lines[i].Length >= indent ? lines[i].Substring(indent).TrimEnd() : "";
+            return String.Join("\n", lines);
+        }
+
+        /// <summary>
+        /// The description of a value: its own and what its type tells. An array's items tell about their type, and the names of an enum's values
+        /// are in the schema's "enum": only the ones that are documented are described.
+        /// </summary>
         static String MergeDesc(String desc, Type type)
         {
             desc = CleanDesc(desc);
+            if (type.IsArray)
+                return desc;
             var td = CleanDesc(type.XmlDoc()?.Summary);
+            //  (a documented member says what the object is)
+            if (desc != null)
+                td = null;
             if (type.IsEnum)
             {
-                var tab = td == null ? "  " : "    ";
-                var vals = type.GetEnumNames();
-                var valvs = type.GetEnumValues();
-                var vl = vals.Length;
-                for (int i = 0; i < vl; ++ i)
+                var sb = new StringBuilder(td);
+                foreach (var name in type.GetEnumNames())
                 {
-                    var name = vals[i];
                     var vd = CleanDesc(type.XmlDocEnum(name)?.Summary);
                     if (vd == null)
-                        vals[i] = String.Concat(tab, name, " [Value: ", vals[i], ']');
-                    else
-                        vals[i] = String.Concat(tab, name, " [Value: ", vals[i], "] description: ", vd);
+                        continue;
+                    if (sb.Length > 0)
+                        sb.Append('\n');
+                    sb.Append("- ").Append(name).Append(": ").Append(vd);
                 }
-                if (td == null)
-                    td = "Enum values:\n" + String.Join('\n', vals);
-                else
-                    td = String.Join("  Enum values:\n", td, String.Join('\n', vals));
+                td = sb.Length > 0 ? sb.ToString() : null;
             }
             if (desc == null)
+                return td;
+            return td == null ? desc : String.Concat(desc, "\n", td);
+        }
+
+        /// <summary>
+        /// A schema as a short text, for the description of a tool's return value: {Name: type (what it is), Items: [{...}]}.
+        /// Descriptions are cut to their first sentence, and left out from the inside out until the text fits
+        /// </summary>
+        /// <param name="p">The schema</param>
+        /// <param name="maxLength">The most characters</param>
+        /// <returns>The text (longer than <paramref name="maxLength"/> only when the names alone are)</returns>
+        public static String ToShortText(JsonSchemaParam p, int maxLength)
+        {
+            String text = null;
+            for (int described = 3; described >= 0; --described)
             {
-                if (td == null)
-                    return null;
-                return "The type description:\n" + td;
+                var sb = new StringBuilder();
+                AddShortText(sb, p, described);
+                text = sb.ToString();
+                if (text.Length <= maxLength)
+                    break;
             }
-            if (td == null)
-                return desc;
-            return String.Join("\nThe type description:\n", desc, td);
+            return text;
+        }
+
+        static void AddShortText(StringBuilder sb, JsonSchemaParam p, int described)
+        {
+            if (p == null)
+            {
+                sb.Append("null");
+                return;
+            }
+            if (p.Type == TypeName_Array)
+            {
+                sb.Append('[');
+                AddShortText(sb, p.Items, described);
+                sb.Append(']');
+                return;
+            }
+            if (p.Enum != null)
+            {
+                sb.Append(String.Join('|', p.Enum));
+                return;
+            }
+            if (p.Properties == null)
+            {
+                sb.Append(p.Type);
+                return;
+            }
+            sb.Append('{');
+            var first = true;
+            foreach (var x in p.Properties)
+            {
+                if (!first)
+                    sb.Append(", ");
+                first = false;
+                sb.Append(x.Key).Append(": ");
+                AddShortText(sb, x.Value, described - 1);
+                var d = described > 0 ? FirstSentence(x.Value?.Description) : null;
+                if (d != null)
+                    sb.Append(" (").Append(d).Append(')');
+            }
+            sb.Append('}');
+        }
+
+        /// <summary>
+        /// The first sentence of a description, without the optional mark and its '.'
+        /// </summary>
+        static String FirstSentence(String s)
+        {
+            if (s == null)
+                return null;
+            if (s.StartsWith(OptPrefix, StringComparison.Ordinal))
+                s = s.Substring(OptPrefix.Length);
+            var i = s.IndexOf('\n');
+            if (i >= 0)
+                s = s.Substring(0, i);
+            i = s.IndexOf(". ", StringComparison.Ordinal);
+            if (i >= 0)
+                s = s.Substring(0, i);
+            s = s.Trim().TrimEnd('.');
+            return s.Length > 0 ? s : null;
+        }
+
+        /// <summary>
+        /// The schema of a field or property: described by its AiDescriptionAttribute (alone) or by its documentation and its type's
+        /// </summary>
+        static JsonSchemaParam MemberSchema(MemberInfo m, Type type, bool isOutput, bool isOptional)
+        {
+            var own = m.GetCustomAttribute<AiDescriptionAttribute>()?.Description;
+            if (own == null)
+                return Get(type, isOutput, m.XmlDoc()?.Summary, isOptional);
+            var s = Get(type, isOutput);
+            return new JsonSchemaParam
+            {
+                Type = s.Type,
+                Format = s.Format,
+                Properties = s.Properties,
+                Description = CleanDesc(isOptional ? OptPrefix + own : own),
+                Enum = s.Enum,
+                Required = s.Required,
+                Items = s.Items,
+            };
         }
             
         /// <summary>
@@ -250,7 +376,7 @@ namespace SysWeaver.AI
                 {
                     Type = TypeName_Array,
                     Description = description,
-                    Items = Get(et, isOutput, et.XmlDoc()?.Summary)
+                    Items = Get(et, isOutput)
                 };
             }
             if (type.IsPrimitive)
@@ -309,7 +435,7 @@ namespace SysWeaver.AI
                                 continue;
                         }
                         isOpt = IsOptional(fi, fi.FieldType);
-                        props.Add(x.Name, Get(fi.FieldType, isOutput, fi.XmlDoc()?.Summary, isOpt));
+                        props.Add(x.Name, MemberSchema(fi, fi.FieldType, isOutput, isOpt));
                         if (!isOpt)
                             required.Add(x.Name);
                         break;
@@ -329,7 +455,7 @@ namespace SysWeaver.AI
                         if (pi.GetCustomAttribute<AiIgnoreAttribute>()?.Ignore ?? false)
                             continue;
                         isOpt = IsOptional(pi, pi.PropertyType);
-                        props.Add(x.Name, Get(pi.PropertyType, isOutput, pi.XmlDoc()?.Summary, isOpt));
+                        props.Add(x.Name, MemberSchema(pi, pi.PropertyType, isOutput, isOpt));
                         if (!isOpt)
                             required.Add(x.Name);
                         break;
@@ -370,6 +496,14 @@ namespace SysWeaver.AI
             var v = JsonSchema.Get(type, isOutput);
             if (v != null)
             {
+                //  (the parameter's description says what the object is: the type's own would only repeat it)
+                if (!String.IsNullOrWhiteSpace(description) && (v.Properties != null))
+                    v = new JsonSchemaParam
+                    {
+                        Type = v.Type,
+                        Properties = v.Properties,
+                        Required = v.Required,
+                    };
                 v = new JsonSchemaParam
                 {
                     Type = "object",

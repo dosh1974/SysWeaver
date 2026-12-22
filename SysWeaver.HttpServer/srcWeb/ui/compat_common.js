@@ -903,7 +903,8 @@
      * @param {*} t The toast (Sw.Fail / Info / Message).
      */
     function keepFailElement(t) {
-        const e = t && t.E instanceof Element ? t.E : (t instanceof Element ? t : null);
+        //  (nodeType: the message of a framed page is an element of the outermost window)
+        const e = t && t.E && t.E.nodeType === 1 ? t.E : (t && t.nodeType === 1 ? t : null);
         if (!e || !e.isConnected || !document.body)
             return;
         document.body.FailElement = e;

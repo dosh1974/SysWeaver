@@ -15,6 +15,8 @@ namespace SysWeaver.AI
     /// </summary>
     [WebApiUrl("aimodels")]
     [WebMenuPath(null, "Data/AiModels", "AI models", "The models of the AI services, their features, costs and usage", "icons/brain.svg", 40)]
+    [WebMenuEmbedded(null, "Data/AiModels/Llm", "LLM models", "ai/models.html?table=llm", "The language models of all AI services: features, costs and usage", "IconTable", 1, Roles.DevAdminOps)]
+    [WebMenuEmbedded(null, "Data/AiModels/Catalog", "Model catalog", "ai/models.html?table=catalog", "The features, limits and costs of the models of all AI providers (the AI model catalog)", "IconTable", 3, Roles.AdminOps)]
     public sealed class AiModelsService
     {
         /// <inheritdoc />
@@ -120,7 +122,6 @@ namespace SysWeaver.AI
         /// <returns>The table</returns>
         [WebApi]
         [WebApiAuth(Roles.DevAdminOps)]
-        [WebMenuTable(null, "Data/AiModels/Llm", "LLM models", "The language models of all AI services: features, costs and usage", null, 1)]
         public async Task<TypedTableData<AiLlmModelEntry>> GetLlmModelTable(TableDataRequest req)
         {
             var services = Services;
@@ -163,7 +164,7 @@ namespace SysWeaver.AI
 
         /// <summary>
         /// Get a table with the image models of all AI services and their usage since the service started (<see cref="AiModelUsage"/>).
-        /// A model that has been used is marked.
+        /// A model that has been used is marked. Models that the <see cref="AiModelCatalog"/> marks as deprecated aren't included.
         /// </summary>
         /// <param name="req">The table request</param>
         /// <returns>The table</returns>
@@ -194,13 +195,13 @@ namespace SysWeaver.AI
                 var seen = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
                 foreach (var m in models)
                 {
-                    if (String.IsNullOrEmpty(m?.Id) || !seen.Add(m.Id))
+                    if (String.IsNullOrEmpty(m?.Id) || !seen.Add(m.Id) || IsDeprecated(m.Id))
                         continue;
                     rows.Add(AiImageModelEntry.From(service, icon, m, edit.Contains(m.Id), !services[i].IsImageModelAllowed(m.Id), AiModelUsage.Get(service, m.Id)));
                 }
                 foreach (var u in AiModelUsage.GetAll(service))
                 {
-                    if ((u.Images <= 0) || !seen.Add(u.Model))
+                    if ((u.Images <= 0) || !seen.Add(u.Model) || IsDeprecated(u.Model))
                         continue;
                     rows.Add(AiImageModelEntry.From(service, icon, new AiImageModel { Id = u.Model }, edit.Contains(u.Model), !services[i].IsImageModelAllowed(u.Model), u));
                 }
@@ -209,14 +210,18 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
+        /// True if the catalog marks a model as deprecated
+        /// </summary>
+        static bool IsDeprecated(String model) => AiModelFeatures.IsDeprecated(AiModelCatalog.Get(model)?.Features);
+
+        /// <summary>
         /// Get a table with the AI model catalog: the features, reasoning efforts, limits and costs of the models of all providers
         /// (the compiled list, updated in memory by the AI services). A model that an AI service of its provider doesn't allow is marked as blocked.
         /// </summary>
         /// <param name="req">The table request</param>
         /// <returns>The table</returns>
         [WebApi]
-        [WebApiAuth(Roles.Debug)]
-        [WebMenuTable(null, "Data/AiModels/Catalog", "Model catalog", "The features, limits and costs of the models of all AI providers (the AI model catalog)", null, 3)]
+        [WebApiAuth(Roles.AdminOps)]
         public TypedTableData<AiModelCatalogEntry> GetModelCatalogTable(TableDataRequest req)
         {
             var services = Services;
@@ -247,6 +252,68 @@ namespace SysWeaver.AI
         }
 
         #endregion//Tables
+
+        #region Chats
+
+        /// <summary>
+        /// Get the AI service of a chat
+        /// </summary>
+        /// <param name="chatId">The chat id, ex: "Ai.AiChat"</param>
+        /// <param name="providerChatId">The id of the chat in the service, ex: "AiChat"</param>
+        /// <exception cref="ArgumentException">The chat isn't an AI chat</exception>
+        AiServiceBase GetChatService(String chatId, out String providerChatId)
+        {
+            var i = chatId?.IndexOf('.') ?? -1;
+            var service = i <= 0 ? null : Services.FirstOrDefault(x => String.Equals(x.Name, chatId.Substring(0, i), StringComparison.OrdinalIgnoreCase));
+            if (service == null)
+                throw new ArgumentException("Unknown AI chat id!", nameof(chatId));
+            providerChatId = chatId.Substring(i + 1);
+            return service;
+        }
+
+        /// <summary>
+        /// Get the models that the user can select in an AI chat: the models that the AI services allow (their allow and block lists and cost limits),
+        /// within the cost limit of the chat, that can call tools. The models that can't be selected now are marked with the reason:
+        /// a conversation can't be moved to another provider, and the model must understand what the conversation contains (ex: images).
+        /// </summary>
+        /// <param name="chatId">The chat id, ex: "Ai.AiChat"</param>
+        /// <param name="context">The context for the http request (ignore)</param>
+        /// <returns>The models and the current reasoning effort</returns>
+        /// <exception cref="HttpResponseException">409: the model of the chat can't be changed (by this user)</exception>
+        [WebApi]
+        public Task<AiChatModels> GetAiChatModels(String chatId, HttpServerRequest context)
+            => GetChatService(chatId, out var id).GetChatModels(id, context);
+
+        /// <summary>
+        /// Get what the status line of an AI chat shows: its model, the reasoning effort and the estimated cost of the conversation.
+        /// The push message "chat.aistatus" tells the clients that the cost changed, "chat.menus" that the model or the effort did.
+        /// </summary>
+        /// <param name="chatId">The chat id, ex: "Ai.AiChat"</param>
+        /// <param name="context">The context for the http request (ignore)</param>
+        /// <returns>The status, null if the chat doesn't show it (<see cref="AiChatModelOptions.StatusLine"/>)</returns>
+        [WebApi]
+        public AiChatStatus GetAiChatStatus(String chatId, HttpServerRequest context)
+            => GetChatService(chatId, out var id).GetChatStatus(id, context);
+
+        /// <summary>
+        /// Change the model and / or the reasoning effort of an AI chat (validated: only what <see cref="GetAiChatModels"/> offers), the next user message uses it.
+        /// </summary>
+        /// <param name="request">The chat, the model and the reasoning effort</param>
+        /// <param name="context">The context for the http request (ignore)</param>
+        /// <returns>True when the chat uses it, false if it was ignored (only with <see cref="AiChatModelRequest.Restore"/>, else failures throw)</returns>
+        /// <exception cref="HttpResponseException">409 with the reason: the model isn't available or can't continue the conversation, or an answer runs</exception>
+        [WebApi]
+        public async Task<bool> SetAiChatModel(AiChatModelRequest request, HttpServerRequest context)
+        {
+            ArgumentNullException.ThrowIfNull(request);
+            var service = GetChatService(request.ChatId, out var id);
+            if (request.Restore)
+                return await service.RestoreChatModel(id, request, context).ConfigureAwait(false);
+            await service.SetChatModel(id, request, context).ConfigureAwait(false);
+            return true;
+        }
+
+        #endregion//Chats
 
         #region Catalog
 

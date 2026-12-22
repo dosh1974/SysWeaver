@@ -105,6 +105,16 @@ namespace SysWeaver.Chat
         Task<bool> SetValue(String providerChatId, HttpServerRequest request, long messageId, String key, String value);
 
         /// <summary>
+        /// Get the current chat menus of the user, the same as <see cref="ChatJoinResponse.Menus"/>: clients ask for them when the provider tells that
+        /// they changed (<see cref="IChatController.MenusChanged"/>), the default has none.
+        /// </summary>
+        /// <param name="providerChatId">The unique id of the chat session, as returned by the CreateNewChat method (or any static chat "channels" available)</param>
+        /// <param name="request">The http request of the callee</param>
+        /// <returns>The menu items, null for none</returns>
+        Task<ChatMenuItem[]> GetMenus(String providerChatId, HttpServerRequest request)
+            => Task.FromResult<ChatMenuItem[]>(null);
+
+        /// <summary>
         /// Called once when the chat service registers the instance.
         /// The supplied controller is used to push actions back to clients.
         /// </summary>

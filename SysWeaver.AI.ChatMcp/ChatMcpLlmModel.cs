@@ -35,6 +35,7 @@ namespace SysWeaver.AI
                 Description = m.Description,
                 Owner = m.Owner,
                 Created = m.Created,
+                Released = m.Released,
                 InputTokenLimit = m.InputTokenLimit,
                 OutputTokenLimit = m.OutputTokenLimit,
                 CanReason = m.CanReason,

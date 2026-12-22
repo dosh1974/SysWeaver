@@ -28,7 +28,7 @@ namespace SysWeaver.AI
     public sealed class AiShowMessage
     {
         /// <summary>
-        /// The id of the message (as ListMessages lists it)
+        /// The id of the message (the number of its "[#12]")
         /// </summary>
         public int Id;
 
@@ -47,6 +47,11 @@ namespace SysWeaver.AI
         AiMessageTools()
         {
         }
+
+        /// <summary>
+        /// The most messages ListMessages lists
+        /// </summary>
+        const int MaxListed = 30;
 
         internal static readonly AiMessageTools Instance = new AiMessageTools();
 
@@ -67,8 +72,9 @@ namespace SysWeaver.AI
         String When(AiChatSessionBase s) => s.HideWithinTurn ? "from your next request" : "from the next user message";
 
         /// <summary>
-        /// Hide a message of this conversation, to keep your context small and focused: from then on you get "Hidden by you: " and the reason in place of its content (and none of its attachments).
-        /// Hide what you no longer need: old tool results and renders, drafts that were replaced, long answers and files you have already acted on.
+        /// Hide a message of this conversation, to keep your context small and focused: from then on you get "Hidden: " and the reason in place of its content (and none of its attachments).
+        /// Only worth it for a large result (thousands of characters) right after you have used it: hiding an old one makes everything after it be read anew at full price.
+        /// Large old tool results are hidden for you between the user's messages.
         /// Make the reason a short summary of what you still need to know of it.
         /// User messages and tool results start with their id ("[#12]"), ListMessages lists every message with its id.
         /// ShowMessage shows it again.
@@ -89,7 +95,7 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
-        /// Show a message of this conversation that was hidden (with HideMessage): from then on you get its content again (its text, no attachments).
+        /// Show a message of this conversation that was hidden (by the server or HideMessage, its "Hidden: ..." text stands in its place): from then on you get its content again (its text, no attachments).
         /// Set get to true to also get its content now.
         /// </summary>
         /// <param name="data">The message, and whether to get its content now</param>
@@ -102,6 +108,7 @@ namespace SysWeaver.AI
             var m = Find(s, data?.Id ?? 0);
             var was = m.Hide;
             m.Hide = null;
+            m.Wanted = true;
             if (data.Get)
                 return m.Body;
             return was == null
@@ -110,16 +117,24 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
-        /// List the messages of this conversation: the id, what it is (user, answer, tool call, tool result), its size in chars and the start of its content, or why you hid it.
+        /// List the large messages of this conversation (the ones worth hiding) and the hidden ones: the id, what it is (user, answer, tool call, tool result), its size in chars and the start of its content, or why it is hidden.
+        /// Tool results and user messages show their id already: you rarely need this.
         /// </summary>
+        /// <param name="minChars">The least size to list, 0 for 1000</param>
         /// <param name="request"></param>
         /// <returns>One line per message</returns>
         [AiTool("📜")]
-        String ListMessages(HttpServerRequest request)
+        String ListMessages(int minChars, HttpServerRequest request)
         {
             var s = SessionOf(request);
             var sb = new StringBuilder();
-            foreach (var m in s.ConversationMessages)
+            var least = minChars > 0 ? minChars : 1000;
+            var all = s.ConversationMessages;
+            //  (the list becomes a message of the conversation too: only the largest)
+            var list = all.Where(x => (x.Hide != null) || (x.Body.Length >= least)).ToList();
+            if (list.Count > MaxListed)
+                list = list.OrderByDescending(x => x.Hide == null ? x.Body.Length : 0).Take(MaxListed).OrderBy(x => x.Id).ToList();
+            foreach (var m in list)
             {
                 sb.Append('#').Append(m.Id).Append(' ');
                 switch (m.Kind)
@@ -150,6 +165,8 @@ namespace SysWeaver.AI
                 var p = body.Length > 80 ? body.Substring(0, 80) + "…" : body;
                 sb.Append(": ").Append(p.Replace('\n', ' ').Replace('\r', ' ')).Append('\n');
             }
+            if (list.Count < all.Count)
+                sb.Append(all.Count - list.Count).Append(" more messages, ").Append(all.Except(list).Sum(x => (long)x.Body.Length)).Append(" chars together\n");
             return sb.Length > 0 ? sb.ToString() : "No messages yet.";
         }
     }
