@@ -386,17 +386,16 @@ namespace SysWeaver.AI
         public bool AddTool(Object instance, MethodInfo method, String fn = null, PerfMonitor perfMonitor = null, String defaultAuth = ApiHttpEntry.DefaultAuth, String defaultCachedCompression = ApiHttpEntry.DefaultCachedCompression, String defaultCompression = ApiHttpEntry.DefaultCompression)
             => InternalAddTool(ToolCache.GetTool(instance, method, fn, perfMonitor, defaultAuth, defaultCachedCompression, defaultCompression));
 
-        async Task<AiCallInstance> AiCall(String name, BinaryData b, HttpServerRequest request, ConcurrentDictionary<String, int> callIcons)
+        async Task<AiCallInstance> AiCall(String name, BinaryData b, HttpServerRequest request, Task after = null)
         {
+            if (after != null)
+                await after.ConfigureAwait(false);
             var start = DateTime.UtcNow;
             if (!Tools.TryGetValue(name, out var tool))
                 return new AiCallInstance(null, b, start, DateTime.UtcNow, new Exception("The tool " + name.ToQuoted() + " is unknown!"), name);
             if (!(request?.Session.IsValid(tool.Auth) ?? false))
                 return new AiCallInstance(tool, b, start, DateTime.UtcNow, new Exception("The requesting user is not allowed to use the tool " + name.ToQuoted()));
 
-            var icon = tool.Icon;
-            callIcons.TryGetValue(icon, out var c);
-            callIcons[icon] = c + 1;
             //  (records the agent query that the call starts, the calls of a batch run in parallel)
             var recorder = AiCallInstance.BeginRecording();
             try
@@ -420,7 +419,13 @@ namespace SysWeaver.AI
         public const String StoppedToolResult = "Not run: the response was stopped";
 
         /// <summary>
-        /// Execute a batch of function calls (in parallel)
+        /// The tools that change the documents of the file store: the calls after one of them in a batch read what it wrote, so they wait for it
+        /// </summary>
+        static readonly IReadOnlySet<String> DocumentChangers = ReadOnlyData.Set<String>("CreateDocument", "OpenDocument", "CopyDocument", "UpdateDocument", "RevertDocument", "BeautifyDocument", "DeleteFiles");
+
+        /// <summary>
+        /// Execute a batch of function calls (in parallel, but the calls after a document tool start when it's done: a model can edit a document and
+        /// use it in the same batch)
         /// </summary>
         /// <param name="calls">The calls to perform</param>
         /// <param name="request">The request</param>
@@ -445,12 +450,18 @@ namespace SysWeaver.AI
             if ((request != null) && (this is AiChatSessionBase cs) && (!request.Properties.ContainsKey(OpenAiToolExt.RequestAiToolContext)))
                 request.Properties[OpenAiToolExt.RequestAiToolContext] = new AiToolContext(cs, new StringBuilder(), null, null, request);
             debugMsg?.StartBatch();
-            ConcurrentDictionary<String, int> icons = new (StringComparer.Ordinal);
+            Dictionary<String, int> icons = new (StringComparer.Ordinal);
             Task<AiCallInstance>[] tasks = new Task<AiCallInstance>[tcl];
+            //  (a call never fails: its exception is in its result)
+            Task<AiCallInstance> change = null;
             for (int i = 0; i < tcl; ++i)
             {
                 var tc = calls[i];
-                tasks[i] = AiCall(tc.Name, tc.Arguments, request, icons);
+                if (Tools.TryGetValue(tc.Name, out var tool))
+                    icons[tool.Icon] = icons.GetValueOrDefault(tool.Icon) + 1;
+                tasks[i] = AiCall(tc.Name, tc.Arguments, request, change);
+                if (DocumentChangers.Contains(tc.Name))
+                    change = tasks[i];
             }
             StringBuilder sb = new StringBuilder();
             bool prevIsDigit = false;
