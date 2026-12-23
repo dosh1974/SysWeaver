@@ -219,10 +219,10 @@ namespace SysWeaver.AI
         /// <summary>
         /// The text of a page (a document of the file store, or a file), its file name and the file store
         /// </summary>
-        static async Task<(String Text, String Name, AiFileStore Store)> Read(HtmlAgent a, String url, HttpServerRequest request)
+        static async Task<(String Text, String Name, AiFileStore Store)> Read(HtmlAgent a, String url, HttpServerRequest request, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(url))] String argument = null)
         {
             if (String.IsNullOrWhiteSpace(url))
-                throw new ArgumentException("No url of an html document or file");
+                throw AiTool.MissingArgument(argument);
             url = url.Trim().Trim('"');
             var store = a.Session.GetFileStore(request?.Session);
             if ((store != null) && store.TryGetText(url, out var doc, out _))

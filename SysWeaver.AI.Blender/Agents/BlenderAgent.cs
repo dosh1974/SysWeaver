@@ -244,7 +244,7 @@ namespace SysWeaver.AI
             Of(request);
             var url = args?.Url?.Trim().Trim('"');
             if (String.IsNullOrEmpty(url))
-                throw new ArgumentException("No url");
+                throw AiTool.MissingArgument(nameof(args.Url));
             var name = FileNameOf(url);
             var ext = Path.GetExtension(name);
             if (!BlenderService.InputExtensions.Contains(ext))

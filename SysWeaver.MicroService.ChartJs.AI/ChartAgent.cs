@@ -223,10 +223,10 @@ namespace SysWeaver.MicroService
         /// <summary>
         /// The text of a chart document (of the file store) or json file
         /// </summary>
-        static async Task<String> Read(ChartAgent a, String url, HttpServerRequest request)
+        static async Task<String> Read(ChartAgent a, String url, HttpServerRequest request, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(url))] String argument = null)
         {
             if (String.IsNullOrWhiteSpace(url))
-                throw new ArgumentException("No url of a chart document");
+                throw AiTool.MissingArgument(argument);
             url = url.Trim().Trim('"');
             var store = a.Session.GetFileStore(request?.Session);
             if ((store != null) && store.TryGetText(url, out var doc, out _))

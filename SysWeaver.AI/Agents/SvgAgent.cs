@@ -224,7 +224,7 @@ namespace SysWeaver.AI
             ArgumentNullException.ThrowIfNull(args);
             var service = ImageToSvg(c.Service) ?? throw new InvalidOperationException("This app can't redraw images as svg");
             if (String.IsNullOrWhiteSpace(args.Image))
-                throw new ArgumentException("No url of an image");
+                throw AiTool.MissingArgument(nameof(args.Image));
             var f = await AiImageTools.LoadImage(args.Image.Trim().Trim('"'), request).ConfigureAwait(false);
             if (AiImageTools.GetImageMime(f?.Data) == null)
                 throw new ArgumentException("The file isn't a png, jpg or webp image");
@@ -364,10 +364,10 @@ namespace SysWeaver.AI
         /// <summary>
         /// The text of an svg document (of the file store) or file, and its file name
         /// </summary>
-        static async Task<(String Text, String Name)> ReadText(String url, SvgAgent c, HttpServerRequest request)
+        static async Task<(String Text, String Name)> ReadText(String url, SvgAgent c, HttpServerRequest request, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(url))] String argument = null)
         {
             if (String.IsNullOrWhiteSpace(url))
-                throw new ArgumentException("No url of an svg document or file");
+                throw AiTool.MissingArgument(argument);
             url = url.Trim().Trim('"');
             var store = c.Session.GetFileStore(request?.Session);
             if ((store != null) && store.TryGetText(url, out var doc, out _))

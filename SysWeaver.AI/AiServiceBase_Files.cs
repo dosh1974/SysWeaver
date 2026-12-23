@@ -498,7 +498,7 @@ namespace SysWeaver.AI
         async Task<AiDocumentResult> OpenAsDocument(AiOpenDocument args, HttpServerRequest request)
         {
             var (c, store) = GetStore(request);
-            var url = args.Url?.Trim().Trim('"') ?? throw new ArgumentException("No url");
+            var url = args.Url?.Trim().Trim('"') ?? throw AiTool.MissingArgument(nameof(args.Url));
             var have = store.Find(url);
             if ((have?.Location == AiFileLocations.Document) && String.IsNullOrWhiteSpace(args.Name))
             {

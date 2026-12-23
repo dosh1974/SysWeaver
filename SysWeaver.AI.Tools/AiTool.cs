@@ -335,24 +335,9 @@ namespace SysWeaver.AI
             var trim = IsObject(ret);
             if (arg != null)
             {
-                var members = IsObject(arg) && !arg.IsArray ? arg.GetMembers(BindingFlags.Public | BindingFlags.Instance).Where(x => x is FieldInfo or PropertyInfo).Select(x => x.Name).ToHashSet(StringComparer.OrdinalIgnoreCase) : null;
                 Invoke = async (p, request) =>
                 {
-                    Byte[] mem = null;
-                    if (p != null)
-                    {
-                        var src = p.ToString();
-                        if ((members != null) && Unwrapped(src, an, members))
-                            src = String.Concat("{\"x\":", src, "}");
-                        var i = src.IndexOf(':');
-                        if (i > 0)
-                        {
-                            src = src.Substring(i + 1, src.Length - 2 - i);
-                            mem = Encoding.UTF8.GetBytes(src);
-                            if (mem.Length <= 0)
-                                mem = null;
-                        }
-                    }
+                    var mem = AiToolArguments.Get(p, arg, an);
                     var res = await endPoint.InvokeAsync(request, mem).ConfigureAwait(false);
                     return ResultText(res, trim);
                 };
@@ -368,34 +353,17 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
-        /// True if the AI gave the members of the argument's object without the object around them ({"Url": ..} for {"args": {"Url": ..}})
+        /// The error of a tool that needs an argument it didn't get (null or empty)
         /// </summary>
-        static bool Unwrapped(String json, String argName, HashSet<String> members)
-        {
-            if (!json.AsSpan().TrimStart().StartsWith("{"))
-                return false;
-            try
-            {
-                using var doc = JsonDocument.Parse(json);
-                var any = false;
-                foreach (var x in doc.RootElement.EnumerateObject())
-                {
-                    if (!members.Contains(x.Name) || (x.NameEquals(argName ?? "") && (x.Value.ValueKind == JsonValueKind.Object)))
-                        return false;
-                    any = true;
-                }
-                return any;
-            }
-            catch (JsonException)
-            {
-                return false;
-            }
-        }
+        /// <param name="argument">The argument as the tool names it, or the expression that reads it (ex: "args?.Url", the last name is used)</param>
+        /// <returns>The exception to throw, ex: "The Url argument is missing"</returns>
+        public static ArgumentException MissingArgument(String argument)
+            => new ArgumentException(String.Concat("The ", argument?.Substring(argument.LastIndexOf('.') + 1), " argument is missing"));
 
         /// <summary>
-        /// True if a return type is written as a json object (or an array of them): a type of ours, not a primitive, raw data or a type of the runtime
+        /// True if a type is written as a json object (or an array of them): a type of ours, not a primitive, raw data or a type of the runtime
         /// </summary>
-        static bool IsObject(Type type)
+        internal static bool IsObject(Type type)
         {
             if (type == null)
                 return false;
@@ -462,7 +430,7 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
-        /// Invoke the tool, the first argument is the function arguments as supplied by the AI (a json object with a single property)
+        /// Invoke the tool, the first argument is the function arguments as supplied by the AI (a json object with a single property, see <see cref="AiToolArguments"/> for what else is accepted)
         /// </summary>
         public readonly Func<BinaryData, HttpServerRequest, Task<String>> Invoke;
     }

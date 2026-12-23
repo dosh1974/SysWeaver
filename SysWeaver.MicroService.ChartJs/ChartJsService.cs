@@ -271,7 +271,7 @@ namespace SysWeaver.MicroService
         async Task<String> DisplayChartDocument(String url, HttpServerRequest request)
         {
             if (String.IsNullOrWhiteSpace(url))
-                throw new ArgumentException("No url of a chart document");
+                throw new ArgumentException("The url argument is missing");
             var data = await ReadChartFile(url.Trim().Trim('"'), request).ConfigureAwait(false);
             if (data.Length > (4 << 20))
                 throw new ArgumentException("The chart is too large");
