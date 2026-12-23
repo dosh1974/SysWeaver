@@ -461,6 +461,13 @@ namespace SysWeaver.AI
         public Func<HttpSession, String> GetSystemPrompt { get; set; }
 
         /// <summary>
+        /// Completes the texts of the system prompt before they are used: gets the session of the user and a text (the prompt of <see cref="GetSystemPrompt"/> with the
+        /// prompt enhancer, and the list of the agents) and returns the text to use, ex: with the user's values for the variables in it. Null (the default): the texts are used as they are.
+        /// The memory section isn't passed (it is text of the user and the AI).
+        /// </summary>
+        public Func<HttpSession, String, String> ResolvePrompt { get; set; }
+
+        /// <summary>
         /// The prompt enhancer of the chat: its instructions follow the system prompt of <see cref="GetSystemPrompt"/>, null for none.
         /// It may be changed at any time, the next user message uses it.
         /// </summary>
@@ -601,13 +608,18 @@ namespace SysWeaver.AI
             var enhancer = Enhancer?.ToPrompt();
             if (enhancer != null)
                 p = String.IsNullOrEmpty(p) ? enhancer : String.Concat(p, "\n\n", enhancer);
+            var resolve = ResolvePrompt;
+            if ((resolve != null) && (p != null))
+                p = resolve(s, p);
             var mem = await GetMemoryPrompt(s).ConfigureAwait(false);
             if (mem != null)
                 p = String.IsNullOrEmpty(p) ? mem : String.Concat(p, "\n\n", mem);
             if (IncludeRestApi)
                 p = String.Concat(p, "\n\n", RestAPI.Replace("[ROOT]", StringTools.EscapeMD(s.SiteRoot)));
             //  The agents it can create (one line each), last: what to delegate
-            var agents = OwnerService?.GetAgentsPrompt(this);
+            var agents = OwnerService?.GetAgentsPrompt(this, s);
+            if ((resolve != null) && (agents != null))
+                agents = resolve(s, agents);
             if (agents != null)
                 p = String.IsNullOrEmpty(p) ? agents : String.Concat(p, "\n\n", agents);
             return p;
@@ -634,6 +646,7 @@ namespace SysWeaver.AI
         public async Task<String> Complete(String text, HttpServerRequest request, AiDebugMessage debug = null, String from = null, Func<String, long, long, Task> onUsage = null, CancellationToken cancel = default)
         {
             using var linked = LinkTurn(cancel, out var token);
+            SetTurnUser(request?.Session);
             return await CompleteCore(text, request, debug, from, onUsage, token).ConfigureAwait(false);
         }
 
@@ -679,6 +692,7 @@ namespace SysWeaver.AI
             )
         {
             using var linked = LinkTurn(cancel, out var token);
+            SetTurnUser(request?.Session);
             return await CompleteUpdateCore(text, extraData, request, onUpdate, saveFile, saveData, onTools, debug, from, onUsage, token).ConfigureAwait(false);
         }
 

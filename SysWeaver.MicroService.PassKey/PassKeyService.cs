@@ -556,7 +556,7 @@ namespace SysWeaver.MicroService
         }
 
         /// <summary>
-        /// The application secret of the decoy credentials, stored in <see cref="KeyValueStore.AllApp"/> (the decoys are the same after a restart)
+        /// The application secret of the decoy credentials, stored encrypted in <see cref="KeyValueStore.AllApp"/> (the decoys are the same after a restart)
         /// </summary>
         static readonly Byte[] DecoyKey = GetDecoyKey();
 
@@ -565,16 +565,7 @@ namespace SysWeaver.MicroService
             const String name = "PassKeyService.DecoyKey";
             try
             {
-                var s = KeyValueStore.AllApp.TryGet<String>(name);
-                if (!String.IsNullOrEmpty(s))
-                {
-                    var k = Convert.FromBase64String(s);
-                    if (k.Length == 32)
-                        return k;
-                }
-                var n = RandomNumberGenerator.GetBytes(32);
-                KeyValueStore.AllApp.Set(name, Convert.ToBase64String(n));
-                return n;
+                return KeyValueStore.AllApp.GetOrCreateSecret(name);
             }
             catch
             {

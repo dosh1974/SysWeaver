@@ -45,7 +45,8 @@ namespace SysWeaver.Chat
     /// to the reader).</item>
     /// </list>
     /// An html page is only treated as a file when it is user / chat content (the chat files, the user storage); every other html page of
-    /// the site is an application page. Other file types are files unless they are an api call.
+    /// the site is an application page, and so is a stored link of the user storage (<see cref="IUserStorageService.IsLinkUrl(string)"/>): its page
+    /// shows the target in a viewer already. Other file types are files unless they are an api call.
     /// </para>
     /// </summary>
     public static class ChatDataViews
@@ -161,7 +162,8 @@ namespace SysWeaver.Chat
         /// <item>No file extension (an api call, a folder): the raw url only.</item>
         /// <item>An api call (a path with an "Api" folder, ex: "../chat/Api/GetFile.json?..."): the raw url only.</item>
         /// <item>Html: a live link (a query or a fragment, ex: "../explore/table.html?q=...") or an html page of the site that isn't user / chat
-        /// content (an application page, ex: "../chart/Chart.html") is shown as it is, without a source view.
+        /// content (an application page, ex: "../chart/Chart.html") or a stored link (a page that shows its target in a viewer) is shown as it is,
+        /// without a source view.
         /// User / chat content (a document) uses the extension viewer of html with "sandbox=0" (the page runs with this site's origin, so the
         /// files and apis it uses work; when there is no viewer it's shown as it is) and gets a source view.</item>
         /// <item>Images (svg and raster): a static image uses its extension viewer (when there is one, else it's shown as an image), a static
@@ -204,8 +206,9 @@ namespace SysWeaver.Chat
             if (HtmlFiles.Contains(ext))
             {
                 //  An application page (a table, a chart, an explorer, ...): the page itself is the view, its source (the page template)
-                //  means nothing to the reader
-                if (live || !IsContent(path, contentPrefixes))
+                //  means nothing to the reader. A stored link is such a page too: it shows its target in the target's viewer, so an html
+                //  viewer around it would be a viewer in a viewer
+                if (live || !IsContent(path, contentPrefixes) || (manager.TryGet<IUserStorageService>()?.IsLinkUrl(path) ?? false))
                     return v;
                 //  A document (an uploaded page, a page the AI made): the html viewer and its source.
                 //  The viewer runs the page with this site's origin ("sandbox=0"): a page the AI made uses the files it made and the apis

@@ -346,7 +346,7 @@ namespace SysWeaver.Auth
         }
 
         /// <summary>
-        /// The secret key of the fake salts, stored in <see cref="KeyValueStore.AllApp"/> so that fake salts are stable across restarts
+        /// The secret key of the fake salts, stored encrypted in <see cref="KeyValueStore.AllApp"/> so that fake salts are stable across restarts
         /// (real ones are, a salt that changes after a restart would reveal an unknown user).
         /// Falls back to a random key per process if it can't be stored.
         /// </summary>
@@ -367,16 +367,7 @@ namespace SysWeaver.Auth
             const String key = "AuthManager.FakeSaltKey";
             try
             {
-                var s = KeyValueStore.AllApp.TryGet<String>(key);
-                if (!String.IsNullOrEmpty(s))
-                {
-                    var b = Convert.FromBase64String(s);
-                    if (b.Length == 32)
-                        return b;
-                }
-                var n = RandomNumberGenerator.GetBytes(32);
-                KeyValueStore.AllApp.Set(key, Convert.ToBase64String(n));
-                return n;
+                return KeyValueStore.AllApp.GetOrCreateSecret(key);
             }
             catch
             {

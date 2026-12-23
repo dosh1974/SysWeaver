@@ -136,6 +136,24 @@ namespace SysWeaver.MicroService
         /// <inheritdoc />
         public Task<String> GetBaseUrlPrefix() => Task.FromResult(BaseUrlPrefix);
 
+        /// <inheritdoc />
+        public bool IsLinkUrl(String url)
+        {
+            if (String.IsNullOrEmpty(url))
+                return false;
+            var end = url.AsSpan().IndexOfAny('?', '#');
+            if (end >= 0)
+                url = url.Substring(0, end);
+            while (url.FastStartsWith("../"))
+                url = url.Substring(3);
+            var bp = BaseUrlPrefix;
+            if (!url.StartsWith(bp, StringComparison.OrdinalIgnoreCase))
+                return false;
+            //  "user/scope/l/shard/name.html" (see Validate)
+            var parts = url.Substring(bp.Length).Split('/');
+            return (parts.Length == 5) && parts[2].FastEquals("l") && uint.TryParse(parts[3], out var _);
+        }
+
 
         readonly HttpCompressionPriority EmbedComp;
 

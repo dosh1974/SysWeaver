@@ -192,6 +192,50 @@ namespace SysWeaver.AI
         #endregion//Model catalog
 
 
+        #region Web search
+
+        /// <summary>
+        /// True to give the chats of the service the WebSearch tool and the web search agent ("websearch", <see cref="WebSearchAgent"/>), if there is an
+        /// AI service that can search. What is searched for is sent to the provider and its search engine, and every search is paid.
+        /// </summary>
+        public bool WebSearch = true;
+
+        /// <summary>
+        /// The roles that get the WebSearch tool and the web search agent (comma separated, any of them): the AI isn't offered them in the messages of
+        /// other users, also in a shared chat. Empty for any logged in user, null for everyone.
+        /// </summary>
+        public String WebSearchAuth = Roles.Admin;
+
+        /// <summary>
+        /// The AI service that searches for the chats of this service: the name of an AI service (<see cref="ChatName"/>) or a provider ("openai",
+        /// "anthropic", "google"). Null for this service if it can search, else another one that can, OpenAI first (never Google: its terms only let the
+        /// results be shown unmodified to the user that asked, together with Google's search suggestions).
+        /// </summary>
+        public String SearchProvider;
+
+        /// <summary>
+        /// The model that searches when this service does it, null for the default chat model
+        /// </summary>
+        public String SearchModel;
+
+        /// <summary>
+        /// The most searches that one question may use when this service searches (the model decides how many it needs)
+        /// </summary>
+        public int MaxSearches = 5;
+
+        /// <summary>
+        /// The most times that the AI may use the WebSearch tool for one answer (each agent counts its own), 0 or less for no limit: then it has to answer
+        /// with what it found
+        /// </summary>
+        public int MaxSearchCallsPerAnswer = 6;
+
+        /// <summary>
+        /// The most searches that a chat of this service (its agents included) may make in an hour, 0 or less for no limit
+        /// </summary>
+        public int MaxSearchesPerHour = 60;
+
+        #endregion//Web search
+
         #region Agents
 
         /// <summary>

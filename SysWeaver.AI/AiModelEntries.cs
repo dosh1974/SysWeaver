@@ -132,6 +132,13 @@ namespace SysWeaver.AI
         public long OutputTokens;
 
         /// <summary>
+        /// The number of web searches made since the service started
+        /// </summary>
+        [TableDataNumber]
+        [TableDataSortDesc]
+        public long Searches;
+
+        /// <summary>
         /// The estimated spend in USD since the service started (from the token costs at the time of use), empty if the costs are unknown
         /// </summary>
         [TableDataSpend]
@@ -212,6 +219,7 @@ namespace SysWeaver.AI
                 e.InputTokens = usage.InputTokens;
                 e.CachedTokens = usage.CachedTokens;
                 e.OutputTokens = usage.OutputTokens;
+                e.Searches = usage.Searches;
                 e.Spend = usage.Spend;
                 e.LastUsed = usage.LastUsed;
                 e.LastUser = usage.LastUser;

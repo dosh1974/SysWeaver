@@ -89,7 +89,7 @@ namespace SysWeaver.AI
             var service = s.OwnerService ?? this;
             if (!s.ALlTools.Any(x => x.Key == "CreateAgent"))
                 p.AppendLine("This session doesn't have the agent tools (CreateAgent), it can't create agents.  ");
-            var templates = GetAgentTemplates(s).OrderBy(x => x.Template.Id, StringComparer.OrdinalIgnoreCase).ToList();
+            var templates = GetAgentTemplates(s, r.Session).OrderBy(x => x.Template.Id, StringComparer.OrdinalIgnoreCase).ToList();
             p.Append("Agent templates (").Append(templates.Count).AppendLine("):");
             foreach (var e in templates)
             {
@@ -149,7 +149,7 @@ namespace SysWeaver.AI
             var s = AsChat(cs);
             args = args?.Trim();
             if (String.IsNullOrEmpty(args))
-                throw new Exception("Expected an agent id or a template id as argument, ex: /agent painter /tools. " + KnownAgentIds(s));
+                throw new Exception("Expected an agent id or a template id as argument, ex: /agent painter /tools. " + KnownAgentIds(s, r.Session));
             var sp = args.IndexOfAny([' ', '\t', '\r', '\n']);
             var id = sp < 0 ? args : args.Substring(0, sp);
             var rest = sp < 0 ? "" : args.Substring(sp).Trim();
@@ -169,8 +169,8 @@ namespace SysWeaver.AI
                 }
                 return await RunNested(rest, chat, open.Service, r).ConfigureAwait(false);
             }
-            if (!TryGetAgentTemplate(s, id, out var entry))
-                throw new Exception("There is no agent or agent template " + id.ToQuoted() + ". " + KnownAgentIds(s));
+            if (!TryGetAgentTemplate(s, r.Session, id, out var entry))
+                throw new Exception("There is no agent or agent template " + id.ToQuoted() + ". " + KnownAgentIds(s, r.Session));
             return await Probe(s, entry, r, async chat =>
             {
                 if (rest.Length <= 0)
@@ -184,10 +184,10 @@ namespace SysWeaver.AI
             }).ConfigureAwait(false);
         }
 
-        String KnownAgentIds(AiChatSessionBase s)
+        String KnownAgentIds(AiChatSessionBase s, HttpSession user)
         {
             var agents = s.Agents.All.Select(x => x.Id).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
-            var templates = GetAgentTemplates(s).Select(x => x.Template.Id).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
+            var templates = GetAgentTemplates(s, user).Select(x => x.Template.Id).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
             return "Open agents: " + (agents.Length <= 0 ? "none" : String.Join(", ", agents)) + ". Templates: " + (templates.Length <= 0 ? "none" : String.Join(", ", templates)) + ".";
         }
 
@@ -196,7 +196,7 @@ namespace SysWeaver.AI
         /// </summary>
         AiAgentTemplates.Entry GetOpenEntry(AiChatSessionBase s, AiAgentInstance open)
         {
-            if (TryGetAgentTemplate(s, open.Template.Id, out var e))
+            if (TryGetAgentTemplate(s, null, open.Template.Id, out var e))
                 return e;
             return new AiAgentTemplates.Entry(open.Template, open.Agent?.GetType() ?? typeof(BaseAiAgent), null, "removed", null);
         }

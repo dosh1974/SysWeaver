@@ -77,6 +77,14 @@ namespace SysWeaver.AI
         public Task<ComfyResult> ImagesTo3D(ImagesTo3DParams p, CancellationToken cancel = default) => RunTask(p, cancel);
 
         /// <summary>
+        /// Redraw an image as an svg (vector) image
+        /// </summary>
+        /// <param name="p">The parameters, one file is required</param>
+        /// <param name="cancel">Optional cancellation token</param>
+        /// <returns>The svg (image/svg+xml, without the workflow that ComfyUI embeds), or an error (Error is set)</returns>
+        public Task<ComfyResult> ImageToSvg(ImageToSvgParams p, CancellationToken cancel = default) => RunTask(p, cancel);
+
+        /// <summary>
         /// Run a task using the workflow named in the parameters, or the default workflow for the task.
         /// Errors are returned as a result with Error set, cancellation throws an OperationCanceledException.
         /// </summary>
@@ -186,7 +194,7 @@ namespace SysWeaver.AI
                 if (p is IReferenceComfyParams r)
                 {
                     var files = r.Files?.Where(x => x != null).ToArray() ?? [];
-                    if ((files.Length == 0) && ((type == ComfyTaskTypes.ImagesToImage) || (type == ComfyTaskTypes.ImagesToVideo) || (type == ComfyTaskTypes.ImagesTo3D)))
+                    if ((files.Length == 0) && ((type == ComfyTaskTypes.ImagesToImage) || (type == ComfyTaskTypes.ImagesToVideo) || (type == ComfyTaskTypes.ImagesTo3D) || (type == ComfyTaskTypes.ImageToSvg)))
                         return new ComfyResult($"At least one file is required for {type}!", wfName, seed);
                     if (tw.Targets.TryGetValue(ComfyTaskWorkflow.PFiles, out var fl))
                     {
@@ -217,6 +225,14 @@ namespace SysWeaver.AI
                         Set(ComfyTaskWorkflow.PFaceCount, _ => (long)m3.FaceCount);
                     Set(ComfyTaskWorkflow.PRemoveBackground, _ => m3.RemoveBackground);
                 }
+                if (p is ImageToSvgParams svg)
+                {
+                    if (svg.Temperature >= 0)
+                        Set(ComfyTaskWorkflow.PTemperature, _ => svg.Temperature);
+                    if (svg.MaxTokens > 0)
+                        Set(ComfyTaskWorkflow.PMaxTokens, _ => (long)svg.MaxTokens);
+                    Set(ComfyTaskWorkflow.PCropToAspect, _ => svg.CropToAspect);
+                }
                 //  A unique file name prefix (to find the file in the ComfyUI history), ex: "3d/sw_0f1e2d.."
                 String outputPrefix = null;
                 var pt = tw.OutputPrefixTarget;
@@ -236,6 +252,8 @@ namespace SysWeaver.AI
                     Msg?.AddMessage(MessageLevels.Warning, $"{MsgPrefix}{type} using workflow {wfName.ToQuoted()} failed: {error}");
                     return new ComfyResult(error, wfName, seed);
                 }
+                if (type == ComfyTaskTypes.ImageToSvg)
+                    data = ComfySvg.Clean(data);
                 var ext = ComfyUiJson.GetExt(data);
                 var mime = MimeTypeMap.GetMimeType(ext, false).Item1;
                 return new ComfyResult(String.Concat(wfName, "_", seed.ToString(), ext), mime, data, wfName, seed);
@@ -557,6 +575,11 @@ namespace SysWeaver.AI
         public IReadOnlyList<String> ImagesTo3DWorkflows => GetWorkflows(ComfyTaskTypes.ImagesTo3D);
 
         /// <summary>
+        /// The names of the image to svg workflows (alphabetical order)
+        /// </summary>
+        public IReadOnlyList<String> ImageToSvgWorkflows => GetWorkflows(ComfyTaskTypes.ImageToSvg);
+
+        /// <summary>
         /// The default text to image workflow (used when <see cref="ComfyParams.Workflow"/> is null).
         /// Defaults to the first in alphabetical order, set to null to restore that.
         /// </summary>
@@ -603,6 +626,12 @@ namespace SysWeaver.AI
         /// Defaults to the first in alphabetical order, set to null to restore that.
         /// </summary>
         public String DefaultImagesTo3D { get => GetDefaultWorkflow(ComfyTaskTypes.ImagesTo3D); set => SetDefaultWorkflow(ComfyTaskTypes.ImagesTo3D, value); }
+
+        /// <summary>
+        /// The default image to svg workflow (used when <see cref="ComfyParams.Workflow"/> is null).
+        /// Defaults to the first in alphabetical order, set to null to restore that.
+        /// </summary>
+        public String DefaultImageToSvg { get => GetDefaultWorkflow(ComfyTaskTypes.ImageToSvg); set => SetDefaultWorkflow(ComfyTaskTypes.ImageToSvg, value); }
 
         #endregion//Task workflows
     }

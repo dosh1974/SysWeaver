@@ -114,6 +114,19 @@ namespace SysWeaver.AI
             "file urls, problems that remain. No explanations, preamble, restating the task, summary of the steps you took, pleasantries or offers of more help.\n\n";
 
         /// <summary>
+        /// The roles that may create the agent (comma separated, any of them, see <see cref="Roles"/>): it isn't listed for other users.
+        /// Null for everyone, empty for any logged in user.
+        /// </summary>
+        public String Auth;
+
+        /// <summary>
+        /// True if the agent can be created now: a template that isn't available isn't listed (ex: what the agent needs isn't there)
+        /// </summary>
+        /// <param name="service">The AI service of the chat that would create it</param>
+        /// <returns>True by default</returns>
+        public virtual bool IsAvailable(AiServiceBase service) => true;
+
+        /// <summary>
         /// A copy of the template (the models are copied too)
         /// </summary>
         /// <returns>A new instance</returns>

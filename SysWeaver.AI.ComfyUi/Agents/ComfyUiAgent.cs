@@ -27,7 +27,7 @@ namespace SysWeaver.AI
         /// <summary>
         /// The description used when <see cref="AiAgentTemplate.Description"/> isn't set
         /// </summary>
-        public const String DefaultDescription = "Creates images (also with a transparent background, or from reference images), videos, 3D models, music, sound effects and speech with the models of a ComfyUI server, looks at the results and answers with the urls of the files. Query it with what to make (and the size or length, the style, reference file urls, if it must be transparent); it picks the model that fits and keeps the number of model switches (slow) low, so give it all the related assets of a set in one query.";
+        public const String DefaultDescription = "Creates images (also with a transparent background, or from reference images), svg images (redrawn from an image), videos, 3D models, music, sound effects and speech with the models of a ComfyUI server, looks at the results and answers with the urls of the files. Query it with what to make (and the size or length, the style, reference file urls, if it must be transparent); it picks the model that fits and keeps the number of model switches (slow) low, so give it all the related assets of a set in one query.";
 
         /// <summary>
         /// Create a template with the default id and description
@@ -68,6 +68,8 @@ namespace SysWeaver.AI
             var what = new List<String>();
             if (t.Contains(ComfyTaskTypes.TextToImage) || t.Contains(ComfyTaskTypes.ImagesToImage))
                 what.Add(t.Contains(ComfyTaskTypes.ImagesToImage) ? "images (also with a transparent background, or from reference images)" : "images (also with a transparent background)");
+            if (t.Contains(ComfyTaskTypes.ImageToSvg))
+                what.Add("svg images (redrawn from an image)");
             if (t.Contains(ComfyTaskTypes.TextToVideo) || t.Contains(ComfyTaskTypes.ImagesToVideo))
                 what.Add(t.Contains(ComfyTaskTypes.ImagesToVideo) ? "videos (also from images)" : "videos");
             if (t.Contains(ComfyTaskTypes.ImagesTo3D))
@@ -113,7 +115,7 @@ namespace SysWeaver.AI
 
     /// <summary>
     /// An agent that creates media with the workflows of a ComfyUI server (<see cref="ComfyUiService"/>): images (also transparent, or from
-    /// reference images), videos, 3D models, music, sound effects and speech. It knows the server's workflows with their models and capabilities
+    /// reference images), svg images (redrawn from an image), videos, 3D models, music, sound effects and speech. It knows the server's workflows with their models and capabilities
     /// (which ones make transparency, the longest audio, the sizes), that a model switch is slow, and can look at its results with its own model.
     /// Results are attached to the chat as files (the tools answer with their urls).
     /// Not tied to an app: the template adds the service, the allowed task types, the app's instructions and tools.
@@ -139,6 +141,12 @@ namespace SysWeaver.AI
                 session.AddTool(tools, ComfyUiAgentTools.Method_Image, "ComfyImage");
                 session.AddTool(tools, ComfyUiAgentTools.Method_LookAt, "ComfyLookAt");
             }
+            if (types.Contains(ComfyTaskTypes.ImageToSvg))
+            {
+                session.AddTool(tools, ComfyUiAgentTools.Method_Svg, "ComfySvg");
+                if (!types.Contains(ComfyTaskTypes.TextToImage) && !types.Contains(ComfyTaskTypes.ImagesToImage))
+                    session.AddTool(tools, ComfyUiAgentTools.Method_LookAt, "ComfyLookAt");
+            }
             if (types.Contains(ComfyTaskTypes.TextToVideo) || types.Contains(ComfyTaskTypes.ImagesToVideo))
                 session.AddTool(tools, ComfyUiAgentTools.Method_Video, "ComfyVideo");
             if (types.Contains(ComfyTaskTypes.TextToMusic))
@@ -154,7 +162,7 @@ namespace SysWeaver.AI
             if (t.Tools != null)
                 foreach (var (target, method, name) in t.Tools)
                     session.AddTool(target, method, name);
-            Prompt = BuildPrompt(t, types);
+            Prompt = BuildPrompt(t, types, ComfyUiAgentTools.SvgConverter(service) != null);
             return true;
         }
 
@@ -163,9 +171,18 @@ namespace SysWeaver.AI
         /// <inheritdoc />
         public override String GetSystemPrompt(HttpSession session) => Prompt;
 
-        static String BuildPrompt(ComfyUiAgentTemplate t, HashSet<ComfyTaskTypes> types)
+        static String BuildPrompt(ComfyUiAgentTemplate t, HashSet<ComfyTaskTypes> types, bool drawsSvg)
         {
             var sb = new StringBuilder(BasePrompt);
+            if (types.Contains(ComfyTaskTypes.ImageToSvg))
+            {
+                sb.Append(SvgPrompt);
+                if (types.Contains(ComfyTaskTypes.TextToImage))
+                    sb.Append(SvgFromTextPrompt);
+                sb.Append(drawsSvg
+                    ? "- `ComfyLookAt` draws an svg and looks at it: compare it with the source picture (missing shapes, wrong colors, moved text).\n"
+                    : "- This app can't draw svg images, so you can't look at the svg: say that it isn't checked.\n");
+            }
             sb.Append("\n\n## The models of this server\n\n");
             sb.Append("Per workflow: its model, what it makes and its limits. Use the name as `Workflow`; leave `Workflow` empty for the default (marked) one. ");
             sb.Append("`ComfyWorkflowInfo(name)` has the full capabilities and how to write a prompt for that model.\n");
@@ -218,7 +235,7 @@ namespace SysWeaver.AI
         }
 
         const String BasePrompt =
-            "You create media (images, video, 3D models, music, sound effects, speech) with the models of a ComfyUI server and deliver the urls of the files.\n\n" +
+            "You create media (images, svg images, video, 3D models, music, sound effects, speech) with the models of a ComfyUI server and deliver the urls of the files.\n\n" +
             "## How to work\n\n" +
             "- Pick the workflow that fits the task from the list below. Every tool runs the default one of its task unless `Workflow` names another. " +
             "When a query needs a capability (transparency, a length, a size, reference images) use a workflow that has it.\n" +
@@ -245,6 +262,19 @@ namespace SysWeaver.AI
             "## Files go by url\n\n" +
             "- Inputs (references) and results are urls; results go to the chat's file store. Pass urls on, never a file's content or a data url.\n" +
             "- Answer only the urls of the results that are used.";
+
+        const String SvgPrompt =
+            "\n\n## Svg images\n\n" +
+            "- `ComfySvg` redraws one picture as an svg. It takes no prompt: the picture decides the result. Use a sharp picture where the subject fills the " +
+            "frame, with a long side of 1024 to 2048 pixels.\n" +
+            "- `Temperature`: 0 to 0.3 for logos, icons, diagrams, charts and text; 0.5 to 0.8 for photos, painted or rendered art and natural scenes. At 0 the same picture always " +
+            "gives the same svg, so to retry set a temperature above 0 (a new seed then gives a new result) or improve the picture.\n" +
+            "- Transparent parts of the picture become white in the svg: say so when a transparent svg was asked for.\n";
+
+        const String SvgFromTextPrompt =
+            "- An svg from a description: first make the picture with `ComfyImage` (flat vector style, solid colors, few bold shapes with crisp edges, a plain " +
+            "background, text in quotes; no gradients, textures, shadows or `Transparent`), look at it, then give its url to `ComfySvg`. For a set make all " +
+            "pictures first, then all svg images (one model switch).\n";
     }
 
     /// <summary>
@@ -269,6 +299,7 @@ namespace SysWeaver.AI
         internal static readonly MethodInfo Method_Sound = M(nameof(Sound));
         internal static readonly MethodInfo Method_Speech = M(nameof(Speech));
         internal static readonly MethodInfo Method_Model3D = M(nameof(Model3D));
+        internal static readonly MethodInfo Method_Svg = M(nameof(Svg));
         internal static readonly MethodInfo Method_WorkflowInfo = M(nameof(WorkflowInfo));
         internal static readonly MethodInfo Method_Status = M(nameof(Status));
         internal static readonly MethodInfo Method_LookAt = M(nameof(LookAt));
@@ -474,6 +505,23 @@ namespace SysWeaver.AI
             };
         }
 
+        /// <summary>
+        /// The svg to png converter of the service manager of an AI service, null if there is none
+        /// </summary>
+        internal static IFormatConverter SvgConverter(AiServiceBase service)
+            => service?.OwnerManager?.GetFormatConverter("svg", "png");
+
+        /// <summary>
+        /// Draw an svg to a png for a model to look at, transparency shows as a checker
+        /// </summary>
+        static async Task<byte[]> DrawSvg(AiServiceBase service, byte[] svg)
+        {
+            if (SvgConverter(service) == null)
+                throw new InvalidOperationException("This app can't draw svg images, so it can't be looked at");
+            var png = await service.OwnerManager.Convert(svg, "svg", "png", new ImageConvertOptions { Checker = true }, TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            return png.Value.ToArray();
+        }
+
         static void CommonSettings(ComfyParams p, ComfyArgs a)
         {
             p.Prompt = a.Prompt;
@@ -655,6 +703,34 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
+        /// Redraw an image as an svg (vector) image with named groups and real text: a logo, an icon, a diagram, a chart, an illustration or a photo.
+        /// There is no prompt, the picture decides the result. The file is attached to the chat. Takes seconds for a simple picture, 5 minutes or more for a detailed painted one (where parts can be missing: look at the result).
+        /// </summary>
+        /// <param name="args">The image and the settings</param>
+        /// <param name="request">The request</param>
+        /// <returns>The url of the svg, the workflow and seed that made it and if the model had to be switched</returns>
+        [AiTool("✒️")]
+        public async Task<ComfyGenerated> Svg(ComfySvgArgs args, HttpServerRequest request)
+        {
+            var c = Of(request, out var tc);
+            ArgumentNullException.ThrowIfNull(args);
+            var files = await LoadFiles([args.Image], true, request).ConfigureAwait(false);
+            if (files.Length == 0)
+                throw new ArgumentException("No image url");
+            var p = new ImageToSvgParams
+            {
+                Files = files,
+                Workflow = args.Workflow,
+                Seed = args.Seed > 0 ? args.Seed : -1,
+                Temperature = args.Temperature,
+                MaxTokens = Math.Max(0, args.MaxTokens),
+                CropToAspect = args.CropToAspect,
+            };
+            var name = String.IsNullOrWhiteSpace(args.Name) ? System.IO.Path.GetFileNameWithoutExtension(files[0].Name) : args.Name;
+            return await Run(c, p, name, "image", request, tc).ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// The details of a workflow of the server: what it makes, its model, its capabilities (the longest audio or video, sizes, transparency)
         /// and how to write a prompt for its model. Call it once per model before writing prompts for it. Without a name: every workflow of this agent
         /// in one line.
@@ -691,6 +767,7 @@ namespace SysWeaver.AI
             var how = Section(guide, "# How to write the prompt", "\n# ");
             var neg = Section(guide, "# Negative prompt", "\n# ");
             var tr = Section(guide, "# Transparency", "\n# ");
+            var set = Section(guide, "# Settings", "\n# ");
             var g = new StringBuilder();
             if (!String.IsNullOrWhiteSpace(how))
                 g.Append(how.Trim());
@@ -698,6 +775,8 @@ namespace SysWeaver.AI
                 g.Append("\n\nNegative prompt: ").Append(neg.Trim());
             if (!String.IsNullOrWhiteSpace(tr))
                 g.Append("\n\nTransparency: ").Append(tr.Trim());
+            if (!String.IsNullOrWhiteSpace(set))
+                g.Append("\n\nSettings: ").Append(set.Trim());
             return new ComfyWorkflowDetails
             {
                 Name = wf.Name,
@@ -752,7 +831,7 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
-        /// Look at an image with your own model and get an answer to a question about it
+        /// Look at an image (an svg is drawn first) with your own model and get an answer to a question about it
         /// </summary>
         /// <param name="args">The url of the image and the question</param>
         /// <param name="request">The request</param>
@@ -765,9 +844,41 @@ namespace SysWeaver.AI
             if (String.IsNullOrWhiteSpace(args.Url))
                 throw new ArgumentException("No image url");
             var f = await AiImageTools.LoadImage(args.Url.Trim(), request).ConfigureAwait(false);
+            if (ComfySvg.IsSvg(f.Data))
+            {
+                var png = await DrawSvg(c.Service, f.Data).ConfigureAwait(false);
+                return await AgentLook.Ask(c.Service, c.Session.Model, png, MimeTypeMap.Png, "an svg image made by a ComfyUI model from a picture", args.Question).ConfigureAwait(false);
+            }
             var mime = AiImageTools.GetImageMime(f.Data) ?? f.Mime;
             return await AgentLook.Ask(c.Service, c.Session.Model, f.Data, mime, "an image made by a ComfyUI model", args.Question).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>
+    /// The arguments of ComfySvg
+    /// </summary>
+    public sealed class ComfySvgArgs
+    {
+        /// <summary>The url of the image to redraw (png, jpg or webp): sharp, cropped to the subject, a long side of 1024 to 2048 pixels</summary>
+        public String Image;
+
+        /// <summary>A name for the file (words, no extension), empty to take it from the image</summary>
+        public String Name;
+
+        /// <summary>The workflow to use (its name from the list), empty for the default one</summary>
+        public String Workflow;
+
+        /// <summary>0 to 0.3 for logos, icons, diagrams, charts and text (exact), 0.5 to 0.8 for photos, painted or rendered art and natural scenes; -1 for the workflow's default</summary>
+        public double Temperature = -1;
+
+        /// <summary>The seed, 0 or less for a random one; only makes a difference with a Temperature above 0</summary>
+        public long Seed;
+
+        /// <summary>The longest svg in tokens, 0 for the workflow's default (leave it out: what doesn't fit is missing in the svg)</summary>
+        public int MaxTokens;
+
+        /// <summary>True for an svg with the aspect ratio of the image, false for the model's square canvas with margins</summary>
+        public bool CropToAspect = true;
     }
 
     /// <summary>

@@ -263,10 +263,10 @@ namespace SysWeaver
         /// <summary>
         /// Replaces all bad filename chars with a sequence that makes it unique. 
         /// "+" in the source is considered invalid.
-        /// All invalid chars are replaced with "+xxxx" where xxxx is the hexadecimal 
+        /// All invalid chars are replaced with "+xxxx" where xxxx is the hexadecimal char code, so different strings always give different names.
         /// </summary>
         /// <param name="s">The string to make into a safe filename, can be null or empty</param>
-        /// <returns>A string of the same length as the input where every char that is invalid in a file name (see <see cref="IsValidFilename(string)"/>) is replaced with a '_'.
+        /// <returns>A string where every '+' and every char that is invalid in a file name (see <see cref="IsValidFilename(string)"/>) is replaced with "+xxxx" (4 chars longer for each).
         /// If no chars needs to be replaced (or if the input is null or empty) the input instance is returned.
         /// The rules of the OS that the process runs on are used: on Linux only '\0', '/' and ':' are replaced (ex: "a\b*c" is kept as is), so the result may not be a valid file name on Windows.</returns>
         public static String SafeUniqueFilename(String s)
@@ -276,7 +276,7 @@ namespace SysWeaver
             var i = s.AsSpan().CountAny(InvalidFilenameCharsUnique);
             if (i <= 0)
                 return s;
-            return String.Create(s.Length + i * 5, s, SetSafeUniqueFilename);
+            return String.Create(s.Length + i * 4, s, SetSafeUniqueFilename);
         }
 
 

@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using SysWeaver.Chat;
 using SysWeaver.Data;
+using SysWeaver.Auth;
 using SysWeaver.Net;
 
 namespace SysWeaver.AI
@@ -59,24 +60,33 @@ namespace SysWeaver.AI
         /// <summary>
         /// The templates that a chat can use: its own, then the ones of this service that it doesn't replace
         /// </summary>
-        IEnumerable<AiAgentTemplates.Entry> GetAgentTemplates(AiChatSessionBase s)
+        /// <param name="s">The chat</param>
+        /// <param name="user">The session of the user: only the templates that it may use (<see cref="AiAgentTemplate.Auth"/>), null for all</param>
+        IEnumerable<AiAgentTemplates.Entry> GetAgentTemplates(AiChatSessionBase s, HttpSession user)
         {
             HashSet<String> ids = new(StringComparer.OrdinalIgnoreCase);
             foreach (var x in s.AgentTemplates.All)
             {
                 ids.Add(x.Template.Id);
-                yield return x;
+                if (CanUse(x.Template, user))
+                    yield return x;
             }
             foreach (var x in AgentTemplates.All)
-                if (!ids.Contains(x.Template.Id) && !s.IsHidden(x))
+                if (!ids.Contains(x.Template.Id) && !s.IsHidden(x) && CanUse(x.Template, user))
                     yield return x;
         }
 
-        bool TryGetAgentTemplate(AiChatSessionBase s, String id, out AiAgentTemplates.Entry entry)
+        /// <summary>
+        /// True if a template is available and a user may use it
+        /// </summary>
+        bool CanUse(AiAgentTemplate t, HttpSession user)
+            => ((user == null) || user.IsValid(Authorization.GetRequiredTokens(t.Auth))) && t.IsAvailable(this);
+
+        bool TryGetAgentTemplate(AiChatSessionBase s, HttpSession user, String id, out AiAgentTemplates.Entry entry)
         {
             if (s.AgentTemplates.TryGet(id, out entry))
-                return true;
-            if (AgentTemplates.TryGet(id, out entry) && !s.IsHidden(entry))
+                return CanUse(entry.Template, user);
+            if (AgentTemplates.TryGet(id, out entry) && !s.IsHidden(entry) && CanUse(entry.Template, user))
                 return true;
             entry = null;
             return false;
@@ -238,7 +248,7 @@ namespace SysWeaver.AI
                 if (subs != null)
                     foreach (var x in subs)
                         chat.AgentTemplates.Add(x);
-                if (service.GetAgentTemplates(chat).Any())
+                if (service.GetAgentTemplates(chat, null).Any())
                     service.AddTool_AddAgentSupport(chat);
             }
             //  Every agent is told that it is one (the template's role), before its own system prompt
@@ -284,7 +294,7 @@ namespace SysWeaver.AI
         [AiHideMcp]
         AiAgentTemplateInfo[] ListAgentTemplates(String ids, HttpServerRequest request)
         {
-            var all = GetUsableAgentTemplates(GetAgentChat(request), true);
+            var all = GetUsableAgentTemplates(GetAgentChat(request), request.Session, true);
             var get = (ids ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             if (get.Length <= 0)
                 return all.ToArray();
@@ -298,12 +308,13 @@ namespace SysWeaver.AI
         /// The agent templates that a chat can create agents from (the ones with at least one usable model)
         /// </summary>
         /// <param name="s">The chat</param>
+        /// <param name="user">The session of the user, null for all templates</param>
         /// <param name="models">True to include the usable models (filled from the catalog), false for none</param>
         /// <returns>The templates: the chat's own first, then the ones of this service</returns>
-        List<AiAgentTemplateInfo> GetUsableAgentTemplates(AiChatSessionBase s, bool models)
+        List<AiAgentTemplateInfo> GetUsableAgentTemplates(AiChatSessionBase s, HttpSession user, bool models)
         {
             var res = new List<AiAgentTemplateInfo>();
-            foreach (var x in GetAgentTemplates(s))
+            foreach (var x in GetAgentTemplates(s, user))
             {
                 var t = x.Template;
                 var usable = t.Models;
@@ -339,12 +350,13 @@ namespace SysWeaver.AI
         /// template (id, summary and the ids of its prompt enhancers), so the model knows what to delegate without listing the templates first
         /// </summary>
         /// <param name="s">The chat</param>
+        /// <param name="user">The session of the user, null for all templates</param>
         /// <returns>The section, null if the chat can't create agents</returns>
-        internal String GetAgentsPrompt(AiChatSessionBase s)
+        internal String GetAgentsPrompt(AiChatSessionBase s, HttpSession user)
         {
             if (!s.Tools.ContainsKey(GetToolName(Method_ListAgentTemplates)))
                 return null;
-            var templates = GetUsableAgentTemplates(s, false);
+            var templates = GetUsableAgentTemplates(s, user, false);
             if (templates.Count <= 0)
                 return null;
             var sb = new StringBuilder(AgentsPromptHeader);
@@ -406,7 +418,7 @@ namespace SysWeaver.AI
                 throw new Exception(MaxAgentDepth <= 0 ? "Agents aren't allowed" : "This agent may not create agents (at most " + MaxAgentDepth + " levels of agents)");
             if (s.Agents.Count >= MaxAgentsPerChat)
                 throw new Exception("At most " + MaxAgentsPerChat + " agents can be open at a time: close one (CloseAgent) first");
-            if (!TryGetAgentTemplate(s, options.TypeId, out var entry))
+            if (!TryGetAgentTemplate(s, request.Session, options.TypeId, out var entry))
                 throw new Exception("There is no agent template " + options.TypeId.ToQuoted() + ", use one listed by ListAgentTemplates");
             var t = entry.Template;
             //  (an unknown enhancer is refused before anything is made)

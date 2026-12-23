@@ -166,6 +166,7 @@ namespace SysWeaver.AI
             OptimizePrompt = from.OptimizePrompt;
             GetSystemPrompt = from.GetSystemPrompt;
             Enhancer = from.Enhancer;
+            ResolvePrompt = from.ResolvePrompt;
             FormatUserMessage = from.FormatUserMessage;
             CheckAnswer = from.CheckAnswer;
             IncludeRestApi = from.IncludeRestApi;

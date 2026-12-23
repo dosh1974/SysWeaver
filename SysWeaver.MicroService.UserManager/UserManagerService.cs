@@ -46,7 +46,7 @@ namespace SysWeaver.MicroService
     [WebMenuEmbedded("User", "User/Management/Users", "Users", "auth/Users.html", "The user accounts of this site: find a user, invite a user or force a password reset", "IconUsers", 1, UserManagerRoles.ViewUser)]
     [IsMicroService]
     [RequiredDep<IEmailSender>]
-    public sealed partial class UserManagerService : AuthorizerBase, IDisposable
+    public sealed partial class UserManagerService : AuthorizerBase, IUserKeyValueStore, IDisposable
     {
         #region Dynamic menu
 
@@ -586,6 +586,7 @@ namespace SysWeaver.MicroService
             await InitTable<DbAuthPassword>(db).ConfigureAwait(false);
             await InitTable<DbUserData>(db).ConfigureAwait(false);
             await InitTable<DbUserDataString>(db).ConfigureAwait(false);
+            await InitTable<DbUserKvStorage>(db).ConfigureAwait(false);
             await InitTable<DbUserManagerMeta>(db).ConfigureAwait(false);
         }
         /// <summary>

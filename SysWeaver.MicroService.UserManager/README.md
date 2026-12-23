@@ -65,6 +65,7 @@ Every account change follows the same pattern: the user requests an action, the 
 - Numeric short codes as an alternative to links
 - Localized message templates (HTML and text), embedded defaults that can be replaced with a folder-per-language layout
 - Passkey credential storage (the `AuthorizerBase` passkey methods, `SupportPasskeys` and `SupportPasskeyTokens`: database storage, share device / link / sign up tokens) used by [SysWeaver.MicroService.PassKey](../SysWeaver.MicroService.PassKey/README.md)
+- **Key value storage per user** (`IUserKeyValueStore`, table `UserKvStorage`): any json serializable value by user guid and key (case sensitive, at most 128 characters), always compressed and encrypted with the data protection secret; the values are deleted with the user
 - Optional nick names and account deletion
 - Can hold identity data without allowing login through it (`DisableLogin`)
 - Account pages and *User* menu entries shown only when the action applies to the signed in user

@@ -1,9 +1,10 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace SysWeaver.AI
 {
-    public sealed partial class ComfyUiService : IAiImageGenService, IAiImageEditService
+    public sealed partial class ComfyUiService : IAiImageGenService, IAiImageEditService, IAiImageToSvgService
     {
         /// <summary>
         /// Create an image from a text prompt using a text to image workflow.
@@ -59,6 +60,39 @@ namespace SysWeaver.AI
             if (prompt.NegativePrompt != null)
                 p.NegativePrompt = prompt.NegativePrompt;
             return ToImageFile(await ImagesToImage(p).ConfigureAwait(false), p);
+        }
+
+        /// <summary>
+        /// True if there is an image to svg workflow
+        /// </summary>
+        public bool HasImageToSvg => ImageToSvgWorkflows.Count > 0;
+
+        /// <summary>
+        /// Redraw an image as an svg using an image to svg workflow, with the aspect ratio of the image.
+        /// The model is the name of the workflow, if not specified the default image to svg workflow is used (see <see cref="DefaultImageToSvg"/>).
+        /// </summary>
+        /// <param name="prompt">The source image and the settings</param>
+        /// <param name="cancel">Optional cancellation token</param>
+        /// <returns>The svg (image/svg+xml)</returns>
+        /// <exception cref="Exception">The workflow failed or wasn't found</exception>
+        public async Task<MemoryFile> ImageToSvg(ImageToSvgPrompt prompt, CancellationToken cancel = default)
+        {
+            ArgumentNullException.ThrowIfNull(prompt);
+            var source = prompt.SourceImage;
+            ArgumentNullException.ThrowIfNull(source, nameof(prompt.SourceImage));
+            //  A data uri can't be downloaded by the server, decode it
+            if ((source.Data == null) && (source.Name?.FastStartsWith("data:") ?? false))
+                source = MemoryFile.FromDataUri(source.Name);
+            var r = await ImageToSvg(new ImageToSvgParams
+            {
+                Workflow = String.IsNullOrWhiteSpace(prompt.Model) ? null : prompt.Model.Trim(),
+                Files = [source],
+                Temperature = prompt.Temperature,
+                Seed = prompt.Seed > 0 ? prompt.Seed : -1,
+            }, cancel).ConfigureAwait(false);
+            if (r.Error != null)
+                throw new Exception(r.Error);
+            return r;
         }
 
         /// <summary>

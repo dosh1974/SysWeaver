@@ -22,6 +22,7 @@ namespace SysWeaver
     /// - Uses redundancy by having R copies of the data (one file per copy, in separate sub folders and optionally on separate volumes).
     /// - Uses a SHA256 checksum to validate the data (detects corruption, invalid copies are deleted when found).
     /// - Compresses data (save disc space).
+    /// - Optionally encrypts the value (sealed to this machine, see the encrypt parameter of <see cref="SetAsync"/>).
     /// When setting data:
     /// - The <see cref="WriteRedundancy"/> oldest copies (non-existing and invalid copies count as very old) are overwritten with the new data.
     /// When reading data:
@@ -30,6 +31,7 @@ namespace SysWeaver
     /// <remarks>
     /// The key is used as the file name of the copies, so it MUST be a valid file name: not null or empty, not "." or "..", and no invalid file name chars
     /// (no path separators or ':', on Windows also no '*', '?', '"', '&lt;', '&gt;', '|' or control chars), i.e. <see cref="PathExt.SafeFilename(string)"/> must return the key unchanged.
+    /// A key is at most <see cref="MaxKeyLength"/> chars.
     /// This is validated in all builds, an <see cref="ArgumentException"/> is thrown for invalid keys (so a key can't be used to access files outside the store).
     /// Keys are never transformed, since changing the file name would make existing data unreadable: callers that build keys from arbitrary text must make them valid file names
     /// (ex: using <see cref="PathExt.SafeFilename(string)"/>).
@@ -40,6 +42,11 @@ namespace SysWeaver
     /// </remarks>
     public sealed class KeyValueStore : IEnumerable<String>
     {
+        /// <summary>
+        /// The most chars of a key
+        /// </summary>
+        public const int MaxKeyLength = 128;
+
         #region Enumeration
 
         /// <summary>
@@ -313,7 +320,7 @@ namespace SysWeaver
         /// </summary>
         /// <typeparam name="T">The type of the value (should be the same type as used when setting it)</typeparam>
         /// <param name="key">The unique key, MUST be a valid file name (it's used as the file name, no path separators, ':' etc, see the remarks on <see cref="KeyValueStore"/>)</param>
-        /// <exception cref="ArgumentException"><paramref name="key"/> is null, empty, "." or "..", or contains invalid file name chars (validated in all builds).</exception>
+        /// <exception cref="ArgumentException"><paramref name="key"/> is null, empty, "." or "..", longer than <see cref="MaxKeyLength"/>, or contains invalid file name chars (validated in all builds).</exception>
         /// <param name="returnWhenNotFound">The value to return when the key is not found (or no valid copy exists)</param>
         /// <param name="tryAll">If deserialization fails, retry the second most recent copy and so on</param>
         /// <returns>The value in the store (for <see cref="UserApp"/>, <see cref="AllShared"/> and <see cref="UserShared"/> possibly read from <see cref="AllApp"/>, see the remarks on <see cref="UserApp"/>), or the supplied default</returns>
@@ -355,7 +362,7 @@ namespace SysWeaver
         /// </summary>
         /// <typeparam name="T">The type of the value (should be the same type as used when setting it)</typeparam>
         /// <param name="key">The unique key, MUST be a valid file name (it's used as the file name, no path separators, ':' etc, see the remarks on <see cref="KeyValueStore"/>)</param>
-        /// <exception cref="ArgumentException"><paramref name="key"/> is null, empty, "." or "..", or contains invalid file name chars (validated in all builds).</exception>
+        /// <exception cref="ArgumentException"><paramref name="key"/> is null, empty, "." or "..", longer than <see cref="MaxKeyLength"/>, or contains invalid file name chars (validated in all builds).</exception>
         /// <param name="returnWhenNotFound">The value to return when the key is not found (or no valid copy exists)</param>
         /// <param name="tryAll">If deserialization fails, retry the second most recent copy and so on</param>
         /// <returns>The value in the store (for <see cref="UserApp"/>, <see cref="AllShared"/> and <see cref="UserShared"/> possibly read from <see cref="AllApp"/>, see the remarks on <see cref="UserApp"/>), or the supplied default</returns>
@@ -398,13 +405,15 @@ namespace SysWeaver
         /// </summary>
         /// <typeparam name="T">The type of the value</typeparam>
         /// <param name="key">The unique key, MUST be a valid file name (it's used as the file name, no path separators, ':' etc, see the remarks on <see cref="KeyValueStore"/>)</param>
-        /// <exception cref="ArgumentException"><paramref name="key"/> is null, empty, "." or "..", or contains invalid file name chars (validated in all builds).</exception>
+        /// <exception cref="ArgumentException"><paramref name="key"/> is null, empty, "." or "..", longer than <see cref="MaxKeyLength"/>, or contains invalid file name chars (validated in all builds).</exception>
         /// <param name="value">The value to set/replace</param>
+        /// <param name="encrypt">True to store the value sealed to this machine (encrypted, see <see cref="SealedValue"/>): only a process that can use the machine key can read it.
+        /// Reading unseals it, no parameter is needed.</param>
         /// <exception cref="Exception">Serialization or writing to disc failed.</exception>
-        public void Set<T>(String key, T value)
+        public void Set<T>(String key, T value, bool encrypt = false)
         {
             ValidateKey(key);
-            var data = ToData(value);
+            var data = ToData(value, encrypt);
             using var lck = SystemLock.Get(LockPrefix + key);
             var f = GetOrderedFiles(key, true);
             var fc = f.Length;
@@ -427,13 +436,15 @@ namespace SysWeaver
         /// </summary>
         /// <typeparam name="T">The type of the value</typeparam>
         /// <param name="key">The unique key, MUST be a valid file name (it's used as the file name, no path separators, ':' etc, see the remarks on <see cref="KeyValueStore"/>)</param>
-        /// <exception cref="ArgumentException"><paramref name="key"/> is null, empty, "." or "..", or contains invalid file name chars (validated in all builds).</exception>
+        /// <exception cref="ArgumentException"><paramref name="key"/> is null, empty, "." or "..", longer than <see cref="MaxKeyLength"/>, or contains invalid file name chars (validated in all builds).</exception>
         /// <param name="value">The value to set/replace</param>
+        /// <param name="encrypt">True to store the value sealed to this machine (encrypted, see <see cref="SealedValue"/>): only a process that can use the machine key can read it.
+        /// Reading unseals it, no parameter is needed.</param>
         /// <exception cref="Exception">Serialization or writing to disc failed.</exception>
-        public async Task SetAsync<T>(String key, T value)
+        public async Task SetAsync<T>(String key, T value, bool encrypt = false)
         {
             ValidateKey(key);
-            var data = ToData(value);
+            var data = ToData(value, encrypt);
             using var lck = await SystemLock.GetAsync(LockPrefix + key).ConfigureAwait(false);
             var f = await GetOrderedFilesAsync(key, true).ConfigureAwait(false);
             var fc = f.Length;
@@ -450,12 +461,76 @@ namespace SysWeaver
         }
 
         /// <summary>
+        /// Get a random secret that is created on first use and stored encrypted (sealed to this machine, see <see cref="SealedValue"/>) as Base64 text.
+        /// A secret that is stored as plain text keeps its value and is stored encrypted instead (every copy). If it can't be (ex: the process may not use the machine key), it's still returned.
+        /// </summary>
+        /// <param name="key">The unique key, MUST be a valid file name</param>
+        /// <param name="size">The size of the secret in bytes, a stored value of another size is replaced</param>
+        /// <returns>The secret</returns>
+        /// <exception cref="Exception">The secret can't be read, or a new one can't be stored encrypted (an existing secret is never replaced because it can't be read)</exception>
+        public Byte[] GetOrCreateSecret(String key, int size = 32)
+        {
+            ValidateKey(key);
+            //  One process at a time, so all get the same new secret (another lock than the one of the value, it's not re-entrant)
+            using var lck = SystemLock.Get(String.Concat(LockPrefix, key, ".Secret"));
+            var s = TryGet<String>(key);
+            if (!String.IsNullOrEmpty(s))
+            {
+                var b = new Byte[size];
+                if (Convert.TryFromBase64String(s, b.AsSpan(), out var len) && (len == size))
+                {
+                    try
+                    {
+                        //  A write keeps the newest old copy: more than one is needed to replace all
+                        for (int i = 0; (i < Paths.Length) && HavePlainCopy(key); ++i)
+                            Set(key, s, true);
+                    }
+                    catch
+                    {
+                        //  Still plain text, tried again the next time
+                    }
+                    return b;
+                }
+            }
+            var n = RandomNumberGenerator.GetBytes(size);
+            Set(key, Convert.ToBase64String(n), true);
+            return n;
+        }
+
+        /// <summary>
+        /// True if any valid copy of a key isn't sealed
+        /// </summary>
+        bool HavePlainCopy(String key)
+        {
+            using var lck = SystemLock.Get(LockPrefix + key);
+            foreach (var x in GetOrderedFiles(key))
+            {
+                if (x.Item2 == null)
+                    continue;
+                using var data = TryLoadBytes(x.Item1);
+                if (data == null)
+                    continue;
+                var r = data.Memory.Span.Slice(0, data.Memory.Length - 32);
+                if (Comp == null)
+                {
+                    if (!SealedValue.IsSealed(r))
+                        return true;
+                    continue;
+                }
+                using var t = Comp.GetUnmanagedDecompressed(r);
+                if (!SealedValue.IsSealed(t.Memory.Span))
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>
         /// Delete a key/value (all copies), blocking while waiting for the key lock.
         /// Deleting a key that doesn't exist does nothing.
         /// For <see cref="UserApp"/>, <see cref="AllShared"/> and <see cref="UserShared"/> the legacy copy in <see cref="AllApp"/> (if any) is kept, but no longer read by this store.
         /// </summary>
         /// <param name="key">The unique key, MUST be a valid file name (it's used as the file name, no path separators, ':' etc, see the remarks on <see cref="KeyValueStore"/>)</param>
-        /// <exception cref="ArgumentException"><paramref name="key"/> is null, empty, "." or "..", or contains invalid file name chars (validated in all builds).</exception>
+        /// <exception cref="ArgumentException"><paramref name="key"/> is null, empty, "." or "..", longer than <see cref="MaxKeyLength"/>, or contains invalid file name chars (validated in all builds).</exception>
         /// <exception cref="Exception">A copy couldn't be deleted.</exception>
         public void Delete(String key)
         {
@@ -481,7 +556,7 @@ namespace SysWeaver
         /// For <see cref="UserApp"/>, <see cref="AllShared"/> and <see cref="UserShared"/> the legacy copy in <see cref="AllApp"/> (if any) is kept, but no longer read by this store.
         /// </summary>
         /// <param name="key">The unique key, MUST be a valid file name (it's used as the file name, no path separators, ':' etc, see the remarks on <see cref="KeyValueStore"/>)</param>
-        /// <exception cref="ArgumentException"><paramref name="key"/> is null, empty, "." or "..", or contains invalid file name chars (validated in all builds).</exception>
+        /// <exception cref="ArgumentException"><paramref name="key"/> is null, empty, "." or "..", longer than <see cref="MaxKeyLength"/>, or contains invalid file name chars (validated in all builds).</exception>
         /// <exception cref="Exception">A copy couldn't be deleted.</exception>
         public async Task DeleteAsync(String key)
         {
@@ -526,7 +601,7 @@ namespace SysWeaver
         /// Validate that a key is a valid file name (always, not only in DEBUG builds), since the key is used as a file name.
         /// </summary>
         /// <param name="key">The key to validate</param>
-        /// <exception cref="ArgumentException">The key is null, empty, "." or "..", or contains invalid file name chars.</exception>
+        /// <exception cref="ArgumentException">The key is null, empty, "." or "..", longer than <see cref="MaxKeyLength"/>, or contains invalid file name chars.</exception>
         static void ValidateKey(String key)
         {
             if (String.IsNullOrEmpty(key))
@@ -535,6 +610,8 @@ namespace SysWeaver
                 throw new ArgumentException("The key \"" + key + "\" isn't a valid file name!", nameof(key));
             if (!ReferenceEquals(PathExt.SafeFilename(key), key))
                 throw new ArgumentException("The key \"" + key + "\" may only contain valid file name chars (it's used as a file name)!", nameof(key));
+            if (key.Length > MaxKeyLength)
+                throw new ArgumentException("The key \"" + key + "\" may only be at most " + MaxKeyLength + " chars in length!", nameof(key));
         }
 
         static KeyValueStore()
@@ -915,14 +992,25 @@ namespace SysWeaver
             if (comp != null)
             {
                 using var t = comp.GetUnmanagedDecompressed(r);
-                return Ser.Create<T>(t.Memory);
+                return CreateUnsealed<T>(t.Memory.Span);
             }
-            return Ser.Create<T>(r);
+            return CreateUnsealed<T>(r);
         }
 
-        Byte[] ToData<T>(T data)
+        /// <summary>
+        /// Deserialize a value, unseal it first if it's sealed (json never starts as a sealed value does)
+        /// </summary>
+        T CreateUnsealed<T>(ReadOnlySpan<Byte> data)
+            => SealedValue.IsSealed(data) ? Ser.Create<T>(SealedValue.Unseal(data)) : Ser.Create<T>(data);
+
+        /// <summary>
+        /// The data of the copies: the serialized value, sealed (optional), compressed and with a checksum
+        /// </summary>
+        Byte[] ToData<T>(T data, bool encrypt)
         {
             var r = Ser.Serialize(data);
+            if (encrypt)
+                r = SealedValue.Seal(r.Span);
             var comp = Comp;
             if (comp != null)
                 r = comp.GetCompressed(r.Span, Level);

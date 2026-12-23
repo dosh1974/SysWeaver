@@ -25,9 +25,9 @@ namespace SysWeaver.Minifier
         /// <summary>
         /// The output version, change it when the output of <see cref="Optimize"/> changes (it's the first character of <see cref="SvgMinifierParams.CacheKey"/>,
         /// used by SvgOpt and SvgTransformer to invalidate their cached outputs).
-        /// 'm': svg-cov-29 / svg-cov-49 (numeric only trailing zeros, fixed point optimization), 'n': svg-cov-53 (the view box is rounded).
+        /// 'm': svg-cov-29 / svg-cov-49 (numeric only trailing zeros, fixed point optimization), 'n': svg-cov-53 (the view box is rounded), 'o': the factors and angles of transforms keep at least 4 decimals.
         /// </summary>
-        public const Char Version = 'n';
+        public const Char Version = 'o';
 
         static readonly IReadOnlySet<String> KeepNamespaces = ReadOnlyData.Set(StringComparer.Ordinal,
             "http://www.w3.org/2000/svg",
@@ -664,7 +664,7 @@ namespace SysWeaver.Minifier
                                 if (Array.IndexOf(attrs, an) < 0)
                                     continue;
                             var org = attr.Value;
-                            var val = SetMaxDecimals(org, decimalLimit, an == "d");
+                            var val = an == "transform" ? RoundTransform(org, decimalLimit) : SetMaxDecimals(org, decimalLimit, an == "d");
                             if (!ReferenceEquals(org, val))
                             {
                                 attr.Value = val;
@@ -2742,6 +2742,100 @@ namespace SysWeaver.Minifier
             if (l < 0)
                 return value;
             return SetMaxDecimals(value.Substring(0, l), decimalLimit) + value.Substring(l);
+        }
+
+        /// <summary>
+        /// The least number of decimals kept in the factors and angles of a transform: they multiply coordinates, so a rounding of .86 to .9 moves a shape by many pixels
+        /// </summary>
+        const int TransformFactorDecimals = 4;
+
+        /// <summary>
+        /// Round the numbers of a transform attribute: distances (translate, the last two of a matrix, the center of a rotation) as coordinates,
+        /// factors and angles (scale, skewX, skewY, the first four of a matrix, the angle of a rotation) to at least <see cref="TransformFactorDecimals"/> decimals
+        /// </summary>
+        /// <param name="value">The value of the transform attribute</param>
+        /// <param name="decimalLimit">The number of decimals of coordinates</param>
+        /// <returns>The rounded value (the same instance if nothing changed)</returns>
+        static String RoundTransform(String value, int decimalLimit)
+        {
+            var factorLimit = Math.Max(decimalLimit, TransformFactorDecimals);
+            var sb = new StringBuilder(value.Length);
+            int pos = 0;
+            for (; ; )
+            {
+                var open = value.IndexOf('(', pos);
+                var close = open < 0 ? -1 : value.IndexOf(')', open);
+                if (close < 0)
+                    break;
+                var name = value.AsSpan(pos, open - pos).Trim(" ,\t\r\n");
+                var args = value.Substring(open + 1, close - open - 1);
+                //  The number of leading arguments that are factors or angles
+                int factors = name.Equals("translate", StringComparison.OrdinalIgnoreCase) ? 0
+                    : name.Equals("rotate", StringComparison.OrdinalIgnoreCase) ? 1
+                    : name.Equals("matrix", StringComparison.OrdinalIgnoreCase) ? 4
+                    : int.MaxValue;
+                sb.Append(value, pos, open + 1 - pos);
+                if (factors == 0)
+                    sb.Append(SetMaxDecimals(args, decimalLimit));
+                else
+                {
+                    var split = factors == int.MaxValue ? args.Length : EndOfNumber(args, factors);
+                    sb.Append(SetMaxDecimals(args.Substring(0, split), factorLimit));
+                    if (split < args.Length)
+                    {
+                        var rest = SetMaxDecimals(args.Substring(split), decimalLimit);
+                        //  (compact numbers: "1.5.5" is 1.5 and .5, the second may have lost its point)
+                        if (rest.Length > 0 && (Char.IsAsciiDigit(rest[0]) || rest[0] == '.'))
+                            sb.Append(' ');
+                        sb.Append(rest);
+                    }
+                }
+                sb.Append(')');
+                pos = close + 1;
+            }
+            sb.Append(value, pos, value.Length - pos);
+            var res = sb.ToString();
+            return res == value ? value : res;
+        }
+
+        /// <summary>
+        /// The position after a number of numbers in a list of svg numbers (separated by spaces, commas, a sign or the point of the next number)
+        /// </summary>
+        /// <param name="list">The list</param>
+        /// <param name="count">The number of numbers to skip</param>
+        /// <returns>The position after them, the length of the list if it has fewer</returns>
+        static int EndOfNumber(String list, int count)
+        {
+            var l = list.Length;
+            int i = 0;
+            for (; count > 0 && i < l; --count)
+            {
+                while (i < l && (Char.IsWhiteSpace(list[i]) || list[i] == ','))
+                    ++i;
+                if (i < l && (list[i] == '-' || list[i] == '+'))
+                    ++i;
+                bool point = false;
+                for (; i < l; ++i)
+                {
+                    var ch = list[i];
+                    if (Char.IsAsciiDigit(ch))
+                        continue;
+                    if (ch == '.' && !point)
+                    {
+                        point = true;
+                        continue;
+                    }
+                    if ((ch == 'e' || ch == 'E') && i + 1 < l)
+                    {
+                        point = true;
+                        if (list[i + 1] == '-' || list[i + 1] == '+')
+                            ++i;
+                        continue;
+                    }
+                    break;
+                }
+            }
+            return i;
         }
 
         static String FixTransform(String value, int decimalLimit)

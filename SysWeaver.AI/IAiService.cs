@@ -52,6 +52,20 @@ namespace SysWeaver.AI
         Task<AiCompletionResult> Complete(AiCompletionRequest request, Func<String, Task> onText = null);
 
         /// <summary>
+        /// True if the service can search the web (<see cref="Search"/>): the provider has a search and allows its model, false for ex: local models
+        /// </summary>
+        bool CanSearch { get; }
+
+        /// <summary>
+        /// Answer a question with what the provider's own web search finds: its model makes the searches, reads the results and answers with its sources.
+        /// The tokens and searches are recorded in the usage statistics (<see cref="AiModelUsage"/>).
+        /// </summary>
+        /// <param name="request">The question</param>
+        /// <returns>The answer and its sources</returns>
+        /// <exception cref="NotSupportedException">The service can't search (<see cref="CanSearch"/>)</exception>
+        Task<AiSearchResult> Search(AiSearchRequest request);
+
+        /// <summary>
         /// Create a chat session (supporting SystemPrompt, tools etc)
         /// </summary>
         /// <param name="isPrivate">If true, this chat is user only</param>

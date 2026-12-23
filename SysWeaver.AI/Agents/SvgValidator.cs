@@ -43,7 +43,7 @@ namespace SysWeaver.AI
         /// <summary>
         /// A css url() that isn't a #id of the document or a data: url
         /// </summary>
-        static readonly Regex ExternalUrl = new(@"url\(\s*['""]?(?!\s*#|\s*data:)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        static readonly Regex ExternalUrl = new(@"url\(\s*['""]?(?!\s*['""#]|\s*data:)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         /// <inheritdoc />
         public ValueTask<IReadOnlyList<ValidationProblem>> Validate(String text, String extension, CancellationToken cancel)

@@ -9,16 +9,17 @@ using WaterTrans.GlyphLoader.Geometry;
 namespace SysWeaver.Media
 {
     /// <summary>
-    /// The outline and metrics of a glyph, see <see cref="SvgFont.TryGetGlyph"/>.
-    /// All values are in output units (the em size passed to <see cref="SvgFont.TryGetGlyph"/>), y grows downwards.
+    /// The outline and metrics of a glyph, see <see cref="SvgFont.TryGetGlyph(out SvgFontGlyph, Char, double, double, double, int)"/>.
+    /// All values are in output units (the em size passed to <see cref="SvgFont.TryGetGlyph(out SvgFontGlyph, Char, double, double, double, int)"/>), y grows downwards.
     /// </summary>
     public sealed class SvgFontGlyph
     {
         public override string ToString() => String.Concat('\'', Char, "' advance ", Advance.ToString("0.##", CultureInfo.InvariantCulture), Path == null ? " (no outline)" : "");
 
-        internal SvgFontGlyph(Char c, String path, double advance, double minX, double minY, double maxX, double maxY)
+        internal SvgFontGlyph(int c, String path, double advance, double minX, double minY, double maxX, double maxY)
         {
-            Char = c;
+            CodePoint = c;
+            Char = c <= Char.MaxValue ? (Char)c : '\uFFFD';
             Path = path;
             Advance = advance;
             MinX = minX;
@@ -28,9 +29,14 @@ namespace SysWeaver.Media
         }
 
         /// <summary>
-        /// The character
+        /// The character, U+FFFD for one outside the Basic Multilingual Plane (see <see cref="CodePoint"/>)
         /// </summary>
         public readonly Char Char;
+
+        /// <summary>
+        /// The unicode code point of the character
+        /// </summary>
+        public readonly int CodePoint;
 
         /// <summary>
         /// The svg path data of the outline (absolute coordinates, the pen position on the baseline is at the requested origin), null if the glyph has no outline (ex: a space)
@@ -82,6 +88,19 @@ namespace SysWeaver.Media
         /// <param name="maxDecimals">The maximum number of decimals in the path coordinates</param>
         /// <returns>True if the font has a glyph for the character</returns>
         public bool TryGetGlyph(out SvgFontGlyph glyph, Char c, double size, double x = 0, double y = 0, int maxDecimals = 3)
+            => TryGetGlyph(out glyph, (int)c, size, x, y, maxDecimals);
+
+        /// <summary>
+        /// Get the outline and metrics of the glyph of a unicode code point (hieroglyphs, cuneiform and emoji are outside the range of a Char)
+        /// </summary>
+        /// <param name="glyph">The glyph, null if the font doesn't have a glyph for the code point</param>
+        /// <param name="c">The code point</param>
+        /// <param name="size">The font size (em size in output units)</param>
+        /// <param name="x">The x position of the pen (the origin of the glyph)</param>
+        /// <param name="y">The y position of the baseline</param>
+        /// <param name="maxDecimals">The maximum number of decimals in the path coordinates</param>
+        /// <returns>True if the font has a glyph for the code point</returns>
+        public bool TryGetGlyph(out SvgFontGlyph glyph, int c, double size, double x = 0, double y = 0, int maxDecimals = 3)
         {
             var tf = TF;
             if (!tf.CharacterToGlyphMap.TryGetValue(c, out var glyphIndex))

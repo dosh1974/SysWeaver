@@ -29,6 +29,7 @@
 | [`DbAction.cs`](DbAction.cs) | Table `Actions`: pending action tokens (type, expiration, serialized data) sent by e-mail or SMS; `Token` is a keyed hash of the token, `Data` is encrypted |
 | [`DbToken.cs`](DbToken.cs) | Table `Tokens`: tokens linked to a user id |
 | [`DbUserData.cs`](DbUserData.cs) | Per-user key/value data: `DbUserDataBase` with the tables `UserDataT` (binary) and `UserDataString` (text) |
+| [`DbUserKvStorage.cs`](DbUserKvStorage.cs) | Table `UserKvStorage`: the key value storage per user (`IUserKeyValueStore`), the json `Value` is compressed and encrypted |
 
 ## Relationships
 

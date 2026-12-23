@@ -61,6 +61,9 @@ namespace SysWeaver.AI
             MaxAgentDepth = p.MaxAgentDepth;
             if (p.GenericAgent)
                 AddAgentTemplate<GenericAgent>(new GenericAgentTemplate());
+            SearchParams = p;
+            if (p.WebSearch)
+                AddAgentTemplate<WebSearchAgent>(new WebSearchAgentTemplate { Auth = p.WebSearchAuth });
             FileStoreParams = p;
             FileStoreLimits = AiFileStoreLimits.From(p, null);
 
@@ -368,6 +371,7 @@ namespace SysWeaver.AI
             //  (the agents of the service: at least the generic one)
             if (MaxAgentDepth > 0 && MaxAgentsPerChat > 0)
                 AddTool_AddAgentSupport(s);
+            AddTool_WebSearch(s);
             AddTool_Calculate(s);
             AddTool_ElapsedTime(s);
             //AddTool_DisplayData(s);

@@ -13,10 +13,10 @@ namespace SysWeaver.AI
     /// <summary>
     /// A ComfyUI workflow (API format) that has been analyzed for use with the task methods (TextToImage etc) of the <see cref="ComfyUiService"/>.
     /// The analysis works on the node graph, so the workflow doesn't need any annotations:
-    ///   The output is the save / preview node (image, video, audio or 3D model) that the workflow produces, nodes annotated with "#tag" are preferred.
-    ///   The task type is determined from the output and the load nodes (images to image / video / 3D), audio is classified as speech, music or sound using the names of the file, nodes, titles and inputs.
+    ///   The output is the save / preview node (image, video, audio, 3D model or svg) that the workflow produces, nodes annotated with "#tag" are preferred.
+    ///   The task type is determined from the output and the load nodes (images to image / video / 3D / svg), audio is classified as speech, music or sound using the names of the file, nodes, titles and inputs.
     ///   Each parameter is mapped to the node inputs that holds the value (following links through primitive, constant, math, switch and reroute nodes), ex: the prompt is the text that ends up in the positive conditioning.
-    /// Parameters can be mapped explicitly by annotating a node with a parameter name, ex: "$Prompt", "$Seed", "$Width", "$Height", "$Duration", "$Lyrics", "$Voice", "$EnhancePrompt", "$Transparent", "$TextureSize", "$FaceCount" or "$RemoveBackground".
+    /// Parameters can be mapped explicitly by annotating a node with a parameter name, ex: "$Prompt", "$Seed", "$Width", "$Height", "$Duration", "$Lyrics", "$Voice", "$EnhancePrompt", "$Transparent", "$TextureSize", "$FaceCount", "$RemoveBackground", "$Temperature", "$MaxTokens" or "$CropToAspect".
     /// When a node is annotated, the heuristics are not used for that parameter.
     /// The workflow is uploaded to ComfyUI-Connect with annotations added for the mapped inputs (as "sw_[name]", and "sw_[name]_sized" if changing the size requires replacing links).
     /// </summary>
@@ -43,7 +43,7 @@ namespace SysWeaver.AI
         public readonly ComfyTaskTypes Type;
 
         /// <summary>
-        /// The parameters that this workflow supports (respects), ex: "Prompt", "Seed", "Width", "Height", "Duration", "EnhancePrompt", "Transparent", "Lyrics", "Voice", "TextureSize", "FaceCount", "RemoveBackground" and "Files".
+        /// The parameters that this workflow supports (respects), ex: "Prompt", "Seed", "Width", "Height", "Duration", "EnhancePrompt", "Transparent", "Lyrics", "Voice", "TextureSize", "FaceCount", "RemoveBackground", "Temperature", "MaxTokens", "CropToAspect" and "Files".
         /// Parameters not in this list are ignored.
         /// </summary>
         public readonly IReadOnlyList<String> Parameters;
@@ -365,12 +365,15 @@ namespace SysWeaver.AI
         internal const String PTextureSize = "TextureSize";
         internal const String PFaceCount = "FaceCount";
         internal const String PRemoveBackground = "RemoveBackground";
+        internal const String PTemperature = "Temperature";
+        internal const String PMaxTokens = "MaxTokens";
+        internal const String PCropToAspect = "CropToAspect";
         /// <summary>
         /// The start / end steps of split samplers (scaled with the steps, not a parameter of its own)
         /// </summary>
         internal const String PStepsSplit = "StepsSplit";
 
-        static readonly String[] ParamOrder = [PPrompt, PNegative, PFiles, PWidth, PHeight, PDuration, PLyrics, PVoice, PTextureSize, PFaceCount, PSeed, PSteps, PStepsSplit, PEnhance, PTransparent, PRemoveBackground];
+        static readonly String[] ParamOrder = [PPrompt, PNegative, PFiles, PWidth, PHeight, PDuration, PLyrics, PVoice, PTextureSize, PFaceCount, PTemperature, PMaxTokens, PSeed, PSteps, PStepsSplit, PEnhance, PTransparent, PRemoveBackground, PCropToAspect];
 
         /// <summary>
         /// Normalized tag names (lower case, letters and digits only) that explicitly maps a node to a parameter, ex: "$Prompt" or "$Positive_Prompt"
@@ -391,6 +394,9 @@ namespace SysWeaver.AI
             [PTextureSize] = ["texturesize", "textureresolution", "texturesizepx"],
             [PFaceCount] = ["facecount", "targetfacecount", "maxfaces", "faces", "polycount"],
             [PRemoveBackground] = ["removebackground", "removebg", "backgroundremoval"],
+            [PTemperature] = ["temperature", "temp"],
+            [PMaxTokens] = ["maxtokens", "maxnewtokens", "tokenlimit"],
+            [PCropToAspect] = ["croptoaspect", "crop"],
         };
 
         static readonly String[] MusicPromptTags = ["style", "musicstyle", "tags", "genre"];
@@ -410,6 +416,13 @@ namespace SysWeaver.AI
         static readonly String[] SizeMultipleInputs = ["multiple", "divisible_by", "round_to", "multiple_of"];
         static readonly String[] TextureSizeSinks = ["texture_size", "texture_resolution", "texture_res"];
         static readonly String[] FaceCountSinks = ["target_face_count", "face_count", "max_faces", "target_faces", "max_face_count", "num_faces"];
+        static readonly String[] TemperatureSinks = ["temperature"];
+        static readonly String[] MaxTokensSinks = ["max_tokens", "max_new_tokens", "max_output_tokens"];
+        static readonly String[] CropToAspectSinks = ["crop_to_aspect", "crop_to_aspect_ratio"];
+        /// <summary>
+        /// The token of the image in a prompt of a vision language model, ex: "&lt;image&gt; SVG:". Such a prompt is a fixed template that the model was trained with.
+        /// </summary>
+        const String ImageToken = "<image>";
         //  Normalized words of titles / inputs of a background removal option (ex: a switch titled "Remove background")
         static readonly String[] RemoveBackgroundWords = ["removebackground", "removebg", "backgroundremoval", "rembg"];
 
@@ -608,8 +621,12 @@ namespace SysWeaver.AI
             Model3D = 0,
             Video = 1,
             Audio = 2,
-            Image = 3,
-            None = 4,
+            /// <summary>
+            /// An svg image, before the images since the workflow may also preview a bitmap of it
+            /// </summary>
+            Svg = 3,
+            Image = 4,
+            None = 5,
         }
 
         static Media GetOutputMedia(GNode n)
@@ -625,6 +642,9 @@ namespace SysWeaver.AI
                 return Media.Video;
             if (c.Contains("Audio", StringComparison.OrdinalIgnoreCase) || c.Contains("Mp3", StringComparison.OrdinalIgnoreCase) || c.Contains("Opus", StringComparison.OrdinalIgnoreCase) || c.Contains("Flac", StringComparison.OrdinalIgnoreCase))
                 return Media.Audio;
+            //  Ex: "SaveSVGNode"
+            if (c.Contains("SVG", StringComparison.OrdinalIgnoreCase))
+                return Media.Svg;
             if (c.Contains("Image", StringComparison.OrdinalIgnoreCase))
                 return Media.Image;
             return Media.None;
@@ -895,7 +915,7 @@ namespace SysWeaver.AI
                 .ThenBy(x => x.Node.Id, IdComparer)
                 .ToList();
             if (outputs.Count == 0)
-                throw new Exception("Workflow " + source.ToQuoted() + " has no image, video, audio or 3D output node!");
+                throw new Exception("Workflow " + source.ToQuoted() + " has no image, video, audio, 3D or svg output node!");
             var output = outputs[0].Node;
             var media = outputs[0].Media;
             g.Output = output.Id;
@@ -924,6 +944,11 @@ namespace SysWeaver.AI
                         if (imageLoads.Count == 0)
                             throw new Exception("Workflow " + source.ToQuoted() + " creates a 3D model without a \"Load Image\" node, only image to 3D workflows are supported!");
                         type = ComfyTaskTypes.ImagesTo3D;
+                        break;
+                    case Media.Svg:
+                        if (imageLoads.Count == 0)
+                            throw new Exception("Workflow " + source.ToQuoted() + " creates an svg without a \"Load Image\" node, only image to svg workflows are supported!");
+                        type = ComfyTaskTypes.ImageToSvg;
                         break;
                     default:
                         type = ClassifyAudio(g, name);
@@ -958,6 +983,9 @@ namespace SysWeaver.AI
                 {
                     f = TraceAll(g, Sinks(g, sinks, (n, i) => !IsNegativeOnly(g, n.Id) && !IsNegative(n.Title)), Kind.String);
                     f = f.Where(x => !x.Cut && !IsNegative(g.Nodes[x.NodeId].Title) && !IsNegative(x.Input)).ToList();
+                    //  The fixed prompt template of an svg model (ex: "<image> SVG:") must be sent as it is, any other prompt gives garbage
+                    if (type == ComfyTaskTypes.ImageToSvg)
+                        f = f.Where(x => !g.Nodes[x.NodeId].Inputs[x.Input].GetValue<String>().Contains(ImageToken, StringComparison.OrdinalIgnoreCase)).ToList();
                 }
                 Add(PPrompt, f.Where(x => !x.Cut));
                 //  Negative prompt: inputs named as a negative prompt, and the text inputs of nodes that are only used as negative conditioning (or titled negative)
@@ -1103,10 +1131,20 @@ namespace SysWeaver.AI
                 }
                 Add(PRemoveBackground, f.Where(x => !x.Cut));
             }
+            //  Svg: temperature, the longest text and the crop to the aspect ratio of the image
+            if (type == ComfyTaskTypes.ImageToSvg)
+            {
+                var f = Explicit(g, ParamTags[PTemperature], Kind.Number, TemperatureSinks) ?? TraceAll(g, Sinks(g, TemperatureSinks), Kind.Number);
+                Add(PTemperature, f.Where(x => !x.Cut));
+                f = Explicit(g, ParamTags[PMaxTokens], Kind.Number, MaxTokensSinks) ?? TraceAll(g, Sinks(g, MaxTokensSinks), Kind.Number);
+                Add(PMaxTokens, f.Where(x => !x.Cut));
+                f = Explicit(g, ParamTags[PCropToAspect], Kind.Bool, CropToAspectSinks) ?? TraceAll(g, Sinks(g, CropToAspectSinks), Kind.Bool);
+                Add(PCropToAspect, f.Where(x => !x.Cut));
+            }
             //  Files
             var loads = type switch
             {
-                ComfyTaskTypes.ImagesToImage or ComfyTaskTypes.ImagesToVideo or ComfyTaskTypes.ImagesTo3D => imageLoads,
+                ComfyTaskTypes.ImagesToImage or ComfyTaskTypes.ImagesToVideo or ComfyTaskTypes.ImagesTo3D or ComfyTaskTypes.ImageToSvg => imageLoads,
                 ComfyTaskTypes.TextToSpeech => audioLoads,
                 _ => [],
             };
@@ -1168,7 +1206,7 @@ namespace SysWeaver.AI
                         Tag = NewTag(String.Concat("sw", p, index.ToString())),
                         Cut = x.Cut,
                         //  ComfyUI converts a float to an int for INT inputs (truncating), so only round when the node is known to take an int
-                        IsInt = (p == PWidth) || (p == PHeight) || (p == PSeed) || (p == PSteps) || (p == PStepsSplit) || (p == PTextureSize) || (p == PFaceCount) || ((p == PDuration) && n.Class.Contains("Int", StringComparison.OrdinalIgnoreCase)),
+                        IsInt = (p == PWidth) || (p == PHeight) || (p == PSeed) || (p == PSteps) || (p == PStepsSplit) || (p == PTextureSize) || (p == PFaceCount) || (p == PMaxTokens) || ((p == PDuration) && n.Class.Contains("Int", StringComparison.OrdinalIgnoreCase)),
                     };
                     var desc = String.Concat(p, (l.Count > 1) && (p == PFiles) ? ("[" + (index - 1) + "]") : "", " => ", x.Input.ToQuoted(), " of node ", n.ToString());
                     if ((p == PSteps) || (p == PStepsSplit))
@@ -1250,11 +1288,11 @@ namespace SysWeaver.AI
                 }
             }
 
-            //  ComfyUI-Connect doesn't return 3D files, so the file is fetched from the history of the ComfyUI server:
+            //  ComfyUI-Connect may not return 3D and svg files, so the file is fetched from the history of the ComfyUI server:
             //  the "filename_prefix" of the output node is set to a unique name per run, to find the file that the run saved
             Target prefixTarget = null;
             String prefixFolder = null;
-            if ((media == Media.Model3D) && output.Inputs.TryGetPropertyValue(OutputPrefixInput, out var fpv) && IsKind(fpv, Kind.String))
+            if ((media is Media.Model3D or Media.Svg) && output.Inputs.TryGetPropertyValue(OutputPrefixInput, out var fpv) && IsKind(fpv, Kind.String))
             {
                 var orig = fpv.GetValue<String>().Replace('\\', '/');
                 var slash = orig.LastIndexOf('/');

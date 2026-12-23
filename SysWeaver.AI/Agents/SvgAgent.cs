@@ -28,7 +28,7 @@ namespace SysWeaver.AI
         /// <summary>
         /// The description used when <see cref="AiAgentTemplate.Description"/> isn't set
         /// </summary>
-        public new const String DefaultDescription = "Writes svg images (icons, symbols, badges, frames, backgrounds, ornaments, simple illustrations), checks them and saves them as .svg files. Query it with what to draw, the size in pixels and the style (and the urls of svg files to change); it answers with the file urls.";
+        public new const String DefaultDescription = "Writes svg images (icons, symbols, badges, frames, backgrounds, ornaments, simple illustrations), checks them and saves them as .svg files. Query it with what to draw, the size in pixels and the style (and the urls of svg files to change, or of a picture to redraw as an svg if the app has a model for it); it answers with the file urls.";
 
         /// <summary>
         /// Create a template with the default id and description (it edits documents: the svg images are built with the document tools)
@@ -55,7 +55,8 @@ namespace SysWeaver.AI
     /// An agent that writes svg images (a <see cref="TextAgent"/>): it builds them as documents of the file store (CreateDocument, UpdateDocument:
     /// each change is checked by the rules of its images), renders them (SvgRender, SvgLookAt with the svg to png <see cref="IFormatConverter"/> of
     /// the service manager, ex: a SvgFormatConverter in the service manifest; in place of ConvertDocument), whole or a region zoomed in, looks at the
-    /// result with its own model and saves the finished images as .svg files (minified when the app can). Not tied to an app: the template adds the
+    /// result with its own model and saves the finished images as .svg files (minified when the app can). With an <see cref="IAiImageToSvgService"/>
+    /// in the service manager it can also start from a picture (SvgFromImage). Not tied to an app: the template adds the
     /// app's minifier, instructions and tools.
     /// </summary>
     public sealed class SvgAgent : TextAgent
@@ -66,6 +67,7 @@ namespace SysWeaver.AI
         public SvgAgentTemplate SvgTemplate => (SvgAgentTemplate)TextTemplate;
 
         bool Draws;
+        bool FromImages;
 
         /// <inheritdoc />
         protected override TextAgentTemplate DefaultTemplate() => new SvgAgentTemplate();
@@ -90,33 +92,41 @@ namespace SysWeaver.AI
                 session.AddTool(tools, SvgAgentTools.Method_Render, "SvgRender");
                 session.AddTool(tools, SvgAgentTools.Method_LookAt, "SvgLookAt");
             }
+            FromImages = SvgAgentTools.ImageToSvg(Service) != null;
+            if (FromImages)
+                session.AddTool(tools, SvgAgentTools.Method_FromImage, "SvgFromImage");
             return true;
         }
 
         /// <inheritdoc />
         protected override String BuildPrompt(TextAgentTemplate template)
-            => Draws ? BasePrompt + RenderPrompt : BasePrompt;
+            => PromptText.Value.Replace("{{Render}}", String.Concat(FromImages ? FromImagePrompt : "", Draws ? RenderPrompt : ""), StringComparison.Ordinal);
 
-        const String BasePrompt =
-            "You write svg images and save them as .svg files.\n\n" +
-            "## How to write them\n\n" +
-            "- The root `<svg>` has `xmlns=\"http://www.w3.org/2000/svg\"`, a `viewBox` and the `width` and `height` in pixels that were asked for " +
-            "(the viewBox in the same units unless there is a reason not to).\n" +
-            "- Static images only: no `<script>`, event attributes, `<foreignObject>`, animation (`<animate>`, CSS animation) or links to other files " +
-            "(no external images, fonts or style sheets). Embed nothing as base64 unless asked.\n" +
-            "- A transparent background unless one is asked for.\n" +
-            "- Small and exact: paths with relative commands, 1-2 decimals at most, shapes reused with `<use>`, gradients and filters in `<defs>`, " +
-            "attributes rather than CSS, no comments, metadata or editor attributes.\n" +
-            "- Depth and polish with gradients (linear and radial, several stops), highlights, rim lights, soft shadows (a blurred shape or a " +
-            "radial gradient to transparent) and strokes; keep filters few (they are slow on phones).\n" +
-            "- Avoid `<text>` (fonts differ by device): draw letters and numbers as paths, unless text is asked for.\n\n" +
-            "## Tools\n\n" +
-            "- Build each image as a document: `CreateDocument(\"Name.svg\", svg)` once, then change it with small `UpdateDocument` edits, never " +
-            "by writing it again. Every change is checked (well formed xml, an svg root, no links to other files) and refused with the problems " +
-            "when it isn't valid. `OpenDocument(url)` makes a document of an svg file you are asked to change.\n" +
-            "- `SvgSave(url, name)`: the finished image as a .svg file, made smaller when the app can (the answer has the file's url, size and " +
-            "bytes and any problems). Answer with the saved file's url, not the document's.\n";
+        /// <summary>
+        /// The agent's prompt: Prompts/SvgAgent.md
+        /// </summary>
+        static readonly Lazy<String> PromptText = new(() =>
+        {
+            using var s = typeof(SvgAgent).Assembly.GetManifestResourceStream("SysWeaver.AI.Prompts.SvgAgent.md") ?? throw new InvalidOperationException("The prompt of the svg agent is missing");
+            using var r = new StreamReader(s, Encoding.UTF8);
+            return r.ReadToEnd().Replace("\r\n", "\n", StringComparison.Ordinal);
+        });
 
+        /// <summary>
+        /// The tool that needs an image to svg service
+        /// </summary>
+        const String FromImagePrompt =
+            "- `SvgFromImage(image, name, temperature, seed)`: a model redraws a picture (the url of a png, jpg or webp) as a new svg document (its url). Use it " +
+            "when the query gives a picture to turn into an svg, to trace or to start from, not for something you can draw from a description. " +
+            "`temperature` 0 to 0.3 for logos, icons, diagrams, charts and text, 0.5 to 0.8 for photos and painted or rendered art. It takes seconds for a flat " +
+            "picture, 5 minutes or more for a detailed one: call it once, and again (a temperature above 0, a new seed) only when the result is wrong. " +
+            "Parts can be missing or wrong and transparent parts come out white: check it, then fix it with `UpdateDocument` (remove the background " +
+            "shape when it should be transparent, set the width and height asked for and keep the viewBox) and save it with `SvgSave`. " +
+            "Keep its style: the rules below are for images you draw yourself.\n";
+
+        /// <summary>
+        /// The tools that need a converter from svg to png
+        /// </summary>
         const String RenderPrompt =
             "- `SvgRender(url, width, height)`: draws a document or svg file to a png file (its url). With a region (x, y, regionWidth, " +
             "regionHeight in the svg's own units, its viewBox) only that part is drawn, zoomed in to the size: check a detail, an edge or a join.\n" +
@@ -142,6 +152,7 @@ namespace SysWeaver.AI
         internal static readonly MethodInfo Method_Save = typeof(SvgAgentTools).GetMethod(nameof(Save), BindingFlags.Public | BindingFlags.Instance);
         internal static readonly MethodInfo Method_Render = typeof(SvgAgentTools).GetMethod(nameof(Render), BindingFlags.Public | BindingFlags.Instance);
         internal static readonly MethodInfo Method_LookAt = typeof(SvgAgentTools).GetMethod(nameof(LookAt), BindingFlags.Public | BindingFlags.Instance);
+        internal static readonly MethodInfo Method_FromImage = typeof(SvgAgentTools).GetMethod(nameof(FromImage), BindingFlags.Public | BindingFlags.Instance);
 
         static SvgAgent Of(HttpServerRequest request, out AiToolContext tc)
         {
@@ -197,6 +208,34 @@ namespace SysWeaver.AI
             res.Url = await c.Service.StoreAgentFile(request, FileName(String.IsNullOrWhiteSpace(args.Name) ? docName : args.Name), "image/svg+xml", Encoding.UTF8.GetBytes(text)).ConfigureAwait(false);
             res.Problems = problems.Count > 0 ? problems.ToArray() : null;
             return res;
+        }
+
+        /// <summary>
+        /// Redraw a picture (png, jpg or webp) as an svg with a model, as a new svg document to check, change and save. Takes seconds for a flat
+        /// picture, 5 minutes or more for a detailed one (where parts can be missing).
+        /// </summary>
+        /// <param name="args">The url of the picture, the name of the document and the settings</param>
+        /// <param name="request">The request</param>
+        /// <returns>The url, lines and problems of the svg document</returns>
+        [AiTool("✒️")]
+        public async Task<AiDocumentResult> FromImage(SvgFromImageArgs args, HttpServerRequest request)
+        {
+            var c = Of(request, out _);
+            ArgumentNullException.ThrowIfNull(args);
+            var service = ImageToSvg(c.Service) ?? throw new InvalidOperationException("This app can't redraw images as svg");
+            if (String.IsNullOrWhiteSpace(args.Image))
+                throw new ArgumentException("No url of an image");
+            var f = await AiImageTools.LoadImage(args.Image.Trim().Trim('"'), request).ConfigureAwait(false);
+            if (AiImageTools.GetImageMime(f?.Data) == null)
+                throw new ArgumentException("The file isn't a png, jpg or webp image");
+            var svg = await service.ImageToSvg(new ImageToSvgPrompt
+            {
+                SourceImage = f,
+                Temperature = args.Temperature,
+                Seed = args.Seed,
+            }).ConfigureAwait(false);
+            var name = String.IsNullOrWhiteSpace(args.Name) ? Path.GetFileNameWithoutExtension((f.Name ?? "").Split('?', '#')[0]) : args.Name;
+            return await c.Service.AddToolDocument(request, FileName(name), Encoding.UTF8.GetString(svg.Data).TrimStart('\uFEFF')).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -262,6 +301,12 @@ namespace SysWeaver.AI
         /// </summary>
         internal static IFormatConverter Converter(AiServiceBase service)
             => service?.OwnerManager?.GetFormatConverter("svg", "png");
+
+        /// <summary>
+        /// The image to svg service of the service manager of an AI service, null if there is none (or none with a model)
+        /// </summary>
+        internal static IAiImageToSvgService ImageToSvg(AiServiceBase service)
+            => service?.OwnerManager?.GetAll<IAiImageToSvgService>().FirstOrDefault(x => x.HasImageToSvg);
 
         /// <summary>
         /// Draw an svg text to a png on a checker (transparency shows) with a format converter, on a thread pool thread with a time limit
@@ -360,7 +405,7 @@ namespace SysWeaver.AI
         /// <summary>
         /// A css url() that isn't a #id of the document or a data: url
         /// </summary>
-        static readonly System.Text.RegularExpressions.Regex ExternalUrl = new(@"url\(\s*['""]?(?!\s*#|\s*data:)", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+        static readonly System.Text.RegularExpressions.Regex ExternalUrl = new(@"url\(\s*['""]?(?!\s*['""#]|\s*data:)", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
         static readonly XmlReaderSettings ReadSettings = new()
         {
@@ -493,6 +538,27 @@ namespace SysWeaver.AI
 
         /// <summary>Problems found (the file is saved anyway), null if none</summary>
         public String[] Problems;
+    }
+
+    /// <summary>
+    /// A picture to redraw as an svg (SvgFromImage)
+    /// </summary>
+    public sealed class SvgFromImageArgs
+    {
+        /// <summary>The url of the picture (png, jpg or webp): best sharp, with the subject filling the frame and a long side of 1024 to 2048 pixels</summary>
+        public String Image;
+
+        /// <summary>The name of the svg document, ex: "Logo.svg", null for the picture's name</summary>
+        [AiOptional]
+        public String Name;
+
+        /// <summary>0 to 0.3 for logos, icons, diagrams, charts and text (exact), 0.5 to 0.8 for photos and painted or rendered art; -1 for the model's default</summary>
+        [AiOptional]
+        public double Temperature = -1;
+
+        /// <summary>The seed, 0 for a random one; only makes a difference with a Temperature above 0</summary>
+        [AiOptional]
+        public long Seed;
     }
 
     /// <summary>

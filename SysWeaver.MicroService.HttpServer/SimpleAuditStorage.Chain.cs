@@ -65,23 +65,15 @@ namespace SysWeaver.MicroService
         long SavedSeq = -1;
         DateTime HeadLogged;
 
-        static byte[] GetChainKey()
+        byte[] GetChainKey()
         {
             try
             {
-                var s = KeyValueStore.AllApp.TryGet<String>(ChainKeyName);
-                if (!String.IsNullOrEmpty(s))
-                {
-                    var b = Convert.FromBase64String(s);
-                    if (b.Length == 32)
-                        return b;
-                }
-                var n = RandomNumberGenerator.GetBytes(32);
-                KeyValueStore.AllApp.Set(ChainKeyName, Convert.ToBase64String(n));
-                return n;
+                return KeyValueStore.AllApp.GetOrCreateSecret(ChainKeyName);
             }
-            catch
+            catch (Exception ex)
             {
+                Msg?.AddMessage("[SimpleAudit] Can't read or store the key of the audit hash chain (it's encrypted with the machine key), using a temporary key: the records can't be verified after a restart", ex, MessageLevels.Warning);
                 return RandomNumberGenerator.GetBytes(32);
             }
         }

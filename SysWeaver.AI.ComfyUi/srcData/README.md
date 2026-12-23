@@ -46,6 +46,7 @@
 | `Workflows/video_ltx2_5_*.json`, `Reference_image_to_video_ltx_2.5.json` | LTX 2.5 text / image to video: at most 20 s, 256 - 1920 px, 1920x1088 pixels, multiple of 32 |
 | `Workflows/audio_stable_audio_3_medium_*.json` | Stable Audio 3 medium music and sound effects: at most 190 s |
 | `Workflows/yue2_full.json` | YuE songs: at most 360 s (Duration is a maximum, the song ends with the lyrics) |
+| `Workflows/unlimited_svg_image_to_svg.json` | Unlimited-SVG image to svg: notes about the settings (no limits) |
 | `Workflows/AUK_text2speech.json`, `omnivoice-*.json` | Speech: the length follows the text (no limit) |
 
 The values are starting points for the models; an override changes them without a new build.

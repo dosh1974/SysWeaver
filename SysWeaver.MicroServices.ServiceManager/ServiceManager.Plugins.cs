@@ -364,6 +364,21 @@ namespace SysWeaver.MicroService
         }
 
         /// <summary>
+        /// The running services that supply the plugins of an assembly: "Type name" or "Type name (instance name)"
+        /// </summary>
+        static String[] GetPluginServices(IEnumerable<KeyValuePair<Object, ServiceInfo>> instances, Assembly asm)
+            => instances
+                .Where(x => UsesAssembly(x.Key, asm))
+                .Select(x =>
+                {
+                    var tn = x.Key.GetType().Name;
+                    var n = x.Value.Name;
+                    return String.IsNullOrEmpty(n) ? tn : String.Concat(tn, " (", n, ')');
+                })
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+
+        /// <summary>
         /// May the user of a request get a plugin (the auth of its configuration)?
         /// </summary>
         static bool MayGetPlugin(PluginEntry p, HttpServerRequest context)
@@ -389,16 +404,7 @@ namespace SysWeaver.MicroService
             var sb = new StringBuilder();
             foreach (var p in plugins)
             {
-                var services = instances
-                    .Where(x => UsesAssembly(x.Key, p.Assembly))
-                    .Select(x =>
-                    {
-                        var tn = x.Key.GetType().Name;
-                        var n = x.Value.Name;
-                        return String.IsNullOrEmpty(n) ? tn : String.Concat(tn, " (", n, ')');
-                    })
-                    .Distinct(StringComparer.Ordinal)
-                    .ToArray();
+                var services = GetPluginServices(instances, p.Assembly);
                 if (services.Length <= 0)
                     continue;
                 var asmName = p.Assembly.GetName().Name;

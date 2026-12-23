@@ -30,16 +30,31 @@ namespace SysWeaver
 
         static ReadOnlySpan<Byte> Aad => "SysWeaver.MachineCrypto"u8;
 
+        /// <summary>
+        /// The number of bytes that the encrypted data is larger than the plain data
+        /// </summary>
+        internal const int Overhead = HeaderSize;
+
         public static ReadOnlyMemory<Byte> Encrypt(ReadOnlySpan<Byte> data)
         {
-            var key = GetKey();
             var res = new Byte[HeaderSize + data.Length];
-            res[0] = Version;
-            var nonce = res.AsSpan(1, NonceSize);
+            Encrypt(data, res);
+            return res;
+        }
+
+        /// <summary>
+        /// Encrypt data to an existing buffer
+        /// </summary>
+        /// <param name="data">The data to encrypt</param>
+        /// <param name="dest">The encrypted data, must be exactly <see cref="Overhead"/> bytes larger than the data (and not overlap it)</param>
+        internal static void Encrypt(ReadOnlySpan<Byte> data, Span<Byte> dest)
+        {
+            var key = GetKey();
+            dest[0] = Version;
+            var nonce = dest.Slice(1, NonceSize);
             RandomNumberGenerator.Fill(nonce);
             using var aes = new AesGcm(key, TagSize);
-            aes.Encrypt(nonce, data, res.AsSpan(HeaderSize), res.AsSpan(1 + NonceSize, TagSize), Aad);
-            return res;
+            aes.Encrypt(nonce, data, dest.Slice(HeaderSize), dest.Slice(1 + NonceSize, TagSize), Aad);
         }
 
         public static ReadOnlyMemory<Byte> Decrypt(ReadOnlySpan<Byte> data)

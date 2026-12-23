@@ -411,6 +411,7 @@ namespace SysWeaver.MicroService
             await c.DeleteAsync<DbToken>(x => x.UserId == id).ConfigureAwait(false);
             await c.DeleteAsync<DbUserData>(x => x.UserGuid == userGuid).ConfigureAwait(false);
             await c.DeleteAsync<DbUserDataString>(x => x.UserGuid == userGuid).ConfigureAwait(false);
+            await c.DeleteAsync<DbUserKvStorage>(x => x.UserGuid == userGuid).ConfigureAwait(false);
             //  Every link of the user stops working
             await RevokeOnEvent(c, id, AccountEvents.AccountDeleted).ConfigureAwait(false);
         }

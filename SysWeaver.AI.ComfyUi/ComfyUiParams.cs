@@ -54,7 +54,7 @@ namespace SysWeaver.AI
         public bool UploadWorkflows = true;
 
         /// <summary>
-        /// Folders with workflows for the task methods (TextToImage, ImagesToImage, TextToVideo, ImagesToVideo, TextToMusic, TextToSpeech, TextToSound and ImagesTo3D).
+        /// Folders with workflows for the task methods (TextToImage, ImagesToImage, TextToVideo, ImagesToVideo, TextToMusic, TextToSpeech, TextToSound, ImagesTo3D and ImageToSvg).
         /// All "*.json" files (API format workflows) in each folder are loaded, analyzed and added when the service is created, see ComfyUiService.AddWorkflows.
         /// The workflow name is the file name without the ".json" extension, a workflow in a later folder replaces one with the same name in an earlier folder.
         /// Variables can be used and with "$(" and ends with ")", ex: "$(ExecutableDir)/ComfyUi".

@@ -427,6 +427,19 @@ namespace SysWeaver.AI
             return Result(e, text, e.Version, true, isChecked, problems, default, note);
         }
 
+        /// <summary>
+        /// Add a text that a tool made as a document of the chat's file store, as CreateDocument does. Problems don't stop it: they are in the answer.
+        /// </summary>
+        /// <param name="request">The request of the tool call</param>
+        /// <param name="name">The name of the document, ex: "Logo.svg"</param>
+        /// <param name="text">The text</param>
+        /// <returns>The url, version, lines and problems of the document</returns>
+        internal Task<AiDocumentResult> AddToolDocument(HttpServerRequest request, String name, String text)
+        {
+            var (c, store) = GetStore(request);
+            return NewDocument(c, store, AiFileStore.CleanName(name, null), text, false, null, request);
+        }
+
         static AiDocumentResult Result(AiFileEntry e, String text, int version, bool applied, bool isChecked, String[] problems, (String Range, String Lines) changed, String notice = null)
             => new AiDocumentResult
             {
@@ -963,6 +976,16 @@ namespace SysWeaver.AI
                 s.AddTool(this, Method_SaveFile, null, PerfMon);
             if (!s.IsPrivate)
                 s.AddTool(this, Method_GetVisibleUrl, null, PerfMon);
+        }
+
+        /// <summary>
+        /// Remove the file tools that every agent gets (<see cref="AddTool_AddFileSupport"/>) from an agent that doesn't work with files
+        /// </summary>
+        /// <param name="s">The chat session of the agent</param>
+        public void RemoveTool_FileSupport(IAiChatSession s)
+        {
+            s.RemoveTool(GetToolName(Method_ListFiles));
+            s.RemoveTool(GetToolName(Method_DeleteFiles));
         }
 
         #endregion//File store tools

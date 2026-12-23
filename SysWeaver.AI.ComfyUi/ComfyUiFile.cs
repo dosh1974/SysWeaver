@@ -55,7 +55,7 @@ namespace SysWeaver.AI
         public static ComfyUiFile FromFile(String fileName) => new ComfyUiFile { Data = File.ReadAllBytes(fileName) };
 
         /// <summary>
-        /// Get the file extension of some file data from its signature (png, jpg, gif, bmp, webp, wav, mp4, webm, flac, ogg, mp3)
+        /// Get the file extension of some file data from its signature (png, jpg, gif, bmp, webp, svg, wav, mp4, webm, flac, ogg, mp3, glb, fbx)
         /// </summary>
         /// <param name="data">The file data (or the start of it)</param>
         /// <returns>The extension including the '.', ".bin" if unknown</returns>

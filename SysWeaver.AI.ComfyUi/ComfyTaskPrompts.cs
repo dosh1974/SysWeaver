@@ -351,6 +351,17 @@ namespace SysWeaver.AI
                 """),
 
             #endregion//Speech
+
+            #region Svg
+
+            G("Unlimited-SVG", @"unlimited[_\-]?svg", Negatives.Ignored, """
+                The model reads the picture on a square canvas of 2048 x 2048 pixels (scaled to fit, the aspect ratio is kept): a long side of 1024-2048 pixels is best, more is scaled down. Crop empty margins, they waste resolution.
+                It is good at text, thin lines, layout and scenes with many objects; exact colors and small attributes are its weakest point, so prefer clear, distinct colors.
+                Text becomes real text elements in common fonts: the wording is kept, a special typeface isn't.
+                Transparent parts of the picture are drawn on white, so the svg gets a white background shape (remove that element for a transparent svg).
+                """, ComfyTaskTypes.ImageToSvg),
+
+            #endregion//Svg
         ];
 
         Guide GetGuide()
@@ -377,6 +388,7 @@ namespace SysWeaver.AI
             ComfyTaskTypes.TextToSpeech => "creates speech from a text (the text to speak)",
             ComfyTaskTypes.TextToSound => "creates a sound (effect) from a text prompt",
             ComfyTaskTypes.ImagesTo3D => "creates a 3D model (a textured mesh) from one or more reference images of an object",
+            ComfyTaskTypes.ImageToSvg => "redraws an image as an svg (vector) image",
             _ => "creates media",
         };
 
@@ -430,12 +442,21 @@ namespace SysWeaver.AI
                 The reference image defines the object, so the output prompt only describes the object briefly (what it is, its material and colors) and any wanted changes to its shape or surface.
                 Describe a single object, not a scene: no background, lighting, camera or composition.
                 """,
+            ComfyTaskTypes.ImageToSvg => """
+                The result follows the picture, not words: a good svg starts with a good picture. So the prompt to write is for the image model that makes (or cleans up) that picture.
+                For a logo, icon, sticker or flat illustration ask for a flat vector style: solid colors, a limited palette, bold and simple shapes with crisp edges, a plain background, no gradients, textures, noise, soft shadows or blur.
+                Ask for few and large elements that fill the frame: every detail becomes more shapes, a larger file and a longer run.
+                Text goes in double quotes, exactly as it should be written, in a large, plain sans serif typeface.
+                When a real picture must be kept as it is (a photo, a scan, a diagram), use it directly: sharp, straight, evenly lit and without compression artifacts.
+                """,
             _ => "",
         };
 
         String BuildPromptEnhancement()
         {
             var type = Type;
+            if ((type == ComfyTaskTypes.ImageToSvg) && !Supports(PPrompt))
+                return BuildSourcePicturePrompt();
             var guide = GetGuide();
             var media = type switch
             {
@@ -444,6 +465,7 @@ namespace SysWeaver.AI
                 ComfyTaskTypes.TextToMusic => "music",
                 ComfyTaskTypes.TextToSpeech => "speech",
                 ComfyTaskTypes.ImagesTo3D => "3D model",
+                ComfyTaskTypes.ImageToSvg => "svg",
                 _ => "sound",
             };
             var sb = new StringBuilder();
@@ -554,6 +576,54 @@ namespace SysWeaver.AI
             else
                 Line("- Write the prompt in English (unless the model guidance says another language works better for the request), but keep any text that should be rendered or spoken in the language the user wants.");
             Line("- Keep the user's intent: don't add, remove or change subjects or important details, and don't add content the user didn't ask for (ex: extra people, text or logos).");
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// The instructions for a workflow that redraws a picture as an svg and has no prompt of its own: the prompt to write is the one for the image model that makes the picture
+        /// </summary>
+        String BuildSourcePicturePrompt()
+        {
+            var guide = GetGuide();
+            var sb = new StringBuilder();
+            void Line(String s = "") => sb.Append(s).Append('\n');
+            void Lines(String s)
+            {
+                foreach (var l in s.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                    Line("- " + l);
+            }
+            Line("You write prompts for an AI image generator. The image it makes is then redrawn as an svg (vector) image by the workflow described below. Rewrite the user's request into one image prompt that gives a picture that becomes a good svg.");
+            Line();
+            Line("# The workflow");
+            Line($"- Workflow: \"{Name}\", it {TaskDescription(Type)}.");
+            if (guide != null)
+                Line($"- Model: {guide.Name}.");
+            Line("- The workflow has no prompt: the model has one fixed prompt that is always sent, so never send it a Prompt or a negative prompt. The picture is the only input.");
+            Line();
+            Line("# How to write the prompt");
+            Lines(TaskGuidance(Type));
+            if (guide != null)
+            {
+                Line();
+                Line($"## {guide.Name} specific");
+                Lines(guide.Guidance);
+            }
+            Line();
+            Line("# Settings");
+            Line("- These are parameters of the workflow, not a part of the prompt.");
+            if (Supports(PTemperature))
+                Line("- Temperature: 0 to 0.3 for logos, icons, diagrams, charts, CAD and text (exact, 0 always gives the same result); 0.5 to 0.8 for photos, painted or rendered art and natural scenes (0 may repeat the same strokes over and over).");
+            if (Supports(PSeed))
+                Line("- Seed: only makes a difference with a Temperature above 0. Try another seed when shapes are missing or wrong.");
+            if (Supports(PMaxTokens))
+                Line("- MaxTokens: keep the default. A detailed picture needs 10000 to 30000 tokens, and what doesn't fit is missing in the svg.");
+            if (Supports(PCropToAspect))
+                Line("- CropToAspect: true gives the svg the aspect ratio of the picture, false keeps the square canvas with margins.");
+            Line();
+            Line("# Output rules");
+            Line("- Output only the final image prompt, in English, as a single paragraph: no explanations, titles, labels, markdown or alternatives.");
+            Line("- Keep the user's intent: don't add, remove or change subjects or important details, and keep any text to render in the language the user wants.");
+            Line("- Describe what should be there instead of what shouldn't (ex: \"a plain white background\").");
             return sb.ToString();
         }
 

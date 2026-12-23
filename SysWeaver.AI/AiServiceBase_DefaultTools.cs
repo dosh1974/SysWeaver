@@ -224,9 +224,11 @@ namespace SysWeaver.AI
             if (((c as AiToolContext)?.Session as AiChatSessionBase)?.ParentChat != null)
                 throw new Exception("An agent doesn't display files: answer the urls, the chat that queried you decides what to show");
             //  A file of the chat's file store is copied to the message: every user that views the chat can see it, and it stays with the message
-            if ((c.FileStore is AiFileStore store) && (store.Find(url) is AiFileEntry e) && (e.Location != AiFileLocations.Folder) && (e.Size <= MaxDisplayCopyBytes))
+            if ((c.FileStore is AiFileStore store) && (store.Find(url) is AiFileEntry e) && (e.Location != AiFileLocations.Folder))
             {
-                var f = await store.TryRead(url).ConfigureAwait(false);
+                //  (as the store writes it: the model may leave out the "../")
+                url = e.Url;
+                var f = e.Size <= MaxDisplayCopyBytes ? await store.TryRead(url).ConfigureAwait(false) : null;
                 if (f != null)
                 {
                     var u = c.AddMessageFile(e.Mime, f.Data, f.Name);

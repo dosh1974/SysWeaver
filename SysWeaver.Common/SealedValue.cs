@@ -1,4 +1,7 @@
 using System;
+using System.Buffers;
+using System.Buffers.Text;
+using System.IO;
 using System.Text;
 
 namespace SysWeaver
@@ -58,6 +61,64 @@ namespace SysWeaver
                 return value;
             var data = Convert.FromBase64String(value.AsSpan(Prefix.Length).Trim().ToString());
             return Encoding.UTF8.GetString(PlatformTools.Decrypt(data).Span);
+        }
+
+        /// <summary>
+        /// <see cref="Prefix"/> as UTF-8
+        /// </summary>
+        static ReadOnlySpan<Byte> PrefixUtf8 => "!SwSealed1!"u8;
+
+        /// <summary>
+        /// Check if some UTF-8 data is sealed (starts with <see cref="Prefix"/>)
+        /// </summary>
+        /// <param name="data">The data</param>
+        /// <returns>True if sealed</returns>
+        public static bool IsSealed(ReadOnlySpan<Byte> data) => data.StartsWith(PrefixUtf8);
+
+        /// <summary>
+        /// Seal some data (to this machine), returns a copy of the data if it's already sealed (or empty).
+        /// The result is the same as the UTF-8 bytes of <see cref="Seal(string)"/> for the same text, without any intermediate strings or buffers.
+        /// </summary>
+        /// <param name="data">The data to seal (ex: UTF-8 json)</param>
+        /// <returns>The sealed data (UTF-8 text: <see cref="Prefix"/> and Base64)</returns>
+        public static Byte[] Seal(ReadOnlySpan<Byte> data)
+        {
+            if (data.IsEmpty || IsSealed(data))
+                return data.ToArray();
+            var prefix = PrefixUtf8;
+            var encLen = checked(data.Length + MachineCrypto.Overhead);
+            var res = GC.AllocateUninitializedArray<Byte>(checked(prefix.Length + Base64.GetMaxEncodedToUtf8Length(encLen)));
+            prefix.CopyTo(res);
+            //  Encrypt to where the text goes, then expand it to Base64 in place
+            var dest = res.AsSpan(prefix.Length);
+            MachineCrypto.Encrypt(data, dest.Slice(0, encLen));
+            if ((Base64.EncodeToUtf8InPlace(dest, encLen, out var written) != OperationStatus.Done) || (written != dest.Length))
+                throw new InvalidOperationException("Internal error!");
+            return res;
+        }
+
+        /// <summary>
+        /// Unseal some UTF-8 data, returns a copy of the data if it's not sealed (use <see cref="IsSealed(ReadOnlySpan{byte})"/> first to avoid the copy).
+        /// </summary>
+        /// <param name="data">The (possibly) sealed data</param>
+        /// <returns>The unsealed data</returns>
+        /// <exception cref="Exception">The data is sealed but can't be unsealed (corrupt or sealed on another machine)</exception>
+        public static ReadOnlyMemory<Byte> Unseal(ReadOnlySpan<Byte> data)
+        {
+            if (!IsSealed(data))
+                return data.ToArray();
+            data = data.Slice(PrefixUtf8.Length);
+            var temp = ArrayPool<Byte>.Shared.Rent(Base64.GetMaxDecodedFromUtf8Length(data.Length));
+            try
+            {
+                if ((Base64.DecodeFromUtf8(data, temp, out _, out var written) != OperationStatus.Done))
+                    throw new InvalidDataException("The sealed data is not valid Base64");
+                return MachineCrypto.Decrypt(temp.AsSpan(0, written));
+            }
+            finally
+            {
+                ArrayPool<Byte>.Shared.Return(temp);
+            }
         }
 
         static bool IsBase64Char(Char c) => ((c >= 'A') && (c <= 'Z')) || ((c >= 'a') && (c <= 'z')) || ((c >= '0') && (c <= '9')) || (c == '+') || (c == '/');

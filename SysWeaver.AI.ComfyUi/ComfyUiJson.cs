@@ -123,6 +123,8 @@ namespace SysWeaver.AI
                 return ".glb";
             if (d.StartsWith("Kaydara FBX Binary"u8))
                 return ".fbx";
+            if (ComfySvg.IsSvg(d))
+                return ".svg";
             return ".bin";
         }
 

@@ -303,7 +303,7 @@ namespace SysWeaver.Net
             public readonly int DecoyMaxDelay;
 
             /// <summary>
-            /// The secret of the decoy values of this installation, stored in the application key value store (stable across restarts,
+            /// The secret of the decoy values of this installation, stored encrypted in the application key value store (stable across restarts,
             /// so a value from an alert can be traced back), a random one per process if it can't be stored
             /// </summary>
             static Byte[] GetDecoySecret()
@@ -311,16 +311,7 @@ namespace SysWeaver.Net
                 const String key = "HttpServer.ProbeDecoySecret";
                 try
                 {
-                    var s = KeyValueStore.AllApp.TryGet<String>(key);
-                    if (!String.IsNullOrEmpty(s))
-                    {
-                        var b = Convert.FromBase64String(s);
-                        if (b.Length == 32)
-                            return b;
-                    }
-                    var n = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
-                    KeyValueStore.AllApp.Set(key, Convert.ToBase64String(n));
-                    return n;
+                    return KeyValueStore.AllApp.GetOrCreateSecret(key);
                 }
                 catch
                 {

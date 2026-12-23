@@ -41,4 +41,8 @@
 		</ItemGroup>
 		<Touch Files="$(EmbedLocalStamp)" AlwaysCreate="true" />
 	</Target>	
+	<!-- The prompts of the agents (Agents/*.cs) -->
+	<ItemGroup>
+		<EmbeddedResource Include="Prompts\*.md" LogicalName="SysWeaver.AI.Prompts.%(Filename)%(Extension)" />
+	</ItemGroup>
 </Project>

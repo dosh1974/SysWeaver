@@ -39,6 +39,7 @@ namespace SysWeaver.AI
         /// <param name="url">The local or absolute url to the file</param>
         public void AddLink(String url)
         {
+            url = ToSiteRelative(url);
             var link = Link;
             lock (link)
             {
@@ -56,6 +57,7 @@ namespace SysWeaver.AI
         /// <param name="source">The url that the AI displayed</param>
         internal void AddLink(String url, String source)
         {
+            url = ToSiteRelative(url);
             var link = Link;
             lock (link)
             {
@@ -79,6 +81,7 @@ namespace SysWeaver.AI
         /// <returns>True if the url was displayed (and is replaced)</returns>
         internal bool ReplaceLink(String url, String with)
         {
+            with = ToSiteRelative(with);
             var key = LinkKey(url);
             var withKey = LinkKey(with);
             if ((key.Length <= 0) || (withKey.Length <= 0))
@@ -113,6 +116,21 @@ namespace SysWeaver.AI
                 }
                 return true;
             }
+        }
+
+        /// <summary>
+        /// An absolute url of this site as an url relative to the chat page ("../storage/..."), any other url as it is.
+        /// The chat shows a site relative url in the viewer of its file type (ex: the media player), an absolute url counts as another site's.
+        /// </summary>
+        String ToSiteRelative(String url)
+        {
+            var prefix = Request?.Prefix;
+            if (String.IsNullOrEmpty(prefix) || (url == null))
+                return url;
+            if (!prefix.EndsWith('/'))
+                prefix += "/";
+            var u = url.Trim();
+            return (u.Length > prefix.Length) && u.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? String.Concat("../", u.AsSpan(prefix.Length)) : url;
         }
 
         /// <summary>

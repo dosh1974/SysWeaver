@@ -87,6 +87,14 @@ namespace SysWeaver.Net
         Task<String> GetBaseUrlPrefix();
 
         /// <summary>
+        /// Test if an url is a stored link (see <see cref="StorePrivateLink"/> and <see cref="StorePublicLink"/>): a page that shows its target
+        /// (in the viewer of the target's file type), not a file. Only looks at the url, not if the link exists or may be read.
+        /// </summary>
+        /// <param name="url">The url, relative to the site root (leading "../" are ignored)</param>
+        /// <returns>True for the url of a stored link</returns>
+        bool IsLinkUrl(String url);
+
+        /// <summary>
         /// Get the user part of the path
         /// </summary>
         /// <param name="userGuid">The user guid</param>

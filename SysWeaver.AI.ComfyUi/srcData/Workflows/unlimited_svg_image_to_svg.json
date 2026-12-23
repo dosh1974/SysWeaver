@@ -1,0 +1,4 @@
+{
+  "Workflow": "unlimited_svg_image_to_svg",
+  "Notes": "Redraws one picture as an svg with named groups and real text. No prompt: the picture decides the result. Temperature 0 - 0.3 for logos, icons, diagrams, charts and text, 0.5 - 0.8 for photos, painted or rendered art and natural scenes. A simple picture takes seconds, a detailed painted one 5 minutes or more, and parts of it can be missing: look at the result. Transparent parts become white."
+}

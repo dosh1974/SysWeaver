@@ -340,15 +340,35 @@ namespace SysWeaver.AI
         volatile AiTool[] ToolArray;
 
         /// <summary>
-        /// Get all tools in this session (cached until a tool is added)
+        /// The session of the user that the current (or last) turn is made for, null if unknown (all tools are offered)
         /// </summary>
-        /// <returns>All tools</returns>
+        protected HttpSession TurnUser { get; private set; }
+
+        /// <summary>
+        /// Offer the model the tools that a user may use, called when a turn starts (the users of a shared chat can have different roles). No request may run.
+        /// </summary>
+        /// <param name="user">The session of the user, null to offer all tools (a call still needs a user that may use the tool)</param>
+        internal void SetTurnUser(HttpSession user)
+        {
+            var had = ToolArray;
+            TurnUser = user;
+            ToolArray = null;
+            if ((had != null) && had.SequenceEqual(GetTools()))
+                return;
+            OnToolsChanged();
+        }
+
+        /// <summary>
+        /// Get the tools in this session that the user of the turn may use (cached until a tool is added or the user changes)
+        /// </summary>
+        /// <returns>The tools to offer the model</returns>
         protected AiTool[] GetTools()
         {
             var t = ToolArray;
             if (t != null)
                 return t;
-            t = Tools.Values.ToArray();
+            var user = TurnUser;
+            t = Tools.Values.Where(x => (user == null) || user.IsValid(x.Auth)).ToArray();
             ToolArray = t;
             return t;
         }

@@ -54,6 +54,11 @@ namespace SysWeaver.AI
             public long Images;
 
             /// <summary>
+            /// The number of web searches made by the model (<see cref="AiServiceBase.Search"/>)
+            /// </summary>
+            public long Searches;
+
+            /// <summary>
             /// The estimated spend in USD of the requests whose model has known prices, null if none had
             /// </summary>
             public double? Spend;
@@ -132,6 +137,28 @@ namespace SysWeaver.AI
                 e.Images += count;
                 Used(e, user);
             }
+        }
+
+        /// <summary>
+        /// Record web searches (the tokens and the request are recorded by <see cref="RecordTokens"/>)
+        /// </summary>
+        /// <param name="service">The name of the AI service</param>
+        /// <param name="model">The model id</param>
+        /// <param name="count">The number of searches</param>
+        /// <param name="cost">What the searches cost in USD</param>
+        /// <param name="user">The name of the user that the searches were made for, null if unknown (the user of the current <see cref="AiUsageScope"/> is used)</param>
+        public static void RecordSearches(String service, String model, int count, double cost, String user = null)
+        {
+            if (String.IsNullOrEmpty(model) || (count <= 0))
+                return;
+            var e = GetEntry(service, model);
+            lock (e)
+            {
+                e.Searches += count;
+                e.Spend = (e.Spend ?? 0) + cost;
+                Used(e, user);
+            }
+            AiUsageScope.CurrentChat?.AddCost(cost);
         }
 
         static void Used(Stats e, String user)

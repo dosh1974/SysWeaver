@@ -40,6 +40,10 @@ namespace SysWeaver.AI
         /// Create a 3D model (ex: a textured glb mesh) from one or more reference images (ex: a picture of the object)
         /// </summary>
         ImagesTo3D,
+        /// <summary>
+        /// Redraw an image as an svg (vector) image
+        /// </summary>
+        ImageToSvg,
     }
 
     /// <summary>
@@ -541,6 +545,65 @@ namespace SysWeaver.AI
         /// </summary>
         [EditDefault(true)]
         public bool RemoveBackground { get; set; } = true;
+    }
+
+    /// <summary>
+    /// Parameters for redrawing an image as an svg (vector) image, ex: a logo, an icon, a diagram, a chart, an illustration or a photo.
+    /// One file is required, the picture decides the result: use a sharp picture where the subject fills the frame.
+    /// The result is an svg file (image/svg+xml).
+    /// The <see cref="ComfyParams.Prompt"/> is only used if the workflow has a prompt that can be changed. Models like Unlimited-SVG only understand
+    /// one fixed prompt, which the workflow sends, so for those the prompt is ignored.
+    /// The <see cref="ComfyParams.Seed"/> only makes a difference when the temperature is greater than zero.
+    /// </summary>
+    public sealed class ImageToSvgParams : ComfyParams, IReferenceComfyParams
+    {
+        /// <inheritdoc/>
+        public override ComfyTaskTypes TaskType => ComfyTaskTypes.ImageToSvg;
+
+        /// <inheritdoc/>
+        protected override void Append(StringBuilder sb)
+        {
+            if (Temperature >= 0)
+                sb.Append(", temperature ").Append(Temperature.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture));
+            if (MaxTokens > 0)
+                sb.Append(", max ").Append(MaxTokens).Append(" tokens");
+            if (!CropToAspect)
+                sb.Append(", square canvas");
+        }
+
+        /// <summary>
+        /// The image to redraw (one file, png, jpg or webp).
+        /// A file with data is uploaded, a file without data (a link) is downloaded by the server from the url in Name.
+        /// Transparent parts are drawn on white by most workflows.
+        /// </summary>
+        public MemoryFile[] Files { get; set; }
+
+        /// <summary>
+        /// How freely the model draws: 0 always gives the same, most exact result, a higher value varies with the seed.
+        /// Use 0 to 0.3 for logos, icons, diagrams, charts, CAD and text, and 0.5 to 0.8 for photos, painted or rendered art and natural scenes (0 may get stuck repeating the same strokes).
+        /// A negative value (the default) uses the workflow default.
+        /// Only respected if the workflow has a temperature (an input named "temperature", or a node annotated "$Temperature").
+        /// </summary>
+        [EditDefault(-1)]
+        [EditRange(-1, 2)]
+        public double Temperature { get; set; } = -1;
+
+        /// <summary>
+        /// The longest svg to write, in tokens, 0 to use the workflow default.
+        /// A detailed picture can need 10000 to 30000 tokens, when the limit is reached the rest of the picture is missing.
+        /// Only respected if the workflow has such a limit (an input named "max_tokens" / "max_new_tokens", or a node annotated "$MaxTokens").
+        /// </summary>
+        [EditDefault(0)]
+        [EditRange(0, 1000000)]
+        public int MaxTokens { get; set; }
+
+        /// <summary>
+        /// If true (the default), the svg gets the aspect ratio of the image, if false the svg is the square canvas of the model with empty margins around the picture.
+        /// Only respected if the workflow has a crop option (a boolean named "crop_to_aspect", or a node annotated "$CropToAspect").
+        /// Note that this value is always sent.
+        /// </summary>
+        [EditDefault(true)]
+        public bool CropToAspect { get; set; } = true;
     }
 
 }

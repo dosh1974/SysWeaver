@@ -10,8 +10,8 @@ using SysWeaver.Net;
 namespace SysWeaver.AI
 {
     /// <summary>
-    /// Exposes the media creation methods of the <see cref="ComfyUiService"/> as web API's (text to image, images to image, text to video, images to video, text to music, text to speech, text to sound and images to 3D).
-    /// Each API returns the created file as the response body, with the mime type of the file (ex: image/png, video/mp4, audio/flac or model/gltf-binary).
+    /// Exposes the media creation methods of the <see cref="ComfyUiService"/> as web API's (text to image, images to image, text to video, images to video, text to music, text to speech, text to sound, images to 3D and image to svg).
+    /// Each API returns the created file as the response body, with the mime type of the file (ex: image/png, video/mp4, audio/flac, model/gltf-binary or image/svg+xml).
     /// A failure (no workflow, a bad parameter, a workflow error etc) is returned as an error response.
     /// The auth of all API's is <see cref="ComfyUiApiParams.Auth"/>.
     /// Note: a request doesn't return until the workflow has completed, which can take minutes (ex: video), so clients must use a long time out.
@@ -52,6 +52,7 @@ namespace SysWeaver.AI
             nameof(TextToSpeech),
             nameof(TextToSound),
             nameof(ImagesTo3D),
+            nameof(ImageToSvg),
             nameof(WorkflowTable),
             nameof(GetWorkflow),
             nameof(GetDefaultWorkflow),
@@ -558,5 +559,21 @@ namespace SysWeaver.AI
         [WebApiRaw]
         public Task<MemoryFile> ImagesTo3D(ImagesTo3DParams p, HttpServerRequest request)
             => Get(Comfy.ImagesTo3D(p), p, request);
+
+        /// <summary>
+        /// Redraw an image as an svg (vector) image: logos, icons, diagrams, charts, user interfaces, drawings, illustrations and photos.
+        /// The shapes are grouped and named, and text becomes real (editable) text.
+        /// The workflow is the one named in the parameters, or the default image to svg workflow.
+        /// One file is required and it decides the result, so leave Prompt out (the model has one fixed prompt): use a sharp picture, cropped to the subject, up to 2048 pixels.
+        /// Temperature: 0 to 0.3 for logos, icons, diagrams, charts and text, 0.5 to 0.8 for photos, painted or rendered art and natural scenes (then another Seed gives another result), -1 for the workflow default.
+        /// Transparent parts become white. Takes from a few seconds (an icon) to minutes (a detailed scene).
+        /// </summary>
+        /// <param name="p">The parameters, ex: { "Files": [ { "Name": "logo.png", "Mime": "image/png", "Data": "[base64]" } ], "Temperature": 0 }</param>
+        /// <param name="request">The request</param>
+        /// <returns>The svg image (image/svg+xml)</returns>
+        [WebApi]
+        [WebApiRaw]
+        public Task<MemoryFile> ImageToSvg(ImageToSvgParams p, HttpServerRequest request)
+            => Get(Comfy.ImageToSvg(p), p, request);
     }
 }
