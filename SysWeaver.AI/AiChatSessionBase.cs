@@ -468,6 +468,12 @@ namespace SysWeaver.AI
         public Func<HttpSession, String, String> ResolvePrompt { get; set; }
 
         /// <summary>
+        /// A text that is added at the end of the system prompt, read again for every request, ex: what all agents of a project have to know (its style, its shared files). It is used as it is.
+        /// Null (the default) or an empty text: nothing is added.
+        /// </summary>
+        public Func<HttpSession, String> Briefing { get; set; }
+
+        /// <summary>
         /// The prompt enhancer of the chat: its instructions follow the system prompt of <see cref="GetSystemPrompt"/>, null for none.
         /// It may be changed at any time, the next user message uses it.
         /// </summary>
@@ -622,6 +628,10 @@ namespace SysWeaver.AI
                 agents = resolve(s, agents);
             if (agents != null)
                 p = String.IsNullOrEmpty(p) ? agents : String.Concat(p, "\n\n", agents);
+            //  (it can change during the chat: at the end, so that a change keeps what is cached before it)
+            var briefing = Briefing?.Invoke(s);
+            if (!String.IsNullOrEmpty(briefing))
+                p = String.IsNullOrEmpty(p) ? briefing : String.Concat(p, "\n\n", briefing);
             return p;
         }
 

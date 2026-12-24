@@ -207,7 +207,7 @@ namespace SysWeaver.AI
                 throw new ArgumentException("No image url");
             var f = await AiImageTools.LoadImage(args.Url.Trim(), request).ConfigureAwait(false);
             var mime = AiImageTools.GetImageMime(f.Data) ?? f.Mime;
-            return await AgentLook.Ask(c.Service, c.Session.Model, f.Data, mime, "a render of a Blender scene", args.Question).ConfigureAwait(false);
+            return await AgentLook.Ask(c.Service, c.Session.Model, f.Data, mime, "a render of a Blender scene", args.Question, request).ConfigureAwait(false);
         }
 
         /// <summary>

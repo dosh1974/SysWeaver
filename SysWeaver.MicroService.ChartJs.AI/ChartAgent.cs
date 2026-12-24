@@ -199,7 +199,7 @@ namespace SysWeaver.MicroService
             ArgumentNullException.ThrowIfNull(args);
             var (png, w, h) = await Draw(a, args, false, request).ConfigureAwait(false);
             var what = String.Format(CultureInfo.InvariantCulture, "a chart drawn at {0} × {1} pixels by a Chart.js page (light theme{2})", w, h, args.Transparent ? ", no background" : "");
-            return await AgentLook.Ask(a.Service, a.Session.Model, png, "image/png", what, args.Question).ConfigureAwait(false);
+            return await AgentLook.Ask(a.Service, a.Session.Model, png, "image/png", what, args.Question, request).ConfigureAwait(false);
         }
 
         /// <summary>

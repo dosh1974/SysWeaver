@@ -847,10 +847,10 @@ namespace SysWeaver.AI
             if (ComfySvg.IsSvg(f.Data))
             {
                 var png = await DrawSvg(c.Service, f.Data).ConfigureAwait(false);
-                return await AgentLook.Ask(c.Service, c.Session.Model, png, MimeTypeMap.Png, "an svg image made by a ComfyUI model from a picture", args.Question).ConfigureAwait(false);
+                return await AgentLook.Ask(c.Service, c.Session.Model, png, MimeTypeMap.Png, "an svg image made by a ComfyUI model from a picture", args.Question, request).ConfigureAwait(false);
             }
             var mime = AiImageTools.GetImageMime(f.Data) ?? f.Mime;
-            return await AgentLook.Ask(c.Service, c.Session.Model, f.Data, mime, "an image made by a ComfyUI model", args.Question).ConfigureAwait(false);
+            return await AgentLook.Ask(c.Service, c.Session.Model, f.Data, mime, "an image made by a ComfyUI model", args.Question, request).ConfigureAwait(false);
         }
     }
 

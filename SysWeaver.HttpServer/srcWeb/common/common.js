@@ -28013,6 +28013,9 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
      * @param {object} p The entry.
      */
     function pushStack(p) {
+        //  opened here because this page's frame is in full screen (popupHost keeps the following ones here too)
+        const h = outerHost(), all = outerHost(true);
+        p.InFull = !h && !!all;
         stack.push(p);
         refreshModal();
     }
@@ -28128,17 +28131,47 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
     }
 
     /**
+     * The element a document shows full screen with the Fullscreen api. In the document around a frame it is the frame element while
+     * something inside the frame is full screen.
+     * @param {Document} doc The document.
+     * @returns {Element|null} The element.
+     */
+    function fullElement(doc) {
+        return doc.fullscreenElement || doc.webkitFullscreenElement || null;
+    }
+
+    /**
+     * Test if a frame covers the window around it: it, or something inside it, is full screen (nothing else of that window is rendered),
+     * or its page fills the window with it without the Fullscreen api (the attribute data-sw-frame-full, ex: the media player on an iPhone).
+     * @param {Element} frame The frame element.
+     * @returns {boolean} True when the window around it can't show anything over it.
+     */
+    function isFullFrame(frame) {
+        return fullElement(frame.ownerDocument) === frame || frame.hasAttribute("data-sw-frame-full");
+    }
+
+    /**
      * The element pop-ups, menus, dialogs, toasts and hints are added to: the element shown full screen (the Fullscreen api only
      * renders it and what is inside it, a pop-up in the body would show behind it after full screen ends), else the body.
      * An element that can't hold children (a video, a canvas, a frame ...) or the whole page in full screen: the body.
      * @returns {HTMLElement} The parent.
      */
     function overlayRoot() {
-        const f = document.fullscreenElement || document.webkitFullscreenElement;
+        const f = fullElement(document);
         if (f && f !== document.documentElement && f !== document.body && f.isConnected
             && !/^(video|audio|canvas|iframe|frame|img|object|embed|svg|select|input|textarea)$/i.test(f.tagName))
             return f;
         return document.body;
+    }
+
+    /**
+     * A dialog is about to open in the body while the full screen element can't hold it (a frame, a video, a canvas ...): leave full
+     * screen, else an invisible dialog would block the page.
+     */
+    function showBehindFull() {
+        const f = fullElement(document);
+        if (f && f !== document.documentElement && f !== document.body && overlayRoot() === document.body)
+            FullScreen.Exit();
     }
 
     /**
@@ -28774,6 +28807,8 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
      * Every step up must be same origin (the walk stops at the first window that is not); a frame element with the attribute
      * data-sw-local-popups keeps the pop-ups of its page, and of the frames inside it, in itself. Sw.Popup.Hosting = false keeps a
      * page's pop-ups in the page; Sw.Popup.AcceptFrames = false in a page shows none of its frames' pop-ups.
+     * The walk also stops below a window that a frame covers in full screen (isFullFrame): only what is inside that frame is rendered.
+     * While a pop-up opened that way is open the page keeps its new ones too, so a menu of a dialog is never in another window than it.
      * The page's code keeps using its own Sw: a call is passed to the top window (FrameHost.Call), the content nodes move into the top
      * document and the callbacks run in the page. The top window:
      *  - marks the page's pop-ups with the class of the page (sw-guest-<n>) and adds the page's own style sheets (those the top window
@@ -29405,11 +29440,12 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
 
     /**
      * Guest: the window that shows this page's pop-ups: the outermost window of this origin above it with the Sw UI library and its
-     * styles, below any frame marked data-sw-local-popups; null to show them here (not framed, Sw.Popup.Hosting = false, no such window).
+     * styles, below any frame marked data-sw-local-popups or in full screen; null to show them here (not framed, Sw.Popup.Hosting =
+     * false, no such window, a pop-up opened here in full screen is still open).
      * @returns {{Win: Window, Sw: object, Api: object}|null} The host.
      */
     function popupHost() {
-        const best = outerHost();
+        const best = stack.some(p => p.InFull && !p.Closed) ? null : outerHost();
         if (best) {
             if (!lastHost || lastHost.Win !== best.Win)
                 lastHost = best;
@@ -29420,9 +29456,10 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
 
     /**
      * Guest: find the window of popupHost without setting this page up for it (the messages use the same window: Toast).
+     * @param {boolean} [anyFull] Go on past a frame in full screen: the window that keeps the messages, not one that can show anything.
      * @returns {{Win: Window, Sw: object, Api: object}|null} The host.
      */
-    function outerHost() {
+    function outerHost(anyFull) {
         if (!inFrameWindow() || Popup.Hosting === false)
             return null;
         let best = null;
@@ -29441,6 +29478,8 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
                 break;
             try {
                 if (p.location.origin !== location.origin)
+                    break;
+                if (!anyFull && isFullFrame(fe))
                     break;
                 const S = p.Sw;
                 const api = S && S.Popup && S.Popup.FrameHost;
@@ -32210,6 +32249,7 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
             if (!o.Title && !o.AriaLabel)
                 devWarn("Sw.Dialog: a dialog without a Title (every dialog needs one; it names the dialog for screen readers and screenshots).", "dlg-notitle:" + (new Error().stack || "").split("\n").slice(2, 3).join(""));
             checkOpts("Sw.Dialog.Open", o);
+            showBehindFull();
             for (const b of o.Buttons || [])
                 if (b)
                     checkOpts("Sw.Dialog button \"" + (b.Text || "") + "\"", b, "Sw.Dialog button");
@@ -36033,16 +36073,13 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
         text = text === null || text === undefined ? "" : String(text);
         if (toastLevel(o.Kind).Kind === "error")
             Toast.ErrorCount++;
-        const host = outerHost();
-        if (host && typeof host.Sw.Toast.From === "function") {
-            //  (a part of this page in full screen covers the outer window: shown here, kept there)
-            if (!document.fullscreenElement)
-                return host.Sw.Toast.From(window, text, o);
-            const shown = showToast(text, o, null);
-            host.Sw.Toast.Keep(shown.Message);
-            return shown;
-        }
-        return showToast(text, o, null);
+        const from = h => !!h && typeof h.Sw.Toast.From === "function";
+        const host = outerHost(), keeper = outerHost(true);
+        const shown = from(host) ? host.Sw.Toast.From(window, text, o) : showToast(text, o, null);
+        //  (a frame in full screen covers the outermost window: shown inside the frame, kept there)
+        if (from(keeper) && (!host || keeper.Win !== host.Win))
+            keeper.Sw.Toast.Keep(shown.Message);
+        return shown;
     }
 
     /**

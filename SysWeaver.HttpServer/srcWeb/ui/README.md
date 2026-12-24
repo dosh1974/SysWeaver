@@ -646,6 +646,11 @@ is never cut by the frame's edges, and Escape, Back and the outside press work a
   document): listen on the content's elements. Use `Sw.IsElement` / `Sw.IsNode` instead of `instanceof` for nodes that may come from the
   other window. The pop-ups close when the page goes away (navigation, reload, the frame removed). The requests the page sends for a
   dialog button's work are recorded for the honest Cancel as the top window's own.
+* **Full screen:** while a frame covers the window around it (something in it is full screen, or its page fills the window with it and
+  marks the frame element with `data-sw-frame-full`, ex: the media player on an iPhone) that window can't show anything over it: the
+  pop-ups of the page stay in the frame, and so do new ones while one of them is open. Toasts show there too and are kept in the shell's list.
+* **Other windows:** only windows that frame the page count, never the one that opened it (`window.open`): a page in its own window or tab
+  shows its own pop-ups.
 * **Keeping pop-ups in the frame:** the attribute `data-sw-local-popups` on a frame element keeps the pop-ups of its page, and of the
   frames inside it, in that frame (ex: the frames of `dialogtest.html`, which measure dialogs at their own size); `Sw.Popup.Hosting = false`
   in a page keeps its own; `Sw.Popup.AcceptFrames = false` in a page shows none of its frames' pop-ups. A window of another origin, a
@@ -1065,7 +1070,8 @@ back (`IsShown()` is false meanwhile) or a block of another kind comes. Shown au
 `OnChange(fn)`, `OnTouch(element, {AnyPointer})`, `OnCorner(element, {Corner, Size, Area, OnToggle})`, `OverlayRoot()`. Alias `Sw.Fullscreen`.
 While an element is full screen (the Fullscreen api renders only it and what is inside it) pop-ups, menus, dialogs, toasts and hints are
 added to that element instead of the body (`OverlayRoot()`; not for an element that can't hold children: a video, a canvas, a frame ...),
-so they show over it. A page whose full screen element handles clicks or keys itself skips events from them (ex: the media player).
+so they show over it. A dialog of a window whose full screen element can't hold it (ex: the app shell's "server paused" while a framed
+player is full screen) leaves full screen, so it is never open unseen. A page whose full screen element handles clicks or keys itself skips events from them (ex: the media player).
 
 ### Tabs
 `new Sw.Tabs({ Closable, OnSelect(tab, previous), OnLeave(tab, next), OnClose(tab), OnAdd(), AddTitle, Small, Label, Fill, Class })`

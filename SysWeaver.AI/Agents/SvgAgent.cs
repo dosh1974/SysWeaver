@@ -265,7 +265,7 @@ namespace SysWeaver.AI
             var what = zoom
                 ? String.Format(CultureInfo.InvariantCulture, "a region of an svg image (x {0}, y {1}, {2} × {3} in its own units) drawn at {4} × {5} pixels", args.X, args.Y, args.RegionWidth, args.RegionHeight, w, h)
                 : "an svg image drawn at " + w + " × " + h + " pixels";
-            return await AgentLook.Ask(c.Service, c.Session.Model, png, "image/png", what, args.Question).ConfigureAwait(false);
+            return await AgentLook.Ask(c.Service, c.Session.Model, png, "image/png", what, args.Question, request).ConfigureAwait(false);
         }
 
         static async Task<(Byte[] Png, int Width, int Height, bool Zoom)> Draw(SvgRenderArgs args, SvgAgent c, HttpServerRequest request)

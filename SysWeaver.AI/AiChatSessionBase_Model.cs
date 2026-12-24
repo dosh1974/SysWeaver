@@ -167,6 +167,7 @@ namespace SysWeaver.AI
             GetSystemPrompt = from.GetSystemPrompt;
             Enhancer = from.Enhancer;
             ResolvePrompt = from.ResolvePrompt;
+            Briefing = from.Briefing;
             FormatUserMessage = from.FormatUserMessage;
             CheckAnswer = from.CheckAnswer;
             IncludeRestApi = from.IncludeRestApi;

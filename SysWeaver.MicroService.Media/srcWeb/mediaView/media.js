@@ -3323,7 +3323,12 @@
                     if (!fe)
                         throw new Error("Cross origin frame");
                     const css = fe.style.cssText;
-                    undo.push(() => fe.style.cssText = css);
+                    undo.push(() => {
+                        fe.style.cssText = css;
+                        fe.removeAttribute("data-sw-frame-full");
+                    });
+                    //  (this page's pop-ups stay in it: those of the window around it would be behind the frame)
+                    fe.setAttribute("data-sw-frame-full", "");
                     fe.style.cssText = css + ";position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;z-index:2147483000";
                 }
             }

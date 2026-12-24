@@ -257,11 +257,11 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
-        /// The file types a tool call can give Blender by url (<see cref="SaveInput"/>): images and model files (no .blend: it can carry scripts)
+        /// The file types a tool call can give Blender by url (<see cref="SaveInput"/>): images, model files and numpy data (no .blend: it can carry scripts)
         /// </summary>
         internal static readonly IReadOnlySet<String> InputExtensions = new HashSet<String>(StringComparer.OrdinalIgnoreCase)
         {
-            ".png", ".jpg", ".jpeg", ".webp", ".tga", ".bmp", ".tif", ".tiff", ".exr", ".hdr", ".glb", ".gltf", ".obj", ".mtl", ".fbx", ".stl", ".ply", ".svg",
+            ".png", ".jpg", ".jpeg", ".webp", ".tga", ".bmp", ".tif", ".tiff", ".exr", ".hdr", ".glb", ".gltf", ".obj", ".mtl", ".fbx", ".stl", ".ply", ".svg", ".npz",
         };
 
         /// <summary>

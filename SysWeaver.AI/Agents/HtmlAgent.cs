@@ -187,7 +187,7 @@ namespace SysWeaver.AI
             var what = String.Format(CultureInfo.InvariantCulture, "an html page in a browser window of {0} × {1} css pixels{2}{3}", w, h,
                 args.FullPage ? " (the whole page)" : (args.ScrollX != 0) || (args.ScrollY != 0) ? String.Format(CultureInfo.InvariantCulture, " scrolled to {0}, {1}", args.ScrollX, args.ScrollY) : "",
                 args.Zoom > 0 && args.Zoom != 1 ? String.Format(CultureInfo.InvariantCulture, ", zoom {0}", args.Zoom) : "");
-            return await AgentLook.Ask(a.Service, a.Session.Model, png, "image/png", what, args.Question).ConfigureAwait(false);
+            return await AgentLook.Ask(a.Service, a.Session.Model, png, "image/png", what, args.Question, request).ConfigureAwait(false);
         }
 
         static async Task<(Byte[] Png, int Width, int Height)> Draw(HtmlAgent a, HtmlRenderArgs args, HttpServerRequest request)
