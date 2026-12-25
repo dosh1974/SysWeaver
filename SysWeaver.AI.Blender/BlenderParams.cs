@@ -21,13 +21,20 @@ namespace SysWeaver.AI
 
         /// <summary>
         /// The max number of Blender operations that runs at the same time (one Blender process per running operation), more operations are queued.
+        /// Only has an effect above 1 when <see cref="OneHeavyJob"/> is false.
         /// </summary>
         public int MaxConcurrent = 2;
 
         /// <summary>
+        /// If true, an operation waits for all other heavy jobs on this machine (Blender operations and ComfyUI workflows of any SysWeaver process, see <see cref="HeavyJobGate"/>):
+        /// only one runs at a time.
+        /// </summary>
+        public bool OneHeavyJob = true;
+
+        /// <summary>
         /// An operation that waits longer than this number of seconds in the queue fails (the service is too busy).
         /// </summary>
-        public int QueueTimeoutSeconds = 600;
+        public int QueueTimeoutSeconds = 3600;
 
         /// <summary>
         /// An operation (ex: a render) that takes longer than this number of seconds fails, and its Blender process is killed.
@@ -55,7 +62,7 @@ namespace SysWeaver.AI
         /// The code runs with the rights of the service process and can do anything that the process can (read and write files etc),
         /// only give this to trusted users.
         /// </summary>
-        public String CodeAuth = "Blender,Debug";
+        public String CodeAuth = "";
 
         /// <summary>
         /// The auth required to see the status of the service (<see cref="BlenderService.GetStatus"/>).

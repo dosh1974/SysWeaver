@@ -571,8 +571,24 @@ namespace SysWeaver.AI
                 var debug = new AiDebugMessage();
                 Session.NextTurnDebug = debug;
                 AiCallInstance.RecordAgentQuery(new AiDebugAgentQuery(Agent?.GetType().Name ?? Template.Id, Id, debug));
-                Running = Task.Run(() => Run(body));
                 ++Queries;
+                var run = new AiAgentRun
+                {
+                    AgentId = Id,
+                    ChatId = ChatId,
+                    Depth = Session.AgentDepth,
+                    TypeId = Template.Id,
+                    Enhancer = Session.Enhancer?.Id,
+                    AgentOptions = Options.AgentOptions,
+                    Provider = Service.Name,
+                    Model = Session.Model,
+                    ReasoningLevel = Options.ReasoningLevel,
+                    Turn = Queries,
+                    Query = query.Query.Trim(),
+                    Files = urls?.Length > 0 ? urls : null,
+                    Started = DateTime.UtcNow,
+                };
+                Running = Task.Run(() => Run(body, run));
             }
             return null;
         }
@@ -616,9 +632,11 @@ namespace SysWeaver.AI
             };
         }
 
-        async Task<AiAgentResponse> Run(ChatMessageBody body)
+        async Task<AiAgentResponse> Run(ChatMessageBody body, AiAgentRun run)
         {
             var s = Session;
+            await Report(run).ConfigureAwait(false);
+            var used = s.Usage;
             var before = s.MsgId;
             AiAgentResponse res;
             try
@@ -635,12 +653,41 @@ namespace SysWeaver.AI
                     Response = "The agent failed: " + ex.SafeMessage(),
                 };
             }
+            var (input, cached, output) = s.Usage;
+            run.InputTokens = Math.Max(0, input - used.Input);
+            run.CachedInputTokens = Math.Clamp(cached - used.CachedInput, 0, run.InputTokens);
+            run.OutputTokens = Math.Max(0, output - used.Output);
+            run.Cost = AiModelCatalog.Get(s.Model)?.EstimateCost(run.InputTokens - run.CachedInputTokens, run.OutputTokens, run.CachedInputTokens);
+            run.Response = res.Response;
+            run.Ended = DateTime.UtcNow;
+            await Report(run).ConfigureAwait(false);
             lock (Lock)
             {
                 if (!Closed)
                     Ready = res;
             }
             return res;
+        }
+
+        /// <summary>
+        /// Tell the chats above the agent about a query (<see cref="AiChatSessionBase.OnAgentRun"/>)
+        /// </summary>
+        async Task Report(AiAgentRun run)
+        {
+            for (var c = Session.ParentChat; c != null; c = c.ParentChat)
+            {
+                if (c.OnAgentRun is not { } on)
+                    continue;
+                try
+                {
+                    using var r = CreateRequest();
+                    await on(run, r).ConfigureAwait(false);
+                }
+                catch
+                {
+                    //  (a record that can't be kept must not stop the work)
+                }
+            }
         }
 
         /// <summary>

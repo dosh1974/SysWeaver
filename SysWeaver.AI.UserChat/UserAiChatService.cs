@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using SysWeaver.Chat;
@@ -164,7 +165,28 @@ namespace SysWeaver.AI
                     MaxReferenceCost = p.MaxUserReferenceCost,
                 };
             AddTools(c);
+            if (p.LookTool)
+                c.AddTool(this, Method_LookAtImage, nameof(LookAtImage));
             return c;
+        }
+
+        static readonly MethodInfo Method_LookAtImage = typeof(UserAiChatService).GetMethod(nameof(LookAtImage), BindingFlags.NonPublic | BindingFlags.Instance);
+
+        /// <summary>
+        /// Look at an image and get an answer to a question about it: a render, a drawing or a generated image of another tool (to check it before
+        /// you show it), or an image that the user names by its url.
+        /// </summary>
+        /// <param name="args">The image and the question.</param>
+        /// <param name="request"></param>
+        /// <returns>What is seen.</returns>
+        [AiTool("👀")]
+        async Task<String> LookAtImage(LookAtImageArgs args, HttpServerRequest request)
+        {
+            if (String.IsNullOrWhiteSpace(args?.Url))
+                throw new ArgumentException("No image url");
+            var f = await AiImageTools.LoadImage(args.Url.Trim(), request).ConfigureAwait(false);
+            var chat = (request?.Properties != null && request.Properties.TryGetValue(AiServiceBase.RequestAiToolContext, out var o) ? o as AiToolContext : null)?.Session as AiChatSessionBase;
+            return await AgentLook.Ask(Ai, chat?.Model, f.Data, AiImageTools.GetImageMime(f.Data) ?? f.Mime, null, args.Question, request).ConfigureAwait(false);
         }
 
         /// <summary>

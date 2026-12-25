@@ -63,6 +63,11 @@ namespace SysWeaver.AI
         internal readonly byte[] Json;
 
         /// <summary>
+        /// The models it needs, the same text for workflows with the same models
+        /// </summary>
+        internal String Models => field ??= ComfyUiTurns.ModelsOf(System.Text.Encoding.UTF8.GetString(Json));
+
+        /// <summary>
         /// Uniquely identifies this version of the workflow
         /// </summary>
         internal readonly String CacheKey;

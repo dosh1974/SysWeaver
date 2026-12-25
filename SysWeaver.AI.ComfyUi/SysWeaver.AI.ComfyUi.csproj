@@ -17,7 +17,7 @@
   </ItemGroup>
 
   <Target Name="EmbedLocal" BeforeTargets="BeforeBuild" DependsOnTargets="EmbedLocalInputs" Inputs="$(EmbedLocalInputsFile)" Outputs="$(EmbedLocalStamp)">
-    <!-- The workflow capabilities page (comfyui/caps.html) -->
+    <!-- The web pages (comfyui/caps.html, comfyui/create.html) -->
     <Exec Command="..\_tools\compress\Compress.exe -Methods br .\srcWeb\comfyui\* .\web\comfyui" />
     <!-- The capabilities of the workflows (ComfyWorkflowCapsStore reads SysWeaver.AI.data.Workflows.*.json.br) -->
     <Exec Command="..\_tools\compress\Compress.exe -Methods br .\srcData\*+ .\data" />

@@ -36,6 +36,12 @@ namespace SysWeaver.AI
         /// </summary>
         public int NetworkTimeoutSeconds = 12 * 60 * 60;
 
+        /// <summary>
+        /// If true, a workflow waits for all other heavy jobs on this machine (ComfyUI workflows and Blender operations of any SysWeaver process, see <see cref="HeavyJobGate"/>):
+        /// only one runs at a time. Has no effect when the end point is on another machine.
+        /// </summary>
+        public bool OneHeavyJob = true;
+
         #endregion// API setup
 
         #region Workflows

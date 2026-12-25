@@ -49,7 +49,7 @@ namespace SysWeaver.AI
         public bool Export;
 
         /// <summary>
-        /// True to give the agents the Python tool (BlenderExecuteCode)
+        /// True to give the agents the Python tool (BlenderPython) and the one that loads files for it (BlenderLoadFile)
         /// </summary>
         public bool Code = true;
 
@@ -57,7 +57,7 @@ namespace SysWeaver.AI
         /// The auth tokens a user also needs to run Python through an agent (comma separated, any one is enough), null for none: the Blender
         /// service's CodeAuth always applies
         /// </summary>
-        public String CodeAuth;
+        public String CodeAuth = "";
 
         /// <summary>
         /// Instructions of the app, appended to the agent's system prompt (what the renders are for, how to deliver them), may be null
@@ -95,7 +95,7 @@ namespace SysWeaver.AI
                 if (m.Name == nameof(BlenderService.Export) && !t.Export)
                     continue;
                 //  (Python goes through the agent's own tool: it checks the template's CodeAuth too)
-                if (m.Name == nameof(BlenderService.ExecuteCode))
+                if (m.Name == nameof(BlenderService.ExecuteCode) || m.Name == nameof(BlenderService.LoadFile))
                     continue;
                 session.AddTool(t.Blender, m, "Blender" + m.Name);
             }
@@ -239,9 +239,21 @@ namespace SysWeaver.AI
         /// <param name="args">The url of the file</param>
         /// <param name="request">The request</param>
         /// <returns>The local path of the file and its size</returns>
-        public async Task<String> LoadFile(BlenderLoadFileArgs args, HttpServerRequest request)
+        public Task<String> LoadFile(BlenderLoadFileArgs args, HttpServerRequest request)
         {
             Of(request);
+            return Load(args, request, "BlenderPython");
+        }
+
+        /// <summary>
+        /// Copy a file to a local folder for Python code
+        /// </summary>
+        /// <param name="args">The url of the file</param>
+        /// <param name="request">The request of the tool</param>
+        /// <param name="python">The name of the tool that runs the code</param>
+        /// <returns>What the tool answers: the local path of the file and its size</returns>
+        internal static async Task<String> Load(BlenderLoadFileArgs args, HttpServerRequest request, String python)
+        {
             var url = args?.Url?.Trim().Trim('"');
             if (String.IsNullOrEmpty(url))
                 throw AiTool.MissingArgument(nameof(args.Url));
@@ -255,7 +267,7 @@ namespace SysWeaver.AI
             {
                 var local = await store.GetLocalPath(url).ConfigureAwait(false);
                 if ((local != null) && File.Exists(local))
-                    return String.Concat("Loaded ", url, " to ", local, " (", new FileInfo(local).Length.ToString(System.Globalization.CultureInfo.InvariantCulture), " bytes). Use the path in BlenderPython, read only.");
+                    return String.Concat("Loaded ", url, " to ", local, " (", new FileInfo(local).Length.ToString(System.Globalization.CultureInfo.InvariantCulture), " bytes). Use the path in ", python, ", read only.");
             }
             var f = await AiImageTools.LoadImage(url, request).ConfigureAwait(false);
             var data = f.Data;
@@ -264,7 +276,7 @@ namespace SysWeaver.AI
             if (data.Length > BlenderService.MaxInputBytes)
                 throw new ArgumentException("The file " + url.ToQuoted() + " is larger than " + (BlenderService.MaxInputBytes >> 20) + " MB");
             var path = await BlenderService.SaveInput(name, data).ConfigureAwait(false);
-            return String.Concat("Loaded ", url, " to ", path, " (", data.Length.ToString(System.Globalization.CultureInfo.InvariantCulture), " bytes). Use the path in BlenderPython.");
+            return String.Concat("Loaded ", url, " to ", path, " (", data.Length.ToString(System.Globalization.CultureInfo.InvariantCulture), " bytes). Use the path in ", python, ".");
         }
 
         /// <summary>

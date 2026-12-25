@@ -474,6 +474,12 @@ namespace SysWeaver.AI
         public Func<HttpSession, String> Briefing { get; set; }
 
         /// <summary>
+        /// Called when an agent of this chat, or an agent of its agents, gets a query and again when it has answered it (<see cref="AiAgentRun.Ended"/>
+        /// is set then), with a request of the user. The agent waits for it. Null for none.
+        /// </summary>
+        public Func<AiAgentRun, HttpServerRequest, System.Threading.Tasks.Task> OnAgentRun { get; set; }
+
+        /// <summary>
         /// The prompt enhancer of the chat: its instructions follow the system prompt of <see cref="GetSystemPrompt"/>, null for none.
         /// It may be changed at any time, the next user message uses it.
         /// </summary>

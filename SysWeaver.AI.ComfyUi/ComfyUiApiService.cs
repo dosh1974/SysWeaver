@@ -440,7 +440,7 @@ namespace SysWeaver.AI
         /// Return the file of a result, or throw the error.
         /// A png image gets information chunks (the prompt as the description, the workflow and seed as the source, the user as the author), see <see cref="AiImageTools.AddPngInfo"/>.
         /// </summary>
-        static async Task<MemoryFile> Get(Task<ComfyResult> t, ComfyParams p, HttpServerRequest request)
+        internal static async Task<MemoryFile> Get(Task<ComfyResult> t, ComfyParams p, HttpServerRequest request)
         {
             var r = await t.ConfigureAwait(false);
             if (r.Error != null)

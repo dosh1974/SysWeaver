@@ -18,7 +18,7 @@ Lets AI agents (a chat, an MCP client) and other clients work on a Blender scene
 ```mermaid
 flowchart LR
   Chat["AI chat / MCP client"] --> Tools["BlenderService<br/>AI tools + Api/blender/..."]
-  Tools --> Queue["operation slots<br/>(MaxConcurrent)"]
+  Tools --> Queue["one heavy job at a time<br/>(OneHeavyJob, MaxConcurrent)"]
   Queue --> Worker["blender -b<br/>sw_blender_server.py"]
   Worker --> Scene[".blend per scene"]
   Tools --> Store["AI file store, IUserStorageService<br/>or blender/files"]
@@ -32,10 +32,10 @@ flowchart LR
 ## Key features
 
 - Tools: `GetSceneInfo`, `GetObjectInfo`, `CreateObject` (primitives, text, empty, camera, lights; curved primitives are smooth shaded), `ModifyObject`, `DeleteObjects`, `SetMaterial` (Principled BSDF), `Render` (EEVEE, Cycles or Workbench; adds a framing camera and a sun when the scene has none), `Export` (GLB, GLTF, FBX, OBJ, STL, PLY, USD/USDZ/USDC/USDA, BLEND), `ExecuteCode` (any `bpy` code, prints and `result` are returned, files written to `OUTPUT_DIR` are returned as urls) and `NewScene`.
-- Scheduling: at most `MaxConcurrent` operations (default 2) run at a time, the others wait up to `QueueTimeoutSeconds`. `GetStatus` reports running, queued, completed and failed operations and the worker processes.
+- Scheduling: one heavy job at a time on the machine (`OneHeavyJob`, default true): an operation waits for the Blender operations and ComfyUI workflows of all SysWeaver processes (`HeavyJobGate` in SysWeaver.Common). Without it at most `MaxConcurrent` operations (default 2) of the service run at a time. The others wait up to `QueueTimeoutSeconds` (default an hour). `GetStatus` reports running, queued, completed and failed operations and the worker processes.
 - Output files: called by an AI chat or over MCP, files are moved to its file store (`IAiToolContext.FileStore`; a set of files that refer to each other, like `.gltf` + `.bin` + textures, as one folder), where they stay on disc. Otherwise, with an `IUserStorageService` and a logged in user, files are stored as private files of the user (multi file exports, like `.gltf` + `.bin`, and files larger than `MaxUserStorageFileSize` are not). Otherwise they are moved to `Folders.SelectFolder(Folders.AllAppFolders, ..)/<OutputFolderName>/<operation id>/` and served at `<OutputWebFolder>/<operation id>/<file>` through the `FileHttpServerModule`, with `OutputAuth` ("" = any logged in user) and with the last access time updated on every request.
 - Pruning: every `PruneIntervalMinutes`, output files and scenes not accessed for `MaxAgeDays` (default 90) are deleted, by last access time, and empty folders removed. Operation work folders (in the temp folder) are deleted after a day.
-- Auth: `Auth` for the tools (default "", any logged in user), `CodeAuth` for `ExecuteCode` (default "Blender,Debug", since code can do anything the service account can), `StatusAuth` for `GetStatus`.
+- Auth: `Auth` for the tools (default "", any logged in user), `CodeAuth` for `ExecuteCode` (default "", any logged in user; code can do anything the service account can, so set it on a server that others can sign in to), `StatusAuth` for `GetStatus`.
 
 ## The Blender agent
 
@@ -66,7 +66,6 @@ Add it to a service manifest (after the `FileHttpServerModule` and the user stor
   "Type": "SysWeaver.AI.BlenderService, SysWeaver.AI.Blender",
   "Params": {
     "BlenderExe": null,
-    "MaxConcurrent": 2,
     "MaxAgeDays": 90
   }
 }

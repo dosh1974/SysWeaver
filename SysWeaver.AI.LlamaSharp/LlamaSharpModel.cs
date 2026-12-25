@@ -789,87 +789,78 @@ namespace SysWeaver.AI
             Func<String, Task> onText, Func<Task> afterTools, StringBuilder text, CancellationToken cancel,
             Func<List<LlamaSharpMessage>, bool, List<LlamaSharpMessage>> map = null)
         {
-            long totalIn = 0;
-            long totalOut = 0;
             int toolRounds = 0;
             bool first = true;
             String prevSig = null;
             int repeats = 0;
             var llm = Llm;
-            try
+            for (; ; )
             {
-                for (; ; )
+                //  (a stopped run infers no more, also after its tool results are added)
+                cancel.ThrowIfCancellationRequested();
+                var tools = llm.SupportTools ? getTools() : null;
+                var systemPrompt = await getSystemPrompt().ConfigureAwait(false);
+                var textStart = text.Length;
+                Func<String, Task> onVisible = onText == null ? null : v =>
                 {
-                    //  (a stopped run infers no more, also after its tool results are added)
-                    cancel.ThrowIfCancellationRequested();
-                    var tools = llm.SupportTools ? getTools() : null;
-                    var systemPrompt = await getSystemPrompt().ConfigureAwait(false);
-                    var textStart = text.Length;
-                    Func<String, Task> onVisible = onText == null ? null : v =>
-                    {
-                        text.Length = textStart;
-                        text.Append(v);
-                        return onText(text.ToString());
-                    };
-                    //  (a chat's conversation as it is processed: ids inline, hidden messages replaced)
-                    var sent = map == null ? history : map(history, first);
-                    first = false;
-                    var r = await Infer(systemPrompt, tools, sent, temperature, llm.MaxTokens, chatLock, monitor, onVisible, cancel).ConfigureAwait(false);
-                    if (r.Error != null)
-                        return r.Error;
-                    totalIn += r.PromptTokens;
-                    totalOut += r.OutTokens;
-                    if (debug != null)
-                    {
-                        debug.InputTokenCount += r.PromptTokens;
-                        debug.OutputTokenCount += r.OutTokens;
-                    }
-                    var output = r.Output;
                     text.Length = textStart;
-                    text.Append(GetVisibleText(output));
-                    List<String> errors = null;
-                    var calls = llm.SupportTools ? GetToolCalls(output, out errors) : null;
-                    if (output.Length > 0)
-                        history.Add(new LlamaSharpMessage(RoleAssistant, output, calls != null));
-                    if (r.IsTruncated)
-                        return AiStopTexts.MaxTokens;
-                    if (calls == null)
-                        return null;
-                    if (++toolRounds > MaxToolRounds)
-                        return "Error: The model made too many rounds of tool calls.";
-                    //  Small models can get stuck making the same (failing) calls over and over
-                    var sig = GetCallsSignature(calls);
-                    repeats = sig == prevSig ? repeats + 1 : 0;
-                    prevSig = sig;
-                    if (repeats >= MaxRepeatedToolCalls)
-                        return String.Concat("Error: The model is stuck repeating the same tool call (", calls[0].Name, ").");
-                    ResolveToolNames(calls, errors, tools);
-                    //  Only execute valid calls, invalid calls gets an error message back
-                    var res = new String[calls.Count];
-                    List<AiFunctionCall> valid = null;
-                    for (int i = 0; i < res.Length; ++i)
-                    {
-                        res[i] = errors[i];
-                        if (errors[i] == null)
-                            (valid ??= new List<AiFunctionCall>()).Add(calls[i]);
-                    }
-                    if (valid != null)
-                    {
-                        var vres = await exec(valid).ConfigureAwait(false);
-                        int vi = 0;
-                        for (int i = 0; i < res.Length; ++i)
-                            if (errors[i] == null)
-                                res[i] = vres[vi++];
-                    }
-                    history.Add(CreateToolResponses(calls, res));
-                    if (afterTools != null)
-                        await afterTools().ConfigureAwait(false);
-                }
-            }
-            finally
-            {
+                    text.Append(v);
+                    return onText(text.ToString());
+                };
+                //  (a chat's conversation as it is processed: ids inline, hidden messages replaced)
+                var sent = map == null ? history : map(history, first);
+                first = false;
+                var r = await Infer(systemPrompt, tools, sent, temperature, llm.MaxTokens, chatLock, monitor, onVisible, cancel).ConfigureAwait(false);
+                if (r.Error != null)
+                    return r.Error;
+                //  (after every request: a long run of tool calls shows its cost while it works)
                 if (onUsage != null)
-                    await onUsage(Name, totalIn, totalOut).ConfigureAwait(false);
+                    await onUsage(Name, r.PromptTokens, r.OutTokens).ConfigureAwait(false);
+                if (debug != null)
+                {
+                    debug.InputTokenCount += r.PromptTokens;
+                    debug.OutputTokenCount += r.OutTokens;
+                }
+                var output = r.Output;
+                text.Length = textStart;
+                text.Append(GetVisibleText(output));
+                List<String> errors = null;
+                var calls = llm.SupportTools ? GetToolCalls(output, out errors) : null;
+                if (output.Length > 0)
+                    history.Add(new LlamaSharpMessage(RoleAssistant, output, calls != null));
+                if (r.IsTruncated)
+                    return AiStopTexts.MaxTokens;
+                if (calls == null)
+                    return null;
+                if (++toolRounds > MaxToolRounds)
+                    return "Error: The model made too many rounds of tool calls.";
+                //  Small models can get stuck making the same (failing) calls over and over
+                var sig = GetCallsSignature(calls);
+                repeats = sig == prevSig ? repeats + 1 : 0;
+                prevSig = sig;
+                if (repeats >= MaxRepeatedToolCalls)
+                    return String.Concat("Error: The model is stuck repeating the same tool call (", calls[0].Name, ").");
+                ResolveToolNames(calls, errors, tools);
+                //  Only execute valid calls, invalid calls gets an error message back
+                var res = new String[calls.Count];
+                List<AiFunctionCall> valid = null;
+                for (int i = 0; i < res.Length; ++i)
+                {
+                    res[i] = errors[i];
+                    if (errors[i] == null)
+                        (valid ??= new List<AiFunctionCall>()).Add(calls[i]);
+                }
+                if (valid != null)
+                {
+                    var vres = await exec(valid).ConfigureAwait(false);
+                    int vi = 0;
+                    for (int i = 0; i < res.Length; ++i)
+                        if (errors[i] == null)
+                            res[i] = vres[vi++];
+                }
+                history.Add(CreateToolResponses(calls, res));
+                if (afterTools != null)
+                    await afterTools().ConfigureAwait(false);
             }
         }
 

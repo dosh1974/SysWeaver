@@ -82,6 +82,12 @@ namespace SysWeaver.AI
         public bool DefaultTools = true;
 
         /// <summary>
+        /// If true, the chat has a tool that looks at an image by its url (<c>LookAtImage</c>, with the chat's own model): a render or a generated
+        /// image of another tool, so the AI can check what it made.
+        /// </summary>
+        public bool LookTool = true;
+
+        /// <summary>
         /// The services whose tools (methods marked with [AiTool] or [AiUse]) are added to the chat, by type name (ex: "BlenderService") or full type name.
         /// Null to add the tools of all services that implements <see cref="IHaveAiTools"/>, empty for none.
         /// </summary>

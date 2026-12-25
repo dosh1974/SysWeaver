@@ -135,6 +135,18 @@ namespace SysWeaver.AI
 
 
         /// <summary>
+        /// Get a file by its url for Blender: an image (a texture, a reference picture) or a model (glb, gltf, obj, fbx, stl, ply) is copied
+        /// to a local folder, its path is returned for the tool that executes Python (ex: bpy.data.images.load(path), bpy.ops.import_scene.gltf(filepath=path)).
+        /// The urls of uploaded files, of other tools' results and public http(s) urls can be read.
+        /// </summary>
+        /// <param name="args">The url of the file</param>
+        /// <param name="request">The request</param>
+        /// <returns>The local path of the file and its size</returns>
+        [AiTool("📂")]
+        public Task<String> LoadFile(BlenderLoadFileArgs args, HttpServerRequest request)
+            => BlenderAgentTools.Load(args, request, "BlenderExecuteCode");
+
+        /// <summary>
         /// Execute Python code in Blender (Blender 5.x API, running headless in background mode: there is no viewport, no UI and no screen context).
         /// Use it for anything the other tools can't do: modeling with bmesh or modifiers, geometry nodes, animation, procedural textures and node setups,
         /// lighting and world settings, importing, rendering animations etc.

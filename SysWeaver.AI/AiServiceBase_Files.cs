@@ -402,6 +402,12 @@ namespace SysWeaver.AI
             => String.IsNullOrEmpty(a) ? b : String.IsNullOrEmpty(b) ? a : String.Concat(a, "\n", b);
 
         /// <summary>
+        /// A new document with errors is kept from this length (chars), to be corrected with small edits: writing a long text again costs the model far more
+        /// than the edits. A shorter one is refused.
+        /// </summary>
+        const int MinKeptChars = 4000;
+
+        /// <summary>
         /// Add a new document of a tool call: its type (of the chat, for its name) prepares its text, it is checked, added and its type is told
         /// </summary>
         async Task<AiDocumentResult> NewDocument(IAiToolContext c, AiFileStore store, String name, String text, bool validate, AiDocumentType type, HttpServerRequest request)
@@ -419,11 +425,14 @@ namespace SysWeaver.AI
                 }
             }
             var (isChecked, errors, problems) = await ValidateText(text, name, c, type).ConfigureAwait(false);
-            if (errors && validate)
+            if (errors && validate && (text.Length < MinKeptChars))
                 return Result(null, text, 0, false, isChecked, problems, default, "Not created: fix the errors, or create it with Validate false");
             var e = store.AddDocument(name, text, null, CreatedBy(c));
             e.Type = type;
             var note = Notify(store, e, AiDocumentChanges.Created, text, e.Version, request);
+            if (errors && validate)
+                note = Join("Created WITH ERRORS (see Problems), so that you don't have to write the text again: correct them with UpdateDocument on this url, all in one call "
+                    + "(one that leaves an error needs Validate false). Don't send the whole text again.", note);
             return Result(e, text, e.Version, true, isChecked, problems, default, note);
         }
 
@@ -462,7 +471,8 @@ namespace SysWeaver.AI
         /// </summary>
         /// <param name="args">The name and text</param>
         /// <param name="request"></param>
-        /// <returns>The url, version, lines and problems (Applied is false and nothing is created when Validate found errors)</returns>
+        /// <returns>The url, version, lines and problems (when Validate found errors: a long text is kept with a url to correct it with UpdateDocument, of a short one Applied is false and
+        /// nothing is created)</returns>
         [AiTool("📝✨")]
         [AiHideMcp]
         async Task<AiDocumentResult> CreateDocument(AiCreateDocument args, HttpServerRequest request)

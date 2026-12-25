@@ -101,6 +101,35 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
+        /// Find one enhancer, or several by their ids with commas between ("ReelSpin, ReelStop"): together they are one, for an agent that makes one result of each kind in the same work
+        /// </summary>
+        /// <param name="list">The enhancers, may be null</param>
+        /// <param name="ids">The id or name, or the ids, null or empty for none</param>
+        /// <returns>The enhancer, null when no id is given. Of several the settings that all have in common</returns>
+        /// <exception cref="ArgumentException">There is no such enhancer (the message lists the ids)</exception>
+        public static AiPromptEnhancer FindAll(IEnumerable<AiPromptEnhancer> list, String ids)
+        {
+            var parts = (ids ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            var all = (list ?? []).ToList();
+            if ((parts.Length < 2) || all.Any(x => ids.Trim().Equals(x?.Name, StringComparison.OrdinalIgnoreCase)))
+                return Find(all, ids);
+            var found = parts.Select(x => Find(all, x)).Distinct().ToList();
+            if (found.Count == 1)
+                return found[0];
+            return new AiPromptEnhancer
+            {
+                Id = String.Join(", ", found.Select(x => x.Id)),
+                Name = String.Join(", ", found.Select(x => x.Name)),
+                Description = "Results of several kinds",
+                Icon = found[0].Icon,
+                Order = found[0].Order,
+                Review = String.Join("\n", found.Where(x => !String.IsNullOrWhiteSpace(x.Review)).Select(x => String.Concat("(", x.Id, ") ", x.Review.Trim()))),
+                Instructions = String.Concat("You make results of several kinds, each by the rules of its own kind:\n\n", String.Join("\n\n", found.Select(x => String.Concat("# ", x.Id, "\n\n", x.Instructions.Trim())))),
+                Settings = found[0].Settings.Where(x => found.All(y => y.Settings.TryGetValue(x.Key, out var v) && (v == x.Value))).ToDictionary(x => x.Key, x => x.Value, StringComparer.OrdinalIgnoreCase),
+            };
+        }
+
+        /// <summary>
         /// Read an enhancer from a text file: header lines ("Name: Symbol win sound", "Description: ...", "Icon: star", "Order: 10", "Review: ...", and any
         /// setting of the app), an empty line, then the instructions as markdown
         /// </summary>

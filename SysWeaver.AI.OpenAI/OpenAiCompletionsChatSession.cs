@@ -278,8 +278,6 @@ namespace SysWeaver.AI
         {
             var options = CreateOptions();
             var session = request?.Session;
-            long totalIn = 0;
-            long totalOut = 0;
             var model = Model;
             for (bool first = true; ; first = false)
             {
@@ -300,13 +298,12 @@ namespace SysWeaver.AI
                 if (usage != null)
                 {
                     AiUsageScope.AddCached(usage.InputTokenDetails?.CachedTokenCount ?? 0);
-                    totalIn += usage.InputTokenCount;
-                    totalOut += usage.OutputTokenCount;
+                    //  (after every request: a long run of tool calls shows its cost while it works)
+                    if (onUsage != null)
+                        await onUsage(model, usage.InputTokenCount, usage.OutputTokenCount).ConfigureAwait(false);
                 }
                 if (!String.IsNullOrEmpty(e))
                 {
-                    if (onUsage != null)
-                        await onUsage(model, totalIn, totalOut).ConfigureAwait(false);
                     throw new Exception("Model refused to complete: " + e);
                 }
                 var fr = v.FinishReason;
@@ -328,8 +325,6 @@ namespace SysWeaver.AI
 
                             }
                         }
-                        if (onUsage != null)
-                            await onUsage(model, totalIn, totalOut).ConfigureAwait(false);
                         return sb.ToString();
                     case ChatFinishReason.ToolCalls:
                         messages.Add(new AssistantChatMessage(r));
@@ -338,22 +333,14 @@ namespace SysWeaver.AI
                             await AiCalls(tcs, request, debug, null, messages, cancel).ConfigureAwait(false);
                         break;
                     case ChatFinishReason.Length:
-                        if (onUsage != null)
-                            await onUsage(model, totalIn, totalOut).ConfigureAwait(false);
                         return AiStopTexts.MaxTokens;
 
                     case ChatFinishReason.ContentFilter:
-                        if (onUsage != null)
-                            await onUsage(model, totalIn, totalOut).ConfigureAwait(false);
                         return "Error: Omitted content due to a content filter flag.";
 
                     case ChatFinishReason.FunctionCall:
-                        if (onUsage != null)
-                            await onUsage(model, totalIn, totalOut).ConfigureAwait(false);
                         return "Error: Deprecated in favor of tool calls.";
                     default:
-                        if (onUsage != null)
-                            await onUsage(model, totalIn, totalOut).ConfigureAwait(false);
                         return "Error: " + fr;
 
                 }
@@ -384,8 +371,6 @@ namespace SysWeaver.AI
             if (options.Tools.Count > 0)
                 SetToolContext(request, link, saveFile, saveData);
             int linkLen = link.Length;
-            long totalIn = 0;
-            long totalOut = 0;
             StringBuilder sb = new StringBuilder();
             var firstMessage = messages.Count;
             var session = request.Session;
@@ -466,8 +451,9 @@ namespace SysWeaver.AI
                     if (usage != null)
                     {
                         AiUsageScope.AddCached(usage.InputTokenDetails?.CachedTokenCount ?? 0);
-                        totalIn += usage.InputTokenCount;
-                        totalOut += usage.OutputTokenCount;
+                        //  (after every request: a long run of tool calls shows its cost while it works)
+                        if (onUsage != null)
+                            await onUsage(model, usage.InputTokenCount, usage.OutputTokenCount).ConfigureAwait(false);
                         if (debug != null)
                         {
                             debug.InputTokenCount += usage.InputTokenCount;
@@ -477,8 +463,6 @@ namespace SysWeaver.AI
                 }
                 if (e.Length > 0)
                 {
-                    if (onUsage != null)
-                        await onUsage(model, totalIn, totalOut).ConfigureAwait(false);
                     throw new Exception("Model refused to complete: " + e.ToString());
                 }
                 //  (only the text of this request: the text of the earlier ones is in the conversation already)
@@ -529,8 +513,6 @@ namespace SysWeaver.AI
                 if (output < ml)
                     messages.RemoveRange(output, ml - output);
             }
-            if (onUsage != null)
-                await onUsage(model, totalIn, totalOut).ConfigureAwait(false);
             if ((sb.Length > 0) || (link.Length > 0))
                 return null;
             return AiStopTexts.NoText;

@@ -660,8 +660,9 @@ is never cut by the frame's edges, and Escape, Back and the outside press work a
 `Sw.Popup.Show(anchor, content, { Side, Align, Gap, Dim, Class, MinWidth, Modal, NoEscape, NoLayer, NoTrap, Focus, Role, Label, OnClose, Owner })`
 Shows content next to an element (or `{X, Y}`, or null = centered), keeps it on screen (flips sides), re-places on resize, traps the focus.
 Tapping outside / Escape closes it (unless Modal / NoEscape). Returns `{ Box, Close(), Place() }`. `Sw.Popup.CloseAll()`, `Sw.Popup.IsOpen()`.
-* **A popup belongs to its owner (UX-POP-5):** the open pop-up or dialog its anchor is in (or `Owner`: an element in it, a dialog handle, a
-  popup; `null` for none). It sits just above its owner, its outside layer covers the owner too (a press on the dialog behind a menu closes
+* **A popup belongs to its owner (UX-POP-5):** the open pop-up or dialog its anchor is in (an element or a point,
+  also in a page framed in it; or `Owner`: an element in it, a dialog handle, a
+  popup; `null` for none). It sits just above its owner and every other open pop-up (not above an `Above` dialog that isn't its owner), its outside layer covers the owner too (a press on the dialog behind a menu closes
   the menu and does nothing else) and it closes with its owner (a dialog closed by its ×, its work or code takes its menus and questions
   with it). Closing gives the focus back to the opener (a component root gives it to its first control, `Sw.Focus.Restore`).
 `Sw.Place(box, anchor, opts)` positions any fixed element; `Sw.Track(anchorOrMouseEvent, box, opts)` keeps it there while scrolling (returns stop).

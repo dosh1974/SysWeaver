@@ -115,7 +115,7 @@ namespace SysWeaver.AI
         /// </summary>
         /// <param name="s">The chat that creates the agent</param>
         /// <param name="t">The template</param>
-        /// <param name="o">The options: <see cref="AiAgentOptions.ModelId"/> null for the agent's default model, "" for the model of the creating chat
+        /// <param name="o">The options: <see cref="AiAgentOptions.ModelId"/> null for the agent's default model (an agent of an agent: the creating agent's when the template lists none), "" for the model of the creating chat
         /// (if the agent can use it, else the default), else a model id</param>
         /// <returns>The service, the model (null for the default model of the service) and the reasoning effort</returns>
         /// <exception cref="Exception">The provider isn't found or the model can't be used</exception>
@@ -137,6 +137,9 @@ namespace SysWeaver.AI
                         : "The agent " + t.Id.ToQuoted() + " can't use a model of the provider " + o.Provider.ToQuoted());
             }
             var modelId = o.ModelId?.Trim();
+            //  (the model that was chosen for an agent is the one of its agents too, not the default of the AI service)
+            if ((modelId == null) && (!hasList) && (provider == null) && (s.AgentDepth > 0))
+                modelId = "";
             if (modelId?.Length == 0)
             {
                 //  The model of the creating chat, if the agent can use it
@@ -409,8 +412,39 @@ namespace SysWeaver.AI
         [AiTool("🤖✨")]
         [AiHideMcp]
         String CreateAgent(AiAgentOptions options, HttpServerRequest request)
+            => NewAgent(GetAgentChat(request), options, request).Id;
+
+        /// <summary>
+        /// Have a new agent of a chat answer one query, without the chat's AI: the same agent, tools and instructions as when the AI had created it.
+        /// It is closed when it has answered.
+        /// </summary>
+        /// <param name="chat">The chat whose agent it is</param>
+        /// <param name="options">The agent</param>
+        /// <param name="query">The query (its AgentId and Wait aren't used)</param>
+        /// <param name="request">A request of the user</param>
+        /// <returns>The answer</returns>
+        public async Task<AiAgentResponse> AskNewAgent(AiChatSessionBase chat, AiAgentOptions options, AiAgentQuery query, HttpServerRequest request)
         {
-            var s = GetAgentChat(request);
+            ArgumentNullException.ThrowIfNull(chat);
+            ArgumentNullException.ThrowIfNull(query);
+            var agent = NewAgent(chat, options, request);
+            try
+            {
+                if (agent.Start(query) is { } error)
+                    throw new Exception(error);
+                return await (agent.RunningTask ?? Task.FromResult(agent.TakeResponse())).ConfigureAwait(false);
+            }
+            finally
+            {
+                chat.Agents.Close(agent.Id);
+            }
+        }
+
+        /// <summary>
+        /// Create an agent of a chat
+        /// </summary>
+        AiAgentInstance NewAgent(AiChatSessionBase s, AiAgentOptions options, HttpServerRequest request)
+        {
             ArgumentNullException.ThrowIfNull(options);
             if (request.Session == null)
                 throw new Exception("Agents need a user session");
@@ -422,7 +456,7 @@ namespace SysWeaver.AI
                 throw new Exception("There is no agent template " + options.TypeId.ToQuoted() + ", use one listed by ListAgentTemplates");
             var t = entry.Template;
             //  (an unknown enhancer is refused before anything is made)
-            var enhancer = AiPromptEnhancer.Find(t.Enhancers, options.Enhancer);
+            var enhancer = AiPromptEnhancer.FindAll(t.Enhancers, options.Enhancer);
             var (service, chat, opts) = NewAgentChat(s, entry, options);
             chat.Enhancer = enhancer;
 
@@ -442,7 +476,7 @@ namespace SysWeaver.AI
                 agent.Close();
                 throw;
             }
-            return id;
+            return agent;
         }
 
         /// <summary>

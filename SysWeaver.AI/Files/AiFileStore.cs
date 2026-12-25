@@ -917,6 +917,14 @@ namespace SysWeaver.AI
         /// <returns>The time, null if it isn't a file of this store</returns>
         public DateTime? GetCreated(String url) => Find(url)?.Created;
 
+        /// <summary>
+        /// The files that agents made since a time, the newest first
+        /// </summary>
+        /// <param name="since">The time (UTC)</param>
+        /// <returns>The url, the mime type and the agent that made it</returns>
+        public (String Url, String Mime, String Agent)[] GetAgentFiles(DateTime since)
+            => Entries.Values.Where(e => e.Folder == null && e.CreatedBy != null && e.Created >= since).OrderByDescending(e => e.Created).Select(e => (e.Url, e.Mime, e.CreatedBy)).ToArray();
+
         #endregion//Documents
 
         #region Remove

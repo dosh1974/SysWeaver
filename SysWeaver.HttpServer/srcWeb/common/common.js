@@ -28042,12 +28042,39 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
     }
 
     /**
-     * The open overlay entry that holds an element (the owner of a menu or popup anchored in it), else null.
-     * @param {Element|object|null} anchor The anchor (an element; points and null have no owner).
+     * The element of this document an anchor is in: the element itself, for an anchor in a framed page (at any depth) the frame element
+     * that holds the page, for a point of this window the element at that point.
+     * @param {Element|{X: number, Y: number, View: Window}|null} anchor The anchor.
+     * @returns {Element|null} The element (null: no anchor, or not in this window).
+     */
+    function anchorElement(anchor) {
+        if (!anchor)
+            return null;
+        try {
+            let e = anchor.nodeType === 1 ? anchor : null;
+            if (!e) {
+                if (anchor.X === undefined)
+                    return null;
+                const v = anchor.View || window;
+                e = v === window ? document.elementFromPoint(anchor.X, anchor.Y) : v.frameElement;
+            }
+            while (e && e.ownerDocument !== document)
+                e = e.ownerDocument.defaultView.frameElement;
+            return e;
+        }
+        catch {
+            //  (a window that is gone, or of another origin)
+            return null;
+        }
+    }
+
+    /**
+     * The open overlay entry that holds an anchor (the owner of a menu or popup anchored in it, also in a page framed in it), else null.
+     * @param {Element|{X: number, Y: number, View: Window}|null} anchor The anchor.
      * @returns {object|null} The entry.
      */
     function ownerOf(anchor) {
-        const e = anchor && anchor.nodeType === 1 ? anchor : null;
+        const e = anchorElement(anchor);
         if (!e)
             return null;
         for (let i = stack.length - 1; i >= 0; --i) {
@@ -28088,6 +28115,21 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
         catch {
             return 0;
         }
+    }
+
+    /**
+     * The stacking order of a new popup and its outside layer: above its owner and every open pop-up (else a press in an open dialog
+     * would not reach the layer, and the popup would stay open). Only the owned popups of an Above dialog (the session time-out warning)
+     * go above that one.
+     * @param {object|null} owner The owner entry.
+     * @returns {number} The z-index (0: the one of the style sheet).
+     */
+    function popupZ(owner) {
+        let z = ownerZ(owner);
+        for (const p of stack)
+            if (!p.Closed && !p.Above)
+                z = Math.max(z, ownerZ(p));
+        return z;
     }
 
     // ------------------------------------------------------------------ modal background (UX-POP-1)
@@ -28400,6 +28442,12 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
                 return;
             done = true;
             types.forEach(t => window.removeEventListener(t, kill, true));
+            window.removeEventListener("pointerdown", next, true);
+        };
+        //  A new press ends it: the release of the old one may never arrive here (it goes to the frame under the closed layer)
+        const next = ev => {
+            if (ev.isPrimary)
+                stop();
         };
         const kill = ev => {
             if (ev.type === "pointerup" && ev.pointerId !== e.pointerId)
@@ -28412,6 +28460,7 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
                 stop();
         };
         types.forEach(t => window.addEventListener(t, kill, true));
+        window.addEventListener("pointerdown", next, true);
         setTimeout(stop, 1500);
     }
 
@@ -28496,7 +28545,7 @@ window.Sw.Sources["ui/overlay.js"] = "common/common.js";
             //  with it (POP-5)
             const owner = o.Owner !== undefined ? resolveOwner(o.Owner) : ownerOf(anchor);
             const p = { Layer: layer, Box: box, Closed: false, NoEscape: !!o.NoEscape, Owner: owner || null, From: curFrom };
-            const z = ownerZ(owner);
+            const z = popupZ(owner);
             if (z) {
                 if (layer)
                     layer.style.zIndex = String(z);

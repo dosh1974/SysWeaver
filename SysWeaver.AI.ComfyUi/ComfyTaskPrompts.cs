@@ -129,6 +129,18 @@ namespace SysWeaver.AI
         /// </summary>
         static readonly Guide[] Guides =
         [
+            #region 3D
+
+            //  (first: the workflows use general nodes, ex: ModelSamplingSD3, that other models are recognized by)
+            G("Pixal3D", @"pixal[_\-]?3d", Negatives.Ignored, """
+                The picture decides the result: one object that fills most of the frame, completely visible, evenly lit, on a plain background.
+                """, ComfyTaskTypes.ImagesTo3D),
+            G("TRELLIS.2", @"trellis[_\-.]?2", Negatives.Ignored, """
+                The picture decides the result: one object that fills most of the frame, completely visible, evenly lit, on a plain background.
+                """, ComfyTaskTypes.ImagesTo3D),
+
+            #endregion//3D
+
             #region Image edit
 
             G("FLUX.1 Kontext", @"kontext", Negatives.Ignored, """

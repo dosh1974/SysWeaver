@@ -589,66 +589,57 @@ namespace SysWeaver.AI
             AsyncLock chatLock, PerfMonitor monitor, AiDebugMessage debug, Func<String, long, long, Task> onUsage,
             Func<String, Task> onText, Func<Task> afterTools, StringBuilder text, CancellationToken cancel)
         {
-            long totalIn = 0;
-            long totalOut = 0;
             Func<String, Task> onDelta = onText == null ? null : t =>
             {
                 text.Append(t);
                 return onText(text.ToString());
             };
-            try
+            for (; ; )
             {
-                for (; ; )
+                //  (a stopped run sends no more requests, also after its tool results are added)
+                cancel.ThrowIfCancellationRequested();
+                var p = build(history);
+                Message m;
+                using (var _ = await (chatLock?.Lock() ?? AsyncLock.NoLock).ConfigureAwait(false))
                 {
-                    //  (a stopped run sends no more requests, also after its tool results are added)
-                    cancel.ThrowIfCancellationRequested();
-                    var p = build(history);
-                    Message m;
-                    using (var _ = await (chatLock?.Lock() ?? AsyncLock.NoLock).ConfigureAwait(false))
-                    {
-                        using var _m = monitor?.Track(nameof(Send));
-                        m = await Send(client, p, onDelta, cancel).ConfigureAwait(false);
-                    }
-                    var (i, cached, o) = GetUsage(m);
-                    AiUsageScope.AddCached(cached);
-                    totalIn += i;
-                    totalOut += o;
-                    if (debug != null)
-                    {
-                        debug.InputTokenCount += i;
-                        debug.OutputTokenCount += o;
-                    }
-                    if (onText == null)
-                        text.Append(GetText(m));
-                    var content = ToParams(m);
-                    if (content.Count > 0)
-                        history.Add(new AssistantMessageParam { Content = content });
-                    var calls = m.Content.Select(x => x.TryPickToolUse(out var tu) ? tu : null).Where(x => x != null).ToList();
-                    if ((calls.Count <= 0) || (m.StopReason?.Raw() != "tool_use"))
-                        return GetStopError(m);
-                    var res = await exec(calls.Select(x => new AiFunctionCall(x.Name, BinaryData.FromString(JsonSerializer.Serialize(x.Input)))).ToList()).ConfigureAwait(false);
-                    var results = new List<ContentBlockParam>(calls.Count);
-                    for (int c = 0; c < calls.Count; ++c)
-                    {
-                        var r = res[c] ?? "";
-                        var tr = new ToolResultBlockParam
-                        {
-                            ToolUseID = calls[c].ID,
-                            Content = r,
-                        };
-                        if (r.StartsWith(ToolErrorPrefix, StringComparison.Ordinal))
-                            tr = tr with { IsError = true };
-                        results.Add(tr);
-                    }
-                    history.Add(new UserMessageParam { Content = results });
-                    if (afterTools != null)
-                        await afterTools().ConfigureAwait(false);
+                    using var _m = monitor?.Track(nameof(Send));
+                    m = await Send(client, p, onDelta, cancel).ConfigureAwait(false);
                 }
-            }
-            finally
-            {
+                var (i, cached, o) = GetUsage(m);
+                AiUsageScope.AddCached(cached);
+                //  (after every request: a long run of tool calls shows its cost while it works)
                 if (onUsage != null)
-                    await onUsage(model, totalIn, totalOut).ConfigureAwait(false);
+                    await onUsage(model, i, o).ConfigureAwait(false);
+                if (debug != null)
+                {
+                    debug.InputTokenCount += i;
+                    debug.OutputTokenCount += o;
+                }
+                if (onText == null)
+                    text.Append(GetText(m));
+                var content = ToParams(m);
+                if (content.Count > 0)
+                    history.Add(new AssistantMessageParam { Content = content });
+                var calls = m.Content.Select(x => x.TryPickToolUse(out var tu) ? tu : null).Where(x => x != null).ToList();
+                if ((calls.Count <= 0) || (m.StopReason?.Raw() != "tool_use"))
+                    return GetStopError(m);
+                var res = await exec(calls.Select(x => new AiFunctionCall(x.Name, BinaryData.FromString(JsonSerializer.Serialize(x.Input)))).ToList()).ConfigureAwait(false);
+                var results = new List<ContentBlockParam>(calls.Count);
+                for (int c = 0; c < calls.Count; ++c)
+                {
+                    var r = res[c] ?? "";
+                    var tr = new ToolResultBlockParam
+                    {
+                        ToolUseID = calls[c].ID,
+                        Content = r,
+                    };
+                    if (r.StartsWith(ToolErrorPrefix, StringComparison.Ordinal))
+                        tr = tr with { IsError = true };
+                    results.Add(tr);
+                }
+                history.Add(new UserMessageParam { Content = results });
+                if (afterTools != null)
+                    await afterTools().ConfigureAwait(false);
             }
         }
 

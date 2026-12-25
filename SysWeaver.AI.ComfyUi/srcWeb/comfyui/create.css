@@ -1,0 +1,530 @@
+/*
+ * create.css - the Create page (create.html): the layout, the form and the viewer on top of the page parts of sw/ui.css.
+ */
+
+/* Narrow: one column that scrolls with the page (the panes of the splits are plain blocks) */
+.ComfyCreate:not(.is-wide) {
+    height: auto;
+}
+
+.ComfyCreate:not(.is-wide) .sw-split,
+.ComfyCreate:not(.is-wide) .sw-split-pane {
+    display: block;
+    overflow: visible;
+}
+
+.ComfyCreate:not(.is-wide) .sw-split-bar {
+    display: none;
+}
+
+.ComfyCreate:not(.is-wide) .sw-split-b {
+    margin-top: var(--sw-space-4);
+}
+
+/* Wide: the settings, the result and the history fill the window, every part scrolls by itself */
+.is-wide .comfy-create-columns > .sw-split-a {
+    min-width: 18rem;
+}
+
+.is-wide .comfy-create-columns > .sw-split-b {
+    min-width: 20rem;
+}
+
+.is-wide .sw-split-h > .sw-split-bar,
+.is-wide .sw-split-h > .sw-split-bar[hidden] + .sw-split-pane {
+    margin-inline: var(--sw-space-2);
+}
+
+.is-wide .sw-split-v > .sw-split-bar {
+    margin-block: var(--sw-space-2);
+}
+
+.is-wide .sw-split-h > .sw-split-bar[hidden] + .sw-split-pane {
+    margin-inline: var(--sw-space-4) 0;
+}
+
+.is-wide .sw-split-v > .sw-split-bar[hidden] + .sw-split-pane {
+    margin-block-start: var(--sw-space-4);
+}
+
+.is-wide .sw-split-pane > .sw-split {
+    flex: 1;
+}
+
+.is-wide .sw-split-pane > .sw-card {
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 auto;
+    min-height: 0;
+}
+
+.is-wide .sw-split-pane > .sw-card > .sw-card-head {
+    flex: none;
+}
+
+.is-wide .sw-split-pane > .sw-card > .sw-card-body {
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.is-wide .comfy-create-settings > .sw-card-body {
+    overflow: auto;
+    /* (the space of the scroll bar is always there: nothing moves when it shows) */
+    scrollbar-gutter: stable;
+    padding-inline-end: var(--sw-space-1);
+}
+
+.is-wide .sw-split-pane > .comfy-create-result:not(.sw-card-collapsed),
+.is-wide .sw-split-pane > .comfy-create-historycard:not(.sw-card-collapsed) {
+    flex: 1;
+}
+
+.is-wide .comfy-create-result:not(.sw-card-collapsed) > .sw-card-body,
+.is-wide .comfy-create-historycard:not(.sw-card-collapsed) > .sw-card-body {
+    display: flex;
+    flex-direction: column;
+}
+
+.is-wide .comfy-create-historycard .sw-selectlist {
+    flex: 1;
+}
+
+.is-wide .comfy-create-details {
+    flex: none;
+}
+
+/* Collapsed settings beside the result: a narrow rail with the button and the title */
+.is-wide .comfy-create-columns > .sw-split-a:has(> .sw-card-collapsed) {
+    min-width: 0;
+}
+
+.is-wide .comfy-create-settings.sw-card-collapsed {
+    flex: 1;
+}
+
+.is-wide .comfy-create-settings.sw-card-collapsed > .sw-card-head {
+    flex: 1;
+    flex-flow: column nowrap;
+    padding: var(--sw-space-2) var(--sw-space-3);
+}
+
+.is-wide .comfy-create-settings.sw-card-collapsed .sw-card-title {
+    writing-mode: vertical-rl;
+}
+
+.comfy-create-settings.sw-card-collapsed .sw-card-tools,
+.comfy-create-settings.sw-card-collapsed > .comfy-create-submit {
+    display: none;
+}
+
+/* The bar below an element that changes its height */
+.comfy-create-resizer {
+    display: grid;
+    place-items: center;
+    height: var(--sw-space-3);
+    border-radius: var(--sw-radius-sm);
+    cursor: row-resize;
+    touch-action: none;
+}
+
+.comfy-create-resizer::before {
+    content: "";
+    width: 2.5rem;
+    height: 3px;
+    border-radius: var(--sw-radius-pill);
+    background: var(--sw-border-strong);
+    transition: background-color var(--sw-dur-1) var(--sw-ease);
+}
+
+.comfy-create-resizer:focus-visible {
+    outline: 2px solid var(--sw-focus);
+    outline-offset: -2px;
+}
+
+.comfy-create-resizer.sw-dragging::before {
+    background: var(--sw-accent2);
+}
+
+@media (hover: hover) {
+    .comfy-create-resizer:hover::before {
+        background: var(--sw-accent2);
+    }
+}
+
+@media (pointer: coarse) {
+    .comfy-create-resizer {
+        height: 1.5rem;
+    }
+}
+
+/* (the bar between the result and the history does it) */
+.is-wide .comfy-create-result .comfy-create-resizer {
+    display: none;
+}
+
+/* The workflow button: icon, name and task */
+.sw-button.comfy-create-workflow {
+    display: flex;
+    align-items: center;
+    gap: var(--sw-space-3);
+    width: 100%;
+    height: auto;
+    padding: var(--sw-space-3);
+    text-align: start;
+}
+
+.comfy-create-wftext {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+}
+
+.comfy-create-wftitle,
+.comfy-create-wfsub {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.comfy-create-wftitle {
+    font-weight: var(--sw-weight-medium);
+}
+
+.comfy-create-wfsub {
+    color: var(--sw-text-2);
+    font-size: var(--sw-text-sm);
+    font-weight: var(--sw-sans-weight);
+}
+
+.comfy-create-typeicon {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    border-radius: var(--sw-radius);
+    background: var(--sw-accent1-soft);
+    color: var(--sw-text-accent);
+}
+
+.comfy-create-notes {
+    margin: var(--sw-space-2) 0 0;
+    color: var(--sw-text-2);
+    font-size: var(--sw-text-sm);
+}
+
+/* The form: one field per line over the full width */
+.comfy-create-formhost {
+    margin-top: var(--sw-space-4);
+}
+
+.comfy-create-fields {
+    display: grid;
+    gap: var(--sw-space-4);
+}
+
+.comfy-create-fields[hidden] {
+    display: none;
+}
+
+.comfy-create-fields .sw-field,
+.comfy-create-fields .sw-text,
+.comfy-create-fields .sw-number-field,
+.comfy-create-fields .sw-select {
+    width: 100%;
+    max-width: none;
+}
+
+.comfy-create-fields .sw-number {
+    text-align: start;
+}
+
+.comfy-create-fields textarea {
+    resize: vertical;
+}
+
+/* The line that is reserved for the error of the prompt is part of the space between the fields */
+.comfy-create-fields .sw-text-error-slot {
+    margin-bottom: calc(-1 * var(--sw-space-3));
+}
+
+.comfy-create-labelrow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sw-space-2);
+}
+
+/* The menu of example texts: readable lines */
+.comfy-create-examples {
+    max-width: min(26rem, calc(100vw - 2rem));
+}
+
+.comfy-create-size {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: end;
+    gap: var(--sw-space-2);
+    margin-top: var(--sw-space-3);
+}
+
+.sw-button.comfy-create-more {
+    margin: var(--sw-space-4) 0 var(--sw-space-2) calc(-1 * var(--sw-space-2));
+}
+
+.comfy-create-changed {
+    color: var(--sw-text-accent);
+    font-size: var(--sw-text-sm);
+}
+
+/* A reference file */
+.sw-button.comfy-create-drop {
+    display: block;
+    width: 100%;
+    height: auto;
+    padding: 0;
+    overflow: hidden;
+    border: 1px dashed var(--sw-border-strong);
+    background: var(--sw-surface-sunken);
+}
+
+.comfy-create-file.is-over .comfy-create-drop {
+    border-color: var(--sw-accent1);
+    background: var(--sw-accent1-soft);
+}
+
+.comfy-create-file.sw-invalid .comfy-create-drop {
+    border-color: var(--sw-danger);
+}
+
+.comfy-create-preview {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--sw-space-2);
+    box-sizing: border-box;
+    height: var(--comfy-create-image-height, 10rem);
+    padding: var(--sw-space-2);
+    color: var(--sw-text-2);
+    font-weight: var(--sw-sans-weight);
+    white-space: normal;
+}
+
+.comfy-create-preview img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+}
+
+/* What is behind a chosen image: the page, or the background of the menu */
+.comfy-create-file.has-file .comfy-create-drop {
+    background: transparent;
+}
+
+@media (hover: hover) {
+    .comfy-create-file.has-file .comfy-create-drop:hover {
+        border-color: var(--sw-accent1);
+        background: transparent;
+    }
+}
+
+[data-background="black"] .has-file .comfy-create-preview {
+    background: #000; /* SwWeb:allow-design (the real colours behind a transparent picture, the same in every theme) */
+}
+
+[data-background="white"] .has-file .comfy-create-preview {
+    background: #fff; /* SwWeb:allow-design (the real colours behind a transparent picture, the same in every theme) */
+}
+
+[data-background="gray"] .has-file .comfy-create-preview {
+    background: #808080; /* SwWeb:allow-design (the real colours behind a transparent picture, the same in every theme) */
+}
+
+[data-background="light"] .has-file .comfy-create-preview {
+    background: repeating-conic-gradient(#c8c8c8 0 25%, #fff 0 50%) 0 0 / 16px 16px; /* SwWeb:allow-design (the checkerboard that shows transparency, the same in every theme) */
+}
+
+[data-background="dark"] .has-file .comfy-create-preview {
+    background: repeating-conic-gradient(#2a2a2a 0 25%, #484848 0 50%) 0 0 / 16px 16px; /* SwWeb:allow-design (the checkerboard that shows transparency, the same in every theme) */
+}
+
+.comfy-create-filerow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sw-space-2);
+}
+
+.comfy-create-filerow[hidden] {
+    display: none;
+}
+
+.comfy-create-filetools {
+    display: flex;
+    flex: none;
+}
+
+.comfy-create-fileinfo {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--sw-text-2);
+    font-size: var(--sw-text-sm);
+}
+
+/* Create stays in view while the form scrolls */
+.comfy-create-submit {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    padding: var(--sw-space-3) var(--sw-space-4) max(var(--sw-space-3), env(safe-area-inset-bottom));
+    border-top: 1px solid var(--sw-border);
+    border-radius: 0 0 var(--sw-radius) var(--sw-radius);
+    background: var(--sw-surface);
+}
+
+/* The result */
+.comfy-create-view {
+    position: relative;
+    height: var(--comfy-create-view-height, 55vh);
+    background: var(--sw-surface-sunken);
+}
+
+.is-wide .comfy-create-view {
+    flex: 1;
+    min-height: 0;
+    height: auto;
+}
+
+.comfy-create-viewbody {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+    overflow: auto;
+}
+
+.comfy-create-viewbody > iframe {
+    width: 100%;
+    height: 100%;
+    border: 0;
+}
+
+.comfy-create-view:fullscreen {
+    height: 100%;
+    background: var(--sw-bg);
+}
+
+.sw-button.comfy-create-exit {
+    display: none;
+}
+
+.comfy-create-view:fullscreen .comfy-create-exit {
+    position: absolute;
+    top: var(--sw-space-3);
+    right: var(--sw-space-3);
+    display: inline-flex;
+}
+
+.comfy-create-noviewer,
+.comfy-create-working {
+    display: grid;
+    justify-items: center;
+    gap: var(--sw-space-3);
+    padding: var(--sw-space-4);
+    text-align: center;
+    overflow-wrap: anywhere;
+}
+
+.comfy-create-noviewer img {
+    width: 7rem;
+    height: 7rem;
+}
+
+.comfy-create-workingtitle {
+    font-weight: var(--sw-weight-medium);
+}
+
+.comfy-create-elapsed {
+    min-height: 1.5em;
+    color: var(--sw-text-2);
+    font-variant-numeric: tabular-nums;
+}
+
+/* The rows of the history and of the workflow dialog */
+.comfy-create-thumb {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 3rem;
+    height: 3rem;
+    overflow: hidden;
+    border-radius: var(--sw-radius-sm);
+    background: var(--sw-surface-sunken);
+    color: var(--sw-text-2);
+}
+
+.comfy-create-thumb.is-error {
+    color: var(--sw-danger);
+}
+
+.comfy-create-thumb img {
+    width: 2rem;
+    height: 2rem;
+}
+
+.comfy-create-thumb img.is-image {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.comfy-create-rowmeta {
+    display: grid;
+    flex: none;
+    justify-items: end;
+    margin-inline-start: auto;
+    color: var(--sw-text-2);
+    font-size: var(--sw-text-sm);
+    font-variant-numeric: tabular-nums;
+}
+
+/* The workflow dialog */
+.comfy-create-pickdialog {
+    width: min(46rem, calc(100vw - 2rem));
+}
+
+.comfy-create-pickbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: var(--sw-space-2);
+    margin-bottom: var(--sw-space-3);
+}
+
+.comfy-create-sorting {
+    display: flex;
+    gap: var(--sw-space-1);
+}
+
+.comfy-create-workflows .sw-badge {
+    margin-inline-start: var(--sw-space-2);
+}
+
+@media (max-width: 599px) {
+    .comfy-create-pickdialog {
+        width: 100%;
+    }
+
+    .comfy-create-pickbar {
+        grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .comfy-create-pickbar > :first-child {
+        grid-column: 1 / -1;
+    }
+
+    /* The caps are in the way of the names */
+    .comfy-create-workflows .comfy-create-rowmeta > :last-child {
+        display: none;
+    }
+}

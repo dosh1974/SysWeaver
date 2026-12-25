@@ -462,7 +462,7 @@
     "Features": "text,audio-out,deprecated",
     "InputTokenLimit": 8192,
     "OutputTokenLimit": 16384,
-    "Released": "2025-05-01",
+    "Released": "2025-05-20",
     "Costs": {
       "Input": 0.5,
       "Output": 10,
@@ -479,7 +479,8 @@
     "Costs": {
       "Input": 1.5,
       "Output": 7.5,
-      "CachedInput": 0.15
+      "CachedInput": 0.15,
+      "AudioInput": 1.5
     }
   },
   "gemini-2.5-pro-preview-tts": {
@@ -488,7 +489,7 @@
     "Features": "text,audio-out,batch,deprecated",
     "InputTokenLimit": 8192,
     "OutputTokenLimit": 16384,
-    "Released": "2025-05-01",
+    "Released": "2025-05-20",
     "Costs": {
       "Input": 1,
       "Output": 20,

@@ -53,6 +53,7 @@ namespace SysWeaver.AI
             if (!ep.EndsWith('/'))
                 ep += '/';
             EndPoint = new Uri(ep, UriKind.Absolute);
+            OneHeavyJob = p.OneHeavyJob && EndPoint.IsLoopback;
             var apiKey = p.GetApiKey(false);
             if (!String.IsNullOrEmpty(apiKey))
                 Auth = MakeAuth(p.AuthScheme, apiKey);
@@ -110,6 +111,14 @@ namespace SysWeaver.AI
         /// </summary>
         public readonly int DefaultImageHeight;
 
+        /// <summary>
+        /// Workflows wait for the other heavy jobs of this machine
+        /// </summary>
+        readonly bool OneHeavyJob;
+        /// <summary>
+        /// Among the workflows of this service those with the loaded models go first
+        /// </summary>
+        readonly ComfyUiTurns Turns = new();
         readonly bool AnnotateSubgraphInputs;
         readonly bool FetchUiWorkflows;
 
@@ -221,6 +230,8 @@ namespace SysWeaver.AI
             using var req = new HttpRequestMessage(HttpMethod.Post, GetWorkflowUri(wf.Name));
             req.Content = new ReadOnlyMemoryContent(buf.WrittenMemory);
             req.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+            using var turn = OneHeavyJob ? await Turns.Enter(wf.Models, cancel).ConfigureAwait(false) : null;
+            using var gate = OneHeavyJob ? await HeavyJobGate.Enter(null, cancel).ConfigureAwait(false) : null;
             using var doc = await Send(req, wf.Name, cancel).ConfigureAwait(false);
             if (!doc.RootElement.TryGetProperty("result", out var result) || (result.ValueKind != JsonValueKind.Object))
                 throw new Exception(String.Concat(MsgPrefix, "Workflow ", wf.Name.ToQuoted(), " returned no result!"));
@@ -251,6 +262,23 @@ namespace SysWeaver.AI
                 doc.Dispose();
                 throw;
             }
+        }
+
+        /// <summary>
+        /// Let ComfyUI drop the models it holds (tens of GB of RAM and VRAM): after a series of workflows, when something else needs the memory.
+        /// The next workflow loads its models again. It waits for its turn as a workflow does
+        /// </summary>
+        /// <param name="cancel">Cancellation token</param>
+        /// <returns>False if the server didn't do it</returns>
+        public async Task<bool> FreeMemory(CancellationToken cancel = default)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, new Uri(EndPoint, "free"));
+            req.Content = new StringContent("{\"unload_models\":true,\"free_memory\":true}", Encoding.UTF8, "application/json");
+            if (Auth != null)
+                req.Headers.Authorization = Auth;
+            using var gate = OneHeavyJob ? await HeavyJobGate.Enter(null, cancel).ConfigureAwait(false) : null;
+            using var resp = await Http.SendAsync(req, cancel).ConfigureAwait(false);
+            return resp.IsSuccessStatusCode;
         }
 
         Uri GetWorkflowUri(String name) => new Uri(EndPoint, "api/connect/workflows/" + Uri.EscapeDataString(name));

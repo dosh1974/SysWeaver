@@ -310,7 +310,7 @@ namespace SysWeaver.AI
 
         /// <summary>
         /// The model of the agent:
-        /// null for the agent's default model (the first model that its template lists, or the default model of the AI service),
+        /// null for the agent's default model (the first model that its template lists, else the model of the agent that creates it, or the default model of the AI service when a chat of a user does),
         /// "" (empty) for the same model and reasoning effort as the chat that creates the agent (if the agent can't use that model, its default model is used),
         /// else the id of a model (one of the template's models, if it lists any).
         /// </summary>
@@ -328,7 +328,7 @@ namespace SysWeaver.AI
 
         /// <summary>
         /// Optional id of a prompt enhancer of the template (its Enhancers): the agent then makes only that kind of result, by its rules, and the queries say
-        /// what is special about each one. Null for none. It can't be changed: create an agent for each enhancer.
+        /// what is special about each one. Several small results of different kinds: their ids with commas between, for one agent that makes all of them. Null for none. It can't be changed.
         /// </summary>
         [AiOptional]
         public String Enhancer;

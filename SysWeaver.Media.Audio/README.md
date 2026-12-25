@@ -19,6 +19,7 @@ Supply the audio part of `MediaInfo` in [SysWeaver.Media](../SysWeaver.Media/REA
 
 ## Key features
 
+- `AudioDecoder.ReadMono`: the samples of an mp3, m4a, aac or wma file in memory as a mono mix (Windows)
 - Duration and a description such as "Stereo @ 44 100 Hz"
 - Optional icon (`baseName + "_Icon.png"`, 24-bit PNG) of exactly the requested size; 16:9 (1280 x 720) looks the best, any size and aspect works (small icons are rendered larger and scaled down, with bolder details)
 - Only the samples are used, never the tags or the file name (the same sound always gives the same picture)

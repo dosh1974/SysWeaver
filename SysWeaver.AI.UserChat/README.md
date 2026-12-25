@@ -30,7 +30,7 @@ flowchart LR
 ## Key components
 
 - [`UserAiChatService.cs`](UserAiChatService.cs) — the service
-- [`UserAiChatParams.cs`](UserAiChatParams.cs) — the parameters: `AiInstance`, `ChatName` (default "AiChat"), `Model`, `Reasoning`, `Temperature`, `AgentName`, `AgentImageUrl`, `SystemPrompt`, `Welcome` (`${User}` is replaced with the user name), `DefaultTools`, `ToolServices`, `ModelMenu` and `ReasoningMenu` (default true: the user can select the model and the reasoning level in the chat menu), `StatusLine` (default true: the text box shows the model, the reasoning level and the cost of the conversation), `MaxUserReferenceCost` (default 3: the highest reference cost in USD of the models that a user without the admin role can select, on top of the limits of the AI service, 0 for no extra limit)
+- [`UserAiChatParams.cs`](UserAiChatParams.cs) — the parameters: `AiInstance`, `ChatName` (default "AiChat"), `Model`, `Reasoning`, `Temperature`, `AgentName`, `AgentImageUrl`, `SystemPrompt`, `Welcome` (`${User}` is replaced with the user name), `DefaultTools`, `LookTool` (default true: the tool `LookAtImage(url, question)`, the chat's own model looks at a render or a generated image), `ToolServices`, `ModelMenu` and `ReasoningMenu` (default true: the user can select the model and the reasoning level in the chat menu), `StatusLine` (default true: the text box shows the model, the reasoning level and the cost of the conversation), `MaxUserReferenceCost` (default 3: the highest reference cost in USD of the models that a user without the admin role can select, on top of the limits of the AI service, 0 for no extra limit)
 
 ## Using it
 

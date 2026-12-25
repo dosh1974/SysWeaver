@@ -49,6 +49,7 @@ namespace SysWeaver.AI
             ExtraArgs = p.ExtraArgs ?? [];
             MaxConcurrent = Math.Max(1, p.MaxConcurrent);
             Slots = new SemaphoreSlim(MaxConcurrent, MaxConcurrent);
+            OneHeavyJob = p.OneHeavyJob;
             QueueTimeout = TimeSpan.FromSeconds(Math.Max(1, p.QueueTimeoutSeconds));
             OperationTimeout = TimeSpan.FromSeconds(Math.Max(5, p.OperationTimeoutSeconds));
             StartTimeout = TimeSpan.FromSeconds(Math.Max(5, p.StartTimeoutSeconds));
@@ -118,6 +119,11 @@ namespace SysWeaver.AI
 
         readonly String[] ExtraArgs;
         readonly SemaphoreSlim Slots;
+
+        /// <summary>
+        /// Operations wait for the other heavy jobs of this machine
+        /// </summary>
+        readonly bool OneHeavyJob;
         readonly TimeSpan QueueTimeout;
         readonly TimeSpan OperationTimeout;
         readonly TimeSpan StartTimeout;
@@ -506,6 +512,7 @@ namespace SysWeaver.AI
                     //  Operations on the same scene runs in order (one at a time), then the operation waits for a free slot
                     Interlocked.Increment(ref Queued);
                     bool haveSlot;
+                    IDisposable gate = null;
                     try
                     {
                         await sl.Sem.WaitAsync().ConfigureAwait(false);
@@ -519,7 +526,24 @@ namespace SysWeaver.AI
                     {
                         try
                         {
+                            var queued = Environment.TickCount64;
                             haveSlot = await Slots.WaitAsync(QueueTimeout).ConfigureAwait(false);
+                            if (haveSlot && OneHeavyJob)
+                            {
+                                //  Then for the other heavy jobs of the machine (with what is left of the time)
+                                try
+                                {
+                                    gate = await HeavyJobGate.Enter(TimeSpan.FromMilliseconds(Math.Max(0, QueueTimeout.TotalMilliseconds - (Environment.TickCount64 - queued)))).ConfigureAwait(false);
+                                }
+                                finally
+                                {
+                                    if (gate == null)
+                                    {
+                                        haveSlot = false;
+                                        Slots.Release();
+                                    }
+                                }
+                            }
                         }
                         finally
                         {
@@ -538,6 +562,7 @@ namespace SysWeaver.AI
                         finally
                         {
                             Interlocked.Decrement(ref Running);
+                            gate?.Dispose();
                             Slots.Release();
                         }
                     }

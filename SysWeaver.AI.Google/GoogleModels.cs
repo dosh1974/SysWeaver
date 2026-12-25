@@ -81,6 +81,10 @@ namespace SysWeaver.AI
             new Opt { Model = "gemma", System = false, PTools = null },
             //  Gemini 3 strongly recommends keeping the default temperature (1.0)
             //  Order matters (prefix match), more specific names must come first
+            new Opt { Model = "gemini-helium", Temp = false, Thinking = ThinkingTypes.Levels },
+            new Opt { Model = "gemini-4-live", Temp = false },
+            new Opt { Model = "gemini-4", Temp = false, Thinking = ThinkingTypes.LowMediumHighLevels },
+            new Opt { Model = "gemini-3.7-flash", Temp = false, Thinking = ThinkingTypes.LowMediumHighLevels },
             new Opt { Model = "gemini-3.8-flash-lite-tts", Temp = false },
             new Opt { Model = "gemini-3.8-flash-tts", Temp = false },
             new Opt { Model = "gemini-3.8-flash", Temp = false, Thinking = ThinkingTypes.LowMediumHighLevels },
@@ -326,122 +330,113 @@ namespace SysWeaver.AI
             Func<String, Task> onText, Func<Task> afterTools, StringBuilder text, CancellationToken cancel,
             Func<List<Content>, bool, List<Content>> map = null)
         {
-            long totalIn = 0;
-            long totalOut = 0;
-            try
+            for (bool first = true; ; first = false)
             {
-                for (bool first = true; ; first = false)
+                //  (a stopped run sends no more requests, also after its tool results are added)
+                cancel.ThrowIfCancellationRequested();
+                var config = await getConfig().ConfigureAwait(false);
+                //  (a chat's conversation as it is sent: ids inline, hidden messages replaced)
+                var sent = map == null ? history : map(history, first);
+                List<Content> input;
+                if (prefix == null)
+                    input = new List<Content>(sent);
+                else
                 {
-                    //  (a stopped run sends no more requests, also after its tool results are added)
-                    cancel.ThrowIfCancellationRequested();
-                    var config = await getConfig().ConfigureAwait(false);
-                    //  (a chat's conversation as it is sent: ids inline, hidden messages replaced)
-                    var sent = map == null ? history : map(history, first);
-                    List<Content> input;
-                    if (prefix == null)
-                        input = new List<Content>(sent);
+                    input = new List<Content>(sent.Count + 1) { prefix };
+                    input.AddRange(sent);
+                }
+                List<Part> parts = new List<Part>();
+                Candidate last = null;
+                GenerateContentResponseUsageMetadata usage = null;
+                String blocked = null;
+                void Process(GenerateContentResponse r)
+                {
+                    usage = r.UsageMetadata ?? usage;
+                    var br = r.PromptFeedback?.BlockReason;
+                    if (br != null)
+                        blocked = String.Concat(br.Value.ToString(), " ", r.PromptFeedback.BlockReasonMessage).Trim();
+                    var c = r.Candidates?.FirstOrDefault();
+                    if (c == null)
+                        return;
+                    last = c;
+                    var cp = c.Content?.Parts;
+                    if (cp == null)
+                        return;
+                    foreach (var p in cp)
+                        if (KeepPart(p))
+                            parts.Add(p);
+                }
+                using (var _ = await (chatLock?.Lock() ?? AsyncLock.NoLock).ConfigureAwait(false))
+                {
+                    if (onText == null)
+                    {
+                        using var _m = monitor?.Track(nameof(Models.GenerateContentAsync));
+                        Process(await client.Models.GenerateContentAsync(model, input, config, cancel).ConfigureAwait(false));
+                    }
                     else
                     {
-                        input = new List<Content>(sent.Count + 1) { prefix };
-                        input.AddRange(sent);
-                    }
-                    List<Part> parts = new List<Part>();
-                    Candidate last = null;
-                    GenerateContentResponseUsageMetadata usage = null;
-                    String blocked = null;
-                    void Process(GenerateContentResponse r)
-                    {
-                        usage = r.UsageMetadata ?? usage;
-                        var br = r.PromptFeedback?.BlockReason;
-                        if (br != null)
-                            blocked = String.Concat(br.Value.ToString(), " ", r.PromptFeedback.BlockReasonMessage).Trim();
-                        var c = r.Candidates?.FirstOrDefault();
-                        if (c == null)
-                            return;
-                        last = c;
-                        var cp = c.Content?.Parts;
-                        if (cp == null)
-                            return;
-                        foreach (var p in cp)
-                            if (KeepPart(p))
-                                parts.Add(p);
-                    }
-                    using (var _ = await (chatLock?.Lock() ?? AsyncLock.NoLock).ConfigureAwait(false))
-                    {
-                        if (onText == null)
+                        using var _m = monitor?.Track(nameof(Models.GenerateContentStreamAsync));
+                        await foreach (var r in client.Models.GenerateContentStreamAsync(model, input, config, cancel).ConfigureAwait(false))
                         {
-                            using var _m = monitor?.Track(nameof(Models.GenerateContentAsync));
-                            Process(await client.Models.GenerateContentAsync(model, input, config, cancel).ConfigureAwait(false));
-                        }
-                        else
-                        {
-                            using var _m = monitor?.Track(nameof(Models.GenerateContentStreamAsync));
-                            await foreach (var r in client.Models.GenerateContentStreamAsync(model, input, config, cancel).ConfigureAwait(false))
+                            var before = parts.Count;
+                            Process(r);
+                            bool changed = false;
+                            for (int i = before; i < parts.Count; ++i)
                             {
-                                var before = parts.Count;
-                                Process(r);
-                                bool changed = false;
-                                for (int i = before; i < parts.Count; ++i)
-                                {
-                                    var p = parts[i];
-                                    if ((p.Thought ?? false) || String.IsNullOrEmpty(p.Text))
-                                        continue;
-                                    text.Append(p.Text);
-                                    changed = true;
-                                }
-                                if (changed)
-                                    await onText(text.ToString()).ConfigureAwait(false);
-                            }
-                        }
-                    }
-                    if (usage != null)
-                    {
-                        long i = (usage.PromptTokenCount ?? 0) + (usage.ToolUsePromptTokenCount ?? 0);
-                        long o = (usage.CandidatesTokenCount ?? 0) + (usage.ThoughtsTokenCount ?? 0);
-                        AiUsageScope.AddCached(usage.CachedContentTokenCount ?? 0);
-                        totalIn += i;
-                        totalOut += o;
-                        if (debug != null)
-                        {
-                            debug.InputTokenCount += i;
-                            debug.OutputTokenCount += o;
-                        }
-                    }
-                    if (blocked != null)
-                        throw new Exception("Model refused to complete: " + blocked);
-                    if (onText == null)
-                        foreach (var p in parts)
-                            if ((!(p.Thought ?? false)) && (!String.IsNullOrEmpty(p.Text)))
+                                var p = parts[i];
+                                if ((p.Thought ?? false) || String.IsNullOrEmpty(p.Text))
+                                    continue;
                                 text.Append(p.Text);
-                    if (parts.Count > 0)
-                        history.Add(new Content { Role = RoleModel, Parts = parts });
-                    var calls = parts.Where(x => x.FunctionCall != null).Select(x => x.FunctionCall).ToList();
-                    if (calls.Count <= 0)
-                        return GetFinishError(last);
-                    var res = await exec(calls.Select(x => new AiFunctionCall(x.Name, BinaryData.FromString(JsonSerializer.Serialize(x.Args ?? new Dictionary<String, Object>())))).ToList()).ConfigureAwait(false);
-                    var responses = new List<Part>(calls.Count);
-                    for (int i = 0; i < calls.Count; ++i)
-                    {
-                        var c = calls[i];
-                        responses.Add(new Part
-                        {
-                            FunctionResponse = new FunctionResponse
-                            {
-                                Id = c.Id,
-                                Name = c.Name,
-                                Response = new Dictionary<String, Object> { { "output", res[i] } },
+                                changed = true;
                             }
-                        });
+                            if (changed)
+                                await onText(text.ToString()).ConfigureAwait(false);
+                        }
                     }
-                    history.Add(new Content { Role = RoleUser, Parts = responses });
-                    if (afterTools != null)
-                        await afterTools().ConfigureAwait(false);
                 }
-            }
-            finally
-            {
-                if (onUsage != null)
-                    await onUsage(model, totalIn, totalOut).ConfigureAwait(false);
+                if (usage != null)
+                {
+                    long i = (usage.PromptTokenCount ?? 0) + (usage.ToolUsePromptTokenCount ?? 0);
+                    long o = (usage.CandidatesTokenCount ?? 0) + (usage.ThoughtsTokenCount ?? 0);
+                    AiUsageScope.AddCached(usage.CachedContentTokenCount ?? 0);
+                    //  (after every request: a long run of tool calls shows its cost while it works)
+                    if (onUsage != null)
+                        await onUsage(model, i, o).ConfigureAwait(false);
+                    if (debug != null)
+                    {
+                        debug.InputTokenCount += i;
+                        debug.OutputTokenCount += o;
+                    }
+                }
+                if (blocked != null)
+                    throw new Exception("Model refused to complete: " + blocked);
+                if (onText == null)
+                    foreach (var p in parts)
+                        if ((!(p.Thought ?? false)) && (!String.IsNullOrEmpty(p.Text)))
+                            text.Append(p.Text);
+                if (parts.Count > 0)
+                    history.Add(new Content { Role = RoleModel, Parts = parts });
+                var calls = parts.Where(x => x.FunctionCall != null).Select(x => x.FunctionCall).ToList();
+                if (calls.Count <= 0)
+                    return GetFinishError(last);
+                var res = await exec(calls.Select(x => new AiFunctionCall(x.Name, BinaryData.FromString(JsonSerializer.Serialize(x.Args ?? new Dictionary<String, Object>())))).ToList()).ConfigureAwait(false);
+                var responses = new List<Part>(calls.Count);
+                for (int i = 0; i < calls.Count; ++i)
+                {
+                    var c = calls[i];
+                    responses.Add(new Part
+                    {
+                        FunctionResponse = new FunctionResponse
+                        {
+                            Id = c.Id,
+                            Name = c.Name,
+                            Response = new Dictionary<String, Object> { { "output", res[i] } },
+                        }
+                    });
+                }
+                history.Add(new Content { Role = RoleUser, Parts = responses });
+                if (afterTools != null)
+                    await afterTools().ConfigureAwait(false);
             }
         }
 

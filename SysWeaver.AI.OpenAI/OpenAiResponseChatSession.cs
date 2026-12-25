@@ -391,8 +391,6 @@ namespace SysWeaver.AI
         /// <param name="cancel">Stops the run: the request to the model is aborted (an <see cref="OperationCanceledException"/> is thrown)</param>
         async Task<String> InternalComplete(IEnumerable<ResponseItem> input, List<ResponseItem> messages, HttpServerRequest request, AiDebugMessage debug, Func<String, long, long, Task> onUsage, bool useLock, CancellationToken cancel)
         {
-            long totalIn = 0;
-            long totalOut = 0;
             var model = Model;
             var session = request?.Session;
             for (bool first = true; ; first = false)
@@ -414,8 +412,9 @@ namespace SysWeaver.AI
                 if (usage != null)
                 {
                     AiUsageScope.AddCached(usage.InputTokenDetails?.CachedTokenCount ?? 0);
-                    totalIn += usage.InputTokenCount;
-                    totalOut += usage.OutputTokenCount;
+                    //  (after every request: a long run of tool calls shows its cost while it works)
+                    if (onUsage != null)
+                        await onUsage(model, usage.InputTokenCount, usage.OutputTokenCount).ConfigureAwait(false);
                     if (debug != null)
                     {
                         debug.InputTokenCount += usage.InputTokenCount;
@@ -426,15 +425,11 @@ namespace SysWeaver.AI
                 var e = GetRefusal(output);
                 if (!String.IsNullOrEmpty(e))
                 {
-                    if (onUsage != null)
-                        await onUsage(model, totalIn, totalOut).ConfigureAwait(false);
                     throw new Exception("Model refused to complete: " + e);
                 }
                 var err = GetStatusError(v);
                 if (err != null)
                 {
-                    if (onUsage != null)
-                        await onUsage(model, totalIn, totalOut).ConfigureAwait(false);
                     return err;
                 }
                 messages.AddRange(output);
@@ -444,8 +439,6 @@ namespace SysWeaver.AI
                     await AiCalls(tcs, request, debug, null, messages, cancel).ConfigureAwait(false);
                     continue;
                 }
-                if (onUsage != null)
-                    await onUsage(model, totalIn, totalOut).ConfigureAwait(false);
                 return GetText(output);
             }
         }
@@ -511,8 +504,6 @@ namespace SysWeaver.AI
             if (GetApiTools().Length > 0)
                 SetToolContext(request, link, saveFile, saveData);
             int linkLen = link.Length;
-            long totalIn = 0;
-            long totalOut = 0;
             StringBuilder sb = new StringBuilder();
             var firstMessage = messages.Count;
             var session = request.Session;
@@ -573,8 +564,9 @@ namespace SysWeaver.AI
                     if (usage != null)
                     {
                         AiUsageScope.AddCached(usage.InputTokenDetails?.CachedTokenCount ?? 0);
-                        totalIn += usage.InputTokenCount;
-                        totalOut += usage.OutputTokenCount;
+                        //  (after every request: a long run of tool calls shows its cost while it works)
+                        if (onUsage != null)
+                            await onUsage(model, usage.InputTokenCount, usage.OutputTokenCount).ConfigureAwait(false);
                         if (debug != null)
                         {
                             debug.InputTokenCount += usage.InputTokenCount;
@@ -584,14 +576,10 @@ namespace SysWeaver.AI
                 }
                 if (e.Length > 0)
                 {
-                    if (onUsage != null)
-                        await onUsage(model, totalIn, totalOut).ConfigureAwait(false);
                     throw new Exception("Model refused to complete: " + e.ToString());
                 }
                 if (failed != null)
                 {
-                    if (onUsage != null)
-                        await onUsage(model, totalIn, totalOut).ConfigureAwait(false);
                     throw new Exception(failed);
                 }
                 IList<ResponseItem> output = final?.OutputItems;
@@ -634,8 +622,6 @@ namespace SysWeaver.AI
                 if (output < ml)
                     messages.RemoveRange(output, ml - output);
             }
-            if (onUsage != null)
-                await onUsage(model, totalIn, totalOut).ConfigureAwait(false);
             if (statusError != null)
                 return statusError;
             if ((sb.Length > 0) || (link.Length > 0))

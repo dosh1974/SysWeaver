@@ -88,7 +88,7 @@ namespace SysWeaver.AI
             "- The query is all you know (you don't see the conversation of the AI that queries you). Do what it asks, no more. When something is " +
             "missing and your tools can't find it, make a reasonable choice and say what you assumed; answer with a question only when the task " +
             "can't be done without the answer.\n" +
-            "- Files go by url both ways: read the files of the query with your tools; build text files as documents (`CreateDocument` once, then " +
+            "- Files go by url both ways: read the text files of the query with `GetDocument`; for a picture, a sound or another file use the tool that takes its url, and when you have none say that you couldn't open it (never guess what it holds); build text files as documents (`CreateDocument` once, then " +
             "small `UpdateDocument` edits, never a rewrite) and answer their urls; never put file contents, base64 or data urls in an answer.\n" +
             "- A large task with independent parts: when you have the agent tools, create agents for the parts (`ListAgentTemplates`, " +
             "`CreateAgent`: an agent made for the work when one is listed, else a \"generic\" one like you), query them at the same time (one alone: with `Wait`), give each " +

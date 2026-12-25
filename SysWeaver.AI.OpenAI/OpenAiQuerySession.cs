@@ -118,8 +118,6 @@ namespace SysWeaver.AI
                     um.Content.Add(OpenAiModels.ToChatPart(x.Item1));
             messages.Add(um);
             var options = CreateOptions();
-            long totalIn = 0;
-            long totalOut = 0;
             var model = Model;
             for (; ; )
             {
@@ -134,13 +132,12 @@ namespace SysWeaver.AI
                 if (usage != null)
                 {
                     AiUsageScope.AddCached(usage.InputTokenDetails?.CachedTokenCount ?? 0);
-                    totalIn += usage.InputTokenCount;
-                    totalOut += usage.OutputTokenCount;
+                    //  (after every request: a long run of tool calls shows its cost while it works)
+                    if (onUsage != null)
+                        await onUsage(model, usage.InputTokenCount, usage.OutputTokenCount).ConfigureAwait(false);
                 }
                 if (!String.IsNullOrEmpty(e))
                 {
-                    if (onUsage != null)
-                        await onUsage(model, totalIn, totalOut).ConfigureAwait(false);
                     throw new Exception("Model refused to complete: " + e);
                 }
                 var fr = v.FinishReason;
@@ -162,8 +159,6 @@ namespace SysWeaver.AI
 
                             }
                         }
-                        if (onUsage != null)
-                            await onUsage(model, totalIn, totalOut).ConfigureAwait(false);
                         return sb.ToString();
                     case ChatFinishReason.ToolCalls:
                         messages.Add(new AssistantChatMessage(r));
@@ -172,22 +167,14 @@ namespace SysWeaver.AI
                             await AiCalls(tcs, null, debug, null, messages, cancel).ConfigureAwait(false);
                         break;
                     case ChatFinishReason.Length:
-                        if (onUsage != null)
-                            await onUsage(model, totalIn, totalOut).ConfigureAwait(false);
                         return AiStopTexts.MaxTokens;
 
                     case ChatFinishReason.ContentFilter:
-                        if (onUsage != null)
-                            await onUsage(model, totalIn, totalOut).ConfigureAwait(false);
                         return "Error: Omitted content due to a content filter flag.";
 
                     case ChatFinishReason.FunctionCall:
-                        if (onUsage != null)
-                            await onUsage(model, totalIn, totalOut).ConfigureAwait(false);
                         return "Error: Deprecated in favor of tool calls.";
                     default:
-                        if (onUsage != null)
-                            await onUsage(model, totalIn, totalOut).ConfigureAwait(false);
                         return "Error: " + fr;
 
                 }
