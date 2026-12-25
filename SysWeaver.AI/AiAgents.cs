@@ -477,6 +477,47 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
+        /// What the agent does now, for the one that waits for it: the tool that runs, in it or in one of its agents. Null when no tool runs
+        /// </summary>
+        public String Doing
+        {
+            get
+            {
+                if (!IsRunning)
+                    return null;
+                //  (an agent that waits for its own agent: what that one does)
+                foreach (var a in Session.Agents.All)
+                {
+                    var d = a.Doing;
+                    if (d != null)
+                        return "its agent " + a.Id + ": " + d;
+                }
+                if (!Session.TryGetRunningTool(out var name, out var time))
+                    return null;
+                return name + " has been running for " + (time.TotalMinutes >= 2 ? (int)time.TotalMinutes + " minutes" : (int)time.TotalSeconds + " seconds");
+            }
+        }
+
+        bool StopAsked;
+
+        /// <summary>
+        /// Why the agent shouldn't be stopped now: a tool of it runs. Only the first time that it is asked for each query, the next stop is meant
+        /// </summary>
+        /// <returns>What to tell the one that wants to stop it, null to stop it</returns>
+        public String KeepRunning()
+        {
+            var doing = Doing;
+            lock (Lock)
+            {
+                if ((doing == null) || StopAsked)
+                    return null;
+                StopAsked = true;
+            }
+            return "Not stopped, the agent " + Id.ToQuoted() + " is at work: " + doing + ". It isn't stuck: long jobs (painting, cutting, rendering) take many minutes, and wait for their turn when others use the same machine, an hour in a busy time. "
+                + "What it has done would be lost, and another agent would wait just as long. Wait on with GetAgentResponse, or do something else meanwhile. Stop it again only if its work isn't wanted any more";
+        }
+
+        /// <summary>
         /// True while a query runs
         /// </summary>
         public bool IsRunning
@@ -572,6 +613,7 @@ namespace SysWeaver.AI
                 Session.NextTurnDebug = debug;
                 AiCallInstance.RecordAgentQuery(new AiDebugAgentQuery(Agent?.GetType().Name ?? Template.Id, Id, debug));
                 ++Queries;
+                StopAsked = false;
                 var run = new AiAgentRun
                 {
                     AgentId = Id,
@@ -622,6 +664,7 @@ namespace SysWeaver.AI
                 AgentOptions = Options.AgentOptions,
                 Enhancer = s.Enhancer?.Id,
                 State = state,
+                Doing = Doing,
                 Created = Created,
                 Queries = queries,
                 InputTokens = input,

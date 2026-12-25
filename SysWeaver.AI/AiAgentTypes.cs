@@ -412,6 +412,11 @@ namespace SysWeaver.AI
         public AiAgentStates State;
 
         /// <summary>
+        /// The tool that runs now and for how long (in the agent or in one of its agents), null if none. A tool that runs long isn't stuck: it may wait for its turn
+        /// </summary>
+        public String Doing;
+
+        /// <summary>
         /// When the agent was created (UTC)
         /// </summary>
         public DateTime Created;

@@ -580,19 +580,19 @@ namespace SysWeaver.AI
                 if (cancel.IsCancellationRequested)
                     return new AiAgentResponse { Response = "Stopped" };
             }
-            var busy = found.Where(x => x.IsRunning).Select(x => x.Id.ToQuoted()).ToArray();
+            var busy = found.Where(x => x.IsRunning).Select(x => x.Doing is { } d ? x.Id.ToQuoted() + " (" + d + ")" : x.Id.ToQuoted()).ToArray();
             if (busy.Length <= 0)
                 return new AiAgentResponse { Response = "No response" };
             return new AiAgentResponse
             {
                 Response = userInput.IsCompleted
                     ? "No response yet, still working: " + String.Join(", ", busy) + " (stopped waiting: the user sent a message, read it first, then get the response)"
-                    : "No response yet, still working: " + String.Join(", ", busy) + " (wait longer or get the response later)",
+                    : "No response yet, still working: " + String.Join(", ", busy) + " (at work, not stuck: long jobs wait for their turn. Get the response later, don't stop it)",
             };
         }
 
         /// <summary>
-        /// Close an agent: a running query is stopped and its response is lost
+        /// Close an agent that isn't needed any more: a running query is stopped and its response is lost (not for one that only takes long)
         /// </summary>
         /// <param name="agentId">The id of the agent</param>
         /// <param name="request"></param>
@@ -600,7 +600,12 @@ namespace SysWeaver.AI
         [AiTool("🤖🛑")]
         [AiHideMcp]
         bool CloseAgent(String agentId, HttpServerRequest request)
-            => GetAgentChat(request).Agents.Close(agentId);
+        {
+            var list = GetAgentChat(request).Agents;
+            if (list.TryGet(agentId, out var a) && (a.KeepRunning() is { } keep))
+                throw new Exception(keep);
+            return list.Close(agentId);
+        }
 
         /// <summary>
         /// Get what an agent is (its template, provider, model and options), what it is doing and what it has used (tokens and their estimated cost)
@@ -620,6 +625,7 @@ namespace SysWeaver.AI
         /// <summary>
         /// Stop what an agent is doing: its running query is aborted (and the queries of the agents it created).
         /// The agent stays open; its response is what it had answered so far (get it with GetAgentResponse).
+        /// Only for work that isn't wanted any more: an agent that takes long is at work, or waits for its turn at a machine that others use too.
         /// </summary>
         /// <param name="agentId">The id of the agent</param>
         /// <param name="request"></param>
@@ -631,6 +637,8 @@ namespace SysWeaver.AI
             if (!GetAgentChat(request).Agents.TryGet(agentId, out var a))
                 throw new Exception("There is no agent " + agentId.ToQuoted());
             var running = a.IsRunning;
+            if (a.KeepRunning() is { } keep)
+                throw new Exception(keep);
             a.Stop();
             return running;
         }

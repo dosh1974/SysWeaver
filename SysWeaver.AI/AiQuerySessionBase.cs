@@ -515,6 +515,33 @@ namespace SysWeaver.AI
         static readonly IReadOnlySet<String> DocumentChangers = ReadOnlyData.Set<String>("CreateDocument", "OpenDocument", "CopyDocument", "UpdateDocument", "RevertDocument", "BeautifyDocument", "DeleteFiles");
 
         /// <summary>
+        /// The tools that run now: their names and when they started
+        /// </summary>
+        readonly ConcurrentDictionary<Task, ValueTuple<String, DateTime>> RunningTools = new();
+
+        void Track(String name, Task call)
+        {
+            RunningTools[call] = (name, DateTime.UtcNow);
+            call.ContinueWith(c => RunningTools.TryRemove(c, out _), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
+
+        /// <summary>
+        /// The tool that has run the longest of those that run now
+        /// </summary>
+        /// <param name="name">Its name</param>
+        /// <param name="time">How long it has run</param>
+        /// <returns>False if no tool runs (the model works, or nothing does)</returns>
+        public bool TryGetRunningTool(out String name, out TimeSpan time)
+        {
+            var now = DateTime.UtcNow;
+            (name, time) = (null, default);
+            foreach (var x in RunningTools)
+                if ((name == null) || (now - x.Value.Item2 > time))
+                    (name, time) = (x.Value.Item1, now - x.Value.Item2);
+            return name != null;
+        }
+
+        /// <summary>
         /// Execute a batch of function calls (in parallel, but the calls after a document tool start when it's done: a model can edit a document and
         /// use it in the same batch)
         /// </summary>
@@ -563,6 +590,7 @@ namespace SysWeaver.AI
                     infos.Add((tool.Icon, info));
                 }
                 tasks[i] = AiCall(tc.Name, tc.Arguments, request, change, info, OnProgress);
+                Track(tc.Name, tasks[i]);
                 if (DocumentChangers.Contains(tc.Name))
                     change = tasks[i];
             }
