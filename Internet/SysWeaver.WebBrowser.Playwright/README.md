@@ -24,7 +24,7 @@ flowchart LR
   Driver --> Engine["Chromium / Firefox / WebKit<br/>a context per window"]
 ```
 
-Implements `IBrowserService` (and `IBrowserWindowInput` for its windows) from [SysWeaver.WebBrowser](../../SysWeaver.WebBrowser/README.md); list it in the manifest before consumers such as [SysWeaver.MicroService.Thumbnail.Web](../../SysWeaver.MicroService.Thumbnail.Web/README.md). It is interchangeable with [SysWeaver.WebBrowser.Cef](../SysWeaver.WebBrowser.Cef/README.md) and [SysWeaver.WebBrowser.WebView2](../SysWeaver.WebBrowser.WebView2/README.md).
+Implements `IBrowserService` (and `IBrowserWindowInput` and `IBrowserWindowAutomation` for its windows) from [SysWeaver.WebBrowser](../../SysWeaver.WebBrowser/README.md); list it in the manifest before consumers such as [SysWeaver.MicroService.Thumbnail.Web](../../SysWeaver.MicroService.Thumbnail.Web/README.md). It is interchangeable with [SysWeaver.WebBrowser.Cef](../SysWeaver.WebBrowser.Cef/README.md) and [SysWeaver.WebBrowser.WebView2](../SysWeaver.WebBrowser.WebView2/README.md).
 
 ## Key features
 
@@ -38,6 +38,7 @@ Implements `IBrowserService` (and `IBrowserWindowInput` for its windows) from [S
 - Windows: load and wait (`LoadTimeoutMs`, a page that times out can still be used), wait for network idle (`IdleTimeoutMs`, `WaitNetworkIdle` tracks the requests of all frames and ignores long lived ones), run JavaScript, expose .NET objects to JavaScript, PNG (transparent background) or JPEG capture (`CaptureTimeoutMs`)
 - An html to png / jpeg converter, html validator and html beautifier of the service manager (`BrowserService`, see [SysWeaver.WebBrowser](../../SysWeaver.WebBrowser/README.md)); `MaxHtmlWindows` (2) html documents at the same time
 - Input (`IBrowserWindowInput`): viewport size, mouse move, click, typing and key presses
+- Automation (`IBrowserWindowAutomation`): title, current url, back / forward / reload, all mouse buttons, the wheel, key down / up, inserting text, full page png / jpeg, file inputs, `Fetch` (the context's cookies, `APIRequest`); popups become windows of their own (in the opener's context: closed with it), downloads are saved by the handler (`SaveAs`) or cancelled, dialogs are answered by the handler or dismissed, and `Closed` tells when a page closed itself. A window with a context of its own waits for the requests of the whole context (`WaitNetworkIdle`), so an action that opens a popup isn't idle before the popup has loaded
 - Statistics (`IHaveStats`): starts, opened / open windows, recoveries, recycles, failed and slow closes (`SlowCloseMs`)
 
 ## Key components

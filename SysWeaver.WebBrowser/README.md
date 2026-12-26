@@ -35,6 +35,7 @@ The engine is chosen by which implementation is listed in the manifest. The impl
 - Per window: resize (with scale), load a URL and wait for it, wait for the network to become idle (`WaitNetworkIdle`, a default implementation that just waits is provided), run JavaScript, expose .NET objects to JavaScript, capture PNG or JPEG
 - `EvaluateInPage(url, width, height, expression, timeout)`: open a page of a url (limited like the html documents) and evaluate a javascript expression in it that answers a value or a promise of one, ex: a page's own export of an image as a data url (the chart page: `ChartJsService.Render`); works with every browser (the promise is polled)
 - Optional real input (`IBrowserWindowInput`: mouse move, click, typing, key presses), so a person can operate a window that runs on a server through a remote view (implemented by the Playwright browser)
+- Optional automation (`IBrowserWindowAutomation`, implemented by the Playwright browser): the title and current url, back / forward / reload, every mouse button, double clicks and modifier keys, the wheel, key down / up, inserting text, full page captures, file inputs, a request with the window's cookies (`Fetch`), and the events of a page: a window it opens (`Popup`, the new window is the handler's, else closed), a download (`Download`: the handler saves it with `SaveAs`, else it's cancelled), a dialog (`Dialog`: alert, confirm, prompt, beforeunload, dismissed when not handled) and the page closing (`Closed`). Used by the AI web browser tools ([SysWeaver.AI.Web](../SysWeaver.AI.Web/README.md))
 
 ## Key components
 
@@ -42,6 +43,7 @@ The engine is chosen by which implementation is listed in the manifest. The impl
 - [`BrowserService`](BrowserService.cs) — the base of every implementation: html rendering, validation and beautifying with the windows it opens; [`HtmlRenderOptions`](HtmlRenderOptions.cs) — the options of rendering
 - [`IBrowserWindow`](IBrowserWindow.cs) — an open browser window
 - [`IBrowserWindowInput`](IBrowserWindowInput.cs) — optional input events for a window
+- [`IBrowserWindowAutomation`](IBrowserWindowAutomation.cs) — optional automation of a window: history, the full mouse and keyboard, file inputs, fetching with its cookies, popups, downloads and dialogs
 - [`BrowserJsResponse`](BrowserJsResponse.cs) — result of running JavaScript
 
 ## Limitations and considerations
@@ -55,4 +57,4 @@ The engine is chosen by which implementation is listed in the manifest. The impl
 
 - **Project:** [`SysWeaver.WebBrowser.csproj`](SysWeaver.WebBrowser.csproj)
 - **Builds on:** [SysWeaver.Common](../SysWeaver.Common/README.md) (the format converter, validator and beautifier contracts)
-- **Used by:** [SysWeaver.MicroService.Thumbnail.Web](../SysWeaver.MicroService.Thumbnail.Web/README.md), [SysWeaver.WebBrowser.Cef](../Internet/SysWeaver.WebBrowser.Cef/README.md), [SysWeaver.WebBrowser.WebView2](../Internet/SysWeaver.WebBrowser.WebView2/README.md), [SysWeaver.WebBrowser.Playwright](../Internet/SysWeaver.WebBrowser.Playwright/README.md)
+- **Used by:** [SysWeaver.MicroService.Thumbnail.Web](../SysWeaver.MicroService.Thumbnail.Web/README.md), [SysWeaver.AI.Web](../SysWeaver.AI.Web/README.md), [SysWeaver.WebBrowser.Cef](../Internet/SysWeaver.WebBrowser.Cef/README.md), [SysWeaver.WebBrowser.WebView2](../Internet/SysWeaver.WebBrowser.WebView2/README.md), [SysWeaver.WebBrowser.Playwright](../Internet/SysWeaver.WebBrowser.Playwright/README.md)

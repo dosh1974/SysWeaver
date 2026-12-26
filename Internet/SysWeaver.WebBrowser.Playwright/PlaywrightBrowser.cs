@@ -702,8 +702,330 @@ namespace SysWeaver.WebBrowser
         }
     }
 
-    sealed class PlaywrightBrowserWindow : IBrowserWindow, IBrowserWindowInput
+    sealed class PlaywrightBrowserWindow : IBrowserWindow, IBrowserWindowAutomation
     {
+        #region Automation
+
+        public String CurrentUrl => Page.Url;
+
+        public Task<String> GetTitle() => Page.TitleAsync();
+
+        public async Task<bool> GoBack()
+        {
+            var before = Page.Url;
+            try
+            {
+                //  (no response for a navigation within the page, ex: a #hash: then the url tells)
+                return ((await Page.GoBackAsync(new PageGoBackOptions { WaitUntil = WaitUntilState.Load, Timeout = Params.LoadTimeoutMs }).ConfigureAwait(false)) != null) || (Page.Url != before);
+            }
+            catch (TimeoutException)
+            {
+                return true;
+            }
+        }
+
+        public async Task<bool> GoForward()
+        {
+            var before = Page.Url;
+            try
+            {
+                return ((await Page.GoForwardAsync(new PageGoForwardOptions { WaitUntil = WaitUntilState.Load, Timeout = Params.LoadTimeoutMs }).ConfigureAwait(false)) != null) || (Page.Url != before);
+            }
+            catch (TimeoutException)
+            {
+                return true;
+            }
+        }
+
+        public async Task Reload()
+        {
+            try
+            {
+                await Page.ReloadAsync(new PageReloadOptions { WaitUntil = WaitUntilState.Load, Timeout = Params.LoadTimeoutMs }).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+            }
+        }
+
+        static MouseButton ToButton(BrowserMouseButtons b) => b switch
+        {
+            BrowserMouseButtons.Right => MouseButton.Right,
+            BrowserMouseButtons.Middle => MouseButton.Middle,
+            _ => MouseButton.Left,
+        };
+
+        public async Task Click(double x, double y, BrowserMouseButtons button, int clickCount = 1, IReadOnlyList<String> modifiers = null)
+        {
+            var mods = modifiers?.Where(m => !String.IsNullOrWhiteSpace(m)).Select(m => m.Trim()).ToArray() ?? [];
+            foreach (var m in mods)
+                await Page.Keyboard.DownAsync(m).ConfigureAwait(false);
+            try
+            {
+                await Page.Mouse.ClickAsync((float)x, (float)y, new MouseClickOptions
+                {
+                    Button = ToButton(button),
+                    ClickCount = Math.Clamp(clickCount, 1, 3),
+                }).ConfigureAwait(false);
+            }
+            finally
+            {
+                for (int i = mods.Length - 1; i >= 0; --i)
+                    await Page.Keyboard.UpAsync(mods[i]).ConfigureAwait(false);
+            }
+        }
+
+        public Task MouseDown(BrowserMouseButtons button = BrowserMouseButtons.Left) => Page.Mouse.DownAsync(new MouseDownOptions { Button = ToButton(button) });
+
+        public Task MouseUp(BrowserMouseButtons button = BrowserMouseButtons.Left) => Page.Mouse.UpAsync(new MouseUpOptions { Button = ToButton(button) });
+
+        public async Task Wheel(double x, double y, double deltaX, double deltaY)
+        {
+            await Page.Mouse.MoveAsync((float)x, (float)y).ConfigureAwait(false);
+            await Page.Mouse.WheelAsync((float)deltaX, (float)deltaY).ConfigureAwait(false);
+        }
+
+        public Task KeyDown(String key) => Page.Keyboard.DownAsync(key);
+
+        public Task KeyUp(String key) => Page.Keyboard.UpAsync(key);
+
+        public Task InsertText(String text) => Page.Keyboard.InsertTextAsync(text ?? "");
+
+        public async Task<Byte[]> Capture(bool fullPage, int jpegQuality = 0)
+            => await Page.ScreenshotAsync(new PageScreenshotOptions
+            {
+                Type = jpegQuality > 0 ? ScreenshotType.Jpeg : ScreenshotType.Png,
+                Quality = jpegQuality > 0 ? Math.Clamp(jpegQuality, 1, 100) : null,
+                FullPage = fullPage,
+                Timeout = Params.CaptureTimeoutMs,
+            }).ConfigureAwait(false);
+
+        public Task SetInputFiles(String cssSelector, IReadOnlyList<String> files)
+            => Page.SetInputFilesAsync(cssSelector, files ?? []);
+
+        public async Task<BrowserFetchResult> Fetch(String url, long maxBytes, int timeoutMs)
+        {
+            var r = await Page.APIRequest.GetAsync(url, new APIRequestContextOptions
+            {
+                Timeout = Math.Max(1000, timeoutMs),
+                MaxRedirects = 10,
+            }).ConfigureAwait(false);
+            try
+            {
+                var h = r.Headers;
+                if (h.TryGetValue("content-length", out var cl) && long.TryParse(cl, NumberStyles.Integer, CultureInfo.InvariantCulture, out var len) && (len > maxBytes))
+                    throw new Exception(String.Concat("The file is larger than ", maxBytes.ToString(CultureInfo.InvariantCulture), " bytes"));
+                var data = await r.BodyAsync().ConfigureAwait(false);
+                if (data.LongLength > maxBytes)
+                    throw new Exception(String.Concat("The file is larger than ", maxBytes.ToString(CultureInfo.InvariantCulture), " bytes"));
+                h.TryGetValue("content-type", out var ct);
+                h.TryGetValue("content-disposition", out var cd);
+                return new BrowserFetchResult
+                {
+                    Status = r.Status,
+                    Url = r.Url,
+                    Mime = String.IsNullOrWhiteSpace(ct) ? null : ct.Split(';')[0].Trim().ToLowerInvariant(),
+                    FileName = DispositionFileName(cd),
+                    Data = data,
+                };
+            }
+            finally
+            {
+                await r.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// The file name of a Content-Disposition header (filename* first), null if none
+        /// </summary>
+        static String DispositionFileName(String cd)
+        {
+            if (String.IsNullOrWhiteSpace(cd))
+                return null;
+            try
+            {
+                var v = System.Net.Http.Headers.ContentDispositionHeaderValue.Parse(cd);
+                var n = v.FileNameStar ?? v.FileName;
+                return String.IsNullOrWhiteSpace(n) ? null : n.Trim('"');
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public event EventHandler<BrowserPopupEventArgs> Popup;
+
+        public event EventHandler<IBrowserDownload> Download;
+
+        public event EventHandler<IBrowserDialog> Dialog;
+
+        public event EventHandler Closed;
+
+        IPage EventPage;
+
+        /// <summary>
+        /// Get the events of a page (stops getting them from the previous page)
+        /// </summary>
+        void HookPage(IPage page)
+        {
+            var old = EventPage;
+            if (old == page)
+                return;
+            if (old != null)
+            {
+                old.Popup -= OnPopup;
+                old.Download -= OnDownload;
+                old.Dialog -= OnDialog;
+                old.Close -= OnPageClose;
+            }
+            EventPage = page;
+            if (page != null)
+            {
+                page.Popup += OnPopup;
+                page.Download += OnDownload;
+                page.Dialog += OnDialog;
+                page.Close += OnPageClose;
+            }
+        }
+
+        void OnPopup(Object sender, IPage page)
+        {
+            //  In the context of this window: no owner of its own (closed with this window's context)
+            var w = new PlaywrightBrowserWindow(page, null, null, Params, M, null);
+            w.Url = page.Url;
+            w.HaveLoaded = true;
+            var e = new BrowserPopupEventArgs(w);
+            try
+            {
+                Popup?.Invoke(this, e);
+            }
+            catch (Exception ex)
+            {
+                M?.AddMessage(Prefix + "A popup handler failed", ex, MessageLevels.Warning);
+            }
+            if (!e.Handled)
+                w.Dispose();
+        }
+
+        void OnDownload(Object sender, IDownload d)
+        {
+            var x = new PlaywrightDownload(d);
+            try
+            {
+                Download?.Invoke(this, x);
+            }
+            catch (Exception ex)
+            {
+                M?.AddMessage(Prefix + "A download handler failed", ex, MessageLevels.Warning);
+            }
+            if (!x.Handled)
+                _ = x.Cancel();
+        }
+
+        void OnDialog(Object sender, IDialog d)
+        {
+            var x = new PlaywrightDialog(d);
+            try
+            {
+                Dialog?.Invoke(this, x);
+            }
+            catch (Exception ex)
+            {
+                M?.AddMessage(Prefix + "A dialog handler failed", ex, MessageLevels.Warning);
+            }
+            //  (what Playwright does without a listener)
+            if (!x.Handled)
+                _ = x.Dismiss();
+        }
+
+        void OnPageClose(Object sender, IPage page)
+        {
+            if (page != EventPage)
+                return;
+            try
+            {
+                Closed?.Invoke(this, EventArgs.Empty);
+            }
+            catch
+            {
+            }
+        }
+
+        sealed class PlaywrightDownload : IBrowserDownload
+        {
+            public PlaywrightDownload(IDownload d)
+            {
+                D = d;
+            }
+            readonly IDownload D;
+
+            public String Url => D.Url;
+
+            public String SuggestedFileName => D.SuggestedFilename;
+
+            public bool Handled { get; set; }
+
+            public Task SaveAs(String path) => D.SaveAsAsync(path);
+
+            public async Task Cancel()
+            {
+                try
+                {
+                    await D.CancelAsync().ConfigureAwait(false);
+                }
+                catch
+                {
+                }
+            }
+        }
+
+        sealed class PlaywrightDialog : IBrowserDialog
+        {
+            public PlaywrightDialog(IDialog d)
+            {
+                D = d;
+            }
+            readonly IDialog D;
+            int Done;
+
+            public String Type => D.Type;
+
+            public String Message => D.Message;
+
+            public String DefaultValue => D.DefaultValue;
+
+            public bool Handled { get; set; }
+
+            public async Task Accept(String promptText = null)
+            {
+                if (Interlocked.Exchange(ref Done, 1) != 0)
+                    return;
+                try
+                {
+                    await D.AcceptAsync(promptText).ConfigureAwait(false);
+                }
+                catch
+                {
+                }
+            }
+
+            public async Task Dismiss()
+            {
+                if (Interlocked.Exchange(ref Done, 1) != 0)
+                    return;
+                try
+                {
+                    await D.DismissAsync().ConfigureAwait(false);
+                }
+                catch
+                {
+                }
+            }
+        }
+
+        #endregion//Automation
+
         public async Task<(int Width, int Height)> ViewportSize()
         {
             var v = Page.ViewportSize;
@@ -732,6 +1054,7 @@ namespace SysWeaver.WebBrowser
             M = m;
             Owner = owner;
             TrackNetwork(page);
+            HookPage(page);
         }
 
         readonly PlaywrightBrowser.WindowOwner Owner;
@@ -1058,6 +1381,7 @@ namespace SysWeaver.WebBrowser
             Owned = c;
             Page = page;
             TrackNetwork(page);
+            HookPage(page);
             Scale = scale;
             _ = Close(oldContext, oldPage, false);
         }
@@ -1118,9 +1442,11 @@ namespace SysWeaver.WebBrowser
         long NetLastActivity = Stopwatch.GetTimestamp();
 
         IPage NetPage;
+        IBrowserContext NetContext;
 
         /// <summary>
-        /// Start tracking the requests of a page (stops tracking the previous page)
+        /// Start tracking the requests of a page (stops tracking the previous page). A window with a context of its own tracks the requests of the
+        /// whole context: the windows that its page opens (popups) too, so an action that opens one isn't idle until it has started loading.
         /// </summary>
         void TrackNetwork(IPage page)
         {
@@ -1135,10 +1461,29 @@ namespace SysWeaver.WebBrowser
                     old.RequestFinished -= OnNetDone;
                     old.RequestFailed -= OnNetDone;
                 }
-                NetPage = page;
+                var oldContext = NetContext;
+                if (oldContext != null)
+                {
+                    oldContext.Request -= OnNetRequest;
+                    oldContext.RequestFinished -= OnNetDone;
+                    oldContext.RequestFailed -= OnNetDone;
+                }
+                NetPage = null;
+                NetContext = null;
                 NetPending.Clear();
                 NetLastActivity = Stopwatch.GetTimestamp();
-                if (page != null)
+                if (page == null)
+                    return;
+                NetPage = page;
+                var c = Owned;
+                if (c != null)
+                {
+                    NetContext = c;
+                    c.Request += OnNetRequest;
+                    c.RequestFinished += OnNetDone;
+                    c.RequestFailed += OnNetDone;
+                }
+                else
                 {
                     page.Request += OnNetRequest;
                     page.RequestFinished += OnNetDone;

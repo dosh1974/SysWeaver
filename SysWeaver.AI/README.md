@@ -152,7 +152,7 @@ aiService.AddTool_AddAgentSupport(chat);
 ## Rules for tools and agents
 
 These apply to SysWeaver.AI and every library that adds AI tools or agents (SysWeaver.AI.Blender, SysWeaver.AI.ComfyUi, SysWeaver.MicroService.ChartJs.AI,
-SysWeaver.Media.Gpu.AI, the apps' own tools):
+SysWeaver.Media.Gpu.AI, SysWeaver.AI.Web, the apps' own tools):
 
 - **Files go by url.** A tool takes the url of a file, not its content, and answers a new file as a url (stored with
   `AiServiceBase.StoreAgentFile` or `IAiToolContext.FileStore`: the file store of the chat, shared with its agents). Agent queries and answers
