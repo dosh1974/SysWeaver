@@ -1,0 +1,22 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<TargetFramework>net11.0</TargetFramework>
+		<RootNamespace>SysWeaver.OsApplication</RootNamespace>
+		<GenerateDocumentationFile>True</GenerateDocumentationFile>
+		<NoWarn>1701;1702;1591</NoWarn>
+		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+	</PropertyGroup>
+
+	<PropertyGroup>
+		<Features>runtime-async=on</Features>
+	</PropertyGroup>
+
+	<!-- No packages: GTK 3 and WebKitGTK ("webkit2gtk-4.1") are libraries of the OS, called directly.
+	     NetHttpServer serves the web UI on a loopback prefix when the manifest has no http server (WebKitGTK can't be served in process). -->
+	<ItemGroup>
+		<ProjectReference Include="..\..\SysWeaver.OsApplication\SysWeaver.OsApplication.csproj" />
+		<ProjectReference Include="..\..\SysWeaver.MicroService.NetHttpServer\SysWeaver.MicroService.NetHttpServer.csproj" />
+	</ItemGroup>
+
+</Project>

@@ -19,7 +19,7 @@
 |---|---|
 | [`SysWeaver.WebBrowser.Cef/`](SysWeaver.WebBrowser.Cef/README.md) | Headless Chromium (CEF, off-screen) implementation of the browser service. |
 | [`SysWeaver.WebBrowser.WebView2/`](SysWeaver.WebBrowser.WebView2/README.md) | Headless Microsoft Edge WebView2 implementation of the browser service. |
-| [`SysWeaver.Browser.Playwright/`](SysWeaver.Browser.Playwright/README.md) | Playwright implementation of the browser service (project `SysWeaver.WebBrowser.Playwright`): Chromium (an installed Chrome or Edge, or the one downloaded by Playwright), Firefox or WebKit, headless or windowed; cross-platform. |
+| [`SysWeaver.WebBrowser.Playwright/`](SysWeaver.WebBrowser.Playwright/README.md) | Playwright implementation of the browser service: Chromium (an installed Chrome or Edge, or the one downloaded by Playwright), Firefox or WebKit, headless or windowed; cross-platform. |
 
 ## Relationships
 

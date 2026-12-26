@@ -139,7 +139,7 @@ flowchart TB
 | Layer | Responsibility | Entry points |
 |---|---|---|
 | Foundation | Environment, configuration, folders, messaging, toolbox, data formats and codecs, local storage | [SysWeaver.Common](SysWeaver.Common/README.md), [SysWeaver.Serialization](SysWeaver.Serialization/README.md), [SysWeaver.Compression](SysWeaver.Compression/README.md), [SysWeaver.Storage](SysWeaver.Storage/README.md) |
-| Runtime | Service declaration vocabulary, composition and lifetime, OS hosting | [SysWeaver.MicroServices](SysWeaver.MicroServices/README.md), [SysWeaver.MicroServices.ServiceManager](SysWeaver.MicroServices.ServiceManager/README.md), [SysWeaver.OsServices](SysWeaver.OsServices/README.md) |
+| Runtime | Service declaration vocabulary, composition and lifetime, OS hosting (service, console or desktop application) | [SysWeaver.MicroServices](SysWeaver.MicroServices/README.md), [SysWeaver.MicroServices.ServiceManager](SysWeaver.MicroServices.ServiceManager/README.md), [SysWeaver.OsServices](SysWeaver.OsServices/README.md), [SysWeaver.OsApplication](SysWeaver.OsApplication/README.md) |
 | Web platform | HTTP pipeline, Web API engine, file serving, sessions, UI shell, service integration | [SysWeaver.HttpServer](SysWeaver.HttpServer/README.md), [SysWeaver.MicroService.HttpServer](SysWeaver.MicroService.HttpServer/README.md) |
 | Features | Optional capabilities delivered as services | see [Project map](#project-map) |
 
@@ -385,6 +385,9 @@ flowchart LR
 | [SysWeaver.OsServices](SysWeaver.OsServices/README.md) | Turns a SysWeaver application into a proper operating-system service — Windows service, systemd unit or SysVinit script — controlled with simple command line verbs, with an interactive console mode and automatic recovery from broken manifests. |
 | [SysWeaver.OsServices.ServiceHostFactoryWin32NT](Platform/SysWeaver.OsServices.ServiceHostFactoryWin32NT/README.md) | Windows back-end for `ServiceHost`: installs, configures and runs the application as a Windows service. |
 | [SysWeaver.OsServices.ServiceHostFactoryUnix](Platform/SysWeaver.OsServices.ServiceHostFactoryUnix/README.md) | Linux back-end for `ServiceHost`: installs the application as a systemd unit (or a SysVinit script on systems without systemd). |
+| [SysWeaver.OsApplication](SysWeaver.OsApplication/README.md) | Runs a SysWeaver application as a native desktop application: an OS window with an embedded web browser that shows a loading screen while the services load, then their web UI. |
+| [SysWeaver.OsApplication.Linux](Platform/SysWeaver.OsApplication.Linux/README.md) | Linux back-end for `AppHost`: the application in a GTK 3 window with an embedded WebKitGTK web view. |
+| [SysWeaver.OsApplication.Win32NT](Platform/SysWeaver.OsApplication.Win32NT/README.md) | Windows back-end for `AppHost`: the application in a plain Win32 window with an embedded Microsoft Edge WebView2 browser. |
 
 ### Serialization
 
@@ -539,7 +542,7 @@ flowchart LR
 | [SysWeaver.WebBrowser](SysWeaver.WebBrowser/README.md) | Contracts for headless browser services, so browser automation features do not depend on a particular engine. |
 | [SysWeaver.WebBrowser.Cef](Internet/SysWeaver.WebBrowser.Cef/README.md) | Headless Chromium (CEF, off-screen) implementation of the browser service. |
 | [SysWeaver.WebBrowser.WebView2](Internet/SysWeaver.WebBrowser.WebView2/README.md) | Headless Microsoft Edge WebView2 implementation of the browser service. |
-| [SysWeaver.WebBrowser.Playwright](Internet/SysWeaver.Browser.Playwright/README.md) | Playwright implementation of the browser service: Chromium (an installed Chrome or Edge, or the one downloaded by Playwright), Firefox or WebKit, headless or windowed. |
+| [SysWeaver.WebBrowser.Playwright](Internet/SysWeaver.WebBrowser.Playwright/README.md) | Playwright implementation of the browser service: Chromium (an installed Chrome or Edge, or the one downloaded by Playwright), Firefox or WebKit, headless or windowed. |
 
 ### Files, sync and administration
 

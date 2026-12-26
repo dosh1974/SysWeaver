@@ -14,8 +14,6 @@
 
 Render, script and operate web pages from a service — screenshots, thumbnails, automation — with a real browser driven through [Microsoft Playwright](https://playwright.dev/dotnet/). Unlike the CEF and WebView2 implementations it runs on every platform .NET runs on, can use other engines than Chromium, and can send real input events, so a person can operate a window that runs on a server through a remote view (ex: a check that needs a person).
 
-The project folder is `SysWeaver.Browser.Playwright`, the project and assembly are named `SysWeaver.WebBrowser.Playwright`.
-
 ## How it fits into SysWeaver
 
 ```mermaid

@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<TargetFramework>net11.0-windows</TargetFramework>
+		<RootNamespace>SysWeaver.OsApplication</RootNamespace>
+		<GenerateDocumentationFile>True</GenerateDocumentationFile>
+		<NoWarn>1701;1702;1591</NoWarn>
+	</PropertyGroup>
+
+	<PropertyGroup>
+		<Features>runtime-async=on</Features>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<!-- Only the core WebView2 api (and the native loader) is used: a plain Win32 window hosts the browser, no Windows Forms or WPF.
+		     The browser is the Evergreen WebView2 runtime of the OS (part of Windows 11), or a fixed version runtime in a "WebView2" folder next to the executable. -->
+		<PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4258.31" PrivateAssets="buildTransitive" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\..\SysWeaver.OsApplication\SysWeaver.OsApplication.csproj" />
+	</ItemGroup>
+
+	<!-- The package adds the Windows Forms and WPF controls too, they aren't used (and would pull in those frameworks); applications that reference
+	     this project don't get them either (buildTransitive is private) -->
+	<Target Name="RemoveWebView2UiReferences" BeforeTargets="ResolveAssemblyReferences">
+		<ItemGroup>
+			<_WebView2UiReference Include="@(Reference)" Condition="'%(FileName)' == 'Microsoft.Web.WebView2.Wpf' Or '%(FileName)' == 'Microsoft.Web.WebView2.WinForms'" />
+			<Reference Remove="@(_WebView2UiReference)" />
+		</ItemGroup>
+	</Target>
+
+</Project>

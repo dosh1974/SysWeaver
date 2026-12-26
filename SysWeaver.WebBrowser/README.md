@@ -55,4 +55,4 @@ The engine is chosen by which implementation is listed in the manifest. The impl
 
 - **Project:** [`SysWeaver.WebBrowser.csproj`](SysWeaver.WebBrowser.csproj)
 - **Builds on:** [SysWeaver.Common](../SysWeaver.Common/README.md) (the format converter, validator and beautifier contracts)
-- **Used by:** [SysWeaver.MicroService.Thumbnail.Web](../SysWeaver.MicroService.Thumbnail.Web/README.md), [SysWeaver.WebBrowser.Cef](../Internet/SysWeaver.WebBrowser.Cef/README.md), [SysWeaver.WebBrowser.WebView2](../Internet/SysWeaver.WebBrowser.WebView2/README.md), [SysWeaver.WebBrowser.Playwright](../Internet/SysWeaver.Browser.Playwright/README.md)
+- **Used by:** [SysWeaver.MicroService.Thumbnail.Web](../SysWeaver.MicroService.Thumbnail.Web/README.md), [SysWeaver.WebBrowser.Cef](../Internet/SysWeaver.WebBrowser.Cef/README.md), [SysWeaver.WebBrowser.WebView2](../Internet/SysWeaver.WebBrowser.WebView2/README.md), [SysWeaver.WebBrowser.Playwright](../Internet/SysWeaver.WebBrowser.Playwright/README.md)
