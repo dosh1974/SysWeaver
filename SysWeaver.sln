@@ -139,10 +139,6 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SysWeaver.WebBrowser.WebVie
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SysWeaver.MicroService.PassKey", "SysWeaver.MicroService.PassKey\SysWeaver.MicroService.PassKey.csproj", "{4480082A-1B56-4A26-932F-685EE9996372}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Fido2", "_external\fido2-net-lib\Src\Fido2\Fido2.csproj", "{C72A771D-FD94-40D0-BEE1-CDE62F732E54}"
-EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Fido2.Models", "_external\fido2-net-lib\Src\Fido2.Models\Fido2.Models.csproj", "{DCC749A4-A4FF-42F0-AF76-5B2E7FE5990B}"
-EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SysWeaver.Media.Svg", "SysWeaver.Media.Svg\SysWeaver.Media.Svg.csproj", "{81D6F383-A527-43DF-85F0-7866A180A9C2}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "SysWeaver.AI.OpenAI", "SysWeaver.AI.OpenAI\SysWeaver.AI.OpenAI.csproj", "{7F04CE77-4BA9-4FB3-A2A8-189AE4D19B51}"
