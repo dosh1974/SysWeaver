@@ -242,14 +242,14 @@ namespace SysWeaver.AI
                     values.Add((pt.Tag, pt.Input, outputPrefix));
                 }
                 Msg?.AddMessage(MessageLevels.Debug, $"{MsgPrefix}{type} using workflow {wfName.ToQuoted()} ({wf.Name.ToQuoted()} on the server): {p}");
-                var data = await ExecuteCore(cancel, wf, values, WriteTaskValues, x => ComfyUiJson.ReadBytes(x, tw.OutputTag), true).ConfigureAwait(false);
-                //  ComfyUI-Connect only returns some kinds of files (ex: not 3D models), get the file that the run saved from the ComfyUI history
+                var (data, server) = await ExecuteCore(cancel, wf, values, WriteTaskValues, x => ComfyUiJson.ReadBytes(x, tw.OutputTag), true).ConfigureAwait(false);
+                //  ComfyUI-Connect only returns some kinds of files (ex: not 3D models), get the file that the run saved from the ComfyUI history (of the server that ran it)
                 if (((data == null) || (data.Length == 0)) && (outputPrefix != null))
-                    data = await GetSavedOutput(outputPrefix, cancel).ConfigureAwait(false);
+                    data = await GetSavedOutput(server, outputPrefix, cancel).ConfigureAwait(false);
                 if ((data == null) || (data.Length == 0))
                 {
-                    var error = await GetNoOutputError(wfName, wf, cancel).ConfigureAwait(false);
-                    Msg?.AddMessage(MessageLevels.Warning, $"{MsgPrefix}{type} using workflow {wfName.ToQuoted()} failed: {error}");
+                    var error = await GetNoOutputError(server, wfName, wf, cancel).ConfigureAwait(false);
+                    Msg?.AddMessage(MessageLevels.Warning, $"{server.MsgPrefix}{type} using workflow {wfName.ToQuoted()} failed: {error}");
                     return new ComfyResult(error, wfName, seed);
                 }
                 if (type == ComfyTaskTypes.ImageToSvg)

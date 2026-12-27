@@ -6,43 +6,35 @@ namespace SysWeaver.AI
     /// Parameters for the ComfyUI service (using the ComfyUI-Connect REST API).
     /// See: https://github.com/Good-Dream-Studio/ComfyUI-Connect
     /// The (optional) ApiKey is sent as an "Authorization" header (use when ComfyUI is behind an authenticating proxy).
+    /// The connection parameters (inherited from <see cref="ComfyUiServerParams"/>) are those of the first server, more servers can be added using <see cref="AdditionalServers"/>.
     /// </summary>
-    public class ComfyUiParams : ApiKeyParams
+    public class ComfyUiParams : ComfyUiServerParams
     {
-        #region API setup
+        #region Servers
 
         /// <summary>
-        /// The ComfyUI end point (base url), ex: "http://127.0.0.1:8188"
+        /// Optional additional ComfyUI servers (each with ComfyUI-Connect), every server has its own connection parameters (EndPoint, ServerName, Enabled, ApiKey / CredFile, AuthScheme, ComfyUiToken, NetworkTimeoutSeconds and OneHeavyJob).
+        /// The first server is the one of the connection parameters of these parameters.
+        /// The workflows (folders, defaults etc) are the same on all servers (the models that the workflows use must be available on every server).
+        /// A job runs on one server: a server that has the models of the workflow loaded (or is about to load them) is preferred, since loading other models takes long (minutes, when they are on a network drive).
+        /// Otherwise an idle server is used, the one that was used the longest time ago (least recently used) loads the new models.
         /// </summary>
-        [EditType(EditTypes.Url)]
-        public String EndPoint = "http://127.0.0.1:8188";
+        public ComfyUiServerParams[] AdditionalServers;
 
         /// <summary>
-        /// The authorization scheme used when an api key is supplied.
-        /// An api key of the form "user:password" (or "user:hash") is sent as basic auth (base64 encoded for you) when this is "Bearer" or "Basic".
+        /// The number of seconds between the status checks of the servers (the ComfyUI version, devices, memory, queue and if ComfyUI-Connect is installed).
+        /// Servers that are offline (or don't have ComfyUI-Connect) aren't used while others are available.
+        /// Zero or less disables the periodic checks (a server is then marked as offline when a connection to it fails).
         /// </summary>
-        public String AuthScheme = "Bearer";
+        public int StatusCheckSeconds = 30;
 
         /// <summary>
-        /// Optional ComfyUI token, sent as "_token" in the payload.
-        /// ComfyUI-Connect uses this token when talking to ComfyUI (needed if ComfyUI requires a token, ex: comfyui-login).
+        /// The most jobs that may be ahead of a new job on a server that has (or is about to load) the models of its workflow, before an idle server is used instead (that has to load the models).
+        /// Zero: always use an idle server if there is one.
         /// </summary>
-        [EditPassword]
-        public String ComfyUiToken;
+        public int MaxAffinityQueue = 2;
 
-        /// <summary>
-        /// The network time out in seconds (a workflow request doesn't return until the workflow has completed, so this is the longest time a workflow may run, including the time it waits in the ComfyUI queue).
-        /// Default 12 hours (heavy workloads, ex: long videos).
-        /// </summary>
-        public int NetworkTimeoutSeconds = 12 * 60 * 60;
-
-        /// <summary>
-        /// If true, a workflow waits for all other heavy jobs on this machine (ComfyUI workflows and Blender operations of any SysWeaver process, see <see cref="HeavyJobGate"/>):
-        /// only one runs at a time. Has no effect when the end point is on another machine.
-        /// </summary>
-        public bool OneHeavyJob = true;
-
-        #endregion// API setup
+        #endregion// Servers
 
         #region Workflows
 

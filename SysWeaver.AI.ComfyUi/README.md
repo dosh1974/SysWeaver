@@ -31,11 +31,14 @@ Call [ComfyUI](https://github.com/comfyanonymous/ComfyUI) workflows (image, svg,
 - Implements `IAiImageGenService` and `IAiImageEditService` of SysWeaver.AI (the model is the workflow name, `DefaultTextToImage` / `DefaultImagesToImage` and `DefaultImageWidth` / `DefaultImageHeight` in the parameters, an unavailable default workflow falls back to the first workflow of the task), and `IAiImageToSvgService` (`DefaultImageToSvg`), which gives the `SvgAgent` of the app its `SvgFromImage` tool
 - Workflow capabilities ([`ComfyWorkflowCaps`](ComfyWorkflowCaps.cs)): the longest audio / video (`MaxDuration`, seconds), the resolution rules of images and videos (`MinWidth` / `MinHeight` / `MaxWidth` / `MaxHeight`, `MaxPixels`, `Multiple`, `MaxAspect`, the best `Sizes`), `TrueTransparency` (the model makes an alpha channel) and `Notes`. One json per workflow is embedded from [`srcData/Workflows`](srcData/README.md); an admin override (`SetWorkflowCapsOverride`, stored per workflow in `KeyValueStore.AllShared` as `SysWeaver.AI.ComfyUi.Caps.<workflow>`, so every service on the computer uses it) replaces it until it is removed (`DeleteWorkflowCapsOverride`). `RunTask` refuses a request beyond the capabilities that are used before it runs (a longer `Duration`, a size outside the limits, a transparent result from a workflow without true transparency or a `Transparent` parameter, with the workflows of the task that can), and rounds the size to `Multiple` when it is set. `GetWorkflow` returns them (`Caps`, `CapsOverridden`), so an AI sees the limits
 - Optional API key (`Authorization` header, e.g. for an authenticating proxy) and ComfyUI token
+- Several ComfyUI servers (`AdditionalServers`, see [Several servers](#several-servers)): each job runs on one server, chosen by the models of its workflow, with status checks, fail over and the *Data > AI models > ComfyUI servers* table
 - An input type can inherit `ComfyUiParams` (members declared by it are connection parameters, never mapped to inputs), ex: the [RunComfyUi](https://github.com/dosh1974/SysWeaver.Tools/blob/main/RunComfyUi/README.md) tool parses both from the command line; `ComfyUiFile.GetExtension(data)` gets a file extension from file data
 
 ## Key components
 
 - [`ComfyUiService`](ComfyUiService.cs) — the service: workflow loading, upload and `RunWorkflow`
+- [`ComfyUiService.Servers`](ComfyUiService.Servers.cs) — the servers of the service: the scheduling of jobs, the periodic status checks and the `ServerTable` API (`Api/comfyui/servers/ServerTable`)
+- [`ComfyUiServer`](ComfyUiServer.cs) — one server: its http client, auth, uploaded workflows, turns, status (`ComfyUiServerStatus`) and statistics; [`ComfyUiServerParams`](ComfyUiServerParams.cs) — its connection parameters (inherited by `ComfyUiParams` for the first server)
 - [`ComfyUiWorkflow`](ComfyUiWorkflow.cs) — a loaded API format workflow with its tagged nodes
 - [`ComfyUiSubgraphs`](ComfyUiSubgraphs.cs) — annotation of subgraph inputs from the UI format workflow
 - [`ComfyUiTypeGenerator`](ComfyUiTypeGenerator.cs) — C# source generation of input and output types
@@ -107,6 +110,26 @@ To expose the task methods as web API's (`Api/comfyui/...`), also register the A
 
 The `ComfyUiExample` program in the SysWeaver.Tests repository has complete examples (image, image edit, image to video, text to video and music).
 
+## Several servers
+
+The connection parameters of `ComfyUiParams` (`EndPoint`, `ServerName`, `Enabled`, `ApiKey` / `CredFile`, `AuthScheme`, `ComfyUiToken`, `NetworkTimeoutSeconds` and `OneHeavyJob`, declared by `ComfyUiServerParams`) are those of the first server. `AdditionalServers` adds more, each with its own connection parameters; an existing configuration doesn't change. The workflows are the same on every server, so every server needs the models (and custom nodes) of the workflows.
+
+```json
+{ "Type": "SysWeaver.AI.ComfyUiService, SysWeaver.AI.ComfyUi", "Params": {
+    "EndPoint": "http://127.0.0.1:8188",
+    "AdditionalServers": [
+        { "EndPoint": "http://192.168.1.112:8188", "ServerName": "Laptop" },
+        { "EndPoint": "https://comfy.example.com", "CredFile": "$(KeyFolder)/ComfyUi2.txt" }
+    ],
+    "TaskWorkflowFolders": [ "$(ExecutableDir)/ComfyUi/Tasks" ] } }
+```
+
+- **Scheduling**: loading other models takes long (minutes, when they are on a network drive), so a job goes to a server that has the models of its workflow loaded (or has jobs waiting with them) when at most `MaxAffinityQueue` (default 2) jobs are ahead of it there; else to an idle server, the one used the longest time ago (least recently used), which loads the new models; else to a server with the models, else to the one with the fewest jobs. Workflows are compared by their model files (`ComfyUiTurns.ModelsOf`), so two workflows with the same models count as one. The jobs of a server run one at a time in its own `ComfyUiTurns` order. The service tracks what each server has loaded from the jobs it sent, ComfyUI doesn't tell (jobs of other clients aren't seen)
+- **Status**: every `StatusCheckSeconds` (default 30, 0 = off) each server is asked for `/system_stats` (version, device, memory), `/queue` (the prompts of all clients) and `/extensions`: a server without ComfyUI-Connect in the extensions (not installed, or it failed to import, ex: a missing python package) is *NoConnect*, one that doesn't answer is *Offline*. Online servers are used first, then servers that weren't checked yet, then *NoConnect*, then *Offline* ones (so a job still runs, or fails with the real error, when nothing better is available). A job that succeeds marks its server as online. Status changes are logged
+- **Fail over**: when the connection to a server fails (the request never reached ComfyUI), the server is marked offline and the job is sent to another server. A server that comes back is assumed to have restarted: nothing loaded, workflows uploaded again
+- The history lookups of a run (`/history`, `/view`) and the diagnosis of a run without output (`/object_info`) go to the server that ran it; `FreeMemory` and `UploadWorkflow` go to all enabled servers; UI workflows (subgraph annotation) are fetched from the first online server
+- **ComfyUI servers** table (*Data > AI models > ComfyUI servers*, Admin / Debug, `ServerTable`, refreshes every 5 seconds): status, end point, current workflow, the pending and running jobs of the service (with the workflows waiting), the server's own queue, completed / failed / retried jobs, model switches, busy time, the last job and its error, ComfyUI version, device, video and system memory, uploaded workflows, the loaded model files and the last status error. `GetServers()` returns the same rows from code
+
 ## Limitations and considerations
 
 - Only the API workflow format can be run (the UI format is only used for subgraph annotation); subgraph annotation requires the UI and API workflows to be in sync
@@ -114,7 +137,7 @@ The `ComfyUiExample` program in the SysWeaver.Tests repository has complete exam
 - ComfyUI caches node results, so identical inputs return the cached result — expose and randomize a seed to get new results
 - ComfyUI-Connect caches input files by name, so a supplied `ComfyUiFile.Name` must be unique for its content
 - A request doesn't return until the workflow has completed (`NetworkTimeoutSeconds`, a parameter of the service, default 12 hours: the longest time a workflow may run, including the time in the ComfyUI queue)
-- One heavy job at a time (`OneHeavyJob`, default true): a workflow on a ComfyUI of this machine waits for the Blender operations and other workflows of all SysWeaver processes (`HeavyJobGate` in SysWeaver.Common). Jobs started in ComfyUI's own page aren't seen. Among waiting workflows of the service those with the models used last go first (`ComfyUiTurns`: changing models can take minutes), for at most 10 minutes past the one that waits longest
+- One heavy job at a time (`OneHeavyJob`, default true): a workflow on a ComfyUI of this machine waits for the Blender operations and other workflows of all SysWeaver processes (`HeavyJobGate` in SysWeaver.Common). Jobs started in ComfyUI's own page aren't seen. Among the waiting workflows of a server those with the models used last go first (`ComfyUiTurns`: changing models can take minutes), for at most 10 minutes past the one that waits longest
 - Task workflows are analyzed using heuristics (node class names, input names and titles), check `ComfyTaskWorkflow.Describe()` for new workflows and annotate nodes (`$Prompt` etc) or use `AddWorkflow(file, type)` where the analysis is wrong. They are always uploaded (as `sw_[name]`, plus `sw_[name]_sized` when a size requires replacing links or flipping switches), regardless of `UploadWorkflows`
 - Task seeds use the lower 31 bits (valid for all nodes), a negative seed (the default) is random
 

@@ -19,10 +19,11 @@ namespace SysWeaver.AI
         /// The most common cause is a model file (or another combo value) that isn't available on the server, or a node type that isn't installed.
         /// This checks every node of the workflow against the node definitions of the server (/object_info).
         /// </summary>
+        /// <param name="server">The server that ran the workflow (its node definitions are used)</param>
         /// <param name="wf">The workflow</param>
         /// <param name="cancel">Cancellation token</param>
         /// <returns>The problems found (empty if none)</returns>
-        internal async Task<IReadOnlyList<String>> DiagnoseWorkflow(ComfyUiWorkflow wf, CancellationToken cancel)
+        internal async Task<IReadOnlyList<String>> DiagnoseWorkflow(ComfyUiServer server, ComfyUiWorkflow wf, CancellationToken cancel)
         {
             var problems = new List<String>();
             using var doc = JsonDocument.Parse(wf.Json);
@@ -38,7 +39,7 @@ namespace SysWeaver.AI
                     var cls = ct.GetString();
                     if (!defs.TryGetValue(cls, out var def))
                     {
-                        def = await GetNodeDefinition(cls, defDocs, cancel).ConfigureAwait(false);
+                        def = await GetNodeDefinition(server, cls, defDocs, cancel).ConfigureAwait(false);
                         defs[cls] = def;
                     }
                     var title = node.Value.TryGetProperty("_meta", out var meta) && meta.TryGetProperty("title", out var t) && (t.ValueKind == JsonValueKind.String) ? t.GetString() : null;
@@ -82,12 +83,10 @@ namespace SysWeaver.AI
         /// Get the definition of a node type from the server
         /// </summary>
         /// <returns>The definition, null if the node type doesn't exist</returns>
-        async Task<JsonElement?> GetNodeDefinition(String cls, List<JsonDocument> docs, CancellationToken cancel)
+        async Task<JsonElement?> GetNodeDefinition(ComfyUiServer server, String cls, List<JsonDocument> docs, CancellationToken cancel)
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get, new Uri(EndPoint, "object_info/" + Uri.EscapeDataString(cls)));
-            if (Auth != null)
-                req.Headers.Authorization = Auth;
-            using var resp = await Http.SendAsync(req, cancel).ConfigureAwait(false);
+            using var req = server.NewRequest(HttpMethod.Get, "object_info/" + Uri.EscapeDataString(cls));
+            using var resp = await server.Http.SendAsync(req, cancel).ConfigureAwait(false);
             if (!resp.IsSuccessStatusCode)
                 throw new Exception(String.Concat("Failed to get the node definition of ", cls.ToQuoted(), ", status ", ((int)resp.StatusCode).ToString(), " (", resp.ReasonPhrase, ")"));
             var data = await resp.Content.ReadAsByteArrayAsync(cancel).ConfigureAwait(false);
@@ -139,12 +138,12 @@ namespace SysWeaver.AI
         /// <summary>
         /// The error message when a workflow returned no output, with the result of <see cref="DiagnoseWorkflow"/>
         /// </summary>
-        internal async Task<String> GetNoOutputError(String name, ComfyUiWorkflow wf, CancellationToken cancel)
+        internal async Task<String> GetNoOutputError(ComfyUiServer server, String name, ComfyUiWorkflow wf, CancellationToken cancel)
         {
             var msg = String.Concat("The workflow ", name.ToQuoted(), " returned no output!");
             try
             {
-                var problems = await DiagnoseWorkflow(wf, cancel).ConfigureAwait(false);
+                var problems = await DiagnoseWorkflow(server, wf, cancel).ConfigureAwait(false);
                 if (problems.Count > 0)
                     return String.Concat(msg, " ComfyUI skipped the output because the workflow failed validation:\n", String.Join('\n', problems));
             }

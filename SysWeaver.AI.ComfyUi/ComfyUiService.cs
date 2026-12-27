@@ -22,19 +22,20 @@ namespace SysWeaver.AI
     public sealed partial class ComfyUiService
     {
         /// <inheritdoc/>
-        public override string ToString() => String.Concat("End point: ", EndPoint.ToString().ToQuoted(), ", Workflow folder: ", WorkflowFolder.ToFilename());
+        public override string ToString() => Servers.Length == 1
+            ? String.Concat("End point: ", EndPoint.ToString().ToQuoted(), ", Workflow folder: ", WorkflowFolder.ToFilename())
+            : String.Concat("End points: ", String.Join(", ", Servers.Select(x => x.EndPoint.ToString().ToQuoted())), ", Workflow folder: ", WorkflowFolder.ToFilename());
 
         /// <summary>
         /// Create a ComfyUI service with an own http client for its requests (ex: one that sends them through the user's browser,
         /// SysWeaver.BrowserRelay). Not used by the service manager (manifests): create the service in code.
         /// </summary>
         /// <param name="p">The parameters</param>
-        /// <param name="httpClient">The http client of the requests (its time out applies to a workflow run), null for the default</param>
+        /// <param name="httpClient">The http client of the requests to the first server (its time out applies to a workflow run), null for the default.
+        /// Additional servers use their own http client</param>
         public ComfyUiService(ComfyUiParams p, HttpClient httpClient)
-            : this(null, p, null)
+            : this(httpClient, null, p, null)
         {
-            if (httpClient != null)
-                Http = httpClient;
         }
 
         /// <summary>
@@ -44,20 +45,17 @@ namespace SysWeaver.AI
         /// <param name="p">The parameters</param>
         /// <param name="msg">Optional message host (if null the service manager is used)</param>
         public ComfyUiService(ServiceManager sm = null, ComfyUiParams p = null, IMessageHost msg = null)
+            : this(null, sm, p, msg)
+        {
+        }
+
+        ComfyUiService(HttpClient httpClient, ServiceManager sm, ComfyUiParams p, IMessageHost msg)
         {
             p = p ?? new ComfyUiParams();
             Msg = msg ?? sm;
-            var ep = p.EndPoint;
-            if (String.IsNullOrEmpty(ep))
-                throw new Exception(nameof(p.EndPoint) + " parameter may not be empty!");
-            if (!ep.EndsWith('/'))
-                ep += '/';
-            EndPoint = new Uri(ep, UriKind.Absolute);
-            OneHeavyJob = p.OneHeavyJob && EndPoint.IsLoopback;
-            var apiKey = p.GetApiKey(false);
-            if (!String.IsNullOrEmpty(apiKey))
-                Auth = MakeAuth(p.AuthScheme, apiKey);
-            ComfyUiToken = String.IsNullOrEmpty(p.ComfyUiToken) ? null : SealedValue.UnsealText(p.ComfyUiToken);
+            Servers = CreateServers(p, ServerSync, httpClient);
+            EndPoint = Servers[0].EndPoint;
+            MaxAffinityQueue = Math.Max(0, p.MaxAffinityQueue);
             UploadWorkflows = p.UploadWorkflows;
             var folder = p.WorkflowFolder;
             if (String.IsNullOrEmpty(folder))
@@ -67,7 +65,6 @@ namespace SysWeaver.AI
             WorkflowFolder = Path.GetFullPath(folder);
             if (!Directory.Exists(WorkflowFolder))
                 Msg?.AddMessage(MessageLevels.Warning, $"{MsgPrefix}The workflow folder {WorkflowFolder.ToFilename()} doesn't exist!");
-            Http = WebTools.GetHttpClient(Math.Max(5, p.NetworkTimeoutSeconds));
             AnnotateSubgraphInputs = p.AnnotateSubgraphInputs;
             FetchUiWorkflows = p.FetchUiWorkflows;
             var uiFolder = p.UiWorkflowFolder;
@@ -84,6 +81,9 @@ namespace SysWeaver.AI
             DefaultImageHeight = p.DefaultImageHeight > 0 ? p.DefaultImageHeight : 720;
             InitDefaultWorkflow(ComfyTaskTypes.TextToImage, p.DefaultTextToImage);
             InitDefaultWorkflow(ComfyTaskTypes.ImagesToImage, p.DefaultImagesToImage);
+            if (Servers.Length > 1)
+                Msg?.AddMessage(MessageLevels.Debug, $"{MsgPrefix}Using {Servers.Length} servers: {String.Join(", ", Servers.Select(x => x.ToString() + (x.Enabled ? "" : " (disabled)")))}");
+            StartStatusChecks(p.StatusCheckSeconds);
         }
 
         /// <summary>
@@ -111,14 +111,6 @@ namespace SysWeaver.AI
         /// </summary>
         public readonly int DefaultImageHeight;
 
-        /// <summary>
-        /// Workflows wait for the other heavy jobs of this machine
-        /// </summary>
-        readonly bool OneHeavyJob;
-        /// <summary>
-        /// Among the workflows of this service those with the loaded models go first
-        /// </summary>
-        readonly ComfyUiTurns Turns = new();
         readonly bool AnnotateSubgraphInputs;
         readonly bool FetchUiWorkflows;
 
@@ -127,11 +119,9 @@ namespace SysWeaver.AI
         /// </summary>
         public readonly String UiWorkflowFolder;
 
-        const String MsgPrefix = "ComfyUi: ";
+        internal const String MsgPrefix = "ComfyUi: ";
 
         readonly IMessageHost Msg;
-        readonly HttpClient Http;
-        readonly AuthenticationHeaderValue Auth;
 
         /// <summary>
         /// The authorization header for an api key: a key of the form "user:password" (or "user:hash") is sent as basic auth
@@ -150,11 +140,10 @@ namespace SysWeaver.AI
             return new AuthenticationHeaderValue(scheme, apiKey);
         }
 
-        readonly String ComfyUiToken;
         readonly bool UploadWorkflows;
 
         /// <summary>
-        /// The ComfyUI end point (always ends with a '/')
+        /// The ComfyUI end point of the first server (always ends with a '/')
         /// </summary>
         public readonly Uri EndPoint;
 
@@ -201,104 +190,142 @@ namespace SysWeaver.AI
         /// <summary>
         /// Called by the compiled workflow delegates
         /// </summary>
-        internal Task<R> Execute<T, R>(CancellationToken cancel, ComfyUiWorkflow wf, T p, Action<T, Utf8JsonWriter> write, Func<JsonElement, R> read)
-            => ExecuteCore(cancel, wf, p, write, read, UploadWorkflows);
+        internal async Task<R> Execute<T, R>(CancellationToken cancel, ComfyUiWorkflow wf, T p, Action<T, Utf8JsonWriter> write, Func<JsonElement, R> read)
+            => (await ExecuteCore(cancel, wf, p, write, read, UploadWorkflows).ConfigureAwait(false)).Result;
 
         /// <summary>
-        /// Run a workflow
+        /// Run a workflow on one of the servers (see <see cref="AssignJob"/>).
+        /// If the connection to the server fails (the request never reached ComfyUI), the server is marked as offline and the job is sent to another server (if any).
         /// </summary>
         /// <param name="cancel">Cancellation token</param>
         /// <param name="wf">The workflow</param>
         /// <param name="p">The input</param>
         /// <param name="write">Writes the input values (tag objects)</param>
         /// <param name="read">Reads the output from the "result" object</param>
-        /// <param name="upload">If true the workflow is uploaded (once per version)</param>
-        internal async Task<R> ExecuteCore<T, R>(CancellationToken cancel, ComfyUiWorkflow wf, T p, Action<T, Utf8JsonWriter> write, Func<JsonElement, R> read, bool upload)
+        /// <param name="upload">If true the workflow is uploaded (once per version and server)</param>
+        /// <returns>The output and the server that ran the workflow</returns>
+        internal async Task<(R Result, ComfyUiServer Server)> ExecuteCore<T, R>(CancellationToken cancel, ComfyUiWorkflow wf, T p, Action<T, Utf8JsonWriter> write, Func<JsonElement, R> read, bool upload)
         {
-            if (upload)
-                await EnsureUploaded(wf).ConfigureAwait(false);
-            var buf = new ArrayBufferWriter<byte>(4096);
-            using (var w = new Utf8JsonWriter(buf))
+            List<ComfyUiServer> failed = null;
+            Exception lastError = null;
+            for (; ; )
             {
-                w.WriteStartObject();
-                write(p, w);
-                var token = ComfyUiToken;
-                if (token != null)
-                    w.WriteString("_token", token);
-                w.WriteEndObject();
-            }
-            using var req = new HttpRequestMessage(HttpMethod.Post, GetWorkflowUri(wf.Name));
-            req.Content = new ReadOnlyMemoryContent(buf.WrittenMemory);
-            req.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-            using var turn = OneHeavyJob ? await Turns.Enter(wf.Models, cancel).ConfigureAwait(false) : null;
-            using var gate = OneHeavyJob ? await HeavyJobGate.Enter(null, cancel).ConfigureAwait(false) : null;
-            using var doc = await Send(req, wf.Name, cancel).ConfigureAwait(false);
-            if (!doc.RootElement.TryGetProperty("result", out var result) || (result.ValueKind != JsonValueKind.Object))
-                throw new Exception(String.Concat(MsgPrefix, "Workflow ", wf.Name.ToQuoted(), " returned no result!"));
-            return read(result);
-        }
-
-        async Task<JsonDocument> Send(HttpRequestMessage req, String workflowName, CancellationToken cancel)
-        {
-            if (Auth != null)
-                req.Headers.Authorization = Auth;
-            using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancel).ConfigureAwait(false);
-            var data = await resp.Content.ReadAsByteArrayAsync(cancel).ConfigureAwait(false);
-            if (!resp.IsSuccessStatusCode)
-            {
-                var text = Encoding.UTF8.GetString(data, 0, Math.Min(data.Length, 2048));
-                throw new Exception(String.Concat(MsgPrefix, "Workflow ", workflowName.ToQuoted(), " request ", req.Method.ToString(), " failed with status ", ((int)resp.StatusCode).ToString(), " (", resp.ReasonPhrase, "): ", text));
-            }
-            var doc = JsonDocument.Parse(data);
-            try
-            {
-                var root = doc.RootElement;
-                if ((root.ValueKind != JsonValueKind.Object) || !root.TryGetProperty("status", out var status) || (status.ValueKind != JsonValueKind.String) || (status.GetString() != "success"))
-                    throw new Exception(String.Concat(MsgPrefix, "Workflow ", workflowName.ToQuoted(), " request ", req.Method.ToString(), " failed: ", Encoding.UTF8.GetString(data, 0, Math.Min(data.Length, 2048))));
-                return doc;
-            }
-            catch
-            {
-                doc.Dispose();
-                throw;
+                cancel.ThrowIfCancellationRequested();
+                var server = AssignJob(wf, failed);
+                if (server == null)
+                {
+                    if (lastError != null)
+                        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(lastError);
+                    throw new Exception(String.Concat(MsgPrefix, "No ComfyUI server is available to run workflow ", wf.Name.ToQuoted(), "!"));
+                }
+                bool started = false;
+                Exception error = null;
+                bool retry = false;
+                try
+                {
+                    if (upload)
+                        await EnsureUploaded(server, wf).ConfigureAwait(false);
+                    var buf = new ArrayBufferWriter<byte>(4096);
+                    using (var w = new Utf8JsonWriter(buf))
+                    {
+                        w.WriteStartObject();
+                        write(p, w);
+                        var token = server.ComfyUiToken;
+                        if (token != null)
+                            w.WriteString("_token", token);
+                        w.WriteEndObject();
+                    }
+                    using var req = server.NewRequest(HttpMethod.Post, "api/connect/workflows/" + Uri.EscapeDataString(wf.Name));
+                    req.Content = new ReadOnlyMemoryContent(buf.WrittenMemory);
+                    req.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+                    using var turn = await server.Turns.Enter(wf.Models, cancel).ConfigureAwait(false);
+                    using var gate = server.OneHeavyJob ? await HeavyJobGate.Enter(null, cancel).ConfigureAwait(false) : null;
+                    JobStarted(server, wf);
+                    started = true;
+                    using var doc = await server.Send(req, wf.Name, cancel).ConfigureAwait(false);
+                    if (!doc.RootElement.TryGetProperty("result", out var result) || (result.ValueKind != JsonValueKind.Object))
+                        throw new Exception(String.Concat(MsgPrefix, "Workflow ", wf.Name.ToQuoted(), " returned no result!"));
+                    return (read(result), server);
+                }
+                catch (Exception ex) when (ComfyUiServer.IsConnectionFailure(ex) && !cancel.IsCancellationRequested)
+                {
+                    error = ex;
+                    lastError = ex;
+                    server.SetStatus(Msg, ComfyUiServerStatus.Offline, ex.Message);
+                    (failed ??= []).Add(server);
+                    retry = Servers.Any(x => x.Enabled && !failed.Contains(x));
+                    if (retry)
+                        Msg?.AddMessage(MessageLevels.Warning, $"{server.MsgPrefix}Failed to connect, running workflow {wf.Name.ToQuoted()} on another server: {ex.Message}");
+                    else
+                        throw;
+                }
+                catch (Exception ex)
+                {
+                    error = ex;
+                    throw;
+                }
+                finally
+                {
+                    JobDone(server, wf, started, error, retry);
+                }
             }
         }
 
         /// <summary>
         /// Let ComfyUI drop the models it holds (tens of GB of RAM and VRAM): after a series of workflows, when something else needs the memory.
-        /// The next workflow loads its models again. It waits for its turn as a workflow does
+        /// The next workflow loads its models again. Done on all enabled servers, a server on this machine waits for the other heavy jobs of the machine.
         /// </summary>
         /// <param name="cancel">Cancellation token</param>
-        /// <returns>False if the server didn't do it</returns>
+        /// <returns>False if a server didn't do it</returns>
         public async Task<bool> FreeMemory(CancellationToken cancel = default)
         {
-            using var req = new HttpRequestMessage(HttpMethod.Post, new Uri(EndPoint, "free"));
-            req.Content = new StringContent("{\"unload_models\":true,\"free_memory\":true}", Encoding.UTF8, "application/json");
-            if (Auth != null)
-                req.Headers.Authorization = Auth;
-            using var gate = OneHeavyJob ? await HeavyJobGate.Enter(null, cancel).ConfigureAwait(false) : null;
-            using var resp = await Http.SendAsync(req, cancel).ConfigureAwait(false);
-            return resp.IsSuccessStatusCode;
+            var res = await Task.WhenAll(Servers.Where(x => x.Enabled).Select(s => FreeMemory(s, cancel))).ConfigureAwait(false);
+            return res.All(x => x);
         }
 
-        Uri GetWorkflowUri(String name) => new Uri(EndPoint, "api/connect/workflows/" + Uri.EscapeDataString(name));
+        async Task<bool> FreeMemory(ComfyUiServer s, CancellationToken cancel)
+        {
+            try
+            {
+                using var req = s.NewRequest(HttpMethod.Post, "free");
+                req.Content = new StringContent("{\"unload_models\":true,\"free_memory\":true}", Encoding.UTF8, "application/json");
+                using var gate = s.OneHeavyJob ? await HeavyJobGate.Enter(null, cancel).ConfigureAwait(false) : null;
+                using var resp = await s.Http.SendAsync(req, cancel).ConfigureAwait(false);
+                if (!resp.IsSuccessStatusCode)
+                    return false;
+                lock (ServerSync)
+                {
+                    //  Unless a job started meanwhile
+                    if (s.Running == 0)
+                    {
+                        s.LoadedModels = null;
+                        s.CurrentWorkflow = null;
+                    }
+                }
+                return true;
+            }
+            catch (Exception ex) when (ComfyUiServer.IsConnectionFailure(ex))
+            {
+                s.SetStatus(Msg, ComfyUiServerStatus.Offline, ex.Message);
+                return false;
+            }
+        }
 
         /// <summary>
         /// Get a file saved by a run from the ComfyUI server (used for outputs that ComfyUI-Connect doesn't return, ex: 3D models).
         /// The recent history ("/history") is searched for an output file whose name (with the sub folder) starts with the prefix, the file is downloaded using "/view".
         /// </summary>
+        /// <param name="server">The server that ran the workflow</param>
         /// <param name="prefix">The unique file name prefix that the run used, ex: "3d/sw_0f1e2d.."</param>
         /// <param name="cancel">Cancellation token</param>
         /// <returns>The file data, null if not found</returns>
-        internal async Task<byte[]> GetSavedOutput(String prefix, CancellationToken cancel)
+        internal async Task<byte[]> GetSavedOutput(ComfyUiServer server, String prefix, CancellationToken cancel)
         {
             //  The run just completed, so it's among the latest items (more are searched if other runs completed in between)
             foreach (var max in (int[])[16, 256])
             {
-                using var req = new HttpRequestMessage(HttpMethod.Get, new Uri(EndPoint, "history?max_items=" + max.ToString()));
-                if (Auth != null)
-                    req.Headers.Authorization = Auth;
-                using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancel).ConfigureAwait(false);
+                using var req = server.NewRequest(HttpMethod.Get, "history?max_items=" + max.ToString());
+                using var resp = await server.Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancel).ConfigureAwait(false);
                 var json = await resp.Content.ReadAsByteArrayAsync(cancel).ConfigureAwait(false);
                 if (!resp.IsSuccessStatusCode)
                     throw new Exception(String.Concat(MsgPrefix, "Getting the history failed with status ", ((int)resp.StatusCode).ToString(), " (", resp.ReasonPhrase, "): ", Encoding.UTF8.GetString(json, 0, Math.Min(json.Length, 2048))));
@@ -307,14 +334,12 @@ namespace SysWeaver.AI
                     continue;
                 var (fileName, subFolder, type) = f.Value;
                 var url = String.Concat("view?filename=", Uri.EscapeDataString(fileName), "&subfolder=", Uri.EscapeDataString(subFolder), "&type=", Uri.EscapeDataString(type));
-                using var vreq = new HttpRequestMessage(HttpMethod.Get, new Uri(EndPoint, url));
-                if (Auth != null)
-                    vreq.Headers.Authorization = Auth;
-                using var vresp = await Http.SendAsync(vreq, HttpCompletionOption.ResponseHeadersRead, cancel).ConfigureAwait(false);
+                using var vreq = server.NewRequest(HttpMethod.Get, url);
+                using var vresp = await server.Http.SendAsync(vreq, HttpCompletionOption.ResponseHeadersRead, cancel).ConfigureAwait(false);
                 var data = await vresp.Content.ReadAsByteArrayAsync(cancel).ConfigureAwait(false);
                 if (!vresp.IsSuccessStatusCode)
                     throw new Exception(String.Concat(MsgPrefix, "Downloading ", fileName.ToQuoted(), " failed with status ", ((int)vresp.StatusCode).ToString(), " (", vresp.ReasonPhrase, ")"));
-                Msg?.AddMessage(MessageLevels.Debug, $"{MsgPrefix}Got {fileName.ToQuoted()} ({data.Length} bytes) from the ComfyUI history");
+                Msg?.AddMessage(MessageLevels.Debug, $"{server.MsgPrefix}Got {fileName.ToQuoted()} ({data.Length} bytes) from the ComfyUI history");
                 return data;
             }
             return null;
@@ -432,13 +457,12 @@ namespace SysWeaver.AI
                 return null;
             }
             //  The user's saved workflows, ex: "/api/userdata/workflows%2Fmy_workflow.json"
-            using var req = new HttpRequestMessage(HttpMethod.Get, new Uri(EndPoint, "api/userdata/" + Uri.EscapeDataString("workflows/" + name + ".json")));
-            if (Auth != null)
-                req.Headers.Authorization = Auth;
-            using var resp = await Http.SendAsync(req).ConfigureAwait(false);
+            var server = AnyServer;
+            using var req = server.NewRequest(HttpMethod.Get, "api/userdata/" + Uri.EscapeDataString("workflows/" + name + ".json"));
+            using var resp = await server.Http.SendAsync(req).ConfigureAwait(false);
             if (resp.StatusCode == System.Net.HttpStatusCode.NotFound)
             {
-                Msg?.AddMessage(MessageLevels.Debug, $"{MsgPrefix}No UI workflow named {name.ToQuoted()} found on the server, subgraph inputs are not annotated");
+                Msg?.AddMessage(MessageLevels.Debug, $"{server.MsgPrefix}No UI workflow named {name.ToQuoted()} found on the server, subgraph inputs are not annotated");
                 return null;
             }
             if (!resp.IsSuccessStatusCode)
@@ -455,7 +479,7 @@ namespace SysWeaver.AI
             {
                 return null;
             }
-            Msg?.AddMessage(MessageLevels.Debug, $"{MsgPrefix}Using UI workflow {name.ToQuoted()} from the server to annotate subgraph inputs");
+            Msg?.AddMessage(MessageLevels.Debug, $"{server.MsgPrefix}Using UI workflow {name.ToQuoted()} from the server to annotate subgraph inputs");
             return data;
         }
 
@@ -477,14 +501,13 @@ namespace SysWeaver.AI
         public void ReloadWorkflows()
         {
             Workflows.Clear();
-            Uploads.Clear();
+            foreach (var s in Servers)
+                s.Uploads.Clear();
         }
 
-        readonly ConcurrentDictionary<String, Task> Uploads = new(StringComparer.Ordinal);
-
-        Task EnsureUploaded(ComfyUiWorkflow wf)
+        Task EnsureUploaded(ComfyUiServer server, ComfyUiWorkflow wf)
         {
-            var u = Uploads;
+            var u = server.Uploads;
             var key = wf.CacheKey;
             if (u.TryGetValue(key, out var t) && !(t.IsFaulted || t.IsCanceled))
                 return t;
@@ -492,22 +515,25 @@ namespace SysWeaver.AI
             {
                 if (u.TryGetValue(key, out t) && !(t.IsFaulted || t.IsCanceled))
                     return t;
-                t = UploadWorkflow(wf);
+                t = UploadWorkflow(server, wf);
                 u[key] = t;
                 return t;
             }
         }
 
         /// <summary>
-        /// Upload (save) a workflow to the ComfyUI-Connect server
+        /// Upload (save) a workflow to the ComfyUI-Connect server of all enabled servers
         /// </summary>
         /// <param name="name">The name of the workflow (base filename, the ".json" extension is added)</param>
         /// <param name="cancel">Optional cancellation token</param>
         /// <returns></returns>
         public async Task UploadWorkflow(String name, CancellationToken cancel = default)
-            => await UploadWorkflow(await GetWorkflow(name).ConfigureAwait(false), cancel).ConfigureAwait(false);
+        {
+            var wf = await GetWorkflow(name).ConfigureAwait(false);
+            await Task.WhenAll(Servers.Where(x => x.Enabled).Select(s => UploadWorkflow(s, wf, cancel))).ConfigureAwait(false);
+        }
 
-        async Task UploadWorkflow(ComfyUiWorkflow wf, CancellationToken cancel = default)
+        async Task UploadWorkflow(ComfyUiServer server, ComfyUiWorkflow wf, CancellationToken cancel = default)
         {
             var buf = new ArrayBufferWriter<byte>(wf.Json.Length + 256);
             using (var w = new Utf8JsonWriter(buf))
@@ -518,11 +544,11 @@ namespace SysWeaver.AI
                 w.WriteRawValue(wf.Json, true);
                 w.WriteEndObject();
             }
-            using var req = new HttpRequestMessage(HttpMethod.Put, new Uri(EndPoint, "api/connect/workflows"));
+            using var req = server.NewRequest(HttpMethod.Put, "api/connect/workflows");
             req.Content = new ReadOnlyMemoryContent(buf.WrittenMemory);
             req.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-            using var doc = await Send(req, wf.Name, cancel).ConfigureAwait(false);
-            Msg?.AddMessage(MessageLevels.Debug, $"{MsgPrefix}Uploaded workflow {wf.Name.ToQuoted()} from {wf.FileName.ToFilename()}");
+            using var doc = await server.Send(req, wf.Name, cancel).ConfigureAwait(false);
+            Msg?.AddMessage(MessageLevels.Debug, $"{server.MsgPrefix}Uploaded workflow {wf.Name.ToQuoted()} from {wf.FileName.ToFilename()}");
         }
 
         #endregion//Workflows
