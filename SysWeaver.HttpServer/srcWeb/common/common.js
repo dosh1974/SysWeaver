@@ -20847,11 +20847,33 @@ window.Sw.Sources["ui/base.js"] = "common/common.js";
     // ------------------------------------------------------------------ clipboard
 
     /**
+     * The window whose clipboard can be used now: the browser refuses it to a document without the focus, and a page in a frame whose dialog or
+     * menu is shown by the page around it (the pop-up host, ui/overlay.js) doesn't have the focus while the user is in that pop-up.
+     * @returns {Window} This window, or the nearest one of this site around it that has the focus (this one if none has it).
+     */
+    function clipboardWindow() {
+        try {
+            for (let w = window; ; w = w.parent) {
+                //  (the browser's own answer: a page with pop-ups in the host answers true for those too)
+                if (w.Document.prototype.hasFocus.call(w.document))
+                    return w;
+                if (w.parent === w)
+                    break;
+            }
+        }
+        catch {
+            //  (a page of another site around this one)
+        }
+        return window;
+    }
+
+    /**
      * Copy text with the legacy execCommand fallback (works in insecure http contexts where navigator.clipboard is missing).
      * @param {string} text The text.
      * @returns {boolean} True on success.
      */
     function legacyCopy(text) {
+        const document = clipboardWindow().document;
         const ta = el("textarea", { value: text, attrs: { readonly: "", "aria-hidden": "true" }, style: { position: "fixed", left: "-9999px", top: "0", opacity: "0" } });
         const prev = document.activeElement;
         //  Inside the open modal dialog (the one with the focus, else the top one): outside it the dialog keeps the focus and the
@@ -20915,7 +20937,7 @@ window.Sw.Sources["ui/base.js"] = "common/common.js";
             let ok = false, err = null;
             try {
                 if (navigator.clipboard && window.isSecureContext !== false) {
-                    await navigator.clipboard.writeText(text);
+                    await clipboardWindow().navigator.clipboard.writeText(text);
                     ok = true;
                 }
             }
@@ -20941,7 +20963,7 @@ window.Sw.Sources["ui/base.js"] = "common/common.js";
          */
         async Read() {
             try {
-                return await navigator.clipboard.readText();
+                return await clipboardWindow().navigator.clipboard.readText();
             }
             catch {
                 return null;

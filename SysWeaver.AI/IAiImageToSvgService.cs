@@ -49,5 +49,10 @@ namespace SysWeaver.AI
         /// The seed, 0 or less for a random one (only makes a difference with a <see cref="Temperature"/> above 0)
         /// </summary>
         public long Seed;
+
+        /// <summary>
+        /// The server to use when the service has several (for ComfyUI: 1 is the first server). 0, or a server that isn't online: the service selects one
+        /// </summary>
+        public int ServerIndex;
     }
 }

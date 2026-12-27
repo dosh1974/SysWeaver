@@ -7,7 +7,7 @@
  *   sections Frames (`Api/GetFrameEffects`, frameEffects/) and Icons (`Api/GetIconEffects`, iconEffects/), opened by the image effect page
  *   (`imageEffects/?Effect=../frameEffects/<name>`),
  * - a card per effect with the name, the compilation and draw time (no draw time when unknown) and a thumbnail rendered off-screen at 640x360, t = 5 s
- *   (MediaPlayerEffect.GetImage, cached in localStorage `SysWeaver.EffectInfo.<kind>.<hash(url)>` and re-validated by ETag),
+ *   (MediaPlayerEffect.GetImage, kept in the browser's database `SysWeaver.EffectImages`, `<kind>.<hash(url)>`, and re-validated by ETag),
  * - image effects use `../logo.png` as texture; collage effects `DemoCollage.svg` with the atlas vars of DemoCollage.json.
  * A card opens `<folder>/?Effect=<name>` (+ `&Image=...`: relative to the effect page for image effects, `../../logo.png`; the
  * collage page renders through mediaView/MediaPreview.html, so its `DemoCollage.svg` is relative to mediaView/) in the same frame (a click on the
@@ -16,7 +16,7 @@
  *
  * Page protocol: the page reports itself loaded (`Sw.Page.Loaded`) as soon as the cards exist; the thumbnails are rendered
  * afterwards, Parallel (2 on phones, 3 else) at a time, cards in (or near) the view first, at most CardTimeoutMs each, so the
- * shell does not wait. The page never looks empty meanwhile: a card shows at once its last rendered thumbnail (localStorage,
+ * shell does not wait. The page never looks empty meanwhile: a card shows at once its last rendered thumbnail (the browser's database,
  * re-validated when its turn comes) or a static placeholder (the effect name over a soft pattern, the image / collage
  * pages also the source picture dimmed) with its state (Waiting n of m, Rendering..., or "Failed to render: reason").
  *
@@ -65,26 +65,15 @@
     }
 
     /**
-     * The localStorage key of a cached thumbnail (the key MediaPlayerEffect.GetImage uses).
-     * @param {string} kindKey The gallery kind ("Background", "Image", "Collage").
-     * @param {string} url The effect url (folder/name.glsl).
-     * @returns {Promise<string>} The key.
-     */
-    async function CacheKey(kindKey, url) {
-        return "SysWeaver.EffectInfo." + kindKey + "." + await MediaPlayerTools.HashString(url);
-    }
-
-    /**
-     * Show the last rendered thumbnail of a card at once (from localStorage, without a request); GetImage re-validates it
+     * Show the last rendered thumbnail of a card at once (from the browser's database, without a request); GetImage re-validates it
      * when the card's turn comes.
      * @param {object} c The card (CreateCard).
-     * @param {string} key The cache key (CacheKey).
-     * @returns {boolean} True when a cached thumbnail is shown.
+     * @param {string} key The key (MediaPlayerEffect.ImageKey).
+     * @returns {Promise<boolean>} True when a cached thumbnail is shown.
      */
-    function ShowCached(c, key) {
+    async function ShowCached(c, key) {
         try {
-            const s = localStorage.getItem(key);
-            const d = s ? JSON.parse(s) : null;
+            const d = await MediaPlayerEffect.LoadImage(key);
             const r = d && d.R;
             if (!r || typeof r[0] !== "string" || !r[0].startsWith("data:image/"))
                 return false;
@@ -202,7 +191,7 @@
         const tex = kind.Texture;
         const createTexture = tex ? gl => new MediaPlayerImageTexture(gl, { EffectSizeFromImage: tex.EffectSizeFromImage }, tex.Url) : undefined;
         //  The last thumbnails at once (no request), re-validated below
-        await Promise.all(items.map(async it => ShowCached(it.Card, await CacheKey(kind.Key, it.Folder + "/" + it.Name + ".glsl"))));
+        await Promise.all(items.map(async it => ShowCached(it.Card, await MediaPlayerEffect.ImageKey(kind.Key, it.Folder + "/" + it.Name + ".glsl"))));
         const visible = new Set();
         const io = new IntersectionObserver(entries => {
             for (const e of entries) {

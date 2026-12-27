@@ -153,8 +153,10 @@ namespace SysWeaver.AI
         /// </summary>
         /// <typeparam name="T">The agent type, created for each agent</typeparam>
         /// <param name="template">The template (copied)</param>
+        /// <param name="agentMemoryName">The name of the memory that the agents of this template build up over their tasks (<see cref="AiAgentTemplate.AgentMemoryName"/>), null for the one of the
+        /// template</param>
         /// <returns>False if a template with the same id exists</returns>
-        bool AddAgentTemplate<T>(AiAgentTemplate template) where T : BaseAiAgent, new();
+        bool AddAgentTemplate<T>(AiAgentTemplate template, String agentMemoryName = null) where T : BaseAiAgent, new();
 
         /// <summary>
         /// Remove the agent templates of an agent type (open agents stay open)
@@ -176,7 +178,7 @@ namespace SysWeaver.AI
         event Func<HttpServerRequest, String, long, long, Task> OnUse;
 
         /// <summary>
-        /// Callback with the token use of a chat completion, with the cached part of the input (raised along with <see cref="OnUse"/>)
+        /// Callback with the token use of a chat completion or of a web search that the chat made, with the cached part of the input (raised along with <see cref="OnUse"/>)
         /// </summary>
         event Func<HttpServerRequest, AiTokenUse, Task> OnTokenUse;
     }

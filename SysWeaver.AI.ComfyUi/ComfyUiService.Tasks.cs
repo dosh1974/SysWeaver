@@ -242,7 +242,7 @@ namespace SysWeaver.AI
                     values.Add((pt.Tag, pt.Input, outputPrefix));
                 }
                 Msg?.AddMessage(MessageLevels.Debug, $"{MsgPrefix}{type} using workflow {wfName.ToQuoted()} ({wf.Name.ToQuoted()} on the server): {p}");
-                var (data, server) = await ExecuteCore(cancel, wf, values, WriteTaskValues, x => ComfyUiJson.ReadBytes(x, tw.OutputTag), true).ConfigureAwait(false);
+                var (data, server) = await ExecuteCore(cancel, wf, values, WriteTaskValues, x => ComfyUiJson.ReadBytes(x, tw.OutputTag), true, p.ServerIndex).ConfigureAwait(false);
                 //  ComfyUI-Connect only returns some kinds of files (ex: not 3D models), get the file that the run saved from the ComfyUI history (of the server that ran it)
                 if (((data == null) || (data.Length == 0)) && (outputPrefix != null))
                     data = await GetSavedOutput(server, outputPrefix, cancel).ConfigureAwait(false);
@@ -250,13 +250,13 @@ namespace SysWeaver.AI
                 {
                     var error = await GetNoOutputError(server, wfName, wf, cancel).ConfigureAwait(false);
                     Msg?.AddMessage(MessageLevels.Warning, $"{server.MsgPrefix}{type} using workflow {wfName.ToQuoted()} failed: {error}");
-                    return new ComfyResult(error, wfName, seed);
+                    return new ComfyResult(error, wfName, seed) { ServerIndex = server.Index };
                 }
                 if (type == ComfyTaskTypes.ImageToSvg)
                     data = ComfySvg.Clean(data);
                 var ext = ComfyUiJson.GetExt(data);
                 var mime = MimeTypeMap.GetMimeType(ext, false).Item1;
-                return new ComfyResult(String.Concat(wfName, "_", seed.ToString(), ext), mime, data, wfName, seed);
+                return new ComfyResult(String.Concat(wfName, "_", seed.ToString(), ext), mime, data, wfName, seed) { ServerIndex = server.Index };
             }
             catch (OperationCanceledException) when (cancel.IsCancellationRequested)
             {

@@ -233,6 +233,7 @@ namespace SysWeaver.AI
                 SourceImage = f,
                 Temperature = args.Temperature,
                 Seed = args.Seed,
+                ServerIndex = args.ServerIndex,
             }).ConfigureAwait(false);
             var name = String.IsNullOrWhiteSpace(args.Name) ? Path.GetFileNameWithoutExtension((f.Name ?? "").Split('?', '#')[0]) : args.Name;
             return await c.Service.AddToolDocument(request, FileName(name), Encoding.UTF8.GetString(svg.Data).TrimStart('\uFEFF')).ConfigureAwait(false);
@@ -559,6 +560,10 @@ namespace SysWeaver.AI
         /// <summary>The seed, 0 for a random one; only makes a difference with a Temperature above 0</summary>
         [AiOptional]
         public long Seed;
+
+        /// <summary>The server that redraws it (1 is the first), only when a certain one is asked for. 0 (the default), or a server that isn't online: the best one is selected</summary>
+        [AiOptional]
+        public int ServerIndex;
     }
 
     /// <summary>

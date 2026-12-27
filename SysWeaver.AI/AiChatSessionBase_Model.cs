@@ -170,6 +170,8 @@ namespace SysWeaver.AI
             AutoRemoveToolCalls = from.AutoRemoveToolCalls;
             OptimizePrompt = from.OptimizePrompt;
             GetSystemPrompt = from.GetSystemPrompt;
+            AgentMemoryName = from.AgentMemoryName;
+            AgentMemoryFor = from.AgentMemoryFor;
             Enhancer = from.Enhancer;
             ResolvePrompt = from.ResolvePrompt;
             Briefing = from.Briefing;

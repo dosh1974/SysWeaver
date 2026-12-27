@@ -74,6 +74,12 @@ namespace SysWeaver.AI
         public readonly IReadOnlyList<String> Loras;
 
         /// <summary>
+        /// The number formats of the weights in the model and LoRA files (from the file names), the smallest first, ex: "NVFP4", "INT8", "BF16".
+        /// Not every GPU runs all formats natively, see <see cref="ComfyUiServerParams.AvoidWeights"/>. Empty if the names don't tell
+        /// </summary>
+        public readonly IReadOnlyList<String> Weights;
+
+        /// <summary>
         /// The node classes used by the workflow (that the output depends on)
         /// </summary>
         public readonly IReadOnlyList<String> NodeClasses;
@@ -310,7 +316,7 @@ namespace SysWeaver.AI
         /// <summary>
         /// Information about the models and prompts of a workflow (used to build the prompt enhancement instructions)
         /// </summary>
-        sealed record ModelInfo(IReadOnlyList<String> ModelFiles, IReadOnlyList<String> Loras, IReadOnlyList<String> NodeClasses, String DefaultPrompt, String DefaultNegativePrompt);
+        sealed record ModelInfo(IReadOnlyList<String> ModelFiles, IReadOnlyList<String> Loras, IReadOnlyList<String> NodeClasses, String DefaultPrompt, String DefaultNegativePrompt, IReadOnlyList<String> Weights);
 
         ComfyTaskWorkflow(String name, String fileName, ComfyTaskTypes type, String outputNode, String outputTag, Dictionary<String, IReadOnlyList<Target>> targets, ComfyUiWorkflow wf, ComfyUiWorkflow sized, List<String> mappings, ModelInfo info, bool is3D, Target outputPrefix, String outputPrefixFolder)
         {
@@ -319,6 +325,7 @@ namespace SysWeaver.AI
             OutputPrefixFolder = outputPrefixFolder;
             ModelFiles = info.ModelFiles;
             Loras = info.Loras;
+            Weights = info.Weights;
             NodeClasses = info.NodeClasses;
             DefaultPrompt = info.DefaultPrompt;
             DefaultNegativePrompt = info.DefaultNegativePrompt;
@@ -343,6 +350,10 @@ namespace SysWeaver.AI
             FileCount = targets.TryGetValue(PFiles, out var f) ? f.Count : 0;
             Workflow = wf;
             SizedWorkflow = sized;
+            //  Only what the output depends on (the json can have unused loaders)
+            wf.Weights = Weights;
+            if (sized != null)
+                sized.Weights = Weights;
             Mappings = mappings;
         }
 
@@ -1369,6 +1380,7 @@ namespace SysWeaver.AI
         {
             var models = new List<String>();
             var loras = new List<String>();
+            var dtypes = new List<String>();
             var classes = new SortedSet<String>(StringComparer.Ordinal);
             var modelInput = ModelInputRegex();
             foreach (var id in g.Ancestors.Order(IdComparer))
@@ -1378,6 +1390,9 @@ namespace SysWeaver.AI
                 var isLora = n.Class.Contains("Lora", StringComparison.OrdinalIgnoreCase);
                 foreach (var i in n.Inputs)
                 {
+                    //  The loader converts the weights, ex: "fp8_e4m3fn" ("default": the format of the file)
+                    if ((i.Key == "weight_dtype") && IsKind(i.Value, Kind.String))
+                        dtypes.Add(i.Value.GetValue<String>());
                     if (!IsKind(i.Value, Kind.String) || !modelInput.IsMatch(i.Key))
                         continue;
                     var v = i.Value.GetValue<String>();
@@ -1402,7 +1417,7 @@ namespace SysWeaver.AI
                 var s = IsKind(v, Kind.String) ? v.GetValue<String>().Trim() : null;
                 return String.IsNullOrEmpty(s) ? null : s;
             }
-            return new ModelInfo(models, loras, classes.ToArray(), Default(PPrompt), Default(PNegative));
+            return new ModelInfo(models, loras, classes.ToArray(), Default(PPrompt), Default(PNegative), ComfyWeights.Of(models.Concat(loras).Concat(dtypes)));
         }
 
         /// <summary>

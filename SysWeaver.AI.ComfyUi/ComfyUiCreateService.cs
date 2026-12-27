@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Threading.Tasks;
 using SysWeaver.Data;
@@ -13,10 +12,11 @@ namespace SysWeaver.AI
     /// The Create page (comfyui/create.html, "Create" in the menu of logged in users): select a workflow of the <see cref="ComfyUiService"/>, fill in a form and create an image, video, sound etc.
     /// The web API's are only for the page, services and other clients use the <see cref="ComfyUiApiService"/> (that has an auth of its own).
     /// If an <see cref="IUserKeyValueStore"/> is registered before this service, it keeps the history of each user (settings and stats, no files).
+    /// The creations run on the server (see <see cref="Start"/>), so the page can be left or refreshed while they run.
     /// </summary>
     [WebApiUrl("comfyui/create")]
     [WebMenuEmbedded(null, "Create", "Create", "comfyui/create.html", "Create images, videos, music, speech, sounds and 3D models", "IconAiImageModels", -10, "")]
-    public sealed class ComfyUiCreateService : IRunTimeWebApiAuth
+    public sealed partial class ComfyUiCreateService : IRunTimeWebApiAuth, IDisposable
     {
         /// <inheritdoc/>
         public override string ToString() => "The Create page of the ComfyUI service";
@@ -33,12 +33,18 @@ namespace SysWeaver.AI
             Comfy = manager.Get<ComfyUiService>();
             Msg = manager;
             UserStore = manager.TryGet<IUserKeyValueStore>();
+            KeepBytes = Math.Max(0L, p.KeepFilesMb) << 20;
+            KeepTime = TimeSpan.FromHours(Math.Max(0, p.KeepFilesHours));
             //  The page is never open to everyone: null is any logged in user too
             var auth = p.Auth ?? "";
             MethodAuths = new Dictionary<String, String>(StringComparer.Ordinal)
             {
                 [nameof(GetWorkflows)] = auth,
-                [nameof(Create)] = auth,
+                [nameof(GetServers)] = auth,
+                [nameof(Start)] = auth,
+                [nameof(Stop)] = auth,
+                [nameof(GetJobs)] = auth,
+                [nameof(GetFile)] = auth,
                 [nameof(GetHistory)] = auth,
                 [nameof(ClearHistory)] = auth,
             }.Freeze();
@@ -97,94 +103,13 @@ namespace SysWeaver.AI
             }).ToArray();
 
         /// <summary>
-        /// Run a workflow and return the created file.
-        /// Doesn't return until the workflow has completed, a client that disconnects leaves the queue.
+        /// Get the servers that can be selected (the enabled ones)
         /// </summary>
-        /// <param name="p">The workflow and its parameters</param>
-        /// <param name="request">The request (the user is stored as the author of a png image)</param>
-        /// <returns>The created file, ex: image/png, video/mp4, audio/flac or model/gltf-binary</returns>
-        [WebApi]
-        [WebApiRaw]
-        [AiHideMcp]
-        public async Task<MemoryFile> Create(ComfyCreateRequest p, HttpServerRequest request)
-        {
-            var c = GetParams(p);
-            var cancel = request?.GetRequestCancellationToken() ?? default;
-            var start = DateTime.UtcNow;
-            var time = Stopwatch.GetTimestamp();
-            var task = Comfy.RunTask(c, cancel);
-            var file = await ComfyUiApiService.Get(task, c, request).ConfigureAwait(false);
-            var ms = Stopwatch.GetElapsedTime(time).TotalMilliseconds;
-            p.Seed = (await task.ConfigureAwait(false)).Seed;
-            await AddHistory(request?.Session?.Auth?.Guid, p, file, start, ms).ConfigureAwait(false);
-            return file;
-        }
-
-        /// <summary>
-        /// Get what the user has created, the created files aren't kept
-        /// </summary>
-        /// <param name="request">The request (of the user)</param>
-        /// <returns>At most <see cref="MaxHistory"/> creations, the newest first. Null if no history is kept (there is no <see cref="IUserKeyValueStore"/>)</returns>
+        /// <returns>The servers, by index</returns>
         [WebApi]
         [AiHideMcp]
-        public async Task<ComfyCreateHistoryItem[]> GetHistory(HttpServerRequest request)
-        {
-            var user = request?.Session?.Auth?.Guid;
-            if ((UserStore == null) || String.IsNullOrEmpty(user))
-                return null;
-            return await UserStore.TryGetAsync<ComfyCreateHistoryItem[]>(user, HistoryKey, null, true).ConfigureAwait(false) ?? [];
-        }
-
-        /// <summary>
-        /// Forget everything that the user has created
-        /// </summary>
-        /// <param name="request">The request (of the user)</param>
-        /// <returns>True if a history is kept, false if there is nothing to forget</returns>
-        [WebApi]
-        [AiHideMcp]
-        public async Task<bool> ClearHistory(HttpServerRequest request)
-        {
-            var user = request?.Session?.Auth?.Guid;
-            if ((UserStore == null) || String.IsNullOrEmpty(user))
-                return false;
-            using var _ = await HistoryLock.Lock().ConfigureAwait(false);
-            await UserStore.DeleteAsync(user, HistoryKey).ConfigureAwait(false);
-            return true;
-        }
-
-        /// <summary>
-        /// Keep the settings and the stats of a completed creation. Never throws: the user gets the file even when the store fails.
-        /// </summary>
-        async Task AddHistory(String user, ComfyCreateRequest p, MemoryFile file, DateTime start, double ms)
-        {
-            if ((UserStore == null) || String.IsNullOrEmpty(user))
-                return;
-            //  (every entry is read and written with each creation)
-            if ((p.Prompt?.Length ?? 0) + (p.NegativePrompt?.Length ?? 0) + (p.Lyrics?.Length ?? 0) + (p.Voice?.Length ?? 0) > MaxHistoryText)
-                return;
-            var names = p.Files?.Where(x => x != null).Select(x => x.Name ?? "").ToArray();
-            p.Files = null;
-            var item = new ComfyCreateHistoryItem
-            {
-                Request = p,
-                ReferenceNames = (names?.Length ?? 0) > 0 ? names : null,
-                Start = start,
-                Ms = ms,
-                FileName = file.Name,
-                Mime = file.Mime,
-                Size = file.Data.Length,
-            };
-            try
-            {
-                using var _ = await HistoryLock.Lock().ConfigureAwait(false);
-                var old = await UserStore.TryGetAsync<ComfyCreateHistoryItem[]>(user, HistoryKey, null, true).ConfigureAwait(false) ?? [];
-                await UserStore.SetAsync(user, HistoryKey, old.Prepend(item).Take(MaxHistory).ToArray()).ConfigureAwait(false);
-            }
-            catch (Exception ex)
-            {
-                Msg?.AddMessage("ComfyUi: Failed to store the history of the Create page", ex, MessageLevels.Warning);
-            }
-        }
+        public ComfyCreateServer[] GetServers()
+            => Comfy.GetServerInfos().Select(x => new ComfyCreateServer { Index = x.Index, Name = x.Name, IsOnline = x.IsOnline }).ToArray();
 
         /// <summary>
         /// The parameters of the task that the workflow performs
@@ -220,6 +145,7 @@ namespace SysWeaver.AI
             c.EnhancePrompt = p.EnhancePrompt;
             c.Seed = p.Seed;
             c.Steps = p.Steps;
+            c.ServerIndex = p.ServerIndex;
             if (c is IVisualComfyParams v)
             {
                 v.Width = p.Width;

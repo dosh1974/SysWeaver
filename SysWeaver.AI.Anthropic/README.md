@@ -48,12 +48,12 @@ The Anthropic provider for [SysWeaver.AI](../SysWeaver.AI/README.md), built on t
 ```
 ```csharp
 IAiService ai = manager.Get<AnthropicAiService>();
-var chat = ai.CreateChatSession(true, new AnthropicSessionParams { Model = "claude-sonnet-5-5", Reasoning = AiReasoning.Medium });
+var chat = ai.CreateChatSession(true, new AnthropicSessionParams { Model = "claude-sonnet-5-6", Reasoning = AiReasoning.Medium });
 ```
 
 If neither `ApiKey` nor `CredFile` is set, the client falls back to the `ANTHROPIC_API_KEY` environment variable (or another default Anthropic credential).
 
-Model ids: `claude-opus-5-5` (the default), `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-fable-5-1` (most capable). Older ids (Claude 4.x, 3.x) also work. Platform prefixes such as `anthropic.` are ignored when looking up model capabilities, but this provider talks to the Claude API. Use `EndPoint` only for gateways that speak the Claude API.
+Model ids: `claude-opus-5-6` (the default), `claude-sonnet-5-6`, `claude-haiku-5-5`, `claude-fable-5-1` (most capable). Older ids (Claude 4.x, 3.x) also work. Platform prefixes such as `anthropic.` are ignored when looking up model capabilities, but this provider talks to the Claude API. Use `EndPoint` only for gateways that speak the Claude API.
 
 ## Limitations and considerations
 

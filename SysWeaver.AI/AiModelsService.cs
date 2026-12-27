@@ -17,7 +17,8 @@ namespace SysWeaver.AI
     [WebMenuPath(null, "Data/AiModels", "AI models", "The models of the AI services, their features, costs and usage", "icons/brain.svg", 40)]
     [WebMenuEmbedded(null, "Data/AiModels/Llm", "LLM models", "ai/models.html?table=llm", "The language models of all AI services: features, costs and usage", "IconTable", 1, Roles.DevAdminOps)]
     [WebMenuEmbedded(null, "Data/AiModels/Catalog", "Model catalog", "ai/models.html?table=catalog", "The features, limits and costs of the models of all AI providers (the AI model catalog)", "IconTable", 3, Roles.AdminOps)]
-    public sealed class AiModelsService
+    [WebMenuEmbedded(null, "Data/AiModels/AgentMemory", "AI agent memory", "ai/agentMemory.html", "What the AI agents have learned about their work, by the name of their memory: look at it, download it, merge a file into it", "IconTable", 5, Roles.DevAdminOps)]
+    public sealed partial class AiModelsService
     {
         /// <inheritdoc />
         public override string ToString() => String.Concat("The models of ", Services.Length, " AI services");
@@ -249,6 +250,22 @@ namespace SysWeaver.AI
         {
             var rows = AiAgentTemplateRegistry.Items.Select(AiAgentTemplateEntry.From).ToList();
             return Task.FromResult(TableDataTools.GetTyped(req, rows, "AI agent templates"));
+        }
+
+        /// <summary>
+        /// Get a table with everything the agents have stored in their own memories (<see cref="AiAgentMemory"/>)
+        /// </summary>
+        /// <param name="req">The table request</param>
+        /// <returns>The table</returns>
+        [WebApi]
+        [WebApiAuth(Roles.DevAdminOps)]
+        public async Task<TypedTableData<AiAgentMemoryRow>> GetAgentMemoryTable(TableDataRequest req)
+        {
+            var rows = new List<AiAgentMemoryRow>();
+            foreach (var name in AiAgentMemory.Names)
+                foreach (var x in await AiAgentMemory.Get(name).GetEntries().ConfigureAwait(false))
+                    rows.Add(new AiAgentMemoryRow { Agent = name, Key = x.H.Key, Updated = new DateTime(x.H.Last, DateTimeKind.Utc), Desc = x.H.Desc, Value = x.V });
+            return TableDataTools.GetTyped(req, rows, "AI agent memory");
         }
 
         #endregion//Tables

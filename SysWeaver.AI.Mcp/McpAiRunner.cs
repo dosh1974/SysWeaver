@@ -44,16 +44,14 @@ namespace SysWeaver.AI
             for (; ; )
             {
                 cancel.ThrowIfCancellationRequested();
-                var step = c.BuildStep(systemPrompt, tools());
+                var step = c.BuildStep(systemPrompt, tools().Select(x => x.Tool).Where(x => x != null).ToArray());
                 var before = text.ToString();
                 Func<String, Task> progress = onText == null ? null : t => onText(Concat(before, t));
                 Func<String, Task> waiting = onText == null ? null : t => onText(Concat(before, t));
                 var reply = await box.Ask(c, step, progress, waiting, cancel).ConfigureAwait(false);
                 var calls = Normalize(reply.Calls);
                 var answer = reply.Text?.Trim() ?? "";
-                //  (an estimate: the agent's own tokens aren't known)
-                var tin = Math.Max(1, JsonSerializer.Serialize(step, SizeOptions).Length / CharsPerToken);
-                var tout = Math.Max(1, (answer.Length + calls.Sum(x => x.Name.Length + (x.Arguments?.Length ?? 0))) / CharsPerToken);
+                var (tin, tout) = EstimateTokens(step, answer, calls);
                 if (debug != null)
                 {
                     debug.InputTokenCount += tin;
@@ -86,6 +84,13 @@ namespace SysWeaver.AI
             }
         }
 
+        /// <summary>
+        /// The estimated tokens of a step and its answer (the agent's own tokens aren't known)
+        /// </summary>
+        public static (long In, long Out) EstimateTokens(McpAiStep step, String answer, McpAiToolCall[] calls)
+            => (Math.Max(1, JsonSerializer.Serialize(step, SizeOptions).Length / CharsPerToken),
+                Math.Max(1, (answer.Length + calls.Sum(x => x.Name.Length + (x.Arguments?.Length ?? 0))) / CharsPerToken));
+
         static readonly JsonSerializerOptions SizeOptions = new() { IncludeFields = true };
 
         static String Concat(String a, String b)
@@ -102,7 +107,7 @@ namespace SysWeaver.AI
         /// <summary>
         /// The calls of an answer: an id for each, the arguments as a json object (an invalid one is kept: the tool reports the error)
         /// </summary>
-        static McpAiToolCall[] Normalize(McpAiToolCall[] calls)
+        public static McpAiToolCall[] Normalize(McpAiToolCall[] calls)
         {
             if ((calls?.Length ?? 0) <= 0)
                 return [];

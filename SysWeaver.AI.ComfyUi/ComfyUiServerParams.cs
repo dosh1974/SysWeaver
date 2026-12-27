@@ -47,6 +47,12 @@ namespace SysWeaver.AI
         public int NetworkTimeoutSeconds = 12 * 60 * 60;
 
         /// <summary>
+        /// Number formats of model weights that this server doesn't run natively, ex: [ "NVFP4" ]: a workflow with such a model goes to another server if one is online.
+        /// Null = from the GPU of the server (NVFP4 and FP4 unless it's an NVIDIA Blackwell GPU, ex: GeForce RTX 50), an empty array = none.
+        /// </summary>
+        public String[] AvoidWeights;
+
+        /// <summary>
         /// If true, a workflow waits for all other heavy jobs on this machine (ComfyUI workflows and Blender operations of any SysWeaver process, see <see cref="HeavyJobGate"/>):
         /// only one runs at a time. Has no effect when the end point is on another machine.
         /// </summary>

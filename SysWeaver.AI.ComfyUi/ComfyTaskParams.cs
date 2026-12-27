@@ -78,6 +78,12 @@ namespace SysWeaver.AI
         public long Seed;
 
         /// <summary>
+        /// The index of the ComfyUI server that ran the job (1 is the first), 0 if it didn't run.
+        /// It isn't the asked for <see cref="ComfyParams.ServerIndex"/> when that server couldn't be used.
+        /// </summary>
+        public int ServerIndex;
+
+        /// <summary>
         /// True if successful (Error is null)
         /// </summary>
         public bool IsSuccess => Error == null;
@@ -139,6 +145,8 @@ namespace SysWeaver.AI
                 sb.Append(", enhance prompt");
             if (Workflow != null)
                 sb.Append(", workflow ").Append(Workflow.ToQuoted());
+            if (ServerIndex > 0)
+                sb.Append(", server ").Append(ServerIndex);
             return sb.ToString();
         }
 
@@ -208,6 +216,15 @@ namespace SysWeaver.AI
         [EditDefault(0)]
         [EditRange(0, 200)]
         public int Steps { get; set; }
+
+        /// <summary>
+        /// The ComfyUI server to use: 1 is the first server, 2 the second etc (GetServers lists them).
+        /// 0 (the default), or a server that doesn't exist or isn't online: the service selects a server.
+        /// </summary>
+        [EditDefault(0)]
+        [EditRange(0, 1000)]
+        [AiOptional]
+        public int ServerIndex { get; set; }
     }
 
     /// <summary>

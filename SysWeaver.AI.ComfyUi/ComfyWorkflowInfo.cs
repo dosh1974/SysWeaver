@@ -55,6 +55,12 @@ namespace SysWeaver.AI
         public String[] Loras;
 
         /// <summary>
+        /// The number formats of the weights in the model and LoRA files (from the file names), the smallest first, ex: "NVFP4", "INT8", "BF16".
+        /// Not every GPU runs all formats natively, see <see cref="ComfyUiServerParams.AvoidWeights"/>. Empty if the names don't tell
+        /// </summary>
+        public String[] Weights;
+
+        /// <summary>
         /// Text that is added before the prompt (ex: a LoRA trigger), null if none
         /// </summary>
         public String PromptPrefix;
@@ -170,6 +176,7 @@ namespace SysWeaver.AI
                 FileCount = w.FileCount,
                 ModelFiles = w.ModelFiles.ToArray(),
                 Loras = w.Loras.ToArray(),
+                Weights = w.Weights.ToArray(),
                 PromptPrefix = w.PromptPrefix,
                 PromptSuffix = w.PromptSuffix,
                 TransparentPrefix = w.TransparentPrefix,

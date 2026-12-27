@@ -49,7 +49,7 @@ namespace SysWeaver.AI
         internal const String ServiceName = "Anthropic";
 
         AnthropicAiService(ServiceManager sm, AnthropicAiParams p, IMessageHost msg, int _, HttpClient httpClient)
-            : base(sm, p, msg, ServiceName, "claude-opus-5-5", null)
+            : base(sm, p, msg, ServiceName, "claude-opus-5-6", null)
         {
             DefaultMaxTokens = Math.Max(1, p.DefaultMaxTokens);
             PromptCaching = p.PromptCaching;

@@ -68,6 +68,15 @@ namespace SysWeaver.AI
         internal String Models => field ??= ComfyUiTurns.ModelsOf(System.Text.Encoding.UTF8.GetString(Json));
 
         /// <summary>
+        /// The number formats of the weights in the models, see <see cref="ComfyWeights.Of"/>
+        /// </summary>
+        internal IReadOnlyList<String> Weights
+        {
+            get => field ??= ComfyWeights.Of(Models.Split('|'));
+            set;
+        }
+
+        /// <summary>
         /// Uniquely identifies this version of the workflow
         /// </summary>
         internal readonly String CacheKey;

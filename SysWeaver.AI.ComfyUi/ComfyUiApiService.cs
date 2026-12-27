@@ -109,6 +109,12 @@ namespace SysWeaver.AI
             public String CapsSource;
 
             /// <summary>
+            /// The number formats of the weights in the model files, ex: NVFP4, INT8, BF16 (NVFP4 is only native on some GPU's, jobs avoid the other servers)
+            /// </summary>
+            [TableDataText]
+            public String Weights;
+
+            /// <summary>
             /// The number of reference files (load image / audio nodes)
             /// </summary>
             public int Files;
@@ -272,6 +278,7 @@ namespace SysWeaver.AI
                     Parameters = String.Join(", ", i.Parameters),
                     Capabilities = i.Caps.Describe(),
                     CapsSource = CapsSource(i.Name),
+                    Weights = String.Join(", ", i.Weights),
                     Actions = i.Name,
                     Files = i.FileCount,
                     ModelFiles = String.Join(", ", i.ModelFiles),
@@ -335,6 +342,15 @@ namespace SysWeaver.AI
         [WebApiClientCache(10)]
         public String[] GetWorkflowNames(ComfyTaskTypes type)
             => Comfy.GetWorkflows(type).ToArray();
+
+        /// <summary>
+        /// Get the ComfyUI servers that a creation can ask for with ServerIndex: the index, the name, if it's online, its jobs and the loaded models.
+        /// Without a ServerIndex the service selects the server (one that has the models loaded, else an idle one).
+        /// </summary>
+        /// <returns>The servers, by index</returns>
+        [WebApi]
+        public ComfyServerInfo[] GetServers()
+            => Comfy.GetServerInfos();
 
         /// <summary>
         /// Get the default workflow and the number of workflows of every task type
@@ -440,7 +456,17 @@ namespace SysWeaver.AI
         /// Return the file of a result, or throw the error.
         /// A png image gets information chunks (the prompt as the description, the workflow and seed as the source, the user as the author), see <see cref="AiImageTools.AddPngInfo"/>.
         /// </summary>
-        internal static async Task<MemoryFile> Get(Task<ComfyResult> t, ComfyParams p, HttpServerRequest request)
+        internal static Task<MemoryFile> Get(Task<ComfyResult> t, ComfyParams p, HttpServerRequest request)
+            => Get(t, p, request?.Session?.Auth?.NickName);
+
+        /// <summary>
+        /// The file of a completed task, a png image gets information about how it was made
+        /// </summary>
+        /// <param name="t">The task</param>
+        /// <param name="p">The parameters of the task</param>
+        /// <param name="author">The name of the user, null if unknown</param>
+        /// <returns>The file, throws if the task failed</returns>
+        internal static async Task<MemoryFile> Get(Task<ComfyResult> t, ComfyParams p, String author)
         {
             var r = await t.ConfigureAwait(false);
             if (r.Error != null)
@@ -450,7 +476,7 @@ namespace SysWeaver.AI
                 var source = String.Concat("ComfyUI ", r.Workflow, " seed ", r.Seed.ToString());
                 if (p.Steps > 0)
                     source = String.Concat(source, " steps ", p.Steps.ToString());
-                r.Data = AiImageTools.AddPngInfo(r.Data, source, p.Prompt, null, request?.Session?.Auth?.NickName).ToArray();
+                r.Data = AiImageTools.AddPngInfo(r.Data, source, p.Prompt, null, author).ToArray();
             }
             return r;
         }

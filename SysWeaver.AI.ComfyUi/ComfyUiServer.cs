@@ -59,6 +59,7 @@ namespace SysWeaver.AI
             EndPoint = new Uri(ep, UriKind.Absolute);
             Name = String.IsNullOrWhiteSpace(p.ServerName) ? EndPoint.Authority : p.ServerName.Trim();
             Enabled = p.Enabled;
+            ConfiguredAvoid = p.AvoidWeights?.Where(x => !String.IsNullOrWhiteSpace(x)).Select(x => x.Trim().ToUpperInvariant()).ToArray();
             OneHeavyJob = p.OneHeavyJob && EndPoint.IsLoopback;
             var apiKey = p.GetApiKey(false);
             if (!String.IsNullOrEmpty(apiKey))
@@ -70,7 +71,7 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
-        /// The index of the server (0 = the first server)
+        /// The index of the server (1 = the first server)
         /// </summary>
         public readonly int Index;
 
@@ -85,6 +86,16 @@ namespace SysWeaver.AI
         public readonly Uri EndPoint;
 
         public readonly bool Enabled;
+
+        /// <summary>
+        /// The configured weight formats to avoid, null to use those that the device doesn't run natively
+        /// </summary>
+        readonly String[] ConfiguredAvoid;
+
+        /// <summary>
+        /// The weight formats to avoid on this server (empty until the device is known), guarded by <see cref="Sync"/>
+        /// </summary>
+        public String[] AvoidWeights => ConfiguredAvoid ?? ComfyWeights.NotNative(Device);
 
         /// <summary>
         /// Workflows wait for the other heavy jobs of this machine

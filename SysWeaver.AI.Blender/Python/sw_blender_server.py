@@ -18,6 +18,7 @@ import io
 import json
 import math
 import os
+import shutil
 import socket
 import sys
 import traceback
@@ -28,6 +29,9 @@ import mathutils
 
 #   Max number of chars of captured output returned to the caller
 MAX_OUTPUT_CHARS = 20000
+
+#   Max number of files that executed code can write to the output folder (every one becomes a file of the chat)
+MAX_OUTPUT_FILES = 64
 
 #   Max number of objects listed by scene_info
 MAX_SCENE_OBJECTS = 200
@@ -612,6 +616,36 @@ def cmd_export(p, out):
     return ({"format": fmt, "selectedOnly": sel}, False)
 
 
+#   True while code given by the user (or an AI) runs
+_code_runs = False
+
+#   Programs and modules that install packages
+INSTALLERS = {"pip", "pip3", "ensurepip", "easy_install", "uv", "conda"}
+
+
+def _no_installs(event, args):
+    """An audit hook: code can't install packages, what this computer runs is decided by its owner."""
+    if not _code_runs:
+        return
+    if event == "import":
+        words = [str(args[0]).split(".")[0]]
+    elif event == "subprocess.Popen":
+        cmd = args[1]
+        words = cmd.split() if isinstance(cmd, str) else [str(x) for x in (cmd or [])]
+        words.append(str(args[0] or ""))
+    elif event == "os.system":
+        words = os.fsdecode(args[0]).split()
+    else:
+        return
+    for w in words:
+        name = os.path.splitext(os.path.basename(w.strip("\"'").replace("\\", "/")))[0].lower()
+        if name in INSTALLERS:
+            raise PermissionError("Packages can't be installed here: use the modules that Blender has (bpy, mathutils, numpy) and the other tools")
+
+
+sys.addaudithook(_no_installs)
+
+
 def cmd_execute(p, out):
     """Execute Python code, the output (print) and the value of a variable named "result" are returned."""
     code = p.get("code") or ""
@@ -625,11 +659,19 @@ def cmd_execute(p, out):
         "result": None,
     }
     err = None
+    global _code_runs
     with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+        _code_runs = True
         try:
             exec(compile(code, "<code>", "exec"), g)
         except Exception:
             err = traceback.format_exc()
+        finally:
+            _code_runs = False
+    count = sum(len(files) for _, _, files in os.walk(out))
+    if count > MAX_OUTPUT_FILES:
+        shutil.rmtree(out, ignore_errors=True)
+        err = (err or "") + "ValueError: The code wrote %d files to OUTPUT_DIR, at most %d are taken: none was kept. Write only the files that are asked for" % (count, MAX_OUTPUT_FILES)
     output = buf.getvalue()
     if len(output) > MAX_OUTPUT_CHARS:
         output = "[...]" + output[-MAX_OUTPUT_CHARS:]

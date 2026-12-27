@@ -37,9 +37,11 @@ namespace SysWeaver.AI
         /// </summary>
         /// <typeparam name="T">The agent type, created for each agent</typeparam>
         /// <param name="template">The template (copied)</param>
+        /// <param name="agentMemoryName">The name of the memory that the agents of this template build up over their tasks (<see cref="AiAgentTemplate.AgentMemoryName"/>), null for the one of the
+        /// template</param>
         /// <returns>False if a template with the same id exists</returns>
-        public bool AddAgentTemplate<T>(AiAgentTemplate template) where T : BaseAiAgent, new()
-            => AgentTemplates.Add<T>(template, Name);
+        public bool AddAgentTemplate<T>(AiAgentTemplate template, String agentMemoryName = null) where T : BaseAiAgent, new()
+            => AgentTemplates.Add<T>(template?.WithMemory(agentMemoryName), Name);
 
         /// <summary>
         /// Remove the agent templates of an agent type (open agents stay open)
@@ -206,6 +208,8 @@ namespace SysWeaver.AI
             chat.AgentDepth = s.AgentDepth + 1;
             chat.ParentChat = s;
             chat.AgentName = t.Id;
+            chat.AgentMemoryName = t.AgentMemoryName;
+            chat.AgentMemoryFor = s.AgentMemoryFor;
             //  The agents share the file store of the root chat: their files go there (not to the user's storage), the creating chat saves what
             //  the user keeps
             if (t.EditsDocuments)
@@ -239,6 +243,7 @@ namespace SysWeaver.AI
             created?.Invoke(a);
             if (!a.Init(t, service, chat, opts.Clone()))
                 throw new Exception("The agent " + t.Id.ToQuoted() + " couldn't be created");
+            chat.AgentMemoryName ??= chat.AgentMemoryFor?.Invoke(t);
             //  An agent answers urls, the chat that queried it decides what to show (an agent's own messages are never seen by the user)
             chat.RemoveTool(GetToolName(Method_DisplayUrl));
             //  The agents it can create: its sub agents and the AI service's templates (the generic agent), less the ones it opts out of

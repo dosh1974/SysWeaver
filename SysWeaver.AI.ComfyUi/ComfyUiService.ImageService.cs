@@ -89,6 +89,7 @@ namespace SysWeaver.AI
                 Files = [source],
                 Temperature = prompt.Temperature,
                 Seed = prompt.Seed > 0 ? prompt.Seed : -1,
+                ServerIndex = prompt.ServerIndex,
             }, cancel).ConfigureAwait(false);
             if (r.Error != null)
                 throw new Exception(r.Error);

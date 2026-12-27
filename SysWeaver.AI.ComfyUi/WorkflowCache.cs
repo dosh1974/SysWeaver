@@ -16,14 +16,16 @@ namespace SysWeaver.AI
     /// </summary>
     readonly struct ComfyUiRunContext
     {
-        public ComfyUiRunContext(ComfyUiService service, CancellationToken cancel)
+        public ComfyUiRunContext(ComfyUiService service, CancellationToken cancel, int serverIndex)
         {
             Service = service;
             Cancel = cancel;
+            ServerIndex = serverIndex;
         }
 
         public readonly ComfyUiService Service;
         public readonly CancellationToken Cancel;
+        public readonly int ServerIndex;
     }
 
 
@@ -167,7 +169,7 @@ namespace SysWeaver.AI
             var prefix = String.Concat("ComfyUi workflow ", wf.Name.ToQuoted(), ": ");
             var writer = BuildWriter<T>(wf, msg, prefix);
             var reader = BuildReader<R>(wf, msg, prefix);
-            //  (t, ctx) => ctx.Service.Execute<T, R>(ctx.Cancel, wf, t, writer, reader)
+            //  (t, ctx) => ctx.Service.Execute<T, R>(ctx.Cancel, ctx.ServerIndex, wf, t, writer, reader)
             var tp = Expression.Parameter(typeof(T), "t");
             var cp = Expression.Parameter(typeof(ComfyUiRunContext), "ctx");
             var exec = typeof(ComfyUiService).GetMethod(nameof(ComfyUiService.Execute), BindingFlags.Instance | BindingFlags.NonPublic).MakeGenericMethod(typeof(T), typeof(R));
@@ -175,6 +177,7 @@ namespace SysWeaver.AI
                 Expression.Field(cp, nameof(ComfyUiRunContext.Service)),
                 exec,
                 Expression.Field(cp, nameof(ComfyUiRunContext.Cancel)),
+                Expression.Field(cp, nameof(ComfyUiRunContext.ServerIndex)),
                 Expression.Constant(wf),
                 tp,
                 Expression.Constant(writer),

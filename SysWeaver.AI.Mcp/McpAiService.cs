@@ -172,34 +172,50 @@ namespace SysWeaver.AI
             => CreateQuerySession();
 
         /// <summary>
-        /// A completion is a query: the conversation as a transcript, the pictures and files of its last message attached (the base service drops them)
+        /// A completion is one step of a one-off session: the conversation as a transcript, with the pictures and files of all its messages. The caller's tools
+        /// are the session's: the agent's tool calls are the result (the caller runs them and asks again with their results in the conversation)
         /// </summary>
         protected override async Task<AiCompletionResult> CompleteCore(AiCompletionRequest request, Func<String, Task> onText)
         {
-            //  (not recorded by the session: Complete records the usage)
-            var q = new McpQuerySession(this, ValidateModel(ModelId))
+            var tools = request.ToolChoice == AiCompletionToolChoices.None ? [] : request.Tools?.Where(x => x != null).ToArray() ?? [];
+            var box = GetQueryMailbox(null);
+            var c = new McpAiConversation(NextSessionId('q'), McpAiSessionKinds.Query, Params)
             {
-                SystemPrompt = request.SystemPrompt,
+                Title = tools.Length > 0
+                    ? "A question: answer it as the system prompt says, or call its tools first (the question comes again as a new session, with their results)"
+                    : "A question (one answer): answer it as the system prompt says",
             };
-            var last = request.Messages.Count > 0 ? request.Messages[request.Messages.Count - 1] : null;
-            var extra = last?.Parts?.Where(x => x != null).Select(x => ValueTuple.Create(x, x.Uri?.ToString())).ToArray();
-            long tin = 0, tout = 0;
-            var text = await q.Query(GetTranscript(request), null, (m, i, o) =>
+            var parts = request.Messages.Where(x => x?.Parts != null).SelectMany(x => x.Parts).Where(x => x != null).Select(x => ValueTuple.Create(x, x.Uri?.ToString())).ToArray();
+            c.Add(new McpAiMsg
             {
-                tin += i;
-                tout += o;
-                return Task.CompletedTask;
-            }, extra, request.Cancel).ConfigureAwait(false) ?? "";
-            if (onText != null)
-                await onText(text).ConfigureAwait(false);
-            return new AiCompletionResult
+                Role = McpAiRoles.User,
+                Text = McpAiRunner.WithTextParts(GetTranscript(request), parts),
+                Files = McpAiRunner.Files(c, parts),
+            });
+            try
             {
-                Model = ModelId,
-                Text = text,
-                FinishReason = AiCompletionFinishReasons.Stop,
-                InputTokens = tin,
-                OutputTokens = tout,
-            };
+                box.Register(c);
+                var step = c.BuildStep(request.SystemPrompt, tools);
+                var reply = await box.Ask(c, step, onText, null, request.Cancel).ConfigureAwait(false);
+                var calls = tools.Length > 0 ? McpAiRunner.Normalize(reply.Calls) : [];
+                var text = reply.Text?.Trim() ?? "";
+                if (onText != null)
+                    await onText(text).ConfigureAwait(false);
+                var (tin, tout) = McpAiRunner.EstimateTokens(step, text, calls);
+                return new AiCompletionResult
+                {
+                    Model = ModelId,
+                    Text = text,
+                    ToolCalls = calls.Length > 0 ? calls.Select(x => new AiCompletionToolCall { Id = x.Id, Name = x.Name, Arguments = x.Arguments }).ToList() : null,
+                    FinishReason = calls.Length > 0 ? AiCompletionFinishReasons.ToolCalls : AiCompletionFinishReasons.Stop,
+                    InputTokens = tin,
+                    OutputTokens = tout,
+                };
+            }
+            finally
+            {
+                box.Unregister(c);
+            }
         }
 
         /// <summary>
@@ -285,7 +301,7 @@ namespace SysWeaver.AI
 
         /// <summary>
         /// The mailbox of a query: the one of the chat that makes it (the current async flow, or the chat's http session), else the user's (of
-        /// the <see cref="AiUsageScope"/>) that has an agent connected
+        /// the <see cref="AiUsageScope"/>): one with an agent connected, else one whose MCP server runs (its agent may be busy with a long step)
         /// </summary>
         /// <exception cref="Exception">There is none</exception>
         internal McpAiMailbox GetQueryMailbox(HttpSession chatSession)
@@ -300,8 +316,9 @@ namespace SysWeaver.AI
             if (!String.IsNullOrEmpty(user))
             {
                 box = Mailboxes.Keys
-                    .Where(x => String.Equals(x.Session.Auth?.Username, user, StringComparison.Ordinal) && x.AgentConnected)
-                    .OrderByDescending(x => x.LastAgentActivity ?? DateTime.MinValue)
+                    .Where(x => String.Equals(x.Session.Auth?.Username, user, StringComparison.Ordinal) && (x.AgentConnected || (McpRunningFor(x.Session.Auth?.Guid) != null)))
+                    .OrderByDescending(x => x.AgentConnected)
+                    .ThenByDescending(x => x.LastAgentActivity ?? DateTime.MinValue)
                     .FirstOrDefault();
                 if (box != null)
                     return box;

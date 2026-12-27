@@ -198,6 +198,11 @@ namespace SysWeaver.AI
                         sb.Append(WorkflowLine(t.Comfy, w)).Append('\n');
                 }
             }
+            var servers = t.Comfy.DescribeServers();
+            if (servers != null)
+                sb.Append("\n\n## The servers\n\nThe jobs run on several ComfyUI servers: ").Append(servers).Append(". Leave `ServerIndex` out: the best one is selected (it has the ")
+                    .Append("model loaded, or is idle). Set it only when a certain server is asked for, by number or name. A server that isn't online is replaced by another one: every ")
+                    .Append("result tells the `Server` it ran on, say so when it isn't the one that was asked for. `ComfyStatus` lists which are online, their jobs and loaded models.\n");
             if (!String.IsNullOrWhiteSpace(t.Instructions))
                 sb.Append("\n\n## The app\n\n").Append(t.Instructions.Trim());
             return AiTools.MinimizePrompt(sb.ToString());
@@ -327,7 +332,8 @@ namespace SysWeaver.AI
         {
             public readonly Lock Lock = new();
             public String LastWorkflow;
-            public String LastModelKey;
+            /// <summary>The last model of each server (by server index), every server has its own memory</summary>
+            public readonly Dictionary<int, String> LastModelKeys = [];
             public String LastModel;
             public DateTime LastEnd;
             public int Running;
@@ -455,10 +461,7 @@ namespace SysWeaver.AI
             var u = Usages.GetOrCreateValue(comfy);
             bool switched;
             lock (u.Lock)
-            {
-                switched = u.LastModelKey != null && u.LastModelKey != key;
                 ++u.Running;
-            }
             var watch = Stopwatch.StartNew();
             ComfyResult r;
             try
@@ -473,7 +476,9 @@ namespace SysWeaver.AI
             watch.Stop();
             lock (u.Lock)
             {
-                u.LastModelKey = key;
+                switched = u.LastModelKeys.TryGetValue(r.ServerIndex, out var last) && last != key;
+                if (r.ServerIndex > 0)
+                    u.LastModelKeys[r.ServerIndex] = key;
                 u.LastWorkflow = wf.Name;
                 u.LastModel = wf.ModelName;
                 u.LastEnd = DateTime.UtcNow;
@@ -502,6 +507,7 @@ namespace SysWeaver.AI
                 Seed = r.Seed,
                 Seconds = Math.Round(watch.Elapsed.TotalSeconds, 1),
                 ModelSwitched = switched,
+                Server = r.ServerIndex,
             };
         }
 
@@ -527,6 +533,7 @@ namespace SysWeaver.AI
             p.Prompt = a.Prompt;
             p.Workflow = a.Workflow;
             p.Seed = a.Seed > 0 ? a.Seed : -1;
+            p.ServerIndex = a.ServerIndex;
             p.Steps = Math.Max(0, a.Steps);
         }
 
@@ -722,6 +729,7 @@ namespace SysWeaver.AI
                 Files = files,
                 Workflow = args.Workflow,
                 Seed = args.Seed > 0 ? args.Seed : -1,
+                ServerIndex = args.ServerIndex,
                 Temperature = args.Temperature,
                 MaxTokens = Math.Max(0, args.MaxTokens),
                 CropToAspect = args.CropToAspect,
@@ -785,6 +793,7 @@ namespace SysWeaver.AI
                 Model = wf.ModelName,
                 Parameters = wf.Parameters.ToArray(),
                 ReferenceFiles = wf.FileCount,
+                Weights = wf.Weights.ToArray(),
                 Transparency = ComfyWorkflowCaps.IsVisual(wf.Type) ? ComfyUiAgent.TransparencyOf(wf, caps) : null,
                 Caps = caps,
                 Notes = caps.Notes,
@@ -813,6 +822,7 @@ namespace SysWeaver.AI
         {
             var c = Of(request, out _);
             var u = Usages.GetOrCreateValue(c.Template.Comfy);
+            var servers = c.Template.Comfy.GetServerInfos();
             lock (u.Lock)
             {
                 return new ComfyStatusInfo
@@ -823,6 +833,7 @@ namespace SysWeaver.AI
                     RunningJobs = u.Running,
                     CompletedJobs = u.Done,
                     ModelSwitches = u.Switches,
+                    Servers = servers,
                     Note = u.LastWorkflow == null
                         ? "No job has run yet: the first one loads its model (slow)."
                         : "The model of " + u.LastWorkflow.ToQuoted() + " is probably still loaded: another workflow with the same model is fast, a different model is slow.",
@@ -874,6 +885,10 @@ namespace SysWeaver.AI
         /// <summary>The seed, 0 or less for a random one; only makes a difference with a Temperature above 0</summary>
         public long Seed;
 
+        /// <summary>The ComfyUI server to use (1 is the first), only when a certain one is asked for. 0 (the default), or a server that isn't online: the best one is selected</summary>
+        [AiOptional]
+        public int ServerIndex;
+
         /// <summary>The longest svg in tokens, 0 for the workflow's default (leave it out: what doesn't fit is missing in the svg)</summary>
         public int MaxTokens;
 
@@ -897,6 +912,10 @@ namespace SysWeaver.AI
 
         /// <summary>The seed, 0 or less for a random one (every result tells its seed; the same seed and settings give the same result)</summary>
         public long Seed;
+
+        /// <summary>The ComfyUI server to use (1 is the first), only when a certain one is asked for. 0 (the default), or a server that isn't online: the best one is selected</summary>
+        [AiOptional]
+        public int ServerIndex;
 
         /// <summary>The number of steps, 0 for the model's default (leave it out unless the guide says)</summary>
         public int Steps;
@@ -1031,8 +1050,11 @@ namespace SysWeaver.AI
         /// <summary>How long it took in seconds</summary>
         public double Seconds;
 
-        /// <summary>True if another model was used before this one (the switch is part of the time)</summary>
+        /// <summary>True if the server used another model before this one (the switch is part of the time)</summary>
         public bool ModelSwitched;
+
+        /// <summary>The index of the ComfyUI server that made it (another one than the asked for if that wasn't online)</summary>
+        public int Server;
     }
 
     /// <summary>
@@ -1057,6 +1079,9 @@ namespace SysWeaver.AI
 
         /// <summary>The number of reference files the workflow uses</summary>
         public int ReferenceFiles;
+
+        /// <summary>The number formats of the model weights, ex: NVFP4 (slow on a server that has it in AvoidWeights)</summary>
+        public String[] Weights;
 
         /// <summary>What it does for a transparent request (images and video), empty for the others</summary>
         public String Transparency;
@@ -1091,8 +1116,11 @@ namespace SysWeaver.AI
         /// <summary>The number of jobs that were completed</summary>
         public int CompletedJobs;
 
-        /// <summary>The number of times a job used another model than the one before</summary>
+        /// <summary>The number of times a job used another model than the one before on its server</summary>
         public int ModelSwitches;
+
+        /// <summary>The ComfyUI servers: which are online, their jobs and loaded models</summary>
+        public ComfyServerInfo[] Servers;
 
         /// <summary>What it means</summary>
         public String Note;

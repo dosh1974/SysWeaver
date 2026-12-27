@@ -37,7 +37,7 @@ namespace SysWeaver.AI
             /// </summary>
             AdaptiveBetweenTools,
             /// <summary>
-            /// Adaptive thinking, can't be disabled (Claude Opus 5.5, Fable)
+            /// Adaptive thinking, can't be disabled (Claude Opus 5.5 and later, Claude Sonnet 5.6, Fable)
             /// </summary>
             AdaptiveAlways,
         }
@@ -114,8 +114,10 @@ namespace SysWeaver.AI
             new Opt { Model = "claude-mythos-5-1" },
             new Opt { Model = "claude-fable-5", ForcedTools = true },
             new Opt { Model = "claude-mythos-5", ForcedTools = true },
+            new Opt { Model = "claude-opus-5-6" },
             new Opt { Model = "claude-opus-5-5" },
             new Opt { Model = "claude-opus-5", ForcedTools = true, Thinking = ThinkingTypes.Adaptive },
+            new Opt { Model = "claude-sonnet-5-6" },
             new Opt { Model = "claude-sonnet-5-5", Thinking = ThinkingTypes.AdaptiveBetweenTools },
             new Opt { Model = "claude-sonnet-5", ForcedTools = true, Thinking = ThinkingTypes.Adaptive },
             new Opt { Model = "claude-haiku-5-5", ForcedTools = true, Thinking = ThinkingTypes.Adaptive },
@@ -521,6 +523,8 @@ namespace SysWeaver.AI
                     return AiStopTexts.MaxTokens;
                 case "model_context_window_exceeded":
                     return "Error: Incomplete model output, the context window of the model is exceeded.";
+                case "schema_enforcement_failed":
+                    return "Error: The model output doesn't match the required schema.";
                 case "refusal":
                     var cat = m.StopDetails?.Category?.Raw();
                     return String.IsNullOrEmpty(cat) ? ContentFilterError + "." : String.Concat(ContentFilterError, " (", cat, ").");

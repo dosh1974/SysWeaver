@@ -101,6 +101,13 @@ namespace SysWeaver.AI
         public IReadOnlyList<String> RemovedAgents;
 
         /// <summary>
+        /// The name of the memory that the agents of this template build up over all their tasks (<see cref="AiAgentMemory"/>: general knowledge, shared by all users; letters, digits, '.', '-' and
+        /// '_'). Agents of the same type can have memories of their own under different names, ex: generic agents with different instructions ("Critic.Legal", "Critic.Player").
+        /// The agent gets the tools AgentAddMemory, AgentSetMemory, AgentGetMemory and AgentRemoveMemory, and the list of the entries in its system prompt. Null: no memory
+        /// </summary>
+        public String AgentMemoryName;
+
+        /// <summary>
         /// The prompt enhancers that the chat creating the agent can choose from (<see cref="AiAgentOptions.Enhancer"/>): each steers the agent to one
         /// kind of result. Null or empty for none.
         /// </summary>
@@ -134,6 +141,19 @@ namespace SysWeaver.AI
         {
             var c = (AiAgentTemplate)MemberwiseClone();
             c.Models = Models?.Where(x => x != null).Select(x => x.Clone()).ToArray();
+            return c;
+        }
+
+        /// <summary>
+        /// The template with an agent memory: a copy when the name is another one
+        /// </summary>
+        /// <param name="agentMemoryName">The name, null to keep the template's</param>
+        internal AiAgentTemplate WithMemory(String agentMemoryName)
+        {
+            if (AiAgentMemory.CheckName(agentMemoryName) is not { } name || name == AgentMemoryName)
+                return this;
+            var c = Clone();
+            c.AgentMemoryName = name;
             return c;
         }
     }
@@ -173,9 +193,11 @@ namespace SysWeaver.AI
         /// </summary>
         /// <typeparam name="T">The agent type</typeparam>
         /// <param name="template">The template</param>
+        /// <param name="agentMemoryName">The name of the memory that the agents of this template build up over their tasks (<see cref="AiAgentTemplate.AgentMemoryName"/>), null for the one of the
+        /// template</param>
         /// <returns>The sub agent, null if the template is null (an agent that isn't available, ex: no ComfyUI)</returns>
-        public static AiSubAgent Of<T>(AiAgentTemplate template) where T : BaseAiAgent, new()
-            => template == null ? null : new AiSubAgent(template, typeof(T), () => new T());
+        public static AiSubAgent Of<T>(AiAgentTemplate template, String agentMemoryName = null) where T : BaseAiAgent, new()
+            => template == null ? null : new AiSubAgent(template.WithMemory(agentMemoryName), typeof(T), () => new T());
 
         /// <summary>
         /// The same sub agent with another template (ex: a copy with other models)

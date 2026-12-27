@@ -7,21 +7,23 @@
  * by itself. Narrow (WideQuery): one column that scrolls, with a bar below the result that changes its height. Every part can be collapsed;
  * the others get its room.
  *  - the settings: the selected workflow (a button that opens the workflow dialog: filter, type, sort), the form of the workflow
- *    (createForm.js) and Create (Ctrl+Enter);
+ *    (createForm.js), in its Advanced part the server when there are several (Automatic: the service selects one), and Create (Ctrl+Enter);
  *  - the result: the extension viewer of the created file (Api/GetExtensionViewerFormat, ex: the media viewer), or the file type icon
  *    when the type has no viewer, with download, full screen and new tab;
  *  - the history, all workflows together (at most MaxHistory): selecting an entry selects its workflow, fills in its settings and shows
- *    its result. The files are only in memory; when the server has a store for the users it keeps the settings and the stats of what was
- *    completed (GetHistory), such an entry can be created again.
+ *    its result. When the server no longer has the file of an entry (State.Kept) it can be created again.
  *
- * Several results can be asked for: they wait in the history and run one at a time (one request at a time, the server runs one heavy
- * job at a time anyway). Leaving the page while something runs or waits asks first.
+ * The creations belong to the server (ComfyUiCreateService): it runs them one at a time, keeps their files in memory for a while and, when it
+ * has a store for the users, the settings and the stats of what was completed. The page follows them (Follow: GetJobs waits for the next
+ * change), so it can be left or refreshed at any time and then shows the same again. An entry and its creation have the same id, made here.
  *
- * Server: Api/comfyui/create/ GetWorkflows, Create, GetHistory and ClearHistory (ComfyUiCreateService). A random seed is chosen here, so the
- * history knows the seed that was used.
+ * Server: Api/comfyui/create/ GetWorkflows, GetServers, Start, Stop, GetJobs, GetFile, GetHistory and ClearHistory (ComfyUiCreateService). A random seed
+ * is chosen here, so the history knows the seed that was used.
  * Storage: `SysWeaver.ComfyCreate.Workflow` = the selected workflow, `SysWeaver.ComfyCreate.Values` = the last settings per task type
- * (without files), `SysWeaver.ComfyCreate.Sort` = the order of the workflow dialog, `SysWeaver.ComfyCreate.SettingsWidth`,
- * `.ResultShare` and `.ResultHeight` = the places of the bars; the collapsed parts are kept by Sw.Card.
+ * (without files), `SysWeaver.ComfyCreate.Server` = the index of the selected server, `SysWeaver.ComfyCreate.Sort` = the order of the workflows, `SysWeaver.ComfyCreate.SettingsWidth`,
+ * `.ResultShare` and `.ResultHeight` = the places of the bars; the collapsed parts are kept by Sw.Card. In the session storage:
+ * `SysWeaver.ComfyCreate.Shown` = the id of the shown entry. The reference files of the form and of the entries are in the indexed database
+ * `SysWeaver.ComfyCreate` (see files).
  *
  * Globals defined: `comfyCreateMain`.
  */
@@ -42,14 +44,107 @@
     const ValuesKey = "SysWeaver.ComfyCreate.Values";
     const SortKey = "SysWeaver.ComfyCreate.Sort";
 
-    /** The states of a history entry (Done and later: finished; Kept: completed on an earlier visit, only its settings and stats are kept) */
+    const ServerKey = "SysWeaver.ComfyCreate.Server";
+    const ShownKey = "SysWeaver.ComfyCreate.Shown";
+
+    /** The states of a history entry (Done and later: finished; Kept: completed, but only its settings and stats are kept) */
     const State = { Waiting: 0, Running: 1, Done: 2, Failed: 3, Kept: 4 };
 
     /** The window that has room for the settings beside the result */
     const WideQuery = "(min-width: 1000px) and (min-height: 420px)";
 
-    /** The dirty key of the running work (Sw.Page.SetDirty) */
+    /** The states of the server (ComfyCreateStates) */
+    const ServerState = { Waiting: 0, Running: 1, Done: 2, Failed: 3, Stopped: 4 };
+
+    /** How often the state of the servers is read in ms */
+    const ServerCheckMs = 30000;
+
+    /** The dirty key of what is being sent (Sw.Page.SetDirty) */
     const DirtyKey = "comfyCreate";
+
+    /**
+     * The reference files in the browser (an indexed database), so a refresh keeps them: `<user>|form|<task type>` = the files of the form,
+     * `<user>|job|<id>` = the files of a history entry. A value is `{ Time, Files }` (Files: `{ Name, Mime, Blob }` or null for an empty slot).
+     * Nothing here throws: without a database (ex: a private window) the files are only in memory.
+     */
+    const files = {
+        /** The files of other users are removed after this many ms */
+        MaxAge: 7 * 24 * 60 * 60 * 1000,
+
+        /** @type {?Promise<IDBDatabase>} The open database */
+        Db: null,
+
+        /** The start of the keys of the user, null before it's known */
+        User: null,
+
+        /**
+         * Run a request in a transaction.
+         * @param {string} mode - "readonly" or "readwrite".
+         * @param {function(IDBObjectStore): IDBRequest} act - Makes the request.
+         * @returns {Promise<*>} The result, undefined when it failed.
+         */
+        async Run(mode, act) {
+            try {
+                files.Db ??= new Promise((ok, fail) => {
+                    const r = indexedDB.open("SysWeaver.ComfyCreate", 1);
+                    r.onupgradeneeded = () => r.result.createObjectStore("Files");
+                    r.onsuccess = () => ok(r.result);
+                    r.onerror = () => fail(r.error);
+                });
+                const db = await files.Db;
+                return await new Promise((ok, fail) => {
+                    const t = db.transaction("Files", mode);
+                    const r = act(t.objectStore("Files"));
+                    t.oncomplete = () => ok(r.result);
+                    t.onerror = t.onabort = () => fail(t.error);
+                });
+            }
+            catch {
+                //  (no database, or it's full)
+                return undefined;
+            }
+        },
+
+        /**
+         * Keep files, or forget them.
+         * @param {string} key - "form|<task type>" or "job|<id>".
+         * @param {?object[]} list - The files, nothing is kept when there are none.
+         * @returns {Promise<void>}
+         */
+        async Set(key, list) {
+            if (files.User === null)
+                return;
+            key = files.User + key;
+            await files.Run("readwrite", s => (list || []).some(Boolean) ? s.put({ Time: Date.now(), Files: list }, key) : s.delete(key));
+        },
+
+        /**
+         * Get all files of the user and remove what is of no use.
+         * @param {string} user - Identifies the user.
+         * @param {function(string): boolean} isUsed - If the entry with an id exists.
+         * @returns {Promise<Map<string, object[]>>} The files by key.
+         */
+        async Load(user, isUsed) {
+            files.User = user + "|";
+            const found = new Map();
+            for (const key of await files.Run("readonly", s => s.getAllKeys()) || []) {
+                const mine = key.startsWith(files.User);
+                const name = mine ? key.slice(files.User.length) : "";
+                const value = await files.Run("readonly", s => s.get(key));
+                if (!value || (mine ? name.startsWith("job|") && !isUsed(name.slice(4)) : Date.now() - value.Time > files.MaxAge))
+                    await files.Run("readwrite", s => s.delete(key));
+                else if (mine)
+                    found.set(name, value.Files);
+            }
+            return found;
+        },
+    };
+
+    /** @returns {string} A new id (random, also without a secure connection). */
+    const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, "0")).join("");
+
+    /** @returns {string} The url of the created file of an entry. */
+    const fileUrl = entry => Api + "GetFile?" + encodeURIComponent(JSON.stringify(entry.Id));
 
     /**
      * Read a json value from the local storage.
@@ -63,26 +158,6 @@
         catch {
             return {};
         }
-    }
-
-    /**
-     * The file name of a Content-Disposition header (`filename*` in UTF-8, else `filename`).
-     * @param {?string} header - The header.
-     * @returns {?string} The name without a path, null without one.
-     */
-    function fileNameOf(header) {
-        const utf = /filename\*\s*=\s*[^']*'[^']*'([^;]+)/i.exec(header || "");
-        const plain = /filename\s*=\s*(?:"([^"]*)"|([^;]+))/i.exec(header || "");
-        let name = plain ? (plain[1] ?? plain[2]).trim() : null;
-        if (utf) {
-            try {
-                name = decodeURIComponent(utf[1].trim());
-            }
-            catch {
-                //  A malformed name: the plain one is used
-            }
-        }
-        return name ? name.split(/[\\/]/).pop() || null : null;
     }
 
     /** @returns {string} The lower case extension of a file name, "" without one. */
@@ -275,26 +350,33 @@
         /**
          * @param {Element} main - The page element.
          * @param {object[]} workflows - The workflows (ComfyCreateWorkflow).
-         * @param {?object[]} kept - What the user completed before (ComfyCreateHistoryItem), null when the server doesn't keep it.
+         * @param {object[]} servers - The servers (ComfyCreateServer).
+         * @param {object} history - The creations of the user (ComfyCreateHistory).
+         * @param {Map<string, object[]>} kept - The reference files of the form and the entries (files.Load).
          */
-        constructor(main, workflows, kept) {
+        constructor(main, workflows, servers, history, kept) {
             const t = this;
             t.Workflows = workflows;
             /** @type {object[]} The history, the newest first */
             t.History = [];
             /** The server keeps the settings and the stats of what is completed */
-            t.Keeps = !!kept;
+            t.Keeps = history.Keeps;
+            /** The version of the creations that is shown (ComfyCreateHistory.Version) */
+            t.Version = 0;
             /** @type {?object} The entry that is shown */
             t.Entry = null;
-            t.Next = 0;
-            t.AddKept(kept || []);
+            t.Kept = kept;
             /** @type {Object<string, object>} The last settings per task type (in memory with the files) */
             t.Values = stored(ValuesKey);
+            for (const [key, list] of kept)
+                if (key.startsWith("form|"))
+                    (t.Values[key.slice(5)] ??= {}).Files = list;
             const page = Sw.PageLayout({
                 Main: main, Type: "fill", Compact: true, Title: _TF("Create", "Title of the page where a user creates images, videos, sounds and more with an AI"),
                 Description: _TF("Create images, videos, music, speech, sounds and 3D models", "Description of the page where a user creates media with an AI"),
             });
             t.BuildSettings();
+            t.SetServers(servers);
             t.BuildResult();
             t.BuildHistory();
             t.Rows = new Sw.Split({
@@ -316,7 +398,11 @@
             layout();
             const saved = Sw.Storage.Local.Get(WorkflowKey, "");
             t.SetWorkflow(t.Find(saved) || workflows.find(w => comfyCreateTypes.Of(w).Key === "TextToImage" && w.IsDefault) || workflows.find(w => comfyCreateTypes.Of(w).Key === "TextToImage") || workflows[0]);
-            t.Show(null);
+            t.Merge(history);
+            const shown = Sw.Storage.Session.Get(ShownKey, "");
+            t.Show(t.History.find(x => x.Id === shown) || t.History.find(x => x.State < State.Done) || null);
+            t.UpdateHistory();
+            t.Follow();
             Sw.Keys.Add("Mod+Enter", () => t.CreateButton.Click(), { InInputs: true, Title: _TF("Create", "Name of a keyboard shortcut: create with the AI") });
             document.addEventListener("paste", ev => {
                 const file = ev.clipboardData && [...ev.clipboardData.files].find(f => f.type.startsWith("image/"));
@@ -324,6 +410,15 @@
                     ev.preventDefault();
             });
             setInterval(() => t.Tick(), 1000);
+            setInterval(() => document.hidden || t.UpdateServers(), ServerCheckMs);
+            window.addEventListener("pagehide", () => t.StoreValues());
+            //  (another window may have created something)
+            document.addEventListener("visibilitychange", () => {
+                if (document.hidden)
+                    return;
+                t.Refresh();
+                t.UpdateServers();
+            });
         }
 
         /** Give the room of the collapsed parts to the others (the bars are only between open parts). */
@@ -344,21 +439,113 @@
             fit(t.Rows, t.Result.IsCollapsed(), t.HistoryCard.IsCollapsed());
         }
 
-        /** @param {object[]} items - What the user completed on earlier visits (ComfyCreateHistoryItem), the newest first. */
-        AddKept(items) {
+        /**
+         * Update the history with the creations of the server.
+         * @param {object} r - The answer (ComfyCreateHistory).
+         * @param {boolean} [part] - Only some of the creations: the others didn't end.
+         */
+        Merge(r, part) {
             const t = this;
-            for (const x of items) {
-                //  (a workflow that the service no longer has can't be selected)
-                const workflow = t.Find(x.Request.Workflow);
-                if (!workflow)
+            //  The clock of the server may differ
+            const skew = Date.now() - new Date(r.Now);
+            const changed = [];
+            //  (the oldest first: a new one goes on top)
+            for (const x of [...r.Items].reverse()) {
+                let entry = t.History.find(e => e.Id === x.Id);
+                if (!entry) {
+                    //  (a workflow that the service no longer has can't be selected)
+                    const workflow = t.Find(x.Request.Workflow);
+                    if (!workflow)
+                        continue;
+                    const { Workflow, Files, Seed, Id, ...rest } = x.Request;
+                    const values = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== null));
+                    const list = t.Kept.get("job|" + x.Id);
+                    if (list)
+                        values.Files = list;
+                    entry = { Key: x.Id, Id: x.Id, Workflow: workflow, Values: values, State: null, Seed: workflow.Parameters.includes("Seed") && Seed >= 0 ? Seed : null, FileNames: x.ReferenceNames || [] };
+                    t.History.unshift(entry);
+                }
+                const state = x.State === ServerState.Stopped ? State.Failed : (x.State === ServerState.Done && !x.HasFile && !entry.Url ? State.Kept : x.State);
+                entry.Start = x.State === ServerState.Waiting ? null : new Date(+new Date(x.Start) + skew);
+                if (entry.State === state)
                     continue;
-                const { Workflow, Files, Seed, ...rest } = x.Request;
-                t.History.push({
-                    Key: ++t.Next, Workflow: workflow, Values: Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== null)), State: State.Kept,
-                    Start: new Date(x.Start), Ms: x.Ms, Seed: workflow.Parameters.includes("Seed") ? Seed : null, FileName: x.FileName, Mime: x.Mime || "", Size: x.Size,
-                    FileNames: x.ReferenceNames || [],
-                });
+                const old = entry.State;
+                entry.State = state;
+                entry.Ms = x.Ms;
+                entry.FileName = x.FileName;
+                entry.Mime = (x.Mime || "").split(";")[0];
+                entry.Size = x.Size;
+                entry.Stopped = x.State === ServerState.Stopped;
+                entry.Error = entry.Stopped ? _TF("You stopped it.", "Why nothing was created: the user stopped the AI") : x.Error;
+                if (entry.Seed !== null && x.Request.Seed >= 0)
+                    entry.Seed = x.Request.Seed;
+                if (state === State.Done && old !== null)
+                    Sw.Page.Announce(_T("Ready: {0}", entry.FileName, "Read to screen readers when an AI has created a file.{0} is the file name"));
+                changed.push(entry);
             }
+            if (!part) {
+                t.Version = r.Version;
+                const ids = new Set(r.Items.map(x => x.Id));
+                for (const e of t.History) {
+                    //  (an answer from before the entry was sent doesn't have it)
+                    if (e.State >= State.Done || e.Sending || ids.has(e.Id) || r.Version < (e.Since || 0))
+                        continue;
+                    e.State = State.Failed;
+                    e.Error = _TF("The service was restarted.", "Why nothing was created: the service stopped while the AI worked");
+                    changed.push(e);
+                }
+            }
+            t.Trim();
+            if (!changed.length || !t.List)
+                return;
+            t.UpdateHistory();
+            if (changed.includes(t.Entry))
+                t.Show(t.Entry);
+        }
+
+        /** Drop the oldest finished entries when there are too many. */
+        Trim() {
+            const t = this;
+            while (t.History.length > MaxHistory) {
+                const i = t.History.findLastIndex(x => x.State >= State.Done);
+                if (i < 0)
+                    break;
+                t.Free(t.History.splice(i, 1)[0]);
+            }
+        }
+
+        /** Get the creations of the server once. */
+        async Refresh() {
+            const t = this;
+            try {
+                t.Merge(await Sw.Net.Read(Api + "GetJobs", 0, { Reload: true, NoNavigate: true, Detached: true }));
+                t.Follow();
+            }
+            /* SwWeb:allow ux-fbk-5 (nobody asked for it: the page shows what it has) */
+            catch {
+                //  Tried again when the page is shown the next time
+            }
+        }
+
+        /** Follow the creations of the server while something waits or runs: every answer is the next change (or nothing new after a while). */
+        async Follow() {
+            const t = this;
+            if (t.Following)
+                return;
+            t.Following = true;
+            let failed = 0;
+            while (t.History.some(x => x.State < State.Done && !x.Sending)) {
+                try {
+                    t.Merge(await Sw.Net.Read(Api + "GetJobs", t.Version, { Reload: true, NoNavigate: true, Detached: true }));
+                    failed = 0;
+                }
+                /* SwWeb:allow ux-fbk-5 (a lost connection is shown by the app, the work continues on the server) */
+                catch {
+                    ++failed;
+                    await new Promise(ok => setTimeout(ok, Math.min(15000, 500 * 2 ** failed)));
+                }
+            }
+            t.Following = false;
         }
 
         /** @returns {?object} The workflow with a name. */
@@ -388,17 +575,59 @@
                 Text: _TF("Create", "Text of the button that creates an image, video, sound ... with an AI"), Icon: "sparkle", Kind: "primary", Block: true, Shortcut: "Mod+Enter",
                 Title: _TF("Create with these settings", "Tool tip of the button that creates an image, video, sound ... with an AI"), OnClick: () => t.Create(),
             });
+            t.ServerSelect = new Sw.Select({
+                Label: _TF("Server", "Label of the choice of the computer that an AI runs on"), Value: 0, Items: [],
+                Title: _TF("Where it's created", "Tool tip of the choice of the computer that an AI runs on"), OnChange: v => {
+                    Sw.Storage.Local.Set(ServerKey, String(v));
+                    t.Form.Changed(true);
+                },
+            });
             const reset = new Sw.Button({
                 Icon: "reset", Kind: "ghost", Small: true, Title: _TF("Reset the settings of this workflow", "Tool tip of the button that sets the settings of an AI workflow back to their defaults"),
                 OnClick: () => {
                     const text = t.Form.Get();
                     //  The texts and files are the user's work: only the settings go back
+                    t.ServerSelect.Set(0);
                     t.SetForm({ Prompt: text.Prompt, Lyrics: text.Lyrics, Files: text.Files });
                     t.SaveValues(t.Form.Get());
                 },
             });
             t.Settings = Sw.Card({ Title: _TF("Settings", "Title of the card with the settings of what an AI creates"), Tools: [reset], Body: [t.WorkflowButton.E, t.Notes, t.FormHost], Class: "comfy-create-settings", Collapsible: true, StateKey: "Settings", OnCollapse: () => t.Arrange() });
             t.Settings.E.append(el("div.comfy-create-submit", null, t.CreateButton.E));
+        }
+
+        /** @param {object[]} servers - The servers to choose from (ComfyCreateServer), with less than two there is no choice. */
+        SetServers(servers) {
+            const t = this;
+            const known = JSON.stringify(servers);
+            if (known === t.Servers)
+                return;
+            t.Servers = known;
+            t.ServerSelect.E.hidden = servers.length < 2;
+            const saved = t.ServerSelect.Get() || +Sw.Storage.Local.Get(ServerKey, "0");
+            t.ServerSelect.SetOptions([
+                { Value: 0, Label: _TF("Automatic", "The choice that lets the service select the computer that an AI runs on"), Hint: _TF("Selected for you", "Hint of the choice that lets the service select the computer that an AI runs on") },
+                ...servers.map(x => ({
+                    Value: x.Index, Label: x.Name || _T("Server {0}", x.Index, "The name of a computer that an AI runs on.{0} is its number, ex: 2"), Disabled: !x.IsOnline,
+                    Hint: x.IsOnline ? null : _TF("Not available now", "Hint of a computer that an AI can't run on, ex: it's turned off"),
+                })),
+            ], servers.some(x => x.Index === saved) ? saved : 0);
+            if (t.Form)
+                t.Form.Changed(true);
+        }
+
+        /** Read the state of the servers, when there is a choice. */
+        async UpdateServers() {
+            const t = this;
+            if (t.ServerSelect.E.hidden)
+                return;
+            try {
+                t.SetServers(await Sw.Net.Get(Api + "GetServers", { Reload: true, NoNavigate: true, Detached: true }));
+            }
+            /* SwWeb:allow ux-fbk-5 (nobody asked for it: the last known state stays, another server is used when the selected one is gone) */
+            catch {
+                //  Read again later
+            }
         }
 
         /** The result card: the viewer and what was used. */
@@ -429,7 +658,7 @@
             const t = this;
             t.List = Sw.SelectList({
                 Label: _TF("History", "Accessible name of the list of files that an AI created on this page"), Class: "comfy-create-history", Render: item => item.Row,
-                Empty: { Icon: "history", Title: _TF("Nothing created yet", "Title of the empty history of an AI page"), Text: t.Keeps ? _TF("What you create is listed here", "Text of the empty history of an AI page") : _TF("Results are kept here until you leave the page", "Text of the empty history of an AI page") },
+                Empty: { Icon: "history", Title: _TF("Nothing created yet", "Title of the empty history of an AI page"), Text: t.Keeps ? _TF("What you create is listed here", "Text of the empty history of an AI page") : _TF("Results are kept here for a while", "Text of the empty history of an AI page") },
                 OnSelect: (key, items, how) => {
                     if (how === "key")
                         t.Select(items[0].Entry);
@@ -450,8 +679,7 @@
                         _T("The {0} finished results are removed from this page. Download those you want to keep first.", n, "Text of the question before the history of an AI page is cleared.{0} is the number of results"),
                         _TF("Clear", "Text of the button that clears the history of an AI page"), { Danger: true }))
                         return;
-                    if (t.Keeps)
-                        await Sw.Net.Get(Api + "ClearHistory");
+                    await Sw.Net.Get(Api + "ClearHistory");
                     t.History.filter(x => x.State >= State.Done).forEach(x => t.Free(x));
                     t.History = t.History.filter(x => x.State < State.Done);
                     if (t.Entry && t.Entry.State >= State.Done)
@@ -505,21 +733,33 @@
                 t.Form.Dispose();
             t.Form = new ComfyCreateForm(t.Workflow, values, {
                 OnChange: v => t.SaveValues(v),
+                Server: t.ServerSelect,
                 LastSeed: () => t.Entry && t.Entry.Workflow === t.Workflow ? t.Entry.Seed : null,
             });
             t.FormHost.replaceChildren(t.Form.E);
         }
 
-        /** @param {object} v - The settings: remembered for the task type, the files only in memory. */
+        /** @param {object} v - The settings: remembered for the task type. */
         SaveValues(v) {
             const t = this;
-            t.Values[comfyCreateTypes.Of(t.Workflow).Key] = Object.assign({}, v, { Workflow: t.Workflow.Name });
+            const type = comfyCreateTypes.Of(t.Workflow).Key;
+            const old = (t.Values[type] || {}).Files || [];
+            const list = v.Files || [];
+            t.Values[type] = Object.assign({}, v, { Workflow: t.Workflow.Name });
+            if (old.length !== list.length || list.some((f, i) => f !== old[i]))
+                files.Set("form|" + type, list);
             clearTimeout(t.SaveTimer);
-            t.SaveTimer = setTimeout(() => Sw.Storage.Local.Set(ValuesKey, JSON.stringify(t.Values, (k, x) => k === "Files" ? undefined : x)), 400);
+            t.SaveTimer = setTimeout(() => t.StoreValues(), 400);
+        }
+
+        /** Write the settings to the local storage (the files are in the database). */
+        StoreValues() {
+            clearTimeout(this.SaveTimer);
+            Sw.Storage.Local.Set(ValuesKey, JSON.stringify(this.Values, (k, x) => k === "Files" ? undefined : x));
         }
 
         /**
-         * Create with the settings of the form: a new history entry that runs when the ones before it are done.
+         * Create with the settings of the form: a new history entry, the server runs it when the ones before it are done.
          * @param {?number} [seed] - The seed to use instead of the one of the form.
          */
         Create(seed) {
@@ -535,40 +775,38 @@
             const values = t.Form.Get();
             t.SaveValues(values);
             const hasSeed = t.Workflow.Parameters.includes("Seed");
+            const id = newId();
             const entry = {
-                Key: ++t.Next, Workflow: t.Workflow, Values: values, State: State.Waiting, Cancel: new AbortController(), Start: null, Ms: 0,
+                Key: id, Id: id, Workflow: t.Workflow, Values: values, Server: t.ServerSelect.E.hidden ? 0 : t.ServerSelect.Get(), State: State.Waiting, Sending: true, Start: null, Ms: 0,
+                FileNames: (values.Files || []).filter(Boolean).map(f => f.Name),
                 Seed: hasSeed ? (seed ?? (values.Seed >= 0 ? values.Seed : 1 + Math.floor(Math.random() * (ComfyCreateForm.MaxSeed - 1)))) : null,
             };
             t.History.unshift(entry);
-            while (t.History.length > MaxHistory) {
-                const i = t.History.findLastIndex(x => x.State >= State.Done);
-                if (i < 0)
-                    break;
-                t.Free(t.History.splice(i, 1)[0]);
-            }
+            files.Set("job|" + id, values.Files);
+            t.Trim();
             t.Show(entry);
             t.UpdateHistory();
-            t.RunNext();
+            //  In the order they were asked for
+            t.Sent = (t.Sent || Promise.resolve()).then(() => t.Send(entry));
             //  On a phone the result is below the form
             if (t.Result.E.getBoundingClientRect().top > window.innerHeight * 0.6)
                 t.Result.E.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
         }
 
-        /** Run the oldest waiting entry, unless one runs. */
-        async RunNext() {
+        /**
+         * Send an entry to the server, that runs it.
+         * @param {object} entry - The new entry.
+         */
+        async Send(entry) {
             const t = this;
-            const busy = t.History.filter(x => x.State < State.Done);
-            Sw.Page.SetDirty(DirtyKey, busy.length ? _TF("What is being created is lost.", "Text of the question before a page is left while an AI creates something") : null, { Work: true });
-            if (!busy.length || busy.some(x => x.State === State.Running))
+            if (entry.State !== State.Waiting)
                 return;
-            const entry = busy[busy.length - 1];
-            entry.State = State.Running;
-            entry.Start = new Date();
-            t.Changed(entry);
-            const started = performance.now();
+            Sw.Page.SetDirty(DirtyKey, _TF("What you asked for is still being sent.", "Text of the question before a page is left while the settings and files for an AI are sent"), { Work: true });
             try {
                 const { Files, ...request } = entry.Values;
+                request.Id = entry.Id;
                 request.Workflow = entry.Workflow.Name;
+                request.ServerIndex = entry.Server;
                 if (entry.Seed !== null)
                     request.Seed = entry.Seed;
                 //  Empty texts are the choice of the workflow; an emptied negative prompt is sent when there is one to replace
@@ -577,41 +815,46 @@
                         delete request[k];
                 if (Files)
                     request.Files = await Promise.all(Files.filter(Boolean).map(async f => ({ Name: f.Name, Mime: f.Mime, Data: await Sw.Util.ToBase64Async(f.Blob) })));
-                //  (Detached: the work of the history, not of the Create button that is ready for the next one)
-                const r = await Sw.Net.Send(Api + "Create", request, {
-                    Reload: true, NoNavigate: true, Detached: true, Signal: entry.Cancel.signal,
-                    Read: async x => ({ Blob: await x.blob(), Name: fileNameOf(x.headers.get("Content-Disposition")) }),
-                });
-                entry.Mime = (r.Blob.type || "").split(";")[0];
-                entry.FileName = r.Name || entry.Workflow.Name + "." + (entry.Mime.split("/")[1] || "bin").split("+")[0];
-                entry.Size = r.Blob.size;
-                entry.Url = URL.createObjectURL(r.Blob);
-                entry.State = State.Done;
+                //  (Detached: the work of the history, not of the Create button that is ready for the next one. The id makes it safe to repeat.)
+                const r = await Sw.Net.Send(Api + "Start", request, { Post: true, Reload: true, NoNavigate: true, Detached: true, Retry: 2 });
+                entry.Sending = false;
+                entry.Since = r.Version;
+                if (entry.State === State.Waiting)
+                    t.Merge(r, true);
+                else
+                    //  Stopped while it was sent
+                    await t.StopOnServer(entry);
             }
             /* SwWeb:allow ux-fbk-5 (the error is shown in the result card and the history) */
             catch (e) {
-                entry.State = State.Failed;
-                entry.Stopped = entry.Cancel.signal.aborted;
-                entry.Error = entry.Stopped ? _TF("You stopped it.", "Why nothing was created: the user stopped the AI") : Sw.ErrorMessage(e);
+                entry.Sending = false;
+                if (entry.State === State.Waiting) {
+                    entry.State = State.Failed;
+                    entry.Error = Sw.ErrorMessage(e);
+                    t.Changed(entry);
+                }
             }
-            entry.Ms = performance.now() - started;
-            if (entry.State === State.Done)
-                Sw.Page.Announce(_T("Ready: {0}", entry.FileName, "Read to screen readers when an AI has created a file.{0} is the file name"));
-            t.Changed(entry);
-            t.RunNext();
+            Sw.Page.SetDirty(DirtyKey, null);
+            t.Follow();
         }
 
         /** @param {object} entry - A waiting or running entry to stop. */
-        Stop(entry) {
+        async Stop(entry) {
             const t = this;
-            entry.Cancel.abort();
-            if (entry.State !== State.Waiting)
+            if (!entry.Sending) {
+                //  The server says when it has stopped (Follow)
+                await t.StopOnServer(entry);
                 return;
+            }
             entry.State = State.Failed;
             entry.Stopped = true;
             entry.Error = _TF("You stopped it.", "Why nothing was created: the user stopped the AI");
             t.Changed(entry);
-            t.RunNext();
+        }
+
+        /** @param {object} entry - An entry that the server should stop. */
+        async StopOnServer(entry) {
+            await Sw.Net.Send(Api + "Stop", entry.Id, { Post: true, NoNavigate: true });
         }
 
         /** @param {object} entry - An entry whose state changed: update its row and, when it's shown, the result. */
@@ -621,10 +864,11 @@
                 this.Show(entry);
         }
 
-        /** @param {object} entry - A dropped entry: free its file. */
+        /** @param {object} entry - A dropped entry: free its files. */
         Free(entry) {
             if (entry.Url)
                 URL.revokeObjectURL(entry.Url);
+            files.Set("job|" + entry.Id, null);
         }
 
         /** @param {object} entry - The entry to select: its workflow, its settings and its result. */
@@ -644,9 +888,10 @@
         async Show(entry) {
             const t = this;
             t.Entry = entry;
+            Sw.Storage.Session.Set(ShownKey, entry ? entry.Id : "");
             const done = !!entry && entry.State === State.Done;
             t.Tools.forEach(b => {
-                b.E.hidden = !done;
+                b.E.hidden = !done || !entry.Url;
             });
             const facts = done || !!entry && entry.State === State.Kept;
             t.Details.replaceChildren(...(facts ? [t.Facts(entry)] : []));
@@ -654,6 +899,12 @@
             //  A button of the replaced state had the focus (Stop, Try again): the new state gets it
             const focused = t.ViewBody.contains(document.activeElement);
             t.Elapsed = null;
+            if (done && !entry.Url) {
+                t.ViewBody.replaceChildren(el("div.comfy-create-working", null, new Sw.Spinner().E));
+                if (await t.LoadFile(entry) && t.Entry === entry)
+                    t.Show(entry);
+                return;
+            }
             if (done) {
                 const viewer = await viewerOf(entry);
                 if (t.Entry !== entry)
@@ -674,9 +925,9 @@
                 view = Sw.StateView({ Kind: "empty", Icon: "sparkle", Title: _TF("Your result shows here", "Title of the empty result of an AI page"), Text: _TF("Describe what you want and press Create", "Text of the empty result of an AI page") }).E;
             else if (entry.State === State.Kept)
                 view = Sw.StateView({
-                    Kind: "empty", Icon: "history", Title: _TF("The file isn't kept", "Title of the result of an AI page for something that was created on an earlier visit"),
-                    Text: entry.FileNames.length ? _T("Only the settings of earlier visits are kept. Choose the files again to create it: {0}", entry.FileNames.join(", "), "Text of the result of an AI page for something that was created from files on an earlier visit.{0} is the names of the files")
-                        : _TF("Only the settings of earlier visits are kept. The same settings and seed give the same result.", "Text of the result of an AI page for something that was created on an earlier visit"),
+                    Kind: "empty", Icon: "history", Title: _TF("The file isn't kept", "Title of the result of an AI page for something whose file is no longer on the server"),
+                    Text: entry.FileNames.length && !entry.Values.Files ? _T("The file was removed, the settings are kept. Choose the files again to create it: {0}", entry.FileNames.join(", "), "Text of the result of an AI page for something that was created from files on an earlier visit.{0} is the names of the files")
+                        : _TF("The file was removed, the settings are kept. The same settings and seed give the same result.", "Text of the result of an AI page for something that was created on an earlier visit"),
                     Actions: [new Sw.Button({ Text: _TF("Create again", "Text of the button that creates something again that was created on an earlier visit"), Icon: "refresh", Title: _TF("Create with the same settings and seed", "Tool tip of the button that creates something again that was created on an earlier visit"), OnClick: () => t.Again(entry) })],
                 }).E;
             else if (entry.State === State.Failed)
@@ -696,12 +947,45 @@
             t.Tick();
         }
 
+        /**
+         * Get the created file of a finished entry from the server.
+         * @param {object} entry - The entry, its state changes when there is no file.
+         * @returns {Promise<boolean>} True when it has its file.
+         */
+        async LoadFile(entry) {
+            const t = this;
+            //  (shown twice while it loads: one request)
+            entry.Loading ??= Sw.Net.Get(fileUrl(entry), { Blob: true, NoNavigate: true, Detached: true });
+            try {
+                const blob = await entry.Loading;
+                entry.Url ||= URL.createObjectURL(blob);
+                return true;
+            }
+            /* SwWeb:allow ux-fbk-5 (the result card shows it) */
+            catch (e) {
+                if (e && e.Status === 404) {
+                    entry.State = State.Kept;
+                    t.Changed(entry);
+                }
+                else if (t.Entry === entry)
+                    //  (ex: a lost connection, the file is still there)
+                    t.ViewBody.replaceChildren(Sw.StateView({
+                        Kind: "error", Icon: "warning", Title: _TF("The file couldn't be loaded", "Title of the result of an AI page when the created file couldn't be loaded from the server"),
+                        Text: Sw.ErrorMessage(e), Actions: [new Sw.Button({ Text: _TF("Load again", "Text of the button that loads a created file again"), Icon: "refresh", OnClick: () => t.Show(entry) })],
+                    }).E);
+                return false;
+            }
+            finally {
+                entry.Loading = null;
+            }
+        }
+
         /** @param {object} entry - A failed or a kept entry to create again (a kept one with its seed: the same result). */
         Again(entry) {
             const t = this;
             //  (the files of a kept entry are gone: those that the user has chosen again are in the form)
-            const files = t.Workflow === entry.Workflow && (t.Form.Get().Files || []).some(Boolean);
-            if (entry.State === State.Failed || !entry.FileNames.length || !files)
+            const chosen = t.Workflow === entry.Workflow && (t.Form.Get().Files || []).some(Boolean);
+            if (entry.State === State.Failed || !entry.FileNames.length || entry.Values.Files || !chosen)
                 t.Select(entry);
             t.Create(entry.State === State.Kept ? entry.Seed : null);
         }
@@ -761,7 +1045,7 @@
             if (e.State === State.Kept)
                 picture = el("img", { alt: "", src: extIcon(extOf(e.FileName)) });
             else if (e.State === State.Done)
-                picture = el("img", { alt: "", src: e.Mime.startsWith("image/") ? e.Url : extIcon(extOf(e.FileName)), class: e.Mime.startsWith("image/") ? "is-image" : null });
+                picture = el("img", { alt: "", loading: "lazy", src: e.Mime.startsWith("image/") ? e.Url || fileUrl(e) : extIcon(extOf(e.FileName)), class: e.Mime.startsWith("image/") ? "is-image" : null });
             else if (e.State === State.Running)
                 picture = new Sw.Spinner().E;
             else
@@ -811,17 +1095,14 @@
      */
     window.comfyCreateMain = () => Sw.Page.Main(async () => {
         const main = document.querySelector("main.ComfyCreate");
-        const [workflows, kept] = await Promise.all([Sw.Net.Get(Api + "GetWorkflows"), Sw.Net.Get(Api + "GetHistory").catch(e => {
-            //  The page works without it
-            Sw.Warn(_T("Your history couldn't be loaded: {0}", Sw.ErrorMessage(e), "Warning when the list of what the user created with an AI couldn't be loaded.{0} is the error"));
-            return null;
-        })]);
+        const [workflows, servers, history] = await Promise.all([Sw.Net.Get(Api + "GetWorkflows"), Sw.Net.Get(Api + "GetServers", { Reload: true }), Sw.Net.Get(Api + "GetHistory", { Reload: true })]);
         if (!workflows || !workflows.length) {
             Sw.PageLayout({ Main: main, Type: "dash", Title: _TF("Create", "Title of the page where a user creates images, videos, sounds and more with an AI") }).Add(Sw.StateView({
                 Kind: "empty", Icon: "puzzle", Title: _TF("There are no workflows", "Title of the Create page when the service has no AI workflows"), Text: _TF("The service has no ComfyUI workflows to create with.", "Text of the Create page when the service has no AI workflows"),
             }).E);
             return;
         }
-        new CreatePage(main, workflows, kept);
+        const ids = new Set(history.Items.map(x => x.Id));
+        new CreatePage(main, workflows, servers, history, await files.Load(history.User, id => ids.has(id)));
     });
 })();

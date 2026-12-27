@@ -236,6 +236,18 @@ namespace SysWeaver.AI
         String AgentName { get; set; }
 
         /// <summary>
+        /// The name of the memory that the AI of this chat builds up over all its tasks (<see cref="AiAgentMemory"/>: general knowledge of its work, shared by all users; letters, digits, '.', '-' and '_'),
+        /// null for none. Setting it gives the chat the tools AgentAddMemory, AgentSetMemory, AgentGetMemory and AgentRemoveMemory, and lists the entries in its system prompt.
+        /// </summary>
+        String AgentMemoryName { get; set; }
+
+        /// <summary>
+        /// The name of the memory of an agent that this chat creates and that got none from its template or its own set up (ex: the generic agent of the AI service), null for none.
+        /// The agents have it too: it holds for the agents that they create.
+        /// </summary>
+        Func<AiAgentTemplate, String> AgentMemoryFor { get; set; }
+
+        /// <summary>
         /// Name used for the AI when speaking (updated from AgentName when that is changed)
         /// </summary>
         String AgentSpeechName { get; set; }
@@ -443,8 +455,10 @@ namespace SysWeaver.AI
         /// </summary>
         /// <typeparam name="T">The agent type, created for each agent</typeparam>
         /// <param name="template">The template (copied)</param>
+        /// <param name="agentMemoryName">The name of the memory that the agents of this template build up over their tasks (<see cref="AiAgentTemplate.AgentMemoryName"/>), null for the one of the
+        /// template</param>
         /// <returns>False if the chat has a template with the same id</returns>
-        bool AddAgentTemplate<T>(AiAgentTemplate template) where T : BaseAiAgent, new();
+        bool AddAgentTemplate<T>(AiAgentTemplate template, String agentMemoryName = null) where T : BaseAiAgent, new();
 
         /// <summary>
         /// Add a validator that checks the documents of this chat and of the agents it creates (the document tools: CreateDocument, UpdateDocument),

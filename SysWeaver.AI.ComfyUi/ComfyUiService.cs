@@ -173,25 +173,26 @@ namespace SysWeaver.AI
         /// <param name="p">The input values, may be null</param>
         /// <param name="workflowName">The name of the workflow (base filename, the ".json" extension is added)</param>
         /// <param name="cancel">Optional cancellation token</param>
+        /// <param name="serverIndex">The server to use: 1 is the first server, 2 the second etc. 0, or a server that doesn't exist or isn't online: the service selects a server</param>
         /// <returns>The output values</returns>
-        public Task<R> RunWorkflow<T, R>(T p, String workflowName, CancellationToken cancel = default) where R : new()
+        public Task<R> RunWorkflow<T, R>(T p, String workflowName, CancellationToken cancel = default, int serverIndex = 0) where R : new()
         {
             if (Workflows.TryGetValue(workflowName, out var wt) && wt.IsCompletedSuccessfully)
-                return WorkflowCache<T, R>.Get(wt.Result, Msg)(p, new ComfyUiRunContext(this, cancel));
-            return RunWorkflowLoad<T, R>(p, workflowName, cancel);
+                return WorkflowCache<T, R>.Get(wt.Result, Msg)(p, new ComfyUiRunContext(this, cancel, serverIndex));
+            return RunWorkflowLoad<T, R>(p, workflowName, cancel, serverIndex);
         }
 
-        async Task<R> RunWorkflowLoad<T, R>(T p, String workflowName, CancellationToken cancel) where R : new()
+        async Task<R> RunWorkflowLoad<T, R>(T p, String workflowName, CancellationToken cancel, int serverIndex) where R : new()
         {
             var wf = await GetWorkflow(workflowName).ConfigureAwait(false);
-            return await WorkflowCache<T, R>.Get(wf, Msg)(p, new ComfyUiRunContext(this, cancel)).ConfigureAwait(false);
+            return await WorkflowCache<T, R>.Get(wf, Msg)(p, new ComfyUiRunContext(this, cancel, serverIndex)).ConfigureAwait(false);
         }
 
         /// <summary>
         /// Called by the compiled workflow delegates
         /// </summary>
-        internal async Task<R> Execute<T, R>(CancellationToken cancel, ComfyUiWorkflow wf, T p, Action<T, Utf8JsonWriter> write, Func<JsonElement, R> read)
-            => (await ExecuteCore(cancel, wf, p, write, read, UploadWorkflows).ConfigureAwait(false)).Result;
+        internal async Task<R> Execute<T, R>(CancellationToken cancel, int serverIndex, ComfyUiWorkflow wf, T p, Action<T, Utf8JsonWriter> write, Func<JsonElement, R> read)
+            => (await ExecuteCore(cancel, wf, p, write, read, UploadWorkflows, serverIndex).ConfigureAwait(false)).Result;
 
         /// <summary>
         /// Run a workflow on one of the servers (see <see cref="AssignJob"/>).
@@ -203,15 +204,16 @@ namespace SysWeaver.AI
         /// <param name="write">Writes the input values (tag objects)</param>
         /// <param name="read">Reads the output from the "result" object</param>
         /// <param name="upload">If true the workflow is uploaded (once per version and server)</param>
+        /// <param name="serverIndex">The index of the asked for server (1 is the first), 0 for none</param>
         /// <returns>The output and the server that ran the workflow</returns>
-        internal async Task<(R Result, ComfyUiServer Server)> ExecuteCore<T, R>(CancellationToken cancel, ComfyUiWorkflow wf, T p, Action<T, Utf8JsonWriter> write, Func<JsonElement, R> read, bool upload)
+        internal async Task<(R Result, ComfyUiServer Server)> ExecuteCore<T, R>(CancellationToken cancel, ComfyUiWorkflow wf, T p, Action<T, Utf8JsonWriter> write, Func<JsonElement, R> read, bool upload, int serverIndex)
         {
             List<ComfyUiServer> failed = null;
             Exception lastError = null;
             for (; ; )
             {
                 cancel.ThrowIfCancellationRequested();
-                var server = AssignJob(wf, failed);
+                var server = AssignJob(wf, failed, serverIndex);
                 if (server == null)
                 {
                     if (lastError != null)

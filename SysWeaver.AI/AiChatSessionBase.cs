@@ -363,6 +363,29 @@ namespace SysWeaver.AI
 
         String InternalAgentName;
 
+        /// <inheritdoc />
+        public String AgentMemoryName
+        {
+            get => InternalAgentMemoryName;
+            set
+            {
+                value = AiAgentMemory.CheckName(value);
+                if (value == InternalAgentMemoryName)
+                    return;
+                InternalAgentMemoryName = value;
+                TurnAgentMemory = null;
+                if (value == null)
+                    AiAgentMemoryTools.RemoveFrom(this);
+                else
+                    AiAgentMemoryTools.AddTo(this, Monitor);
+            }
+        }
+
+        volatile String InternalAgentMemoryName;
+
+        /// <inheritdoc />
+        public Func<AiAgentTemplate, String> AgentMemoryFor { get; set; }
+
         /// <summary>
         /// Name used for error messages
         /// </summary>
@@ -609,6 +632,29 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
+        /// The agent memory section of the running turn's prompt and the turn it was made for (as <see cref="TurnMemory"/>)
+        /// </summary>
+        volatile Tuple<CancellationToken, String> TurnAgentMemory;
+
+        /// <summary>
+        /// The section of the system prompt about the agent's own memory (<see cref="AgentMemoryName"/>), made once a turn as <see cref="GetMemoryPrompt"/>
+        /// </summary>
+        /// <returns>The section, null if the chat has no agent memory</returns>
+        async Task<String> GetAgentMemoryPrompt()
+        {
+            var name = AgentMemoryName;
+            if (name == null)
+                return null;
+            var turn = TurnCancel;
+            var made = TurnAgentMemory;
+            if ((made != null) && turn.CanBeCanceled && (made.Item1 == turn))
+                return made.Item2;
+            var res = await AiAgentMemory.Get(name).GetPrompt().ConfigureAwait(false);
+            TurnAgentMemory = Tuple.Create(turn, res);
+            return res;
+        }
+
+        /// <summary>
         /// Build the complete system prompt (user supplied prompt, prompt enhancer, memory and REST API instructions)
         /// </summary>
         /// <param name="s">The http session</param>
@@ -626,6 +672,9 @@ namespace SysWeaver.AI
             var mem = await GetMemoryPrompt(s).ConfigureAwait(false);
             if (mem != null)
                 p = String.IsNullOrEmpty(p) ? mem : String.Concat(p, "\n\n", mem);
+            var own = await GetAgentMemoryPrompt().ConfigureAwait(false);
+            if (own != null)
+                p = String.IsNullOrEmpty(p) ? own : String.Concat(p, "\n\n", own);
             if (IncludeRestApi)
                 p = String.Concat(p, "\n\n", RestAPI.Replace("[ROOT]", StringTools.EscapeMD(s.SiteRoot)));
             //  The agents it can create (one line each), last: what to delegate
@@ -1171,6 +1220,21 @@ namespace SysWeaver.AI
         internal readonly AiAgentList Agents = new AiAgentList();
 
         /// <summary>
+        /// How many more agents the chat can have open at the same time (<see cref="AiServiceParams.MaxAgentsPerChat"/>)
+        /// </summary>
+        public int FreeAgents => Math.Max(0, (OwnerService?.MaxAgentsPerChat ?? 0) - Agents.Count);
+
+        /// <summary>
+        /// Have a new agent of the chat answer one query, without the chat's AI (<see cref="AiServiceBase.AskNewAgent"/>)
+        /// </summary>
+        /// <param name="options">The agent</param>
+        /// <param name="query">The query (its AgentId and Wait aren't used)</param>
+        /// <param name="request">A request of the user</param>
+        /// <returns>The answer</returns>
+        public Task<AiAgentResponse> AskNewAgent(AiAgentOptions options, AiAgentQuery query, HttpServerRequest request)
+            => (OwnerService ?? throw new InvalidOperationException("The chat has no AI service")).AskNewAgent(this, options, query, request);
+
+        /// <summary>
         /// 0 for a chat, 1 for the chat of an agent, 2 for the chat of an agent created by an agent ...
         /// </summary>
         public int AgentDepth { get; internal set; }
@@ -1227,8 +1291,8 @@ namespace SysWeaver.AI
             => (Interlocked.Read(ref UsedInput), Interlocked.Read(ref UsedCachedInput), Interlocked.Read(ref UsedOutput));
 
         /// <inheritdoc />
-        public bool AddAgentTemplate<T>(AiAgentTemplate template) where T : BaseAiAgent, new()
-            => AgentTemplates.Add<T>(template);
+        public bool AddAgentTemplate<T>(AiAgentTemplate template, String agentMemoryName = null) where T : BaseAiAgent, new()
+            => AgentTemplates.Add<T>(template?.WithMemory(agentMemoryName));
 
         /// <inheritdoc />
         public bool RemoveAgentTemplate<T>() where T : BaseAiAgent, new()

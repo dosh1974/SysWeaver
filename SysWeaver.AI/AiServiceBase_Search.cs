@@ -286,6 +286,7 @@ namespace SysWeaver.AI
             lock (times)
                 for (int i = 0; i < r.Searches; ++i)
                     times.Enqueue(DateTime.UtcNow);
+            await OnTokenUse.RaiseEvents(request, new AiTokenUse(r.Model, r.InputTokens, r.CachedTokens, r.OutputTokens, r.Searches * service.SearchCost)).ConfigureAwait(false);
             return new AiWebSearchAnswer
             {
                 Answer = r.Text,

@@ -40,7 +40,10 @@ namespace SysWeaver.AI
             Tool = Tool,
         };
 
-        static String Cut(String text, String session, long no, int maxChars)
+        /// <summary>
+        /// A text of at most a number of characters, with a note that tells how to read the rest
+        /// </summary>
+        public static String Cut(String text, String session, long no, int maxChars)
         {
             if ((text == null) || (maxChars <= 0) || (text.Length <= maxChars))
                 return text;
@@ -130,12 +133,14 @@ namespace SysWeaver.AI
         /// <summary>
         /// A part of the text of a message (ChatGetText)
         /// </summary>
+        /// <param name="no">The number of the message, 0 for the system prompt</param>
+        /// <param name="offset">The first character</param>
         /// <returns>The part, null if there is no such message</returns>
         public McpAiText GetText(long no, int offset)
         {
             String text;
             lock (Lock)
-                text = History.FirstOrDefault(x => x.No == no)?.Text;
+                text = no == 0 ? SentPrompt : History.FirstOrDefault(x => x.No == no)?.Text;
             if (text == null)
                 return null;
             var len = text.Length;
@@ -234,23 +239,23 @@ namespace SysWeaver.AI
         /// <summary>
         /// The key of a tool list (changes when a tool is added, removed or changed)
         /// </summary>
-        static String ToolsKey(AiTool[] tools)
+        static String ToolsKey(AiToolFunction[] tools)
         {
             var sb = new StringBuilder();
             foreach (var t in tools)
-                sb.Append(t.Name).Append('\u001F').Append(t.Tool?.FunctionDescription?.Length ?? 0).Append('\u001F').Append(t.Tool?.FunctionParameters?.ToMemory().Length ?? 0).Append('\u001E');
+                sb.Append(t.FunctionName).Append('\u001F').Append(t.FunctionDescription?.Length ?? 0).Append('\u001F').Append(t.FunctionParameters?.ToMemory().Length ?? 0).Append('\u001E');
             return sb.ToString();
         }
 
-        public static McpAiToolInfo ToolInfo(AiTool t, int maxDesc)
+        public static McpAiToolInfo ToolInfo(AiToolFunction t, int maxDesc)
         {
-            var desc = t.Tool?.FunctionDescription ?? t.Desc ?? "";
+            var desc = t.FunctionDescription ?? "";
             if ((maxDesc > 0) && (desc.Length > maxDesc))
                 desc = desc.Substring(0, maxDesc) + "… (ChatGetTools has the whole description)";
-            var p = t.Tool?.FunctionParameters?.ToString();
+            var p = t.FunctionParameters?.ToString();
             return new McpAiToolInfo
             {
-                Name = t.Name,
+                Name = t.FunctionName,
                 Description = desc,
                 Parameters = String.IsNullOrWhiteSpace(p) ? null : Minify(p),
             };
@@ -276,13 +281,10 @@ namespace SysWeaver.AI
         };
 
         /// <summary>
-        /// Make the next step: what the agent hasn't got of the conversation, the system prompt and tools if they changed
-        /// </summary>
-        /// <summary>
         /// The tool list of a step or a session within <see cref="MaxToolChars"/>: with the parameters if it fits, else without them, then with short descriptions
         /// </summary>
         /// <returns>The tools and a note when something was left out</returns>
-        (McpAiToolInfo[] Tools, String Note) ToolList(AiTool[] tools)
+        (McpAiToolInfo[] Tools, String Note) ToolList(AiToolFunction[] tools)
         {
             var list = tools.Select(x => ToolInfo(x, MaxToolDesc)).ToArray();
             static int Size(McpAiToolInfo[] l) => l.Sum(x => (x.Name?.Length ?? 0) + (x.Description?.Length ?? 0) + (x.Parameters?.Length ?? 0) + 48);
@@ -299,7 +301,10 @@ namespace SysWeaver.AI
             return (list, "The tools' parameters are left out and their descriptions are short (the list is long): ChatGetTools gives them, get them for the tools that you call.");
         }
 
-        public McpAiStep BuildStep(String systemPrompt, AiTool[] tools)
+        /// <summary>
+        /// Make the next step: what the agent hasn't got of the conversation, the system prompt and tools if they changed
+        /// </summary>
+        public McpAiStep BuildStep(String systemPrompt, AiToolFunction[] tools)
         {
             lock (Lock)
             {
@@ -326,10 +331,12 @@ namespace SysWeaver.AI
                     Title = Title,
                     Parent = Parent,
                     Reset = reset,
-                    SystemPrompt = sendPrompt ? (systemPrompt ?? "") : null,
+                    SystemPrompt = sendPrompt ? McpAiMsg.Cut(systemPrompt ?? "", Id, 0, MaxMessageChars) : null,
                     Tools = list,
                     New = fresh.ToArray(),
-                    Note = note,
+                    Note = sendPrompt && (MaxMessageChars > 0) && (systemPrompt?.Length > MaxMessageChars)
+                        ? String.Concat("The system prompt is cut: read the rest with ChatGetText (Message 0, until there is no Next) before you answer, the session's rules are in it.", note == null ? "" : " ", note)
+                        : note,
                 };
             }
         }
@@ -337,12 +344,12 @@ namespace SysWeaver.AI
         /// <summary>
         /// The tools of the last step, empty before the first
         /// </summary>
-        AiTool[] LastTools = [];
+        AiToolFunction[] LastTools = [];
 
         /// <summary>
         /// The tools of the last step (what the agent may call)
         /// </summary>
-        public AiTool[] Tools
+        public AiToolFunction[] Tools
         {
             get
             {
@@ -367,7 +374,7 @@ namespace SysWeaver.AI
                     Title = Title,
                     Parent = Parent,
                     StepId = Pending?.Step.StepId,
-                    SystemPrompt = SentPrompt ?? "",
+                    SystemPrompt = McpAiMsg.Cut(SentPrompt ?? "", Id, 0, MaxMessageChars),
                     Tools = ToolList(LastTools).Tools,
                     Messages = History.Select(x => x.ToMessage(Id, max)).ToArray(),
                 };

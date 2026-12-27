@@ -61,7 +61,7 @@ namespace SysWeaver.AI
         public int MaxStepToolChars = 40000;
 
         /// <summary>
-        /// The most characters of a message text in a step (and of a part that ChatGetText returns): a longer one is cut, ChatGetText reads the rest
+        /// The most characters of the system prompt and of each message text in a step (and of a part that ChatGetText returns): a longer one is cut, ChatGetText reads the rest
         /// </summary>
         public int MaxMessageChars = 30000;
 

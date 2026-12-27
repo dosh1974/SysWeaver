@@ -823,7 +823,7 @@ namespace SysWeaver.AI
         public event Func<HttpServerRequest, String, long, long, Task> OnUse;
 
         /// <summary>
-        /// Callback with the token use of a chat completion, with the cached part of the input (raised along with <see cref="OnUse"/>)
+        /// Callback with the token use of a chat completion or of a web search that the chat made, with the cached part of the input (raised along with <see cref="OnUse"/>)
         /// </summary>
         public event Func<HttpServerRequest, AiTokenUse, Task> OnTokenUse;
 

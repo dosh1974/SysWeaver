@@ -250,10 +250,99 @@ class MediaPlayerEffect {
     }
 
 
+    /** The most images kept (MediaPlayerEffect.SaveImage), the oldest go first. */
+    static MaxImages = 400;
+
+    /**
+     * The key of a kept image of an effect.
+     * @param {string} cacheName - Cache namespace (e.g. gallery name).
+     * @param {string} url - URL of the .glsl effect.
+     * @returns {Promise<string>} The key.
+     */
+    static async ImageKey(cacheName, url) {
+        return cacheName + "." + await MediaPlayerTools.HashString(url);
+    }
+
+    /**
+     * The database of the kept images ("SysWeaver.EffectImages", store "images"). Never the local storage: an image is up to 400 KB and
+     * the whole site has about 5 MB there. Images that are in the local storage are removed when it is opened.
+     * @returns {Promise<?IDBDatabase>} The database, null when the browser has none.
+     */
+    static ImageDb() {
+        return MediaPlayerEffect.ImageDbOpened ??= new Promise(resolve => {
+            try {
+                for (const key of Object.keys(localStorage))
+                    if (key.startsWith("SysWeaver.EffectInfo."))
+                        localStorage.removeItem(key);
+            }
+            catch {
+                //  (no local storage)
+            }
+            try {
+                const r = indexedDB.open("SysWeaver.EffectImages", 1);
+                r.onupgradeneeded = () => r.result.createObjectStore("images").createIndex("At", "At");
+                r.onsuccess = () => resolve(r.result);
+                r.onerror = r.onblocked = () => resolve(null);
+            }
+            catch {
+                resolve(null);
+            }
+        });
+    }
+
+    /**
+     * Read a kept image.
+     * @param {string} key - The key (ImageKey).
+     * @returns {Promise<?{R: Array, T: string, At: number}>} The result of GetImage, the etag of the effect and when it was made; null if there is none.
+     */
+    static async LoadImage(key) {
+        const db = await MediaPlayerEffect.ImageDb();
+        return db && await new Promise(resolve => {
+            try {
+                const r = db.transaction("images").objectStore("images").get(key);
+                r.onsuccess = () => resolve(r.result ?? null);
+                r.onerror = () => resolve(null);
+            }
+            catch {
+                resolve(null);
+            }
+        });
+    }
+
+    /**
+     * Keep an image; above MaxImages the oldest are removed. An image that can't be kept is made again next time.
+     * @param {string} key - The key (ImageKey).
+     * @param {Array} result - The result of GetImage.
+     * @param {string} etag - The etag of the effect.
+     * @returns {Promise<void>}
+     */
+    static async SaveImage(key, result, etag) {
+        const db = await MediaPlayerEffect.ImageDb();
+        if (!db)
+            return;
+        try {
+            const images = db.transaction("images", "readwrite").objectStore("images");
+            images.put({ R: result, T: etag, At: Date.now() }, key);
+            images.count().onsuccess = counted => {
+                let over = counted.target.result - MediaPlayerEffect.MaxImages;
+                if (over > 0)
+                    images.index("At").openCursor().onsuccess = e => {
+                        const oldest = e.target.result;
+                        if (!oldest || over-- <= 0)
+                            return;
+                        oldest.delete();
+                        oldest.continue();
+                    };
+            };
+        }
+        catch (ex) {
+            console.warn("Failed to keep an effect image: " + ex.message);
+        }
+    }
+
     /** Create a screenshot of an effect.
-     * Cache the screen shot in local storage (recreates if etag changes)
-     * Used by the *EffectsLib.html thumbnail galleries. Storage key:
-     * "SysWeaver.EffectInfo." + cacheName + "." + MediaPlayerTools.HashString(url), value {R: result, T: etag}.
+     * Keeps the screen shot in the browser's database (ImageDb; made again if the etag changes)
+     * Used by the *EffectsLib.html thumbnail galleries. Key: ImageKey(cacheName, url), value {R: result, T: etag, At: time}.
      * If cached, re-fetches url and returns the cached result when the etag is unchanged. Otherwise creates an
      * off-screen effect (position absolute, top -10000px, appended to document.body), caches it, seeks to 5 s,
      * plays until a GPU timer sample exists (when a timer query is available), stops, encodes the canvas as
@@ -265,12 +354,11 @@ class MediaPlayerEffect {
      * @returns {Promise<Array>} [dataUri, compilationTimeMs, avgDrawTimeMs], or [null, errorMessage] on failure.
      */
     static async GetImage(cacheName, url, mp, ct) {
-        const key = "SysWeaver.EffectInfo." + cacheName + "." + await MediaPlayerTools.HashString(url);
+        const key = await MediaPlayerEffect.ImageKey(cacheName, url);
         try {
             try {
-                const cached = localStorage.getItem(key);
-                if (cached) {
-                    const data = JSON.parse(cached);
+                const data = await MediaPlayerEffect.LoadImage(key);
+                if (data) {
                     const r = new Request(url, {
                         method: "GET",
                         mode: "cors",
@@ -329,17 +417,7 @@ class MediaPlayerEffect {
             await effect.OnDispose();
             url = await MediaPlayerTools.BlobToDataUrl(image);
             const ret = [url, compilationTime, avgDrawTimeMs];
-			try
-			{
-				localStorage.setItem(key, JSON.stringify({
-					R: ret,
-					T: etag,
-				}));
-			}
-			catch (ex)
-			{
-				console.warn(ex.message);
-			}
+            await MediaPlayerEffect.SaveImage(key, ret, etag);
             return ret;
         }
         catch (ex) {

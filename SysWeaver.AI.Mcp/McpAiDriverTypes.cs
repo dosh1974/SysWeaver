@@ -459,7 +459,7 @@ namespace SysWeaver.AI
         public String Session;
 
         /// <summary>
-        /// The Id of the message
+        /// The Id of the message, 0 for the system prompt
         /// </summary>
         public long Message;
 

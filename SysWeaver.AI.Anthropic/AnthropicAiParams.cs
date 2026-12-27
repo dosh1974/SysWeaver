@@ -37,8 +37,8 @@ namespace SysWeaver.AI
     /// <summary>
     /// Parameters for an Anthropic (Claude) session.
     /// Model examples:
-    /// "claude-opus-5-5" - The default, highly capable model.
-    /// "claude-sonnet-5-5" - Speed and capability for everyday work.
+    /// "claude-opus-5-6" - The default, highly capable model.
+    /// "claude-sonnet-5-6" - Speed and capability for everyday work.
     /// "claude-haiku-5-5" - Fast and cost efficient.
     /// "claude-fable-5-1" - The most capable model.
     /// </summary>

@@ -122,7 +122,7 @@ namespace SysWeaver.AI
         {
             var c = Box(request).GetConversation(args?.Session) ?? throw new Exception("There is no session " + (args?.Session ?? "").ToQuoted() + ", ChatSessions lists them");
             var names = args.Names?.Where(x => !String.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).ToHashSet(StringComparer.Ordinal);
-            var tools = c.Tools.Where(x => (names == null) || (names.Count <= 0) || names.Contains(x.Name)).ToArray();
+            var tools = c.Tools.Where(x => (names == null) || (names.Count <= 0) || names.Contains(x.FunctionName)).ToArray();
             if ((names?.Count > 0) && (tools.Length <= 0))
                 throw new Exception("The session " + c.Id + " has none of the tools " + String.Join(", ", names));
             return tools.Select(x => McpAiConversation.ToolInfo(x, 0)).ToArray();

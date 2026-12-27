@@ -1,11 +1,13 @@
 /**
- * @file aimcp_chat.js - the "MCP agent" item of the chat menu of a chat answered by an external AI agent (C# McpAiService, served as
- * `aimcp/aimcp_chat.js`).
+ * @file aimcp_chat.js - the MCP server of a user's chats: start, stop and the connection dialog, and the "MCP agent" item of the chat menu of a
+ * chat answered by an external AI agent (C# McpAiService, served as `aimcp/aimcp_chat.js`).
  *
  * Loading: by the chat client, before it shows the chat (the Join response of the chat names it in `Scripts`). Needs `Sw` (sw/core.js,
- * sw/ui.js) and `Sw.Chat` (chat/chat.js).
+ * sw/ui.js). Another page of the site may include it too (`Sw.Net.IncludeJs`), without a chat: it uses Sw.AiMcp.
  *
- * Registers the function of a chat menu item (Sw.Chat.AddActions, C# ChatMenuItem.Action):
+ * Defines `Sw.AiMcp`: `Info()` (the state), `Start()` and `Stop()` (with a toast, an error is shown), `Show(info)` (the connection dialog).
+ *
+ * With `Sw.Chat` (chat/chat.js) it registers the function of a chat menu item (Sw.Chat.AddActions, C# ChatMenuItem.Action):
  * - `aiMcpServer(view)` starts the MCP server of the user's chats (if it doesn't run) and shows where an external AI agent (Claude Code, Codex,
  *   ...) connects: the url, the API key (redacted, copy options), a client configuration, a command for Claude Code and a prompt for the agent.
  *   While the dialog is open it shows if an agent is connected. The dice gives the server a new random address and API key, Stop stops it.
@@ -55,40 +57,80 @@
     const call = method => Sw.Net.Send(api(method), null);
 
     /**
-     * Start the MCP server of the user's chats if it doesn't run, and show the connection dialog.
-     * @param {Sw.Chat.ChatView} view The chat.
-     * @returns {Promise<void>} Resolves when the dialog is closed.
+     * The state of the MCP server of the user's chats.
+     * @returns {Promise<object>} The McpAiServerInfo; throws when the user may not have one.
      */
-    async function aiMcpServer(view) {
-        let info;
+    const info = () => call("McpInfo");
+
+    /**
+     * Start the MCP server of the user's chats if it doesn't run (the user is told, also why it didn't start).
+     * @returns {Promise<?object>} The McpAiServerInfo of the running server, null if it didn't start.
+     */
+    async function start() {
         try {
-            info = await call("McpInfo");
-            if (!info.Running) {
-                info = await call("McpStart");
+            let now = await info();
+            if (!now.Running) {
+                now = await call("McpStart");
                 Sw.Toast(_TF("The MCP server of the chat started", "Toast after the MCP server of an AI chat was started (MCP is a protocol name, keep it)"), { Kind: "ok" });
             }
+            return now;
         }
         catch (e) {
             Sw.Fail(_T("The MCP server didn't start: {0}", e.Reason || e.message, "Error message shown when the MCP server of an AI chat can't be started. {0} is the reason. MCP is a protocol name, keep it."));
-            return;
+            return null;
         }
-        await show(view, info);
+    }
+
+    /**
+     * Stop the MCP server of the user's chats (the user is told, also why it didn't stop).
+     * @returns {Promise<boolean>} False if it didn't stop.
+     */
+    async function stop() {
+        try {
+            await call("McpStop");
+            Sw.Toast(_TF("The MCP server of the chat stopped", "Toast after the MCP server of an AI chat was stopped (MCP is a protocol name, keep it)"), { Kind: "ok" });
+            return true;
+        }
+        catch (e) {
+            Sw.Fail(_T("The MCP server didn't stop: {0}", e.Reason || e.message, "Error message shown when the MCP server of an AI chat can't be stopped. {0} is the reason. MCP is a protocol name, keep it."));
+            return false;
+        }
+    }
+
+    /**
+     * The chat menu item: start the MCP server of the user's chats if it doesn't run, and show the connection dialog.
+     * @returns {Promise<void>} Resolves when the dialog is closed.
+     */
+    async function aiMcpServer() {
+        const now = await start();
+        if (now)
+            await show(now);
     }
 
     /**
      * The connection dialog.
-     * @param {Sw.Chat.ChatView} view The chat.
      * @param {object} first The McpAiServerInfo.
      * @returns {Promise<void>} Resolves when the dialog is closed.
      */
-    async function show(view, first) {
+    async function show(first) {
         addStyles();
         let info = first;
         //  (the key masked: only its last 4 characters show)
         const mask = s => "•".repeat(12) + s.slice(-4);
         const copyKey = (fmt, what) => Sw.Clipboard.Copy(fmt(info.ApiKey), { Secret: true, What: what });
         const config = () => JSON.stringify({ mcpServers: { [info.ConfigName]: { type: "http", url: info.Url, headers: { Authorization: "Bearer " + info.ApiKey } } } }, null, 2);
-        const claudeCommand = () => "claude mcp add --transport http " + info.ConfigName + " " + info.Url + " --header \"Authorization: Bearer " + info.ApiKey + "\"";
+        //  The chats of Claude Desktop only start programs: mcp-remote (run by Node's npx) passes the calls on. (no space in the arguments: the app doesn't
+        //  escape them on Windows)
+        const desktopConfig = () => JSON.stringify({
+            mcpServers: {
+                [info.ConfigName]: {
+                    command: "npx",
+                    args: ["-y", "mcp-remote", info.Url, ...(info.Url.startsWith("http:") ? ["--allow-http"] : []), "--header", "Authorization:${AUTH_HEADER}"],
+                    env: { AUTH_HEADER: "Bearer " + info.ApiKey },
+                },
+            },
+        }, null, 2);
+        const claudeCommand = () => "claude mcp add --scope user --transport http " + info.ConfigName + " " + info.Url + " --header \"Authorization: Bearer " + info.ApiKey + "\"";
 
         const urlE = el("code.aimcp-value.sw-selectable");
         const keyE = el("code.aimcp-value");
@@ -140,12 +182,18 @@
         });
         const copyConfig = new Sw.Button({
             Text: _TF("Copy config", "Button of the MCP dialog of an AI chat that copies an MCP client configuration (url and API key)"), Icon: "copy", Small: true,
-            Title: _TF("Copy an MCP client configuration (Claude Desktop, Cursor, ...) with the url and the API key", "Tool tip of the Copy config button of the MCP dialog of an AI chat"),
+            Title: _TF("Copy an MCP client configuration (Cursor, a .mcp.json file, ...) with the url and the API key", "Tool tip of the Copy config button of the MCP dialog of an AI chat"),
             OnClick: () => Sw.Clipboard.Copy(config(), { Secret: true, What: _TF("MCP client configuration", "What the Copy config button of the MCP dialog of an AI chat copies (MCP is a protocol name, keep it)") }),
+        });
+        const copyDesktop = new Sw.Button({
+            Text: _TF("Copy Claude Desktop config", "Button of the MCP dialog of an AI chat that copies the configuration of the Claude Desktop app (a product name, keep it)"), Icon: "copy", Small: true,
+            Title: _TF("Copy the configuration for claude_desktop_config.json (Settings, Developer, Edit config): the chats of the Claude app use the server through mcp-remote, which needs Node.js. The app's Code tab can use the Claude Code command instead.",
+                "Tool tip of the Copy Claude Desktop config button of the MCP dialog of an AI chat. claude_desktop_config.json is a file, mcp-remote and Node.js are programs, keep them."),
+            OnClick: () => Sw.Clipboard.Copy(desktopConfig(), { Secret: true, What: _TF("Claude Desktop configuration", "What the Copy Claude Desktop config button of the MCP dialog of an AI chat copies") }),
         });
         const copyCommand = new Sw.Button({
             Text: _TF("Copy Claude Code command", "Button of the MCP dialog of an AI chat that copies a command that adds the MCP server to Claude Code (a product name, keep it)"), Icon: "copy", Small: true,
-            Title: _TF("Copy the command that adds this MCP server to Claude Code (claude mcp add ...)", "Tool tip of the Copy Claude Code command button of the MCP dialog of an AI chat"),
+            Title: _TF("Copy the command that adds this MCP server to Claude Code, also to the Code tab of the Claude app (claude mcp add ...)", "Tool tip of the Copy Claude Code command button of the MCP dialog of an AI chat"),
             OnClick: () => Sw.Clipboard.Copy(claudeCommand(), { Secret: true, What: _TF("Claude Code command", "What the Copy Claude Code command button of the MCP dialog of an AI chat copies") }),
         });
 
@@ -189,7 +237,7 @@
                     el("span.aimcp-btns", null, keyMenu.E),
                     el("span.aimcp-label", { text: _TF("Prompt", "Label of the text to give the external AI agent, in the MCP dialog of an AI chat") }), promptE,
                     el("span.aimcp-btns", null, Sw.CopyButton({ Get: () => info.Prompt, What: _TF("prompt", "What the copy button next to the prompt in the MCP dialog of an AI chat copies") }).E)),
-                el("div.aimcp-actions", null, copyCommand.E, copyConfig.E),
+                el("div.aimcp-actions", null, copyCommand.E, copyDesktop.E, copyConfig.E),
                 el("p.aimcp-hint", { text: _TF("Add the server to your agent, then give it the prompt: it calls ChatNext and answers what you write here, until you tell it to stop.", "Hint in the MCP dialog of an AI chat. ChatNext is the name of a tool, keep it.") }),
                 el("p.aimcp-hint", { text: _TF("The agent sees what this chat sees and uses the chat's tools as you. The url and the API key stay the same each time you start the server; the dice gives new ones.", "Hint in the MCP dialog of an AI chat. The dice is the button with a dice icon next to the url.") }),
                 el("p.aimcp-hint", { text: _TF("The server stops with Stop, when you log out, or after an hour without use.", "Hint in the MCP dialog of an AI chat. Stop is the name of a button of the dialog.") })),
@@ -199,16 +247,11 @@
             ],
         });
         open = false;
-        if (v !== "stop")
-            return;
-        try {
-            await call("McpStop");
-            Sw.Toast(_TF("The MCP server of the chat stopped", "Toast after the MCP server of an AI chat was stopped (MCP is a protocol name, keep it)"), { Kind: "ok" });
-        }
-        catch (e) {
-            Sw.Fail(_T("The MCP server didn't stop: {0}", e.Reason || e.message, "Error message shown when the MCP server of an AI chat can't be stopped. {0} is the reason. MCP is a protocol name, keep it."));
-        }
+        if (v === "stop")
+            await stop();
     }
 
-    Sw.Chat.AddActions({ aiMcpServer });
+    Sw.AiMcp = { Info: info, Start: start, Stop: stop, Show: show };
+    if (Sw.Chat)
+        Sw.Chat.AddActions({ aiMcpServer });
 })();

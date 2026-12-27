@@ -14,7 +14,7 @@ namespace SysWeaver.AI
         public override string ToString() => String.Concat(Id, " [", Features, ']');
 
         /// <summary>
-        /// The model id (the key), ex: "gpt-6.2-sol", "claude-opus-5-5", "gemini-4-carbon"
+        /// The model id (the key), ex: "gpt-6.2-sol", "claude-opus-5-6", "gemini-4-carbon"
         /// </summary>
         public String Id;
 

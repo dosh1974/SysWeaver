@@ -5,7 +5,8 @@
  * `ComfyCreateForm` builds the controls that the workflow supports (ComfyCreateWorkflow.Parameters) from its task type and its
  * capabilities (Caps: the sizes, the longest duration):
  *  - the common inputs: reference files, prompt, lyrics, voice, size, duration, transparency, the details of a 3D model or an svg;
- *  - *Advanced* (collapsed, with the number of changed values): negative prompt, prompt enhancement, steps, seed and the rare ones.
+ *  - *Advanced* (collapsed, with the number of changed values): negative prompt, prompt enhancement, steps, seed and the rare ones,
+ *    last the choice of the server (a control of the page, it isn't a value of the form).
  * Numbers are Sw.NumberBox controls with presets, texts have a menu of examples (comfyCreateTextMenu).
  *
  * The values are a plain object with the member names of ComfyCreateRequest; a member that is missing has its default
@@ -439,8 +440,8 @@
         /**
          * @param {object} workflow - The ComfyCreateWorkflow.
          * @param {object} values - The values (see the file description).
-         * @param {{OnChange: function(object), LastSeed: function(): ?number}} o - `OnChange(values)` after every edit, `LastSeed()` the seed of
-         *   the shown result (a preset of the seed).
+         * @param {{OnChange: function(object), LastSeed: function(): ?number, Server: ?object}} o - `OnChange(values)` after every edit, `LastSeed()` the seed of
+         *   the shown result (a preset of the seed), `Server` the Sw.Select of the server (0: automatic), shown last in the Advanced part.
          */
         constructor(workflow, values, o) {
             const t = this;
@@ -457,6 +458,8 @@
             t.E = el("div.comfy-create-form", { dataset: { background: background() } });
             t.BuildMain(v);
             t.BuildAdvanced(v);
+            if (o.Server)
+                t.More.append(o.Server.E);
             t.E.append(t.Main);
             if (t.More.childElementCount) {
                 t.Count = el("span.comfy-create-changed");
@@ -799,7 +802,10 @@
             const t = this;
             const v = t.Get();
             if (t.Count) {
-                const n = t.Inputs.filter(x => x.Advanced && v[x.Key] !== t.Def[x.Key]).length;
+                const server = t.O.Server;
+                const n = t.Inputs.filter(x => x.Advanced && v[x.Key] !== t.Def[x.Key]).length + (server && !server.E.hidden && server.Get() ? 1 : 0);
+                //  (the server is hidden when there is no choice, it may be the only one)
+                t.Toggle.E.hidden = [...t.More.children].every(x => x.hidden);
                 t.Count.textContent = n ? _T("{0} changed", n, "The number of settings that aren't the default.{0} is the number") : "";
             }
             if (!silent)
