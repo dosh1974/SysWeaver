@@ -186,7 +186,8 @@ namespace SysWeaver.AI
                 throw new ArgumentException("No image url");
             var f = await AiImageTools.LoadImage(args.Url.Trim(), request).ConfigureAwait(false);
             var chat = (request?.Properties != null && request.Properties.TryGetValue(AiServiceBase.RequestAiToolContext, out var o) ? o as AiToolContext : null)?.Session as AiChatSessionBase;
-            return await AgentLook.Ask(Ai, chat?.Model, f.Data, AiImageTools.GetImageMime(f.Data) ?? f.Mime, null, args.Question, request).ConfigureAwait(false);
+            //  (the service of the chat's model: the user may have selected a model of another AI service)
+            return await AgentLook.Ask(chat?.ModelAiService ?? Ai, chat?.Model, f.Data, AiImageTools.GetImageMime(f.Data) ?? f.Mime, null, args.Question, request).ConfigureAwait(false);
         }
 
         /// <summary>

@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>SysWeaver.AI</RootNamespace>
+    <GenerateDocumentationFile>True</GenerateDocumentationFile>
+    <NoWarn>1701;1702;1591</NoWarn>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <Features>runtime-async=on</Features>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SysWeaver.AI\SysWeaver.AI.csproj" />
+    <ProjectReference Include="..\SysWeaver.AI.McpService\SysWeaver.AI.McpService.csproj" />
+    <ProjectReference Include="..\SysWeaver.MicroServices.ServiceManager\SysWeaver.MicroServices.ServiceManager.csproj" />
+    <ProjectReference Include="..\SysWeaver.Storage\SysWeaver.Storage.csproj" />
+  </ItemGroup>
+
+  <!-- The chat menu's "MCP agent" dialog (srcWeb/aimcp, served as aimcp/) -->
+  <Target Name="EmbedLocal" BeforeTargets="BeforeBuild" DependsOnTargets="EmbedLocalInputs" Inputs="$(EmbedLocalInputsFile)" Outputs="$(EmbedLocalStamp)">
+    <Exec Command="..\_tools\compress\Compress.exe -Methods br .\srcWeb\*+ .\web" />
+    <ItemGroup>
+      <EmbeddedResource Include="web\**\*.br" Visible="false" />
+    </ItemGroup>
+    <Touch Files="$(EmbedLocalStamp)" AlwaysCreate="true" />
+  </Target>
+
+</Project>

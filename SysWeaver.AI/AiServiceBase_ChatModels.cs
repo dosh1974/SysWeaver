@@ -98,6 +98,9 @@ namespace SysWeaver.AI
         ChatMenuItem[] GetChatMenus(IAiChatSession chat, ChatScopes scope, HttpSession session)
         {
             var added = chat.GetMenu(session, false);
+            //  The items of the AI service that answers the chat now (they change with the model)
+            if ((chat is AiChatSessionBase cs) && ((cs.ModelService ?? this).GetProviderMenus(cs, session) is { Length: > 0 } own))
+                added = added == null ? own : [.. own, .. added];
             var o = chat.ModelOptions;
             if ((o == null) || (chat is not AiChatSessionBase s) || !MayChangeModel(s, scope, session?.Auth))
                 return added;
@@ -136,6 +139,36 @@ namespace SysWeaver.AI
             if (added != null)
                 res.AddRange(added);
             return res.Count > 0 ? res.ToArray() : null;
+        }
+
+        /// <summary>
+        /// Items of this AI service in the menu of a chat that it answers now (its model is one of this service), shown after the model items.
+        /// The chat clients are told when they change with the model; an item's <see cref="ChatMenuItem.Action"/> is a function of <see cref="ProviderChatScript"/>.
+        /// </summary>
+        /// <param name="chat">The chat</param>
+        /// <param name="session">The http session of the user, null if none</param>
+        /// <returns>The items, null for none (the default)</returns>
+        protected internal virtual ChatMenuItem[] GetProviderMenus(AiChatSessionBase chat, HttpSession session) => null;
+
+        /// <summary>
+        /// A script that extends the chat client for this AI service (ex: the functions of its <see cref="GetProviderMenus"/> items), relative to the chat page,
+        /// null for none (the default). Every AI chat loads the scripts of all the AI services: a chat can change to a model of this service at any time.
+        /// </summary>
+        protected internal virtual String ProviderChatScript => null;
+
+        /// <summary>
+        /// The scripts of an AI chat: the one of all AI chats, the ones of the AI services and the chat's own
+        /// </summary>
+        String[] GetChatScripts(IAiChatSession s)
+        {
+            var res = new List<String> { ChatScript };
+            foreach (var x in AiModelsService.GetServices(Manager).Prepend(this).Distinct())
+                if ((x.ProviderChatScript is { Length: > 0 } p) && !res.Contains(p))
+                    res.Add(p);
+            foreach (var x in s.Scripts ?? [])
+                if (!res.Contains(x))
+                    res.Add(x);
+            return res.ToArray();
         }
 
         /// <inheritdoc />

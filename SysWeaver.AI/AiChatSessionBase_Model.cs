@@ -28,6 +28,11 @@ namespace SysWeaver.AI
             set => InternalModelService = value;
         }
 
+        /// <summary>
+        /// The AI service that runs the model of the chat now (ex: for a completion with the chat's <see cref="AiQuerySessionBase.Model"/>), null if not known
+        /// </summary>
+        public IAiService ModelAiService => ModelService;
+
         /// <inheritdoc />
         public abstract AiMessageUsageFlags GetMessageUsageFlags();
 

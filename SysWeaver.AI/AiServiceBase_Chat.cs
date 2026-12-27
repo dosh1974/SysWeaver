@@ -573,7 +573,7 @@ namespace SysWeaver.AI
                 UploadRepo = s.CanUpload ? "UserPrivate" : null,
                 DoNotConfirmClear = true,
                 Menus = GetChatMenus(s, scope, session),
-                Scripts = [ChatScript, .. s.Scripts ?? []],
+                Scripts = GetChatScripts(s),
             });
         }
 
