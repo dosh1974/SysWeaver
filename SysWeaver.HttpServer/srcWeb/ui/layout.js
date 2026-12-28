@@ -37,9 +37,9 @@
         EmptyState: { Icon: "any", Title: Str, Text: Str, Actions: "any", Error: "boolean", Class: Str },
         Tree: {
             Items: "array", Value: "any", Key: Str, OneBranch: "boolean", Counts: "boolean", CurrentText: "string|boolean", Label: Str,
-            MaxMatches: "number", OnSelect: "function", OnStatus: "function", Class: Str,
+            MaxMatches: "number", ChooseBranches: "boolean", OnSelect: "function", OnStatus: "function", Class: Str,
         },
-        "Tree item": { Text: Str, Value: "any", Icon: "any", Hint: Str, Title: Str, Keywords: Str, Picture: Str, Children: "array", Data: "any" },
+        "Tree item": { Text: Str, Value: "any", Icon: "any", Hint: Str, Title: Str, Keywords: Str, Picture: Str, Class: Str, Children: "array", Data: "any" },
         "Tree.Pick": {
             Title: Str, Items: "array", Value: "any", Key: Str, Label: Str, Placeholder: Str, Groups: "boolean", OneBranch: "boolean",
             Counts: "boolean", CurrentText: "string|boolean", MaxMatches: "number", Id: Str, View: Str, Status: "function",
@@ -1150,18 +1150,20 @@
      * [aria-expanded] > div.sw-tree-row + ul[role=group]). Branches (items with Children) fold, the leaves are chosen.
      * Options: Items ([{ Text, Value, Icon (a name, class or url), Hint (secondary text: a code, shown at the right end), Title (tool tip),
      *          Keywords (more text the filter finds), Picture (the url of an image of a leaf: drawn by the Icons view of Sw.Tree.Pick),
-     *          Children, Data }]), Value (the current leaf: revealed and marked), Key (local storage
+     *          Class (a css class of the row), Children, Data }]), Value (the current leaf: revealed and marked), Key (local storage
      *          key: the open branches and OneBranch are remembered), OneBranch (opening a branch closes its open siblings; default false or
      *          the remembered choice), Counts (branches show how many leaves they hold, default true), CurrentText (the badge of the
      *          current leaf, default "Current", false: none), Label (the accessible name), MaxMatches (filter: at most this many matching
-     *          leaves are drawn, default 400), OnSelect(item, tree) (a leaf was chosen: click, Enter or Space), OnStatus(status, tree)
+     *          leaves are drawn, default 400), ChooseBranches (branches are chosen too, like the leaves: a click, Enter or Space chooses, the
+     *          caret, a double click or Left / Right folds; the chosen item is marked; default false), OnSelect(item, tree) (a leaf was
+     *          chosen: click, Enter or Space), OnStatus(status, tree)
      *          (after every draw), Class.
      * Children are drawn when their branch opens, so large trees (thousands of leaves) stay fast.
      * Filter (SetFilter): the items whose text, hint, value or keywords contain every word, with their branches open and the words marked; a
      * matching branch keeps all of its items. Scope (SetScope): only one top level item (a group).
      * Keys (one tab stop): Up / Down, Home / End, Right (open / first child), Left (close / parent), Enter / Space (choose a leaf, fold a
      * branch); a printable key calls OnType(key) when given (ex: move to a search box).
-     * Methods: SetItems(items, value), Get() (the current value), SetFilter(text), SetScope(item | null), Groups() (the top level items with
+     * Methods: SetItems(items, value), Get() (the current value), Set(value) (mark another item, OnSelect is not called), SetFilter(text), SetScope(item | null), Groups() (the top level items with
      * their Count), CollapseAll(), SetOneBranch(bool), Reveal(value), Focus(), Status() -> { Total, Shown, Matches, Capped, Filtered, Empty },
      * Leaves() (the leaf nodes the filter and scope show: what an icon grid draws).
      * Sw.Tree.Pick(o) shows a tree (or a grid of the pictures of its leaves) in a dialog with a search box, group chips and the tool bar, and
@@ -1194,6 +1196,12 @@
             t.E = el("div.sw-tree", { class: o.Class || null }, t.List, t.Empty);
             t.List.addEventListener("click", ev => t.OnClick(ev));
             t.List.addEventListener("keydown", ev => t.OnKey(ev));
+            if (o.ChooseBranches)
+                t.List.addEventListener("dblclick", ev => {
+                    const row = ev.target.closest(".sw-tree-row");
+                    if (row && !row.parentElement.SwNode.Leaf && !t.OnCaret(ev, row))
+                        t.Toggle(row.parentElement);
+                });
             t.SetItems(o.Items || [], o.Value);
         }
 
@@ -1224,7 +1232,7 @@
             t.Model = treeModel(items);
             if (value !== undefined)
                 t.Value = value;
-            t.Current = t.Value == null ? null : t.Model.All.find(n => n.Leaf && n.Value === t.Value) || null;
+            t.Current = t.Value == null ? null : t.Model.All.find(n => (n.Leaf || t.O.ChooseBranches) && n.Value === t.Value) || null;
             //  (the current leaf is revealed: its branches open)
             if (t.Current)
                 for (let p = t.Current.P; p; p = p.P)
@@ -1238,6 +1246,41 @@
         /** @returns {*} The current value. */
         Get() {
             return this.Value ?? null;
+        }
+
+        /**
+         * Mark another item as the current one: its branches open and it scrolls into view. OnSelect is not called.
+         * @param {*} value The value of the item (a leaf; any item with ChooseBranches), null: none.
+         */
+        Set(value) {
+            const t = this;
+            const old = t.Current && t.Items.get(t.Current.Key);
+            if (old) {
+                old.classList.remove("sw-tree-current");
+                old.setAttribute("aria-selected", "false");
+                old.querySelector(":scope > .sw-tree-row > .sw-tree-badge")?.remove();
+            }
+            t.Value = value;
+            const n = t.Current = value == null ? null : t.Model.All.find(x => (x.Leaf || t.O.ChooseBranches) && x.Value === value) || null;
+            if (!n)
+                return;
+            let closed = false;
+            for (let p = n.P; p; p = p.P)
+                if (!t.Open.has(p.Key)) {
+                    t.Open.add(p.Key);
+                    closed = true;
+                }
+            if (closed) {
+                t.SaveOpen();
+                t.Draw();
+            }
+            const li = t.Items.get(n.Key);
+            if (!li)
+                return;
+            li.classList.add("sw-tree-current");
+            li.setAttribute("aria-selected", "true");
+            t.SetStop(li);
+            li.querySelector(":scope > .sw-tree-row").scrollIntoView({ block: "nearest" });
         }
 
         /**
@@ -1473,6 +1516,8 @@
                 n.Hint ? el("span.sw-tree-hint", null, ...t.Marked(n.Hint)) : null,
                 !n.Leaf && o.Counts !== false ? el("span.sw-tree-count", { text: Sw.Format.Number(n.Count), attrs: { "aria-label": _T("{0} items", Sw.Format.Number(n.Count), "Accessible text of the number of items in a branch of a tree; {0} the number") } }) : null,
                 cur && curText ? el("span.sw-tree-badge", { text: curText }) : null);
+            if (n.It.Class)
+                row.classList.add(...String(n.It.Class).split(" ").filter(Boolean));
             //  (the indent: a custom property)
             row.style.setProperty("--sw-tree-depth", String(n.D));
             li.append(row);
@@ -1563,10 +1608,19 @@
                 this.Expand(li, true);
         }
 
-        /** Choose a leaf. */
+        /** Test if a click is on the caret of a row (or on the indent left of it: a larger target). */
+        OnCaret(ev, row) {
+            const x = row.querySelector(":scope > .sw-tree-icon") || row.querySelector(":scope > .sw-tree-text");
+            //  (detail 0: no pointer, ex: the click of a screen reader)
+            return ev.detail > 0 && ev.clientX < x.getBoundingClientRect().left;
+        }
+
+        /** Choose a leaf (with ChooseBranches: any item). */
         Choose(n) {
-            if (!n || !n.Leaf)
+            if (!n || !(n.Leaf || this.O.ChooseBranches))
                 return;
+            if (this.O.ChooseBranches)
+                this.Set(n.Value);
             this.Value = n.Value;
             this.O.OnSelect && this.O.OnSelect(n.It, this);
         }
@@ -1579,7 +1633,7 @@
                 return;
             const li = row.parentElement;
             this.FocusItem(li);
-            if (li.SwNode.Leaf)
+            if (li.SwNode.Leaf || (this.O.ChooseBranches && !this.OnCaret(ev, row)))
                 this.Choose(li.SwNode);
             else
                 this.Toggle(li);
@@ -1620,7 +1674,7 @@
                     break;
                 case "Enter":
                 case " ":
-                    if (n.Leaf)
+                    if (n.Leaf || t.O.ChooseBranches)
                         t.Choose(n);
                     else
                         t.Toggle(li);

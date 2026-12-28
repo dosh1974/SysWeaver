@@ -8,7 +8,7 @@
  * visible lines (virtualized: only the lines in view are rendered, fine for large files). Monospace, no line wrapping.
  * All edits go through document.execCommand("insertText") so they are part of the native undo history (Ctrl+Z / Ctrl+Y).
  * 
- * Languages: "glsl" (GLSL ES + ShaderToy uniforms, EffectWeaver snippet names Ew... / EW_...), "md" (markdown), "json" (keys, strings, numbers, keywords; no completion of members), "text".
+ * Languages: "glsl" (GLSL ES + ShaderToy uniforms, EffectWeaver snippet names Ew... / EW_...), "md" (markdown), "json" (keys, strings, numbers, keywords; no completion of members), "sql", "text".
  * Keys: Tab / Shift+Tab (indent / outdent lines), Enter (keeps the indentation, after "{" one more), "}" outdents, Home (smart),
  *       Ctrl+/ (toggle line comments), Ctrl+D (duplicate), Ctrl+Shift+K (delete line), Alt+Up / Alt+Down (move lines),
  *       Ctrl+F (find), Ctrl+H (replace), F3 / Shift+F3 (next / previous), Ctrl+G (go to line), Ctrl+Space (complete), Escape (close).
@@ -364,14 +364,71 @@
         Words: [{ Text: "true", Kind: "keyword" }, { Text: "false", Kind: "keyword" }, { Text: "null", Kind: "keyword" }],
     };
 
-    const Languages = { glsl: Glsl, md: Markdown, text: Text, json: Json };
+    /** SQL keywords (upper case; the common ones of MySql, PostgreSql, SQL Server and SQLite). */
+    const SqlKeywords = new Set(("ADD AFTER ALL ALTER ALWAYS AND AS ASC AUTO_INCREMENT AUTOINCREMENT BEFORE BEGIN BETWEEN BY CASCADE CASE CHARACTER CHARSET CHECK CLUSTERED COLLATE COLUMN " +
+        "COMMENT CONSTRAINT CREATE CROSS CURRENT_TIMESTAMP DATABASE DEFAULT DEFINER DELETE DESC DISTINCT DROP EACH ELSE END ENGINE EXISTS FOR FOREIGN FROM FULLTEXT FUNCTION GENERATED " +
+        "GROUP HAVING IDENTITY IF IN INDEX INNER INSERT INTO INVOKER IS JOIN KEY LEFT LESS LIKE LIMIT LIST MATERIALIZED MAXVALUE NO NOT NULL OFFSET ON OR ORDER OUTER PARTITION PRIMARY " +
+        "PROCEDURE RANGE REFERENCES REPLACE RESTRICT RETURN RETURNS RIGHT ROW ROW_FORMAT SECURITY SELECT SET SPATIAL SQL STORED TABLE TABLESPACE TEMPORARY THAN THEN TO TRIGGER UNION UNIQUE " +
+        "UPDATE USING VALUES VIEW VIRTUAL WHEN WHERE WITH WITHOUT").split(" "));
+    /** SQL types (upper case). */
+    const SqlTypes = new Set(("BIGINT BIGSERIAL BINARY BIT BLOB BOOL BOOLEAN BYTEA CHAR DATE DATETIME DATETIME2 DATETIMEOFFSET DECIMAL DOUBLE ENUM FLOAT INT INTEGER INTERVAL JSON JSONB LONGBLOB " +
+        "LONGTEXT MEDIUMBLOB MEDIUMINT MEDIUMTEXT MONEY NCHAR NUMERIC NVARCHAR PRECISION REAL SERIAL SMALLINT TEXT TIME TIMESTAMP TIMESTAMPTZ TINYBLOB TINYINT TINYTEXT UNIQUEIDENTIFIER " +
+        "UNSIGNED UUID VARBINARY VARCHAR VARYING YEAR").split(" "));
+    //  1 comment to the end of the line, 2 block comment (may be open), 3 string, 4 quoted name, 5 number, 6 word, 7 white space
+    const SqlTokenRx = /(--.*|#.*)|(\/\*.*?(?:\*\/|$))|('(?:[^'\\]|\\.|'')*'?)|(`[^`]*`?|"[^"]*"?|\[[A-Za-z_][^\]]*\])|(\b\d+(?:\.\d+)?\b)|([A-Za-z_][\w$]*)|(\s+)|[^]/y;
+    /** SQL: states 0 = code, 1 = inside a block comment. */
+    const Sql = {
+        Comment: "--",
+        /** SQL line scanner: the state after a line (block comment). */
+        Scan(line, state) {
+            let i = 0;
+            if (state === 1) {
+                i = line.indexOf("*/");
+                if (i < 0)
+                    return 1;
+                i += 2;
+            }
+            const rx = SqlTokenRx;
+            while (i < line.length) {
+                rx.lastIndex = i;
+                const m = rx.exec(line);
+                if (m[2] && !(m[2].length >= 4 && m[2].endsWith("*/")))
+                    return 1;
+                i += m[0].length;
+            }
+            return 0;
+        },
+        /** Highlight one sql line: returns its html. */
+        Html(line, state) {
+            let out = "", i = 0;
+            if (state === 1) {
+                const e = line.indexOf("*/");
+                i = e < 0 ? line.length : e + 2;
+                out = '<span class="c">' + esc(line.slice(0, i)) + "</span>";
+            }
+            const rx = SqlTokenRx;
+            while (i < line.length) {
+                rx.lastIndex = i;
+                const m = rx.exec(line);
+                const s = m[0];
+                const u = m[6] ? s.toUpperCase() : "";
+                const cls = m[1] || m[2] ? "c" : m[3] ? "q" : m[4] ? "v" : m[5] ? "n" : m[6] ? (SqlKeywords.has(u) ? "k" : SqlTypes.has(u) ? "t" : "") : m[7] ? "" : "o";
+                out += cls ? '<span class="' + cls + '">' + esc(s) + "</span>" : esc(s);
+                i += s.length;
+            }
+            return out;
+        },
+        Words: [...SqlKeywords].map(x => ({ Text: x, Kind: "keyword" })).concat([...SqlTypes].map(x => ({ Text: x, Kind: "type" }))),
+    };
+
+    const Languages = { glsl: Glsl, md: Markdown, text: Text, json: Json, sql: Sql };
 
     const IdentRx = /[A-Za-z0-9_]/;
 
     // ------------------------------------------------------------------ editor
 
     /**
-     * new Sw.CodeEditor({ Value, Language: "glsl" | "md" | "json" | "text", ReadOnly, TabSize (4), AutoComplete (true: suggest while typing),
+     * new Sw.CodeEditor({ Value, Language: "glsl" | "md" | "json" | "sql" | "text", ReadOnly, TabSize (4), AutoComplete (true: suggest while typing),
      *                     Completions() (extra items: [{ Text, Kind, Detail }], e.g. snippet functions), OnChange(editor), OnCursor(editor), Placeholder })
      * Get(), Set(text) (new document, clears the undo history), Edit(text) (replace everything as one undoable edit, the cursor stays on its line),
      * Insert(text, pos?) (undoable, at the cursor / a position), Replace(start, end, text, selStart?, selEnd?) (undoable),

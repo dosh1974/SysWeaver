@@ -164,7 +164,17 @@ namespace SysWeaver.Db
         {
             var q = IsOrdinalNames ? '"' : '`';
             var sb = new System.Text.StringBuilder(512);
-            void Name(String n) => sb.Append(q).Append(n?.Replace(q.ToString(), new String(q, 2))).Append(q);
+            //  (SQL Server: [name], the indices are statements of their own as in PostgreSql)
+            var brackets = Ref?.Quoted != null && Ref.Quoted.StartsWith('[');
+            if (brackets)
+                q = '"';
+            void Name(String n)
+            {
+                if (brackets)
+                    sb.Append('[').Append(n?.Replace("]", "]]")).Append(']');
+                else
+                    sb.Append(q).Append(n?.Replace(q.ToString(), new String(q, 2))).Append(q);
+            }
             void Cols(DbIndexInfo ix, bool prefix)
             {
                 for (var i = 0; i < ix.Columns.Count; ++i)
@@ -201,6 +211,8 @@ namespace SysWeaver.Db
                         sb.Append(" DEFAULT ").Append(c.Default);
                     if (c.Identity && q == '`')
                         sb.Append(" AUTO_INCREMENT");
+                    if (c.Identity && brackets)
+                        sb.Append(" IDENTITY");
                 }
             if (PrimaryKey != null && PrimaryKey.Count > 0)
             {

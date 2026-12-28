@@ -84,6 +84,23 @@ namespace SysWeaver.Db
         public DbParams Params => TheParams;
 
         /// <summary>
+        /// The databases of this process that are started and not disposed (for diagnostics, ex: the statements of a schema). Weak: being listed
+        /// doesn't keep a database alive.
+        /// </summary>
+        public static IReadOnlyCollection<Database> Running
+        {
+            get
+            {
+                var l = new List<Database>();
+                foreach (var x in RunningDbs)
+                    l.Add(x.Key);
+                return l;
+            }
+        }
+
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Database, Object> RunningDbs = new();
+
+        /// <summary>
         /// The default schema
         /// </summary>
         public String Schema => TheSchema;

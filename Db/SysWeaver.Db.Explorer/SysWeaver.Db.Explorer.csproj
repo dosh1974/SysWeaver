@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The database explorer service: the web apis, the menu item and the page (db/explorer.html). -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>SysWeaver.Db.Explorer</RootNamespace>
+    <GenerateDocumentationFile>True</GenerateDocumentationFile>
+    <NoWarn>1701;1702;1591</NoWarn>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <Features>runtime-async=on</Features>
+  </PropertyGroup>
+
+  <!-- No provider here: the application has the providers of its own services -->
+  <ItemGroup>
+    <ProjectReference Include="..\SysWeaver.Db\SysWeaver.Db.csproj" />
+    <ProjectReference Include="..\SysWeaver.Db.TableData\SysWeaver.Db.TableData.csproj" />
+    <ProjectReference Include="..\..\SysWeaver.Auth.Core\SysWeaver.Auth.Core.csproj" />
+    <ProjectReference Include="..\..\SysWeaver.MicroServices.ServiceManager\SysWeaver.MicroServices.ServiceManager.csproj" />
+  </ItemGroup>
+
+  <Target Name="EmbedLocal" BeforeTargets="BeforeBuild" DependsOnTargets="EmbedLocalInputs" Inputs="$(EmbedLocalInputsFile)" Outputs="$(EmbedLocalStamp)">
+    <Exec Command="..\..\_tools\compress\Compress.exe -Methods br .\srcWeb\db\* .\web\db" />
+    <ItemGroup>
+      <EmbeddedResource Include="web\**\*.br" Visible="false" />
+    </ItemGroup>
+    <Touch Files="$(EmbedLocalStamp)" AlwaysCreate="true" />
+  </Target>
+
+  <!-- Without these inputs the Visual Studio fast up to date check skips the build when only web files changed -->
+  <ItemGroup>
+    <UpToDateCheckInput Include="srcWeb\**\*" />
+  </ItemGroup>
+
+</Project>

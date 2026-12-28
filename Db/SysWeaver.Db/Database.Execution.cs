@@ -295,6 +295,7 @@ namespace SysWeaver.Db
         {
             if (Interlocked.Exchange(ref DisposedFlag, 1) != 0)
                 return;
+            RunningDbs.Remove(this);
             Life.Cancel();
             var time = Time;
             var start = time.GetTimestamp();

@@ -91,6 +91,7 @@ namespace SysWeaver.Db
             db.Statements = new DbStatementCache(4096);
             db.TheLogPrefix = String.Concat("[", provider.Name, "@", p.Server ?? "local", p.Port > 0 ? ":" + p.Port.ToString() : "", "/", db.TheSchema, "] ");
             db.StartExecution();
+            RunningDbs.Add(db, null);
             return db;
         }
 

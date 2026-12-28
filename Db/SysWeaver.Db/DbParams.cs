@@ -303,6 +303,26 @@ namespace SysWeaver.Db
         }
 
         /// <summary>
+        /// A copy of these params that can be changed (same runtime type, own converter / function lists), also of the frozen params of a started
+        /// Database: to start another Database on the same server with other settings (ex: <see cref="ReadOnly"/>).
+        /// </summary>
+        /// <returns>The copy, not frozen</returns>
+        public DbParams Copy()
+        {
+            var c = (DbParams)MemberwiseClone();
+            c.Frozen = false;
+            if (ProviderOptions != null)
+                c.ProviderOptions = new Dictionary<String, String>(ProviderOptions, ProviderOptions.Comparer);
+            c.TheConverters = new DbConverterList();
+            foreach (var x in TheConverters)
+                c.TheConverters.AddUnchecked(x);
+            c.TheFunctions = new List<DbFunctionDef>(TheFunctions);
+            c.TheFunctionTypes = new List<Type>(TheFunctionTypes);
+            c.TheRoutines = new List<DbRoutine>(TheRoutines);
+            return c;
+        }
+
+        /// <summary>
         /// Credential masked description, safe for logging: server, port, schema, user, never the password.
         /// The connection string is built by the provider (DbProvider.BuildConnectionString), so a config loaded DbParams works for every provider.
         /// The credentials file is named, never read (the password can't leak, and ToText never fails on a missing file).

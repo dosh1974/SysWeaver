@@ -418,10 +418,11 @@ namespace SysWeaver.MicroService
         /// <param name="instanceName">An optional instance name, could be useful when registering multiple instances of the same type (when registering API's etc)</param>
         /// <param name="giveOwnershipToTheServiceManager">If true, the service manager will call Dispose on the instance when it's disposed, else it's upp to the application to perform a dispose</param>
         /// <param name="paramType">Optional type of the parameters (from manifest)</param>
+        /// <param name="createParams">Optional parameters object that the instance was created with, see <see cref="ServiceInfo.CreateParams"/></param>
         /// <exception cref="Exception"></exception>
-        public ServiceInfo Register(Object instance, String instanceName = null, bool giveOwnershipToTheServiceManager = true, Type paramType = null)
+        public ServiceInfo Register(Object instance, String instanceName = null, bool giveOwnershipToTheServiceManager = true, Type paramType = null, Object createParams = null)
         {
-            var info = new ServiceInfo(instance, instanceName ?? (instance as IHaveDefaultInstanceName)?.DefaultInstanceName ?? "", giveOwnershipToTheServiceManager, paramType);
+            var info = new ServiceInfo(instance, instanceName ?? (instance as IHaveDefaultInstanceName)?.DefaultInstanceName ?? "", giveOwnershipToTheServiceManager, paramType, createParams);
             if (!Instances.TryAdd(instance, info))
                 throw new Exception("An instance may only be registered once!");
             Interlocked.Increment(ref InstancesVersion);
@@ -649,7 +650,7 @@ namespace SysWeaver.MicroService
                         AddMessage(MessageLevels.Error, $"{Tag} Failed to create remote connetion of type {m.Type.ToQuoted()}", ex);
                         throw;
                     }
-                    Register(inst, m.Name, true, typeof(RemoteConnection)).StartDuration = PerfMonitor.GetEllapsed(start);
+                    Register(inst, m.Name, true, typeof(RemoteConnection), remoteConnection).StartDuration = PerfMonitor.GetEllapsed(start);
                     return;
                 }
             }
@@ -683,6 +684,7 @@ namespace SysWeaver.MicroService
                 var pl = p.Length;
                 var args = GC.AllocateUninitializedArray<Object>(pl);
                 bool fail = false;
+                Object createParams = null;
                 for (int i = 0; i < pl; ++ i)
                 {
                     var pa = p[i];
@@ -700,6 +702,7 @@ namespace SysWeaver.MicroService
                         {
                             args[i] = opt;
                             paramType = pt;
+                            createParams = opt;
                             continue;
                         }
                     }else
@@ -741,7 +744,7 @@ namespace SysWeaver.MicroService
                     AddMessage(MessageLevels.Error, $"{Tag} Failed to create service of type {m.Type.ToQuoted()}", ex);
                     throw;
                 }
-                Register(inst, m.Name, true, paramType).StartDuration = PerfMonitor.GetEllapsed(start);
+                Register(inst, m.Name, true, paramType, createParams).StartDuration = PerfMonitor.GetEllapsed(start);
                 return;
             }
             var ex2 = new Exception("Can't find a constructor in \"" + m.Type + "\" that matches the available instances, can't find an instance for the following types:\n" + String.Join('\n', missingTypes.Select(x => x.FullName.ToQuoted())));

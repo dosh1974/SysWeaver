@@ -1575,13 +1575,18 @@ namespace SysWeaver.Db
             var served = new HashSet<String>(StringComparer.OrdinalIgnoreCase);
             var names = new String[cols.Length];
             bool[] protect = null;
+            Func<Object, Object>[] masks = null;
             for (var i = 0; i < cols.Length; ++i)
             {
                 names[i] = cols[i].Name;
                 served.Add(cols[i].Name);
                 if (o.IsProtectColumn(cols[i].Name))
                 {
-                    if (!IsText(table.Columns[table.IndexOf(cols[i].Name)]))
+                    var pc = table.Columns[table.IndexOf(cols[i].Name)];
+                    Func<Object, Object> mask = null;
+                    if (o.ProtectMasks?.TryGetValue(cols[i].Name, out mask) == true)
+                        (masks ??= new Func<Object, Object>[cols.Length])[i] = mask;
+                    if (!IsText(pc) && !(mask != null && pc.ClrType == typeof(byte[])))
                         throw new InvalidOperationException(String.Concat("The column \"", cols[i].Name, "\" of ", table.Ref.Quoted, " is protected but isn't a text column"));
                     (protect ??= new bool[cols.Length])[i] = true;
                 }
@@ -1744,7 +1749,9 @@ namespace SysWeaver.Db
                     for (var i = 0; i < values.Length; ++i)
                     {
                         var v = values[i];
-                        if (protect != null && protect[i] && v is String pv)
+                        if (masks?[i] != null)
+                            v = masks[i](v);
+                        else if (protect != null && protect[i] && v is String pv)
                             v = StringTools.Protect(pv);
                         v = Served(v, maxCell);
                         values[i] = v;
@@ -1879,7 +1886,7 @@ namespace SysWeaver.Db
 
         /// <summary>
         /// The text columns served masked (StringTools.Protect): the [TableDataProtect] members of a typed table and the columns given to
-        /// <see cref="Protect"/>. null = none.
+        /// <see cref="Protect(String[])"/>. null = none.
         /// </summary>
         internal HashSet<String> ProtectColumns;
 
@@ -1898,6 +1905,28 @@ namespace SysWeaver.Db
             foreach (var c in columns)
                 if (!String.IsNullOrEmpty(c))
                     (ProtectColumns ??= new HashSet<String>(StringComparer.OrdinalIgnoreCase)).Add(c);
+            return this;
+        }
+
+        /// <summary>
+        /// The own masks of protected columns, see <see cref="Protect(Func{Object, Object}, String[])"/>. null = none.
+        /// </summary>
+        internal Dictionary<String, Func<Object, Object>> ProtectMasks;
+
+        /// <summary>
+        /// Serve these columns with an own mask, ex: to hide only some of the values. Like <see cref="Protect(String[])"/> the columns are never
+        /// sorted, filtered or searched. Text and binary columns.
+        /// </summary>
+        /// <param name="mask">Gets the stored value (String, Byte[] or null), returns what is served: text or null. Called for every row, thread safe</param>
+        /// <param name="columns">Column names (not member names), case insensitive, a column that isn't served is ignored</param>
+        /// <returns>The options</returns>
+        public DbTableDataOptions Protect(Func<Object, Object> mask, params String[] columns)
+        {
+            ArgumentNullException.ThrowIfNull(mask);
+            Protect(columns);
+            foreach (var c in columns)
+                if (!String.IsNullOrEmpty(c))
+                    (ProtectMasks ??= new Dictionary<String, Func<Object, Object>>(StringComparer.OrdinalIgnoreCase))[c] = mask;
             return this;
         }
 

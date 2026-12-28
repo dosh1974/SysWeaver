@@ -25,6 +25,7 @@
     <Project Path="Converter/SysWeaver.Converter.Js/SysWeaver.Converter.Js.csproj" />
   </Folder>
   <Folder Name="/Db/">
+    <Project Path="Db/SysWeaver.Db.Explorer/SysWeaver.Db.Explorer.csproj" />
     <Project Path="Db/SysWeaver.Db.Generators/SysWeaver.Db.Generators.csproj" />
     <Project Path="Db/SysWeaver.Db.MsSql/SysWeaver.Db.MsSql.csproj" />
     <Project Path="Db/SysWeaver.Db.MySql/SysWeaver.Db.MySql.csproj" />

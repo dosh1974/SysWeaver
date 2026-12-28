@@ -418,6 +418,7 @@ flowchart LR
 | [SysWeaver.Db](Db/SysWeaver.Db/) | The relational database layer: row types described by attributes, typed queries and raw SQL with parameters, sessions and transactions, and tables that are created and adopted on start (missing columns and indices are added). |
 | [SysWeaver.Db.MySql](Db/SysWeaver.Db.MySql/), [.PostgreSql](Db/SysWeaver.Db.PostgreSql/), [.MsSql](Db/SysWeaver.Db.MsSql/), [.Sqlite](Db/SysWeaver.Db.Sqlite/) | The database providers of SysWeaver.Db (MySQL and MariaDB, PostgreSQL, SQL Server, SQLite). |
 | [SysWeaver.Db.TableData](Db/SysWeaver.Db.TableData/) | Serves database tables as SysWeaver.TableData pages: paging, sorting, filtering and search run in the database. |
+| [SysWeaver.Db.Explorer](Db/SysWeaver.Db.Explorer/) | A service (`DbExplorerService`) and web page (`db/explorer.html`) to browse the databases of the running services, read only: every service that was created with a `DbParams` is a connection, and every schema on their servers can be shown. Shows the rows, structure, create code and statistics of a table, and information and statistics of the server. Stored passwords are hidden unless they are SCRAM, bcrypt or similar verifiers. Requires Admin or Debug by default (`DbExplorerParams.Auth`). |
 | [SysWeaver.Db.Generators](Db/SysWeaver.Db.Generators/) | A compile-time analyzer that checks the database attributes of row types (SWDB warnings). |
 | [SysWeaver.FileDatabase](SysWeaver.FileDatabase/README.md) | Indexes files and their meta data into a database table and keeps it in sync with the file system. |
 

@@ -1,0 +1,133 @@
+/*
+ * explorer.css - styles of db/explorer.html, the database explorer (see explorer.js). Loaded after ../common/theme.css, ../sw/ui.css and
+ * ../explore/table.css. Sw tokens only.
+ * .dbx-bar: the button that shows the tree on narrow screens (the left panel is hidden then). .dbx-split: the two panels.
+ * .dbx-side: the left panel (a filter and the tree). .dbx-main: the tabs of the right panel.
+ * .dbx-view: the content of a tab. .dbx-section: a part of the info and statistics tabs (a title, a note and facts).
+ */
+
+.dbx-split {
+    flex: 1;
+    border: 1px solid var(--sw-line);
+    border-radius: var(--sw-radius-md);
+    background: var(--sw-surface);
+    overflow: hidden;
+}
+
+.dbx-side {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+}
+
+.dbx-filter {
+    flex: none;
+    padding: var(--sw-space-2) var(--sw-space-3);
+}
+
+.dbx-side > .sw-tree {
+    flex: 1;
+    padding: 0 var(--sw-space-1) var(--sw-space-1);
+}
+
+/* The schemas (and their tables) that a service uses, and the others */
+.dbx-side .dbx-used > .sw-tree-icon {
+    color: var(--sw-text-accent);
+}
+
+.dbx-side .dbx-unused > .sw-tree-text {
+    color: var(--sw-text-2);
+    font-weight: normal;
+}
+
+.dbx-side .dbx-unused > .sw-tree-icon {
+    color: var(--sw-text-3);
+}
+
+.dbx-side .sw-tree-current > .dbx-unused > .sw-tree-text {
+    color: var(--sw-text);
+}
+
+.dbx-main {
+    flex: 1;
+}
+
+/* A tab. The data table takes the height, the code too (below its line), facts scroll. */
+.dbx-view {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+}
+
+    .dbx-view[hidden] {
+        display: none;
+    }
+
+.dbx-view > .sw-code {
+    flex: 1;
+    min-height: 0;
+}
+
+/* (facts) */
+.dbx-sections {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sw-space-5);
+    padding: var(--sw-space-4) var(--sw-space-3);
+}
+
+.dbx-section {
+    min-width: 0;
+}
+
+.dbx-note {
+    margin: 0 0 var(--sw-space-2);
+    color: var(--sw-text-2);
+    font-size: var(--sw-text-sm);
+}
+
+.dbx-table-note {
+    flex: none;
+    margin: 0;
+    padding: var(--sw-space-2) var(--sw-space-3) 0;
+}
+
+.dbx-code-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sw-space-2);
+    flex: none;
+    padding: var(--sw-space-2) var(--sw-space-3);
+}
+
+    .dbx-code-head .dbx-note {
+        margin: 0;
+    }
+
+/* Long values (ex: a version text) wrap */
+.dbx-section .sw-fact-text {
+    overflow-wrap: anywhere;
+}
+
+.dbx-bar {
+    flex: none;
+    margin-bottom: var(--sw-space-3);
+}
+
+    .dbx-bar[hidden] {
+        display: none;
+    }
+
+@media (max-width: 759px) {
+    .dbx-split {
+        border: none;
+        border-radius: 0;
+        background: none;
+    }
+}

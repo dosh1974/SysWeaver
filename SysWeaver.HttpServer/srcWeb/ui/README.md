@@ -1088,12 +1088,12 @@ grab area 5 px (12 px on touch screens) wider on each side, across the bar only 
 never makes the page scroll sideways).
 
 ### Tree
-`new Sw.Tree({ Items, Value, Key, OneBranch, Counts, CurrentText, Label, MaxMatches, OnSelect(item, tree), OnStatus(status, tree), Class })`:
+`new Sw.Tree({ Items, Value, Key, OneBranch, Counts, CurrentText, Label, MaxMatches, ChooseBranches, OnSelect(item, tree), OnStatus(status, tree), Class })`:
 an ARIA tree (`div.sw-tree > ul[role=tree] > li[role=treeitem]`) to browse, filter and choose from. Items are
-`{ Text, Value, Icon, Hint, Title, Keywords, Picture, Children, Data }`: items with `Children` are branches that fold, the others are leaves
+`{ Text, Value, Icon, Hint, Title, Keywords, Picture, Class, Children, Data }`: items with `Children` are branches that fold, the others are leaves
 that are chosen (click, Enter, Space: `OnSelect`). `Icon` is an icon name, class or url; `Hint` is a secondary text at the right end (ex: a
 code); `Title` the tool tip; `Keywords` more text the filter finds; `Picture` the url of an image of a leaf (drawn by the Icons view of
-`Sw.Tree.Pick`).
+`Sw.Tree.Pick`); `Class` a css class of the row.
 
 - Children are drawn when their branch opens, so trees with thousands of leaves stay fast. Branches show how many leaves they hold
   (`Counts: false` hides it).
@@ -1101,6 +1101,8 @@ code); `Title` the tool tip; `Keywords` more text the filter finds; `Picture` th
   is the tab stop.
 - `Key` remembers the open branches and One branch open (local storage `Key + ".Open"`, `Key + ".OneBranch"`).
 - `OneBranch`: opening a branch closes its open siblings, so the tree stays short (not while filtering).
+- `ChooseBranches`: branches are chosen like leaves (ex: the server, schema and table tree of db/explorer.html): a click, Enter or Space chooses and
+  marks the item, the caret, a double click or Left / Right folds. `Set(value)` marks an item from code (`OnSelect` is not called).
 - `SetFilter(text)`: the items whose text, hint, value or keywords contain every word, with their branches open and the words marked; a
   matching branch keeps all of its items; at most `MaxMatches` (400) matching leaves are drawn. `SetScope(item | null)` limits the tree to
   one top level item, `Groups()` lists them with their `Count`.
@@ -1403,7 +1405,7 @@ Duration, Json, Text, MD, Uptime, WebColor, HashColor) picks the renderer, else 
 
 ### CodeEditor (code.js)
 A code editor without dependencies: a textarea (input, selection, clipboard, IME, native undo) with transparent text over a highlighted
-copy of the visible lines (virtualized). Languages `glsl`, `md`, `json` (used by the JSON tab of explore/api.html), `text`.
+copy of the visible lines (virtualized). Languages `glsl`, `md`, `json` (used by the JSON tab of explore/api.html), `sql` (the create code in db/explorer.html), `text`.
 ```js
 const ed = new Sw.CodeEditor({ Value: src, Language: "glsl", ReadOnly: false, AutoComplete: true, Completions: () => [], OnChange: ed => {} });
 ed.SetMarkers([{ Line: 12, Kind: "error", Text: "'x' : undeclared identifier" }]);

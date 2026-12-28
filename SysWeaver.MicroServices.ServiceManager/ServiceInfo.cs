@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Text.Json.Serialization;
 using System.Threading;
 using SysWeaver.Data;
 using SysWeaver.Remote;
@@ -46,7 +47,7 @@ namespace SysWeaver.MicroService
         /// </summary>
         public readonly bool Remote;
 
-        internal ServiceInfo(Object instance, string name, bool owned, Type paramType)
+        internal ServiceInfo(Object instance, string name, bool owned, Type paramType, Object createParams = null)
         {
             Name = name;
             Remote = instance is IRemoteApi;
@@ -55,6 +56,7 @@ namespace SysWeaver.MicroService
             Instance = instance;
             Owned = owned;
             ParamType = paramType;
+            CreateParams = createParams;
         }
 
         internal void OnUse() => Interlocked.Increment(ref IntUseCount);
@@ -78,6 +80,14 @@ namespace SysWeaver.MicroService
         /// Type of the parameters object (can be null)
         /// </summary>
         public readonly Type ParamType;
+
+        /// <summary>
+        /// The parameters object that the service was created with (from the manifest), null if it has none or if it wasn't created by the service manager.
+        /// It can contain secrets (ex: passwords): never send it to a client, it's not a column in the services table and not serialized.
+        /// </summary>
+        [TableDataIgnore]
+        [JsonIgnore]
+        public Object CreateParams { get; }
 
         /// <summary>
         /// Get a name that identifies this instance (the type name, followed by the instance name in brackets if it has one)
