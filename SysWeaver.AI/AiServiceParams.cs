@@ -241,7 +241,7 @@ namespace SysWeaver.AI
         /// <summary>
         /// The most agents that a chat may have open at a time (the CreateAgent tool refuses more), 0 or less for no agents
         /// </summary>
-        public int MaxAgentsPerChat = 8;
+        public int MaxAgentsPerChat = 20;
 
         /// <summary>
         /// How deep agents may create agents: 1 lets a chat create agents, 2 also lets those agents create agents, and so on; 0 or less for no agents

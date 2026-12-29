@@ -44,6 +44,29 @@ namespace SysWeaver.AI
         public int RedeliverSeconds = 180;
 
         /// <summary>
+        /// Ask the agent to start a helper (a subagent of its own, in the background) for each agent of the chats, so that they work in parallel. An agent
+        /// that can't do that says so, and gets all steps itself, one at a time. False to never ask.
+        /// </summary>
+        public bool Helpers = true;
+
+        /// <summary>
+        /// Another helper is asked for when one doesn't call this many seconds after it was asked for
+        /// </summary>
+        public int HelperStartSeconds = 180;
+
+        /// <summary>
+        /// Another helper is asked for when one has a step to answer but didn't call for this many seconds. A long answer takes minutes to write (nothing is
+        /// called meanwhile): don't make it short.
+        /// </summary>
+        public int HelperTimeoutSeconds = 600;
+
+        /// <summary>
+        /// A helper waits this many seconds for a follow-up question after its session's answer is complete, then it ends (a later question gets a new
+        /// helper, with the whole conversation)
+        /// </summary>
+        public int HelperLingerSeconds = 15;
+
+        /// <summary>
         /// A step fails (the chat shows an error) when no agent has asked for work during this many seconds: no MCP server runs, or no agent
         /// is connected to it
         /// </summary>

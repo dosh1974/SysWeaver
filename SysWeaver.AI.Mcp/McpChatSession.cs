@@ -120,6 +120,7 @@ namespace SysWeaver.AI
             {
                 Title = "A question (one answer), from " + SessionId,
                 Parent = SessionId,
+                Owner = Conversation,
             };
             c.Add(new McpAiMsg { Role = McpAiRoles.User, Text = McpAiRunner.WithTextParts(text, extraData), Files = McpAiRunner.Files(c, extraData) });
             var sb = new StringBuilder();
@@ -140,7 +141,7 @@ namespace SysWeaver.AI
             using var _a = Monitor?.Track(nameof(Complete));
             var box = GetMailbox(request);
             Describe();
-            using var _b = McpAiService.UseMailbox(box);
+            using var _b = McpAiService.UseMailbox(box, Conversation);
             AddUser(UserText(text), null, from);
             var sb = new StringBuilder();
             var sp = await SystemPromptOf(request).ConfigureAwait(false);
@@ -165,7 +166,7 @@ namespace SysWeaver.AI
             using var _a = Monitor?.Track(nameof(CompleteUpdate));
             var box = GetMailbox(request);
             Describe();
-            using var _b = McpAiService.UseMailbox(box);
+            using var _b = McpAiService.UseMailbox(box, Conversation);
             var c = Conversation;
             var firstMessage = c.Count;
             AddUser(UserText(text), extraData, from);

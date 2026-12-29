@@ -185,6 +185,7 @@ namespace SysWeaver.AI
                     ? "A question: answer it as the system prompt says, or call its tools first (the question comes again as a new session, with their results)"
                     : "A question (one answer): answer it as the system prompt says",
             };
+            SetOwner(c, box);
             var parts = request.Messages.Where(x => x?.Parts != null).SelectMany(x => x.Parts).Where(x => x != null).Select(x => ValueTuple.Create(x, x.Uri?.ToString())).ToArray();
             c.Add(new McpAiMsg
             {
@@ -251,25 +252,44 @@ namespace SysWeaver.AI
         const String MailboxKey = "SysWeaver.AI.McpAiService.Mailbox";
 
         /// <summary>
-        /// The mailbox of the current async flow (a chat's turn, and the tools that it calls): the queries of those tools go to the same agent
+        /// The mailbox and the session of the current async flow (a chat's turn, and the tools that it calls): the queries of those tools go to the same agent
         /// </summary>
-        static readonly AsyncLocal<McpAiMailbox> Ambient = new();
+        static readonly AsyncLocal<AmbientScope> Ambient = new();
 
         sealed class AmbientScope : IDisposable
         {
-            public AmbientScope(McpAiMailbox prev) => Prev = prev;
-            readonly McpAiMailbox Prev;
+            public AmbientScope(McpAiMailbox box, McpAiConversation conversation, AmbientScope prev)
+            {
+                Box = box;
+                Conversation = conversation;
+                Prev = prev;
+            }
+            public readonly McpAiMailbox Box;
+            public readonly McpAiConversation Conversation;
+            readonly AmbientScope Prev;
             public void Dispose() => Ambient.Value = Prev;
         }
 
         /// <summary>
-        /// Make a mailbox the one of the current async flow (dispose to restore)
+        /// Make a mailbox and a session the ones of the current async flow (dispose to restore)
         /// </summary>
-        internal static IDisposable UseMailbox(McpAiMailbox box)
+        internal static IDisposable UseMailbox(McpAiMailbox box, McpAiConversation c)
         {
-            var prev = Ambient.Value;
-            Ambient.Value = box;
-            return new AmbientScope(prev);
+            var scope = new AmbientScope(box, c, Ambient.Value);
+            Ambient.Value = scope;
+            return scope;
+        }
+
+        /// <summary>
+        /// Set the session that a query is made for: the one of the current async flow, if it has the same mailbox
+        /// </summary>
+        internal static void SetOwner(McpAiConversation query, McpAiMailbox box)
+        {
+            var a = Ambient.Value;
+            if ((a == null) || !ReferenceEquals(a.Box, box))
+                return;
+            query.Owner = a.Conversation;
+            query.Parent = a.Conversation.Id;
         }
 
         /// <summary>
@@ -306,7 +326,7 @@ namespace SysWeaver.AI
         /// <exception cref="Exception">There is none</exception>
         internal McpAiMailbox GetQueryMailbox(HttpSession chatSession)
         {
-            var box = Ambient.Value;
+            var box = Ambient.Value?.Box;
             if ((box != null) && (box.Service == this))
                 return box;
             box = GetMailbox(chatSession);

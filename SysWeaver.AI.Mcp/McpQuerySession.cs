@@ -30,6 +30,7 @@ namespace SysWeaver.AI
             {
                 Title = "A question (one answer): answer it as the system prompt says",
             };
+            McpAiService.SetOwner(c, box);
             c.Add(new McpAiMsg { Role = McpAiRoles.User, Text = McpAiRunner.WithTextParts(text, extraData), Files = McpAiRunner.Files(c, extraData) });
             var sb = new StringBuilder();
             try

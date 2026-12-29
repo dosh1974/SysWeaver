@@ -95,6 +95,27 @@ namespace SysWeaver.AI
         /// </summary>
         public String Parent;
 
+        /// <summary>
+        /// A query: the session whose tool makes it (the one that answers that session answers the query too), null if none
+        /// </summary>
+        public McpAiConversation Owner;
+
+        int Turns;
+
+        /// <summary>
+        /// True while the session works on an answer (it has a step that waits, or its tools run)
+        /// </summary>
+        public bool InTurn => Volatile.Read(ref Turns) > 0;
+
+        public void BeginTurn() => Interlocked.Increment(ref Turns);
+
+        public void EndTurn() => Interlocked.Decrement(ref Turns);
+
+        /// <summary>
+        /// Who got the last step (the mailbox for the agent's main loop, else a <see cref="McpAiHelper"/>), null if none
+        /// </summary>
+        Object GivenTo;
+
         readonly List<McpAiMsg> History = new();
 
         /// <summary>
@@ -334,12 +355,56 @@ namespace SysWeaver.AI
                     SystemPrompt = sendPrompt ? McpAiMsg.Cut(systemPrompt ?? "", Id, 0, MaxMessageChars) : null,
                     Tools = list,
                     New = fresh.ToArray(),
-                    Note = sendPrompt && (MaxMessageChars > 0) && (systemPrompt?.Length > MaxMessageChars)
-                        ? String.Concat("The system prompt is cut: read the rest with ChatGetText (Message 0, until there is no Next) before you answer, the session's rules are in it.", note == null ? "" : " ", note)
-                        : note,
+                    Note = sendPrompt ? StepNote(systemPrompt, note) : note,
                 };
             }
         }
+
+        /// <summary>
+        /// The most characters of the messages of a step that brings a whole session to someone new: with more, the texts of all but the last message are cut shorter
+        /// </summary>
+        const int MaxWholeChars = 60000;
+
+        /// <summary>
+        /// The step for the one that gets it: as it is for the one that got the session's steps before (or the first one), else with the whole session
+        /// </summary>
+        /// <param name="step">The step that waits (the last one made)</param>
+        /// <param name="to">Who gets it (the mailbox for the agent's main loop, else a <see cref="McpAiHelper"/>)</param>
+        /// <returns>The step</returns>
+        public McpAiStep StepFor(McpAiStep step, Object to)
+        {
+            lock (Lock)
+            {
+                var prev = GivenTo;
+                GivenTo = to;
+                if ((prev == null) || ReferenceEquals(prev, to))
+                    return step;
+                var max = MaxMessageChars;
+                if (max > 0)
+                    foreach (var m in new[] { max, max / 4, 2000, 500 })
+                    {
+                        max = Math.Min(max, m);
+                        if (History.SkipLast(1).Sum(x => (long)Math.Min(x.Text?.Length ?? 0, max)) <= MaxWholeChars)
+                            break;
+                    }
+                var (list, note) = ToolList(LastTools);
+                var res = step.Clone();
+                res.Reset = true;
+                res.SystemPrompt = McpAiMsg.Cut(SentPrompt ?? "", Id, 0, MaxMessageChars);
+                res.Tools = list;
+                res.New = History.Select((x, i) => x.ToMessage(Id, i == History.Count - 1 ? MaxMessageChars : max)).ToArray();
+                res.Note = StepNote(SentPrompt, note);
+                return res;
+            }
+        }
+
+        /// <summary>
+        /// The note of a step that has the system prompt
+        /// </summary>
+        String StepNote(String systemPrompt, String note)
+            => (MaxMessageChars > 0) && (systemPrompt?.Length > MaxMessageChars)
+                ? String.Concat("The system prompt is cut: read the rest with ChatGetText (Message 0, until there is no Next) before you answer, the session's rules are in it.", note == null ? "" : " ", note)
+                : note;
 
         /// <summary>
         /// The tools of the last step, empty before the first

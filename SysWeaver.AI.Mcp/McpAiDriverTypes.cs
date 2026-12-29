@@ -211,6 +211,34 @@ namespace SysWeaver.AI
         /// About the step (ex: the tools' parameters were left out to keep the step small: ChatGetTools gives them), null if nothing
         /// </summary>
         public String Note;
+
+        internal McpAiStep Clone() => (McpAiStep)MemberwiseClone();
+    }
+
+    /// <summary>
+    /// A helper to start: a subagent of yours that answers the steps of one session, while you and the other helpers answer theirs
+    /// </summary>
+    public sealed class McpAiHelperInfo
+    {
+        /// <summary>
+        /// The id that the helper gives in all of its calls (ChatNext, ChatRespond)
+        /// </summary>
+        public String Helper;
+
+        /// <summary>
+        /// The session that it answers
+        /// </summary>
+        public String Session;
+
+        /// <summary>
+        /// A short description of the session, ex: "Agent 'html' of session c1"
+        /// </summary>
+        public String Title;
+
+        /// <summary>
+        /// The task to give the subagent, as it is: it gets everything else from ChatNext
+        /// </summary>
+        public String Prompt;
     }
 
     /// <summary>
@@ -219,12 +247,18 @@ namespace SysWeaver.AI
     public sealed class McpAiNext
     {
         /// <summary>
-        /// "Step": answer the step with ChatRespond; "Idle": there was nothing to do, call ChatNext again
+        /// "Step": answer the step with ChatRespond; "StartHelpers": start a subagent in the background for each of Helpers, then call ChatNext again;
+        /// "Idle": there was nothing to do, call ChatNext again; "Done": only for a helper, stop
         /// </summary>
         public String Status;
 
         /// <summary>
-        /// The step to answer, null when idle
+        /// The helpers to start (Status "StartHelpers"), else null
+        /// </summary>
+        public McpAiHelperInfo[] Helpers;
+
+        /// <summary>
+        /// The step to answer, null if none
         /// </summary>
         public McpAiStep Step;
 
@@ -251,10 +285,17 @@ namespace SysWeaver.AI
         public int WaitSeconds;
 
         /// <summary>
-        /// Only steps of these sessions (ex: when a helper of yours works on one agent), null or empty for all
+        /// Only for a helper: the id that it was started with, in all of its calls. Leave it out if you aren't one.
         /// </summary>
         [AiOptional]
-        public String[] Sessions;
+        public String Helper;
+
+        /// <summary>
+        /// False if you can't run subagents in the background: you get the steps of all sessions yourself, one at a time (slow). It is remembered, true
+        /// turns the helpers on again. Leave it out for no change.
+        /// </summary>
+        [AiOptional]
+        public bool? Helpers;
     }
 
     /// <summary>
@@ -288,10 +329,21 @@ namespace SysWeaver.AI
         public int WaitSeconds;
 
         /// <summary>
-        /// Only steps of these sessions next, null or empty for all
+        /// Only for a helper: the id that it was started with, in all of its calls. Leave it out if you aren't one.
         /// </summary>
         [AiOptional]
-        public String[] Sessions;
+        public String Helper;
+    }
+
+    /// <summary>
+    /// A helper that ended
+    /// </summary>
+    public sealed class McpAiHelperArgs
+    {
+        /// <summary>
+        /// The id of the helper (from the Helpers of ChatNext, or ChatSessions)
+        /// </summary>
+        public String Helper;
     }
 
     /// <summary>
@@ -412,6 +464,11 @@ namespace SysWeaver.AI
         /// The number of messages
         /// </summary>
         public int Messages;
+
+        /// <summary>
+        /// The id of the helper that answers it, null if none
+        /// </summary>
+        public String Helper;
     }
 
     /// <summary>

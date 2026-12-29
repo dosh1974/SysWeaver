@@ -32,27 +32,22 @@ namespace SysWeaver.AI
             return box;
         }
 
-        static IReadOnlySet<String> SessionsOf(String[] s)
-        {
-            var x = s?.Where(y => !String.IsNullOrWhiteSpace(y)).Select(y => y.Trim()).ToHashSet(StringComparer.Ordinal);
-            return (x?.Count ?? 0) > 0 ? x : null;
-        }
-
         /// <summary>
         /// Start here, and call again whenever you have nothing to do. Waits for work (the user types in the chat at any time) and returns a step to
-        /// answer with ChatRespond, or Idle when nothing came: then call ChatNext again. Never stop calling it unless the person who runs you tells you to.
+        /// answer with ChatRespond, or Idle when nothing came: then call ChatNext again. StartHelpers: start a background subagent for each of Helpers (agents of the chat then work in
+        /// parallel) and call ChatNext again. Never stop calling it unless the person who runs you tells you to (a helper stops when the Status is Done).
         /// </summary>
-        /// <param name="args">How long to wait, and optionally which sessions</param>
+        /// <param name="args">How long to wait, and the helper that asks</param>
         /// <param name="request"></param>
-        /// <returns>The step, or Idle</returns>
+        /// <returns>The next thing to do</returns>
         [AiTool("⏳")]
         [WebApiAuth]
         public Task<McpAiNext> Next(McpAiNextArgs args, HttpServerRequest request)
-            => Box(request).Next(SessionsOf(args?.Sessions), args?.WaitSeconds ?? 0, null);
+            => Box(request).Next(args?.Helper, args?.Helpers, args?.WaitSeconds ?? 0, null);
 
         /// <summary>
         /// Answer a step: Text (markdown, what the user or the calling chat sees) and / or ToolCalls of the step's session tools (they run on the
-        /// server as the user, their results come in a later step of the same session). Then waits for and returns the next step (or Idle), like ChatNext.
+        /// server as the user, their results come in a later step of the same session). Then waits for and returns the next step (or another Status), like ChatNext.
         /// </summary>
         /// <param name="args">The step and the answer</param>
         /// <param name="request"></param>
@@ -63,17 +58,18 @@ namespace SysWeaver.AI
         {
             var box = Box(request);
             if (String.IsNullOrWhiteSpace(args?.StepId))
-                return box.Next(SessionsOf(args?.Sessions), args?.WaitSeconds ?? 0, "No StepId: nothing was answered.");
+                return box.Next(args?.Helper, null, args?.WaitSeconds ?? 0, "No StepId: nothing was answered.");
+            var helper = args.Helper;
             var note = box.Respond(args.StepId, new McpAiReply
             {
                 Text = args.Text,
                 Calls = args.ToolCalls,
-            });
-            return box.Next(SessionsOf(args.Sessions), args.WaitSeconds, note);
+            }, ref helper);
+            return box.Next(helper, null, args.WaitSeconds, note);
         }
 
         /// <summary>
-        /// Show text in the chat while you work on a step (ex: before you do something that takes long). The final text is the one of ChatRespond.
+        /// Show text in the chat while you work on a step (ex: before you do something that takes long), it also tells that you still work on it. The final text is the one of ChatRespond.
         /// </summary>
         /// <param name="args">The step and the text</param>
         /// <param name="request"></param>
@@ -82,6 +78,17 @@ namespace SysWeaver.AI
         [WebApiAuth]
         public Task<String> Progress(McpAiProgressArgs args, HttpServerRequest request)
             => Box(request).Progress(args?.StepId, args?.Text);
+
+        /// <summary>
+        /// A helper failed, or ended before its Status was Done: its session is free, ChatNext tells you to start a new helper if it has work
+        /// </summary>
+        /// <param name="args">The helper</param>
+        /// <param name="request"></param>
+        /// <returns>What happens next</returns>
+        [AiTool("🔓")]
+        [WebApiAuth]
+        public String ReleaseHelper(McpAiHelperArgs args, HttpServerRequest request)
+            => Box(request).Release(args?.Helper);
 
         /// <summary>
         /// List the open sessions (the chats, their agents, the questions) and the steps that wait for you
@@ -93,7 +100,7 @@ namespace SysWeaver.AI
         public McpAiSessionList Sessions(HttpServerRequest request)
             => new McpAiSessionList
             {
-                Sessions = Box(request).GetConversations().Select(x => x.GetEntry()).OrderBy(x => x.Session, StringComparer.Ordinal).ToArray(),
+                Sessions = Box(request).GetEntries(),
             };
 
         /// <summary>

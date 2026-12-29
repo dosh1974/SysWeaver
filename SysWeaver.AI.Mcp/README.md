@@ -31,14 +31,16 @@ flowchart LR
 
 - **One mailbox per http session.** The MCP server is bound to the http session that started it (McpService temporary servers run their tools as that session), and the user's chats live in that session, so the steps of a session's chats, their agents (and theirs) and the queries of their tools go to its mailbox. One server per user: starting it again (from another login) moves it.
 - **Steps**, not native MCP tools: a step brings only what the agent hasn't seen of its session (the new messages: the user's, the results of the agent's tool calls), and the session's system prompt and tools when they changed (`Reset` when the agent should forget the session). The agent answers with text and / or tool calls of the session's tools, which run here; their results come in the session's next step.
-- **No deadlock with agents:** `ChatNext` and `ChatRespond` return the next step of *any* session. When a chat's tool queries an agent (QueryAgent waits for the response), the agent's steps come through the same loop meanwhile.
+- **Agents work in parallel, with helpers:** the steps of an agent's session aren't given to the external agent's main loop. `ChatNext` returns `StartHelpers` instead: a list of helpers to start, all agents that were queried in one go together. The main loop starts a background subagent of its own for each (the task is the helper's `Prompt`) and calls `ChatNext` again. A helper gives its id in every call, gets the steps of its session only (and of the queries that the session's tools make), and stops at the status `Done`, which comes `HelperLingerSeconds` after the session's answer is complete, or when the session closes. The main loop's context stays small: it never sees the agents' steps.
+- **One helper per session:** each time a helper is asked for it has a new id. When one never comes (`HelperStartSeconds`), stops calling (`HelperTimeoutSeconds`) or is released (`ChatReleaseHelper`) another is asked for, it gets the whole session, and the old one is told to stop if it still calls.
+- **An agent without subagents** calls `ChatNext` with `Helpers` false: its main loop then gets the steps of all sessions, one at a time (slow, but no deadlock: when a chat's tool waits for an agent, the agent's steps come through the same loop meanwhile). The parameter `Helpers` false does it for everyone.
 - **Queries** (`IAiService.Complete`, query sessions: ex: a tool that looks at a picture) go to the mailbox of the chat turn that made them (an async local), else to a mailbox of the user of the `AiUsageScope`: one with an agent connected, else one whose MCP server runs.
 - **Small steps:** a long tool list goes without the parameters (then with short descriptions), a long text (also the system prompt: message 0) is cut; `ChatGetTools` and `ChatGetText` give the rest (MCP clients limit the size of a tool result, ex: Claude Code about 25000 tokens).
 
 ## Key features
 
-- The tools of the MCP server (prefix `Chat`): `ChatNext` (wait for a step), `ChatRespond` (answer a step, returns the next one), `ChatProgress` (text shown while the agent works), `ChatSessions`, `ChatGetSession` (a whole session again, ex: after the agent's context was compacted), `ChatGetTools` (full descriptions and parameters), `ChatGetText` (the rest of a cut text), `ChatGetFile` (a file or picture of a message as MCP image content)
-- A step that the agent took but didn't answer is given again after `RedeliverSeconds` (marked `Again`)
+- The tools of the MCP server (prefix `Chat`): `ChatNext` (wait for a step), `ChatRespond` (answer a step, returns the next one), `ChatProgress` (text shown while the agent works, also tells that it still works on the step), `ChatReleaseHelper` (a helper failed), `ChatSessions`, `ChatGetSession` (a whole session again, ex: after the agent's context was compacted), `ChatGetTools` (full descriptions and parameters), `ChatGetText` (the rest of a cut text), `ChatGetFile` (a file or picture of a message as MCP image content)
+- A step that the agent took but didn't answer is given again after `RedeliverSeconds` (marked `Again`), to a helper as soon as it asks again
 - The chat shows a waiting text when no agent takes a step, the turn fails after `NoAgentTimeoutSeconds` without an agent
 - The chat menu item **MCP agent** and its dialog (`srcWeb/aimcp/aimcp_chat.js`): the MCP url (copy, dice for a new random address and API key), the redacted API key (copy as key, bearer value or header), copy config, copy a Claude Code command (also for the Code tab of the Claude app), copy a Claude Desktop config (its chats start programs only: `npx mcp-remote`, needs Node.js), the prompt, if an agent is connected, and Stop
 - `Sw.AiMcp` of the same script (`Info`, `Start`, `Stop`, `Show`): another page of the site can include it and have a start / stop button of its own (ex: the AI tab of the Gleipnir creator)
@@ -54,6 +56,7 @@ flowchart LR
 - [`McpAiDriverTools.cs`](McpAiDriverTools.cs) — the MCP tools of the agent
 - [`McpAiDriverTypes.cs`](McpAiDriverTypes.cs) — what the agent gets and gives (steps, messages, tool calls)
 - [`McpAiMailbox.cs`](McpAiMailbox.cs) — the steps of an http session: sessions wait for answers, the agent for steps
+- [`McpAiMailbox.Helpers.cs`](McpAiMailbox.Helpers.cs) — who gets a step: the agent's main loop, or the helper of the session
 - [`McpAiConversation.cs`](McpAiConversation.cs) — a session's conversation and what the agent got of it
 - [`McpAiRunner.cs`](McpAiRunner.cs) — the request loop (step, answer, tool calls, results, repeat)
 - [`McpChatSession.cs`](McpChatSession.cs), [`McpQuerySession.cs`](McpQuerySession.cs) — the chat (and agent) and query sessions
@@ -71,7 +74,9 @@ Add an `McpService` and the `McpAiService` to the manifest (before the other AI 
 
 In a chat: select the model "MCP agent", open the chat menu > **MCP agent**, add the server to the agent (ex: copy the Claude Code command) and give the agent the prompt. It then answers what is written in the chat until it's told to stop.
 
-Parameters (`McpAiParams`, besides those of every AI service): `McpInstance`, `McpAuth` (who may start a server, "" = any logged in user), `WaitSeconds` (45, the longest `ChatNext` wait), `RedeliverSeconds` (180), `NoAgentTimeoutSeconds` (300), `MaxToolDescriptionChars` (600), `MaxStepToolChars` (40000), `MaxMessageChars` (30000), `MaxAttachments` (64).
+Subagents that run in the background can't ask for permission to use a tool: allow the tools of the server beforehand, in Claude Code with `mcp__sysweaver-chat` in `permissions.allow` of its settings.
+
+Parameters (`McpAiParams`, besides those of every AI service): `McpInstance`, `McpAuth` (who may start a server, "" = any logged in user), `WaitSeconds` (45, the longest `ChatNext` wait), `RedeliverSeconds` (180), `NoAgentTimeoutSeconds` (300), `Helpers` (true), `HelperStartSeconds` (180), `HelperTimeoutSeconds` (600), `HelperLingerSeconds` (15), `MaxToolDescriptionChars` (600), `MaxStepToolChars` (40000), `MaxMessageChars` (30000), `MaxAttachments` (64).
 
 The agent gets everything the user's chats see and the tools run with the user's rights: give the API key only to agents you trust.
 

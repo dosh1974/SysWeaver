@@ -41,46 +41,55 @@ namespace SysWeaver.AI
             AiDebugMessage debug, Func<String, long, long, Task> onUsage, CancellationToken cancel)
         {
             box.Register(c);
-            for (; ; )
+            c.BeginTurn();
+            try
             {
-                cancel.ThrowIfCancellationRequested();
-                var step = c.BuildStep(systemPrompt, tools().Select(x => x.Tool).Where(x => x != null).ToArray());
-                var before = text.ToString();
-                Func<String, Task> progress = onText == null ? null : t => onText(Concat(before, t));
-                Func<String, Task> waiting = onText == null ? null : t => onText(Concat(before, t));
-                var reply = await box.Ask(c, step, progress, waiting, cancel).ConfigureAwait(false);
-                var calls = Normalize(reply.Calls);
-                var answer = reply.Text?.Trim() ?? "";
-                var (tin, tout) = EstimateTokens(step, answer, calls);
-                if (debug != null)
+                for (; ; )
                 {
-                    debug.InputTokenCount += tin;
-                    debug.OutputTokenCount += tout;
-                }
-                if (onUsage != null)
-                    await onUsage(model, tin, tout).ConfigureAwait(false);
-                c.Add(new McpAiMsg
-                {
-                    Role = McpAiRoles.Assistant,
-                    Text = answer,
-                    Calls = calls.Length > 0 ? calls : null,
-                });
-                text.Clear().Append(Concat(before, answer));
-                if (onText != null)
-                    await onText(text.ToString()).ConfigureAwait(false);
-                if (calls.Length <= 0)
-                    return null;
-                var res = await exec(calls.Select(x => new AiFunctionCall(x.Name, BinaryData.FromString(x.Arguments))).ToList()).ConfigureAwait(false);
-                for (int i = 0; i < calls.Length; ++i)
+                    cancel.ThrowIfCancellationRequested();
+                    var step = c.BuildStep(systemPrompt, tools().Select(x => x.Tool).Where(x => x != null).ToArray());
+                    var before = text.ToString();
+                    Func<String, Task> progress = onText == null ? null : t => onText(Concat(before, t));
+                    Func<String, Task> waiting = onText == null ? null : t => onText(Concat(before, t));
+                    var reply = await box.Ask(c, step, progress, waiting, cancel).ConfigureAwait(false);
+                    var calls = Normalize(reply.Calls);
+                    var answer = reply.Text?.Trim() ?? "";
+                    var (tin, tout) = EstimateTokens(step, answer, calls);
+                    if (debug != null)
+                    {
+                        debug.InputTokenCount += tin;
+                        debug.OutputTokenCount += tout;
+                    }
+                    if (onUsage != null)
+                        await onUsage(model, tin, tout).ConfigureAwait(false);
                     c.Add(new McpAiMsg
                     {
-                        Role = McpAiRoles.Tool,
-                        CallId = calls[i].Id,
-                        Tool = calls[i].Name,
-                        Text = (i < res.Length ? res[i] : null) ?? "",
+                        Role = McpAiRoles.Assistant,
+                        Text = answer,
+                        Calls = calls.Length > 0 ? calls : null,
                     });
-                if (afterTools != null)
-                    await afterTools().ConfigureAwait(false);
+                    text.Clear().Append(Concat(before, answer));
+                    if (onText != null)
+                        await onText(text.ToString()).ConfigureAwait(false);
+                    if (calls.Length <= 0)
+                        return null;
+                    var res = await exec(calls.Select(x => new AiFunctionCall(x.Name, BinaryData.FromString(x.Arguments))).ToList()).ConfigureAwait(false);
+                    for (int i = 0; i < calls.Length; ++i)
+                        c.Add(new McpAiMsg
+                        {
+                            Role = McpAiRoles.Tool,
+                            CallId = calls[i].Id,
+                            Tool = calls[i].Name,
+                            Text = (i < res.Length ? res[i] : null) ?? "",
+                        });
+                    if (afterTools != null)
+                        await afterTools().ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                c.EndTurn();
+                box.TurnEnded();
             }
         }
 

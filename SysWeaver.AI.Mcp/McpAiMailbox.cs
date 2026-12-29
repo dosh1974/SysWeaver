@@ -30,7 +30,12 @@ namespace SysWeaver.AI
         }
 
         public readonly McpAiConversation Conversation;
-        public readonly McpAiStep Step;
+
+        /// <summary>
+        /// The step as it is given (guarded by the mailbox lock: it becomes the whole session when someone else than before gets it, the StepId stays)
+        /// </summary>
+        public McpAiStep Step;
+
         public readonly Func<String, Task> OnProgress;
         public readonly DateTime Queued;
         public readonly TaskCompletionSource<McpAiReply> Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -41,19 +46,25 @@ namespace SysWeaver.AI
         public DateTime? Taken;
 
         /// <summary>
-        /// The number of times it was given to the agent (guarded by the mailbox lock)
+        /// Who it was given to the last time (the mailbox for the agent's main loop, else the <see cref="McpAiHelper"/>), null if never (guarded by the mailbox lock)
         /// </summary>
-        public int Deliveries;
+        public Object TakenBy;
+
+        /// <summary>
+        /// The session whose helper answers it: a query that a tool of a session makes is answered by the one that answers the session
+        /// </summary>
+        public McpAiConversation Owner => Conversation.Owner ?? Conversation;
     }
 
     /// <summary>
     /// The steps of the sessions of an http session (its chats, their agents and the queries that their tools make) that wait for the external
     /// agent, and the agent's calls that wait for steps (ChatNext, ChatRespond). One per http session: the MCP server of a user is bound to the
     /// http session that started it, its tools run as that session.
-    /// The steps of all sessions are given in the order they came (agents work in parallel, the agent serves them one at a time, or several
-    /// calls at a time), a session never has more than one step waiting.
+    /// The steps are given in the order they came, a session never has more than one step waiting. The agents of the chats work in parallel: the
+    /// external agent's main loop is told to start a helper (a subagent of its own) for each agent's session, a helper gets the steps of its
+    /// session only (see McpAiMailbox.Helpers.cs). Without helpers the main loop gets all steps, one at a time.
     /// </summary>
-    sealed class McpAiMailbox : IDisposable
+    sealed partial class McpAiMailbox : IDisposable
     {
         public McpAiMailbox(McpAiService service, HttpSession session)
         {
@@ -92,6 +103,7 @@ namespace SysWeaver.AI
                 steps = Queue.ToList();
                 Queue.Clear();
                 Conversations.Clear();
+                Helpers.Clear();
                 Pulse();
             }
             foreach (var x in steps)
@@ -111,7 +123,13 @@ namespace SysWeaver.AI
         public void Touch()
         {
             lock (Lock)
-                LastActivity = DateTime.UtcNow;
+            {
+                var now = DateTime.UtcNow;
+                //  (nobody called for long: it may be another agent now, one that can start helpers)
+                if ((now - LastActivity).TotalSeconds > Math.Max(10, Service.Params.NoAgentTimeoutSeconds))
+                    HelpersRefused = false;
+                LastActivity = now;
+            }
         }
 
         /// <summary>
@@ -151,7 +169,20 @@ namespace SysWeaver.AI
         {
             lock (Lock)
                 if (Conversations.TryGetValue(c.Id, out var x) && ReferenceEquals(x, c))
+                {
                     Conversations.Remove(c.Id);
+                    if (Helpers.TryGetValue(c, out var h))
+                        Drop(h);
+                }
+        }
+
+        /// <summary>
+        /// A turn of a session ended (its helper has nothing more to do, unless a new turn comes soon)
+        /// </summary>
+        public void TurnEnded()
+        {
+            lock (Lock)
+                Pulse();
         }
 
         public McpAiConversation GetConversation(String id)
@@ -159,7 +190,14 @@ namespace SysWeaver.AI
             if (String.IsNullOrWhiteSpace(id))
                 return null;
             lock (Lock)
-                return Conversations.TryGetValue(id.Trim(), out var c) ? c : null;
+            {
+                if (!Conversations.TryGetValue(id.Trim(), out var c))
+                    return null;
+                //  (its helper reads about it: it is at work)
+                if (Helpers.TryGetValue(c.Owner ?? c, out var h) && h.Seen.HasValue)
+                    h.Seen = DateTime.UtcNow;
+                return c;
+            }
         }
 
         public McpAiConversation[] GetConversations()
@@ -240,108 +278,34 @@ namespace SysWeaver.AI
 
         #region The agent side
 
-        /// <summary>
-        /// Wait for a step
-        /// </summary>
-        /// <param name="sessions">Only steps of these sessions, null for all</param>
-        /// <param name="waitSeconds">The most seconds to wait (the server's limit applies)</param>
-        /// <param name="note">A note to add to the result</param>
-        /// <returns>The step, or idle</returns>
-        public async Task<McpAiNext> Next(IReadOnlySet<String> sessions, int waitSeconds, String note)
-        {
-            var max = Math.Max(1, Service.Params.WaitSeconds);
-            var wait = TimeSpan.FromSeconds(waitSeconds <= 0 ? max : Math.Min(waitSeconds, max));
-            var end = DateTime.UtcNow + wait;
-            var redeliver = TimeSpan.FromSeconds(Math.Max(10, Service.Params.RedeliverSeconds));
-            lock (Lock)
-            {
-                ++Waiting;
-                LastActivity = DateTime.UtcNow;
-            }
-            try
-            {
-                for (; ; )
-                {
-                    Task signal;
-                    lock (Lock)
-                    {
-                        if (Disposed)
-                            return new McpAiNext { Status = "Idle", Note = Join(note, "The session of the chat ended: the MCP server stops.") };
-                        var now = DateTime.UtcNow;
-                        McpAiPendingStep found = null;
-                        foreach (var x in Queue)
-                        {
-                            if (x.Done.Task.IsCompleted)
-                                continue;
-                            if ((sessions != null) && !sessions.Contains(x.Step.Session))
-                                continue;
-                            if (x.Taken.HasValue && (now - x.Taken.Value < redeliver))
-                                continue;
-                            found = x;
-                            break;
-                        }
-                        if (found != null)
-                        {
-                            found.Taken = now;
-                            ++found.Deliveries;
-                            LastActivity = now;
-                            var waiting = Queue.Count(x => (x != found) && !x.Done.Task.IsCompleted && !x.Taken.HasValue);
-                            return new McpAiNext
-                            {
-                                Status = "Step",
-                                Step = found.Deliveries > 1 ? Again(found.Step) : found.Step,
-                                Waiting = waiting,
-                                Note = Join(note, "Answer with ChatRespond (StepId " + found.Step.StepId + ")."),
-                            };
-                        }
-                        signal = Signal.Task;
-                    }
-                    var left = end - DateTime.UtcNow;
-                    if (left <= TimeSpan.Zero)
-                        return new McpAiNext { Status = "Idle", Note = Join(note, "Nothing to do yet: call ChatNext again (the user may type at any time).") };
-                    await Task.WhenAny(signal, Task.Delay(left)).ConfigureAwait(false);
-                }
-            }
-            finally
-            {
-                lock (Lock)
-                {
-                    --Waiting;
-                    LastActivity = DateTime.UtcNow;
-                }
-            }
-        }
-
-        static McpAiStep Again(McpAiStep s) => new McpAiStep
-        {
-            StepId = s.StepId,
-            Session = s.Session,
-            Kind = s.Kind,
-            Title = s.Title,
-            Parent = s.Parent,
-            Reset = s.Reset,
-            Again = true,
-            SystemPrompt = s.SystemPrompt,
-            Tools = s.Tools,
-            New = s.New,
-            Note = s.Note,
-        };
-
         static String Join(String a, String b) => String.IsNullOrEmpty(a) ? b : String.Concat(a, " ", b);
 
         /// <summary>
         /// The answer of the agent to a step
         /// </summary>
+        /// <param name="stepId">The step</param>
+        /// <param name="reply">The answer</param>
+        /// <param name="helper">The helper that answers, null for the main loop; set to the helper of the step's session if the caller left it out</param>
         /// <returns>A note for the agent</returns>
-        public String Respond(String stepId, McpAiReply reply)
+        public String Respond(String stepId, McpAiReply reply, ref String helper)
         {
             McpAiPendingStep p;
+            stepId = stepId?.Trim();
             lock (Lock)
             {
                 LastActivity = DateTime.UtcNow;
-                p = Queue.FirstOrDefault(x => String.Equals(x.Step.StepId, stepId?.Trim(), StringComparison.Ordinal));
+                p = Queue.FirstOrDefault(x => String.Equals(x.Step.StepId, stepId, StringComparison.Ordinal));
                 if (p != null)
                     Queue.Remove(p);
+                if (String.IsNullOrWhiteSpace(helper))
+                {
+                    //  (a helper that forgot to say so must not get the steps of the main loop)
+                    var owner = p?.Owner;
+                    if ((owner == null) && ((stepId?.LastIndexOf('.') ?? -1) is var dot and > 0) && Conversations.TryGetValue(stepId.Substring(0, dot), out var c))
+                        owner = c.Owner ?? c;
+                    if ((owner != null) && Helpers.TryGetValue(owner, out var h) && h.Seen.HasValue)
+                        helper = h.Id;
+                }
             }
             if (p == null)
                 return "The step " + (stepId ?? "").ToQuoted() + " doesn't wait for an answer (it was answered already, stopped by the user, or is unknown): the answer was ignored.";
@@ -361,13 +325,22 @@ namespace SysWeaver.AI
             McpAiPendingStep p;
             lock (Lock)
             {
-                LastActivity = DateTime.UtcNow;
+                var now = DateTime.UtcNow;
+                LastActivity = now;
                 p = Queue.FirstOrDefault(x => String.Equals(x.Step.StepId, stepId?.Trim(), StringComparison.Ordinal));
+                if (p != null)
+                {
+                    //  (it is at work: the step isn't given again, its helper isn't lost)
+                    if (p.Taken.HasValue)
+                        p.Taken = now;
+                    if (Helpers.TryGetValue(p.Owner, out var h) && h.Seen.HasValue)
+                        h.Seen = now;
+                }
             }
             if (p == null)
                 return "The step " + (stepId ?? "").ToQuoted() + " doesn't wait for an answer.";
             if (p.OnProgress == null)
-                return "Not shown: the step's answer isn't shown while it is made (ex: an agent's or a query's).";
+                return "Noted that you work on it (not shown: the answers of agents and queries aren't shown while they are made).";
             await p.OnProgress(text ?? "").ConfigureAwait(false);
             return "Shown.";
         }
