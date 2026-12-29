@@ -27,17 +27,42 @@ namespace SysWeaver.Media
         {
             Width = Math.Max(0.001, width);
             Height = Math.Max(Width * 4, height);
-            DecimalMask = decimalCount <= 0 ? "0" : ("0." + new string('#', decimalCount));
+            Decimals = Math.Max(0, decimalCount);
             width = Width;
-            BarWidths = [0, width, width * 2, width * 3, width * 4, width * 5];
+            var w = new double[] { 0, width, width * 2, width * 3, width * 4, width * 5 };
+            BarWidths = w;
+            //  The texts that are the same for every bar
+            var t = new String[w.Length];
+            for (int i = 0; i < t.Length; ++i)
+                t[i] = S(w[i]);
+            BarTexts = t;
+            HeightText = "v" + S(Height);
         }
 
         readonly double[] BarWidths;
 
-        readonly String DecimalMask;
+        /// <summary>
+        /// The formatted <see cref="BarWidths"/>
+        /// </summary>
+        readonly String[] BarTexts;
+
+        /// <summary>
+        /// "v" and the formatted height
+        /// </summary>
+        readonly String HeightText;
+
+        /// <summary>
+        /// The maximum number of decimals
+        /// </summary>
+        readonly int Decimals;
 
         String S(double v)
-            => v.ToString(DecimalMask, CultureInfo.InvariantCulture);
+            => DecimalFormat.ToString(v, Decimals);
+
+        /// <summary>
+        /// The codes of data with at most this many chars are kept on the stack
+        /// </summary>
+        const int StackCodes = 128;
 
         /// <summary>
         /// Get the path of a bar code (only digits are supported)
@@ -98,11 +123,13 @@ namespace SysWeaver.Media
         /// <returns>The svg path</returns>
         public String UnsafeGetCompactNumericPath(String data, double offsetX = 0, double offsetY = 0)
         {
-            List<int> codes = new List<int>();
-            codes.Add(105);
-            AddNumeric(codes, data);
-            AddChecksumAndEnd(codes);
-            return Render(codes, offsetX, offsetY);
+            //  At most: start, a code per char, a switch to code set A, check sum, stop (and FNC1)
+            var max = data.Length + 5;
+            Span<int> codes = max <= StackCodes ? stackalloc int[StackCodes] : new int[max];
+            codes[0] = 105;
+            var count = AddNumeric(codes, 1, data);
+            count = AddChecksumAndEnd(codes, count);
+            return Render(codes.Slice(0, count), offsetX, offsetY);
         }
 
         /// <summary>
@@ -115,19 +142,21 @@ namespace SysWeaver.Media
         /// <returns>The svg path</returns>
         public String UnsafeGetGs1Path(String data, double offsetX = 0, double offsetY = 0)
         {
-            List<int> codes = new List<int>();
-            codes.Add(105);
+            var max = data.Length + 5;
+            Span<int> codes = max <= StackCodes ? stackalloc int[StackCodes] : new int[max];
+            codes[0] = 105;
             //  FNC1 directly after the start marks the bar code as GS1-128
-            codes.Add(102);
-            AddNumeric(codes, data);
-            AddChecksumAndEnd(codes);
-            return Render(codes, offsetX, offsetY);
+            codes[1] = 102;
+            var count = AddNumeric(codes, 2, data);
+            count = AddChecksumAndEnd(codes, count);
+            return Render(codes.Slice(0, count), offsetX, offsetY);
         }
 
         /// <summary>
         /// Add digits when in code set C: digit pairs, a trailing odd digit in code set A (switch with 101)
         /// </summary>
-        static void AddNumeric(List<int> codes, String data)
+        /// <returns>The new number of codes</returns>
+        static int AddNumeric(Span<int> codes, int count, String data)
         {
             var l = data.Length;
             var s2 = l >> 1;
@@ -139,34 +168,76 @@ namespace SysWeaver.Media
                 ca *= 10;
                 ca += (data[o] - '0');
                 ++o;
-                codes.Add(ca);
+                codes[count] = ca;
+                ++count;
             }
             if (o < l)
             {
-                codes.Add(101);
+                codes[count] = 101;
+                ++count;
                 while (o < l)
                 {
                     int ca = data[o] - '0';
                     ++o;
                     ca += 16;
-                    codes.Add(ca);
+                    codes[count] = ca;
+                    ++count;
                 }
+            }
+            return count;
+        }
+
+
+        String Render(ReadOnlySpan<int> codes, double x, double y)
+        {
+            var cl = codes.Length;
+            var allWidths = Widths;
+            var sw = BarWidths;
+            var st = BarTexts;
+            var sbh = HeightText;
+            var dec = Decimals;
+            var sy = S(y);
+            //  3 bars per code (4 for the stop), built in a pooled buffer
+            var c = new SvgTextBuilder(cl * (3 * (16 + sy.Length + sbh.Length)) + 64);
+            try
+            {
+                for (int i = 0; i < cl; ++i)
+                {
+                    var w = allWidths[codes[i]];
+                    while (w > 0)
+                    {
+                        var bar = w & 0xf;
+                        var width = sw[bar];
+                        w >>= 4;
+                        var sbw = st[bar];
+                        c.Append('M');
+                        c.Append(x, dec);
+                        c.Append(' ');
+                        c.Append(sy);
+                        c.Append('h');
+                        c.Append(sbw);
+                        c.Append(sbh);
+                        c.Append("h-");
+                        c.Append(sbw);
+                        c.Append('z');
+                        x += width;
+                        width = sw[w & 0xf];
+                        w >>= 4;
+                        x += width;
+                    }
+                }
+                return c.ToString();
+            }
+            finally
+            {
+                c.Dispose();
             }
         }
 
-
-        String Render(List<int> codes, double x, double y)
+        /// <returns>The new number of codes</returns>
+        static int AddChecksumAndEnd(Span<int> codes, int count)
         {
-            var sb = new StringBuilder();
-            var cl = codes.Count;
-            for (int i = 0; i < cl; ++i)
-                AddChar(ref x, ref y, sb, codes[i]);
-            return sb.ToString();
-        }
-
-        void AddChecksumAndEnd(List<int> codes)
-        {
-            var cl = codes.Count;
+            var cl = count;
             //  Check sum
             int cs = 0;
             for (int i = 0; i < cl; ++i)
@@ -175,31 +246,9 @@ namespace SysWeaver.Media
                 w *= codes[i];
                 cs += w;
             }
-            codes.Add(cs % 103);
-            codes.Add(108);
-        }
-
-        void AddChar(ref double x, ref double y, StringBuilder c, int code)
-        {
-            var w = Widths[code];
-            var sw = BarWidths;
-            var sbh = "v" + S(Height);
-            var sy = " " + S(y);
-            while (w > 0)
-            {
-                var width = sw[w & 0xf];
-                w >>= 4;
-                var sbw = S(width);
-                c.Append('M').Append(S(x)).Append(sy);
-                c.Append('h').Append(sbw);
-                c.Append(sbh);
-                c.Append("h-").Append(sbw);
-                c.Append('z');
-                x += width;
-                width = sw[w & 0xf];
-                w >>= 4;
-                x += width;
-            }
+            codes[count] = cs % 103;
+            codes[count + 1] = 108;
+            return count + 2;
         }
 
 

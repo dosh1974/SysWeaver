@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
@@ -6,9 +7,9 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using System.Text;
-using System.Xml.Linq;
-using System.Xml.XPath;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Xml;
 
 namespace SysWeaver.Docs
 {
@@ -27,7 +28,7 @@ namespace SysWeaver.Docs
     /// Members of constructed generic types (ex: List&lt;int&gt;) and constructed generic methods are looked up on their generic definitions.</para>
     /// <para>Used for command line help (SysWeaver.CommandLine), config file comments (loaded by name from SysWeaver.Common), API/type info and table column descriptions.</para>
     /// </remarks>
-    public static class XmlDocExt
+    public static partial class XmlDocExt
     {
 
 
@@ -69,17 +70,23 @@ namespace SysWeaver.Docs
             var cache = AsmsCache;
             if (cache.TryGetValue(type, out var asms))
                 return asms;
-            asms = new List<DocAssembly>();
-            HashSet<DocAssembly> seen = new HashSet<DocAssembly>();
-            var a = GetAsm(type.Assembly);
+            //  Each assembly once, in the order that they are found (a few assemblies, the last one found is often found again)
+            asms = new List<DocAssembly>(1);
+            Assembly lastAsm = null;
+            var asm = type.Assembly;
+            var a = GetAsm(asm);
+            lastAsm = asm;
             if (a != null)
-                if (seen.Add(a))
-                    asms.Add(a);
+                asms.Add(a);
             foreach (var x in type.GetInterfaces())
             {
-                a = GetAsm(x.Assembly);
+                asm = x.Assembly;
+                if (ReferenceEquals(asm, lastAsm))
+                    continue;
+                lastAsm = asm;
+                a = GetAsm(asm);
                 if (a != null)
-                    if (seen.Add(a))
+                    if (!asms.Contains(a))
                         asms.Add(a);
             }
             var t = type;
@@ -90,9 +97,13 @@ namespace SysWeaver.Docs
                     break;
                 if (t == typeof(Object))
                     break;
-                a = GetAsm(t.Assembly);
+                asm = t.Assembly;
+                if (ReferenceEquals(asm, lastAsm))
+                    continue;
+                lastAsm = asm;
+                a = GetAsm(asm);
                 if (a != null)
-                    if (seen.Add(a))
+                    if (!asms.Contains(a))
                         asms.Add(a);
             }
             cache.TryAdd(type, asms);
@@ -114,17 +125,17 @@ namespace SysWeaver.Docs
         /// Find the documentation of a member: the exact member definition first, then a same-named (same signature) member of a related type:
         /// the closest base type (or interface) member (ex: an undocumented override gets the documentation of the overridden member), else one of a derived type.
         /// </summary>
-        static TD Find<TM, TD>(TM def, Func<DocAssembly, RelatedMembers<TM, TD>> related) where TM : MemberInfo where TD : DocInfo
+        static TD Find<TM, TD>(TM def, DocKind kind) where TM : MemberInfo where TD : DocInfo
         {
             var exact = GetAsm(def.Module.Assembly);
-            if ((exact != null) && exact.Members.TryGetValue(def, out var d) && (d is TD e))
+            if ((exact != null) && exact.TryGetMember(def, kind, out var d) && (d is TD e))
                 return e;
-            TD best = null;
+            DocInfo best = null;
             Type bestType = null;
-            TD other = null;
+            DocInfo other = null;
             foreach (var asm in GetAssemblies(def.DeclaringType))
-                related(asm).Find(def, ref best, ref bestType, ref other);
-            return best ?? other;
+                asm.FindRelated(def, kind, ref best, ref bestType, ref other);
+            return (best ?? other) as TD;
         }
 
 
@@ -152,7 +163,7 @@ namespace SysWeaver.Docs
             var asms = GetAssemblies(type);
             foreach (var asm in asms)
             {
-                if (asm.Types.TryGetValue(type, out var t))
+                if (asm.TryGetType(type, out var t))
                 {
                     docType = t;
                     break;
@@ -206,7 +217,7 @@ namespace SysWeaver.Docs
             var cache = FieldCache;
             if (cache.TryGetValue(mi, out var docType))
                 return docType;
-            docType = Find(Definition(mi), static x => x.Fields);
+            docType = Find<FieldInfo, DocInfo>(Definition(mi), DocKind.Field);
             cache.TryAdd(mi, docType);
             return docType;
         }
@@ -223,7 +234,7 @@ namespace SysWeaver.Docs
             var cache = PropertyCache;
             if (cache.TryGetValue(mi, out var docType))
                 return docType;
-            docType = Find(Definition(mi), static x => x.Properties);
+            docType = Find<PropertyInfo, DocInfo>(Definition(mi), DocKind.Property);
             cache.TryAdd(mi, docType);
             return docType;
         }
@@ -240,7 +251,7 @@ namespace SysWeaver.Docs
             var cache = MethodCache;
             if (cache.TryGetValue(mi, out var docType))
                 return docType;
-            docType = Find(Definition(mi.IsConstructedGenericMethod ? mi.GetGenericMethodDefinition() : mi), static x => x.Methods);
+            docType = Find<MethodInfo, DocMethodInfo>(Definition(mi.IsConstructedGenericMethod ? mi.GetGenericMethodDefinition() : mi), DocKind.Method);
             cache.TryAdd(mi, docType);
             return docType;
         }
@@ -289,7 +300,7 @@ namespace SysWeaver.Docs
             var cache = ConstructorCache;
             if (cache.TryGetValue(mi, out var docType))
                 return docType;
-            docType = Find(Definition(mi), static x => x.Constructors);
+            docType = Find<ConstructorInfo, DocMethodInfo>(Definition(mi), DocKind.Constructor);
             cache.TryAdd(mi, docType);
             return docType;
         }
@@ -355,14 +366,22 @@ namespace SysWeaver.Docs
         {
             if (i == null)
                 return null;
+            //  The documentation found by this class keeps the combined text
+            if (i is DocInfo d)
+                return d.GetTitle();
             var s = i.Summary;
             var r = i.Remarks;
             if (s == null)
                 return r;
             if (r == null)
                 return s;
-            return String.Concat(s, "\n-------\n\n", r);
+            return String.Concat(s, TitleSeparator, r);
         }
+
+        /// <summary>
+        /// The text between the summary and the remarks of a title
+        /// </summary>
+        const String TitleSeparator = "\n-------\n\n";
 
 
         /// <summary>
@@ -384,6 +403,25 @@ namespace SysWeaver.Docs
             public readonly String Remarks;
             String IXmlDocInfo.Summary => Summary;
             String IXmlDocInfo.Remarks => Remarks;
+
+            /// <summary>
+            /// The summary and the remarks as one text (created the first time it's used)
+            /// </summary>
+            String Title;
+
+            /// <summary>
+            /// The summary, the remarks, or both separated by a "-------" line; null if both are missing (see <see cref="ToTitle"/>)
+            /// </summary>
+            public String GetTitle()
+            {
+                var s = Summary;
+                var r = Remarks;
+                if (s == null)
+                    return r;
+                if (r == null)
+                    return s;
+                return Title ??= String.Concat(s, TitleSeparator, r);
+            }
         }
 
 
@@ -576,214 +614,925 @@ namespace SysWeaver.Docs
             public int GetHashCode([DisallowNull] ConstructorInfo obj) => obj.Name.GetHashCode();
         }
 
+        static readonly FieldInfoComparer SameField = new FieldInfoComparer();
+        static readonly PropertyInfoComparer SameProperty = new PropertyInfoComparer();
+        static readonly MethodInfoComparer SameMethod = new MethodInfoComparer();
+        static readonly ConstructorInfoComparer SameConstructor = new ConstructorInfoComparer();
+
         /// <summary>
-        /// The parsed documentation file of one assembly, keyed by reflection objects.
+        /// The kinds of entries in a documentation file that are used
         /// </summary>
+        enum DocKind : byte
+        {
+            /// <summary>
+            /// A type ("T:")
+            /// </summary>
+            Type = 0,
+            /// <summary>
+            /// A field ("F:")
+            /// </summary>
+            Field,
+            /// <summary>
+            /// A property ("P:")
+            /// </summary>
+            Property,
+            /// <summary>
+            /// A method ("M:") that isn't a constructor
+            /// </summary>
+            Method,
+            /// <summary>
+            /// A constructor ("M:" with a name that starts with "#ctor")
+            /// </summary>
+            Constructor,
+        }
+
+        /// <summary>
+        /// Test if two members of a kind have the same signature and are declared by related types (see the comparers)
+        /// </summary>
+        static bool SameSignature(DocKind kind, MemberInfo x, MemberInfo y)
+        {
+            switch (kind)
+            {
+                case DocKind.Field:
+                    return SameField.Equals((FieldInfo)x, (FieldInfo)y);
+                case DocKind.Property:
+                    return SameProperty.Equals((PropertyInfo)x, (PropertyInfo)y);
+                case DocKind.Method:
+                    return SameMethod.Equals((MethodInfo)x, (MethodInfo)y);
+                case DocKind.Constructor:
+                    return SameConstructor.Equals((ConstructorInfo)x, (ConstructorInfo)y);
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// The entries of a documentation file that name the same type: the type itself and its members ("Ns.Outer.Inner" in "T:Ns.Outer.Inner" and "F:Ns.Outer.Inner.Field")
+        /// </summary>
+        sealed class DocGroup
+        {
+            public DocGroup(String id)
+            {
+                Id = id;
+            }
+
+            /// <summary>
+            /// The type name as written in the file
+            /// </summary>
+            public readonly String Id;
+
+            public override string ToString() => Id;
+
+            /// <summary>
+            /// The first and last entry of the group (linked by <see cref="DocEntry.NextInGroup"/>, in file order)
+            /// </summary>
+            public int First = -1, Last = -1;
+
+            /// <summary>
+            /// The type, null if it isn't found (valid when <see cref="TypeResolved"/> is true)
+            /// </summary>
+            public Type Type;
+            public bool TypeResolved;
+
+            /// <summary>
+            /// The documentation of the type, null if neither the type nor any of its members is found (valid when <see cref="DocResolved"/> is true)
+            /// </summary>
+            public DocInfo Doc;
+            public bool DocResolved;
+        }
+
+        /// <summary>
+        /// An entry (member element) of a documentation file: the texts as read, and the reflection object once it's looked up
+        /// </summary>
+        struct DocEntry
+        {
+            public DocKind Kind;
+            /// <summary>
+            /// 0 = not looked up, <see cref="Found"/> or <see cref="NotFound"/>
+            /// </summary>
+            public byte State;
+            public const byte Found = 1;
+            public const byte NotFound = 2;
+            /// <summary>
+            /// The type that the entry names
+            /// </summary>
+            public DocGroup Group;
+            /// <summary>
+            /// The member name as written in the file (methods: with any generic parameter count, '#' replaced by '.'), null for a type
+            /// </summary>
+            public String Name;
+            /// <summary>
+            /// The parameter types of a method as written in the file, null if there are none
+            /// </summary>
+            public String Args;
+            public String Summary;
+            public String Remarks;
+            /// <summary>
+            /// Only read for methods
+            /// </summary>
+            public String Returns;
+            /// <summary>
+            /// The param elements of a method (name and text) in file order, null if there are none
+            /// </summary>
+            public KeyValuePair<String, String>[] Params;
+            /// <summary>
+            /// The next entry of the same type, -1 if this is the last one
+            /// </summary>
+            public int NextInGroup;
+            /// <summary>
+            /// The next member entry of the same kind that can have the same name, -1 if this is the last one
+            /// </summary>
+            public int NextNamed;
+            /// <summary>
+            /// The member (valid when found), null for a type
+            /// </summary>
+            public MemberInfo Member;
+            /// <summary>
+            /// The documentation (valid when found)
+            /// </summary>
+            public DocInfo Doc;
+        }
+
+        /// <summary>
+        /// The first and last entry of a chain of entries
+        /// </summary>
+        struct DocChain
+        {
+            public int First;
+            public int Last;
+        }
+
+        /// <summary>
+        /// The documentation file of one assembly.
+        /// The file is read once (the names and the texts of every entry), the types and members that the entries name are looked up (reflection) when they are first needed:
+        /// a type and its members when the documentation of the type or of one of its members is asked for, the members with a name when a related member is searched.
+        /// </summary>
+        /// <remarks>
+        /// <para>An entry documents the member of the type that it names, in file order: the first entry that finds a type or member is the one used for it.
+        /// An entry that isn't found, or where the lookup throws (ex: a parameter type of an assembly that is missing), is ignored (only that entry).</para>
+        /// <para>What is found is the same as when every entry is looked up in file order, for files as the compilers write them (every entry names the type that declares the member).
+        /// An entry that names a member through a derived type (a file that is older than its assembly) is found too, with two differences to looking up everything:
+        /// the entry of the declaring type is used before an earlier entry of a derived type, and an entry that names a method of <see cref="Object"/>, <see cref="ValueType"/> or <see cref="Enum"/>
+        /// through a type that doesn't override it is only used for that type and the types related to it.</para>
+        /// <para>A file with type names that the lookups can't be made from (chars that the compilers never write in a type name, such as '+', ',' or '['; can only be found in a hand made file)
+        /// is looked up completely when it's first used.</para>
+        /// <para>The file is read before the instance is published, everything after that is done while holding the lock of <see cref="DocAssemblies"/>.</para>
+        /// </remarks>
         sealed class DocAssembly
         {
             public DocAssembly(String name)
             {
                 Name = name;
+                GroupLookup = Groups.GetAlternateLookup<ReadOnlySpan<Char>>();
+                MethodLookup = MethodNames.GetAlternateLookup<ReadOnlySpan<Char>>();
             }
             readonly String Name;
             public override string ToString() => Name;
 
-            public readonly ConcurrentDictionary<Type, DocInfo> Types = new();
             /// <summary>
-            /// All documented fields, properties, methods and constructors, keyed by the exact member definition (tried first).
+            /// The assembly that the types are looked up in
             /// </summary>
-            public readonly ConcurrentDictionary<MemberInfo, DocInfo> Members = new ConcurrentDictionary<MemberInfo, DocInfo>(MemberInfoComparer.Comparer);
+            Assembly Asm;
+
+            DocEntry[] Entries = new DocEntry[64];
+            int Count;
+
+            readonly Dictionary<String, DocGroup> Groups = new Dictionary<String, DocGroup>(StringComparer.Ordinal);
+            readonly Dictionary<String, DocGroup>.AlternateLookup<ReadOnlySpan<Char>> GroupLookup;
+
+            //  The member entries by name (linked by DocEntry.NextNamed, in file order). Methods by the name without the generic parameter count, all constructors are one chain.
+            readonly Dictionary<String, DocChain> FieldNames = new Dictionary<String, DocChain>(StringComparer.Ordinal);
+            readonly Dictionary<String, DocChain> PropertyNames = new Dictionary<String, DocChain>(StringComparer.Ordinal);
+            readonly Dictionary<String, DocChain> MethodNames = new Dictionary<String, DocChain>(StringComparer.Ordinal);
+            readonly Dictionary<String, DocChain>.AlternateLookup<ReadOnlySpan<Char>> MethodLookup;
+            int FirstConstructor = -1;
+            int LastConstructor = -1;
+
             /// <summary>
-            /// Add the documentation of a member, both as an exact match and by name (for related type matches).
-            /// Only called while the documentation file is parsed (before the instance is published).
+            /// True if some type name can be the name of a type in more than one way (the entries can't be found from a type then, everything is looked up)
             /// </summary>
-            public void Add<TM, TD>(RelatedMembers<TM, TD> related, TM mi, TD doc) where TM : MemberInfo where TD : DocInfo
-            {
-                Members.TryAdd(mi, doc);
-                related.Add(mi, doc);
-            }
-            //  The documented members by name, used if there is no exact match (ex: an undocumented override)
-            public readonly RelatedMembers<MethodInfo, DocMethodInfo> Methods = new RelatedMembers<MethodInfo, DocMethodInfo>(new MethodInfoComparer());
-            public readonly RelatedMembers<ConstructorInfo, DocMethodInfo> Constructors = new RelatedMembers<ConstructorInfo, DocMethodInfo>(new ConstructorInfoComparer());
-            public readonly RelatedMembers<FieldInfo, DocInfo> Fields = new RelatedMembers<FieldInfo, DocInfo>(new FieldInfoComparer());
-            public readonly RelatedMembers<PropertyInfo, DocInfo> Properties = new RelatedMembers<PropertyInfo, DocInfo>(new PropertyInfoComparer());
-        }
+            bool LookupAll;
 
-        /// <summary>
-        /// The documented members of one kind in an assembly, by name.
-        /// Filled while the documentation file is parsed, read only afterwards (so no locking is needed).
-        /// </summary>
-        sealed class RelatedMembers<TM, TD> where TM : MemberInfo where TD : DocInfo
-        {
-            public RelatedMembers(IEqualityComparer<TM> sameSignature)
-            {
-                SameSignature = sameSignature;
-            }
-            readonly IEqualityComparer<TM> SameSignature;
-            readonly Dictionary<String, List<KeyValuePair<TM, TD>>> ByName = new Dictionary<String, List<KeyValuePair<TM, TD>>>(StringComparer.Ordinal);
+            /// <summary>
+            /// Chars that the compilers don't write in the type name of an entry: nested types (as reflection writes them), assembly names, arrays, pointers, by ref, escaped chars and spaces
+            /// </summary>
+            static readonly SearchValues<Char> OtherTypeNameChars = SearchValues.Create("+,[]&*\\ \t\r\n");
 
-            public void Add(TM mi, TD doc)
+            #region Reading (before the instance is published)
+
+            /// <summary>
+            /// Start reading the documentation file of an assembly
+            /// </summary>
+            public void Begin(Assembly asm)
             {
-                var n = mi.Name;
-                if (!ByName.TryGetValue(n, out var l))
+                Asm = asm;
+            }
+
+            /// <summary>
+            /// Get the entries of a type name (added if it's new)
+            /// </summary>
+            public DocGroup GetGroup(ReadOnlySpan<Char> id)
+            {
+                if (GroupLookup.TryGetValue(id, out var g))
+                    return g;
+                var s = new String(id);
+                g = new DocGroup(s);
+                Groups.Add(s, g);
+                if ((id.Length == 0) || (id[0] == '.') || (id[id.Length - 1] == '.') || id.ContainsAny(OtherTypeNameChars) || id.Contains("..", StringComparison.Ordinal))
+                    LookupAll = true;
+                return g;
+            }
+
+            /// <summary>
+            /// Add an entry (in file order)
+            /// </summary>
+            public void Add(DocKind kind, DocGroup group, String name, String args, String summary, String remarks, String returns, KeyValuePair<String, String>[] pars)
+            {
+                var index = Count;
+                if (index >= Entries.Length)
+                    Array.Resize(ref Entries, index * 2);
+                Count = index + 1;
+                ref var e = ref Entries[index];
+                e.Kind = kind;
+                e.Group = group;
+                e.Name = name;
+                e.Args = args;
+                e.Summary = summary;
+                e.Remarks = remarks;
+                e.Returns = returns;
+                e.Params = pars;
+                e.NextInGroup = -1;
+                e.NextNamed = -1;
+                if (group.Last < 0)
+                    group.First = index;
+                else
+                    Entries[group.Last].NextInGroup = index;
+                group.Last = index;
+                bool exists;
+                switch (kind)
                 {
-                    l = new List<KeyValuePair<TM, TD>>(1);
-                    ByName.Add(n, l);
+                    case DocKind.Field:
+                        Link(ref CollectionsMarshal.GetValueRefOrAddDefault(FieldNames, name, out exists), exists, index);
+                        break;
+                    case DocKind.Property:
+                        Link(ref CollectionsMarshal.GetValueRefOrAddDefault(PropertyNames, name, out exists), exists, index);
+                        break;
+                    case DocKind.Method:
+                        {
+                            //  "Name`2" is the generic method "Name" (or a method with that name)
+                            var tick = name.LastIndexOf('`');
+                            if (tick < 0)
+                                Link(ref CollectionsMarshal.GetValueRefOrAddDefault(MethodNames, name, out exists), exists, index);
+                            else
+                                Link(ref CollectionsMarshal.GetValueRefOrAddDefault(MethodLookup, name.AsSpan(0, tick), out exists), exists, index);
+                            break;
+                        }
+                    case DocKind.Constructor:
+                        if (LastConstructor < 0)
+                            FirstConstructor = index;
+                        else
+                            Entries[LastConstructor].NextNamed = index;
+                        LastConstructor = index;
+                        break;
                 }
-                l.Add(new KeyValuePair<TM, TD>(mi, doc));
+            }
+
+            void Link(ref DocChain chain, bool exists, int index)
+            {
+                if (exists)
+                    Entries[chain.Last].NextNamed = index;
+                else
+                    chain.First = index;
+                chain.Last = index;
+            }
+
+            /// <summary>
+            /// The file is read: free the memory that isn't used
+            /// </summary>
+            public void End()
+            {
+                if (Entries.Length > Count)
+                    Array.Resize(ref Entries, Count);
+                Groups.TrimExcess();
+                FieldNames.TrimExcess();
+                PropertyNames.TrimExcess();
+                MethodNames.TrimExcess();
+            }
+
+            #endregion//Reading
+
+            #region Looking up the types and members of the entries
+
+            const BindingFlags AllMembers = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
+
+            //  The methods and constructors of the type that was last searched, the signature texts are created when they are first compared
+            Type MethodsOf;
+            MethodInfo[] Methods;
+            String[] MethodSigs;
+            String[] MethodParams;
+            ParameterInfo[][] MethodParamInfos;
+            Type ConstructorsOf;
+            ConstructorInfo[] Constructors;
+            String[] ConstructorParams;
+            ParameterInfo[][] ConstructorParamInfos;
+
+            /// <summary>
+            /// The parameters of the method or constructor that was last found by its parameter types (read only, getting them from the method makes a copy)
+            /// </summary>
+            ParameterInfo[] FoundParams;
+
+            /// <summary>
+            /// Used to build the parameter types text of methods
+            /// </summary>
+            System.Text.StringBuilder Sig;
+
+            /// <summary>
+            /// The type of a type name of the file (ex: "Ns.Outer.Inner"), where any number of the trailing parts can be nested types, null if it isn't found (or the lookup throws)
+            /// </summary>
+            Type GetType(DocGroup g)
+            {
+                if (g.TypeResolved)
+                    return g.Type;
+                g.TypeResolved = true;
+                try
+                {
+                    var names = g.Id.Split('.');
+                    TryResolveType(out var t, out _, names, names.Length, Asm);
+                    g.Type = t;
+                }
+                catch
+                {
+                }
+                return g.Type;
+            }
+
+            /// <summary>
+            /// Look up the type or member of an entry (once).
+            /// </summary>
+            /// <returns>True if it's found</returns>
+            bool Resolve(int index)
+            {
+                var entries = Entries;
+                var state = entries[index].State;
+                if (state != 0)
+                    return state == DocEntry.Found;
+                entries[index].State = DocEntry.NotFound;
+                try
+                {
+                    //  A copy: a lookup can run code that looks up documentation (ex: an assembly resolver)
+                    var e = entries[index];
+                    var t = GetType(e.Group);
+                    if (t == null)
+                        return false;
+                    MemberInfo member = null;
+                    DocInfo doc;
+                    switch (e.Kind)
+                    {
+                        case DocKind.Type:
+                            doc = new DocInfo(e.Summary, e.Remarks);
+                            break;
+                        case DocKind.Field:
+                            member = t.GetField(e.Name, AllMembers);
+                            if (member == null)
+                                return false;
+                            doc = new DocInfo(e.Summary, e.Remarks);
+                            break;
+                        case DocKind.Property:
+                            member = t.GetProperty(e.Name, AllMembers);
+                            if (member == null)
+                                return false;
+                            doc = new DocInfo(e.Summary, e.Remarks);
+                            break;
+                        default:
+                            {
+                                var args = e.Args.AsSpan();
+                                MethodBase method = null;
+                                FoundParams = null;
+                                if (e.Kind == DocKind.Constructor)
+                                {
+                                    try
+                                    {
+                                        method = args.Length > 0 ? null : t.GetConstructor(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static, null, EmptyTypes, null);
+                                    }
+                                    catch
+                                    {
+                                    }
+                                    method ??= FindConstructor(t, e.Name, args);
+                                }
+                                else
+                                {
+                                    try
+                                    {
+                                        method = args.Length > 0 ? null : t.GetMethod(e.Name, AllMembers, null, EmptyTypes, null);
+                                    }
+                                    catch
+                                    {
+                                    }
+                                    method ??= FindMethod(t, e.Name, args);
+                                }
+                                if (method == null)
+                                    return false;
+                                IXmlDocParameterInfo[] ps = null;
+                                var psi = FoundParams ?? method.GetParameters();
+                                if ((psi != null) && (psi.Length > 0))
+                                {
+                                    ps = new IXmlDocParameterInfo[psi.Length];
+                                    var pars = e.Params;
+                                    if (pars != null)
+                                    {
+                                        foreach (var p in pars)
+                                        {
+                                            //  The last parameter with the name (a later param element with the same name replaces an earlier one)
+                                            for (int i = psi.Length - 1; i >= 0; --i)
+                                            {
+                                                if (String.Equals(psi[i].Name, p.Key))
+                                                {
+                                                    ps[i] = new DocParameterInfo(p.Value);
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                member = method;
+                                doc = new DocMethodInfo(e.Summary, e.Remarks, e.Returns, ps);
+                                break;
+                            }
+                    }
+                    entries[index].Member = member;
+                    entries[index].Doc = doc;
+                    entries[index].State = DocEntry.Found;
+                    return true;
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+
+            /// <summary>
+            /// Find a method of a type by the name (with the number of generic parameters) and the parameter types of the file: the first one that matches
+            /// </summary>
+            MethodInfo FindMethod(Type t, String name, ReadOnlySpan<Char> argTypes)
+            {
+                if (MethodsOf != t)
+                {
+                    var m = t.GetMethods(AllMembers);
+                    Methods = m;
+                    MethodSigs = new String[m.Length];
+                    MethodParams = new String[m.Length];
+                    MethodParamInfos = new ParameterInfo[m.Length][];
+                    MethodsOf = t;
+                }
+                var methods = Methods;
+                var names = MethodSigs;
+                var pars = MethodParams;
+                var infos = MethodParamInfos;
+                for (int i = 0; i < methods.Length; ++i)
+                {
+                    var mis = methods[i];
+                    if (mis == null)
+                        continue;
+                    var sig = names[i];
+                    if (sig == null)
+                    {
+                        sig = mis.Name;
+                        if (mis.IsGenericMethod)
+                            sig += GenericParameter + mis.GetGenericArguments().Length;
+                        names[i] = sig;
+                    }
+                    if (sig != name)
+                        continue;
+                    var pm = pars[i] ??= GetParamatersSig(mis, out infos[i]);
+                    if (argTypes.SequenceEqual(pm))
+                    {
+                        FoundParams = infos[i];
+                        return mis;
+                    }
+                }
+                return null;
+            }
+
+            /// <summary>
+            /// Find a constructor of a type by the name and the parameter types of the file: the first one that matches
+            /// </summary>
+            ConstructorInfo FindConstructor(Type t, String name, ReadOnlySpan<Char> argTypes)
+            {
+                if (ConstructorsOf != t)
+                {
+                    var m = t.GetConstructors(AllMembers);
+                    Constructors = m;
+                    ConstructorParams = new String[m.Length];
+                    ConstructorParamInfos = new ParameterInfo[m.Length][];
+                    ConstructorsOf = t;
+                }
+                var ctors = Constructors;
+                var pars = ConstructorParams;
+                var infos = ConstructorParamInfos;
+                for (int i = 0; i < ctors.Length; ++i)
+                {
+                    var mis = ctors[i];
+                    String sig = mis.Name;
+                    if (mis.IsGenericMethod)
+                        sig += GenericParameter + mis.GetGenericArguments().Length;
+                    if (sig != name)
+                        continue;
+                    var pm = pars[i] ??= GetParamatersSig(mis, out infos[i]);
+                    if (argTypes.SequenceEqual(pm))
+                    {
+                        FoundParams = infos[i];
+                        return mis;
+                    }
+                }
+                return null;
+            }
+
+            /// <summary>
+            /// The parameter types of a method as they are written in a documentation file
+            /// </summary>
+            /// <param name="m">The method</param>
+            /// <param name="p">The parameters of the method</param>
+            String GetParamatersSig(MethodBase m, out ParameterInfo[] p)
+            {
+                p = m.GetParameters();
+                if (p.Length <= 0)
+                    return String.Empty;
+                if (p.Length == 1)
+                    return (GetParamaterSig(p[0]) ?? String.Empty).Replace('+', '.');
+                var sb = Sig ??= new System.Text.StringBuilder();
+                sb.Clear();
+                sb.Append(GetParamaterSig(p[0]));
+                for (int i = 1; i < p.Length; ++i)
+                    sb.Append(',').Append(GetParamaterSig(p[i]));
+                sb.Replace('+', '.');
+                return sb.ToString();
+            }
+
+            #endregion//Looking up the types and members of the entries
+
+            #region Everything looked up
+
+            /// <summary>
+            /// The documented types (and the types of documented members), null until everything is looked up (<see cref="ResolveAll"/>)
+            /// </summary>
+            public Dictionary<Type, DocInfo> Types;
+
+            /// <summary>
+            /// All documented fields, properties, methods and constructors, keyed by the exact member definition, null until everything is looked up (<see cref="ResolveAll"/>)
+            /// </summary>
+            public Dictionary<MemberInfo, DocInfo> Members;
+
+            /// <summary>
+            /// The found entries of every member kind (field, property, method, constructor) by the name of the member, in file order, null until everything is looked up
+            /// </summary>
+            Dictionary<String, List<int>>[] Named;
+
+            /// <summary>
+            /// Look up the type or member of every entry (in file order).
+            /// Done for files that the entries can't be found by type in, and to compare what the lookups find one by one to everything (tests).
+            /// </summary>
+            public void ResolveAll()
+            {
+                lock (DocAssemblies)
+                {
+                    if (Types != null)
+                        return;
+                    var types = new Dictionary<Type, DocInfo>();
+                    var members = new Dictionary<MemberInfo, DocInfo>(MemberInfoComparer.Comparer);
+                    var named = new Dictionary<String, List<int>>[4];
+                    for (int i = 0; i < named.Length; ++i)
+                        named[i] = new Dictionary<String, List<int>>(StringComparer.Ordinal);
+                    var count = Count;
+                    for (int i = 0; i < count; ++i)
+                    {
+                        if (!Resolve(i))
+                            continue;
+                        var e = Entries[i];
+                        var t = e.Group.Type;
+                        if (e.Kind == DocKind.Type)
+                        {
+                            types.TryAdd(t, e.Doc);
+                            continue;
+                        }
+                        //  A type that only has documented members (or members before its own entry) has documentation without texts
+                        if (!types.ContainsKey(t))
+                            types.TryAdd(t, new DocInfo(null, null));
+                        members.TryAdd(e.Member, e.Doc);
+                        ref var list = ref CollectionsMarshal.GetValueRefOrAddDefault(named[(int)e.Kind - 1], e.Member.Name, out _);
+                        (list ??= new List<int>(1)).Add(i);
+                    }
+                    MethodsOf = null;
+                    Methods = null;
+                    MethodSigs = null;
+                    MethodParams = null;
+                    MethodParamInfos = null;
+                    ConstructorsOf = null;
+                    Constructors = null;
+                    ConstructorParams = null;
+                    ConstructorParamInfos = null;
+                    FoundParams = null;
+                    Named = named;
+                    Members = members;
+                    Types = types;
+                }
+            }
+
+            /// <summary>
+            /// True if everything is looked up (done here for a file that needs it)
+            /// </summary>
+            bool IsAllResolved()
+            {
+                if (Types != null)
+                    return true;
+                if (!LookupAll)
+                    return false;
+                ResolveAll();
+                return true;
+            }
+
+            #endregion//Everything looked up
+
+            #region Lookups
+
+            Type LastType;
+            DocGroup LastGroup;
+
+            /// <summary>
+            /// The entries of a type: the type name of an entry is the full name of the type with '.' between nested types.
+            /// </summary>
+            /// <returns>The entries, null if there are none (or the name is the name of another type)</returns>
+            DocGroup FindGroup(Type type)
+            {
+                if (type == null)
+                    return null;
+                if (ReferenceEquals(type, LastType))
+                    return LastGroup;
+                DocGroup group = null;
+                var name = type.FullName;
+                if (name != null)
+                {
+                    if (name.Contains('+'))
+                        name = name.Replace('+', '.');
+                    if (Groups.TryGetValue(name, out var g) && (GetType(g) == type))
+                        group = g;
+                }
+                LastType = type;
+                LastGroup = group;
+                return group;
+            }
+
+            /// <summary>
+            /// Get the documentation of a type.
+            /// </summary>
+            /// <returns>True if the type or one of its members is documented in the file (a type that only has documented members has documentation without texts)</returns>
+            public bool TryGetType(Type type, out DocInfo doc)
+            {
+                lock (DocAssemblies)
+                {
+                    if (IsAllResolved())
+                        return Types.TryGetValue(type, out doc);
+                    doc = null;
+                    var g = FindGroup(type);
+                    if (g == null)
+                        return false;
+                    if (!g.DocResolved)
+                    {
+                        g.DocResolved = true;
+                        //  The first entry that is found: the type, or a member (found before any entry of the type itself)
+                        for (int i = g.First; i >= 0; i = Entries[i].NextInGroup)
+                        {
+                            if (!Resolve(i))
+                                continue;
+                            g.Doc = Entries[i].Kind == DocKind.Type ? Entries[i].Doc : new DocInfo(null, null);
+                            break;
+                        }
+                    }
+                    doc = g.Doc;
+                    return doc != null;
+                }
+            }
+
+            /// <summary>
+            /// True if a member entry can find a member with a name
+            /// </summary>
+            static bool CanBeNamed(in DocEntry e, String name)
+            {
+                switch (e.Kind)
+                {
+                    case DocKind.Field:
+                    case DocKind.Property:
+                        return String.Equals(e.Name, name);
+                    case DocKind.Method:
+                        {
+                            //  The name, or the name and a generic parameter count
+                            var n = e.Name;
+                            return n.StartsWith(name, StringComparison.Ordinal) && ((n.Length == name.Length) || (n[name.Length] == '`'));
+                        }
+                }
+                return true;
+            }
+
+            /// <summary>
+            /// The first entry of the member entries of a kind that can find a member with a name (follow <see cref="DocEntry.NextNamed"/>), -1 if there are none.
+            /// </summary>
+            /// <param name="kind">The kind of member</param>
+            /// <param name="name">The name of the member</param>
+            /// <param name="all">True if the entries aren't kept by the name (a method name with a '`', that no compiler writes): every method entry must be tested</param>
+            int FirstNamed(DocKind kind, String name, out bool all)
+            {
+                all = false;
+                DocChain chain;
+                switch (kind)
+                {
+                    case DocKind.Field:
+                        return FieldNames.TryGetValue(name, out chain) ? chain.First : -1;
+                    case DocKind.Property:
+                        return PropertyNames.TryGetValue(name, out chain) ? chain.First : -1;
+                    case DocKind.Method:
+                        if (name.Contains('`'))
+                        {
+                            all = true;
+                            return -1;
+                        }
+                        return MethodNames.TryGetValue(name, out chain) ? chain.First : -1;
+                    case DocKind.Constructor:
+                        return FirstConstructor;
+                }
+                return -1;
+            }
+
+            /// <summary>
+            /// Get the documentation of exactly a member (the member definition): the first entry of its declaring type that finds the member,
+            /// else the first entry of a derived type that does (a member named through a derived type, that inherits it).
+            /// </summary>
+            /// <returns>True if the member is documented in the file</returns>
+            public bool TryGetMember(MemberInfo def, DocKind kind, out DocInfo doc)
+            {
+                lock (DocAssemblies)
+                {
+                    if (IsAllResolved())
+                        return Members.TryGetValue(def, out doc);
+                    doc = null;
+                    var dt = def.DeclaringType;
+                    if (dt == null)
+                        return false;
+                    var g = FindGroup(dt);
+                    var name = def.Name;
+                    var token = def.MetadataToken;
+                    for (int i = g == null ? -1 : g.First; i >= 0; i = Entries[i].NextInGroup)
+                    {
+                        if ((Entries[i].Kind != kind) || !CanBeNamed(in Entries[i], name))
+                            continue;
+                        if (!Resolve(i))
+                            continue;
+                        var m = Entries[i].Member;
+                        if ((m.MetadataToken == token) && (m.Module == def.Module))
+                        {
+                            doc = Entries[i].Doc;
+                            return true;
+                        }
+                    }
+                    //  Not documented by an entry of its type. An entry of a derived type finds an inherited member too (no compiler writes such entries, but a file can be older than the assembly)
+                    if (kind == DocKind.Constructor)
+                        return false;
+                    var first = FirstNamed(kind, name, out var all);
+                    if (all)
+                    {
+                        var count = Count;
+                        for (int i = 0; i < count; ++i)
+                        {
+                            if ((Entries[i].Kind == DocKind.Method) && CanBeNamed(in Entries[i], name) && IsInherited(i, g, dt, def, token))
+                            {
+                                doc = Entries[i].Doc;
+                                return true;
+                            }
+                        }
+                        return false;
+                    }
+                    for (int i = first; i >= 0; i = Entries[i].NextNamed)
+                    {
+                        if (IsInherited(i, g, dt, def, token))
+                        {
+                            doc = Entries[i].Doc;
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+            }
+
+            /// <summary>
+            /// True if an entry of another type than the declaring type of a member finds the member (the type of the entry is derived from the declaring type)
+            /// </summary>
+            bool IsInherited(int index, DocGroup declaring, Type dt, MemberInfo def, int token)
+            {
+                var group = Entries[index].Group;
+                if (ReferenceEquals(group, declaring))
+                    return false;
+                var t = GetType(group);
+                if ((t == null) || !dt.IsAssignableFrom(t))
+                    return false;
+                if (!Resolve(index))
+                    return false;
+                var m = Entries[index].Member;
+                return (m.MetadataToken == token) && (m.Module == def.Module);
             }
 
             /// <summary>
             /// Find documented members with the same signature in related types.
             /// </summary>
             /// <param name="def">The member to find</param>
+            /// <param name="kind">The kind of member</param>
             /// <param name="best">The documentation of the closest base type (or interface) member found so far</param>
             /// <param name="bestType">The declaring type of <paramref name="best"/></param>
             /// <param name="other">The documentation of the first member of another related type (ex: a derived type) found so far</param>
-            public void Find(TM def, ref TD best, ref Type bestType, ref TD other)
+            public void FindRelated(MemberInfo def, DocKind kind, ref DocInfo best, ref Type bestType, ref DocInfo other)
             {
-                if (!ByName.TryGetValue(def.Name, out var l))
-                    return;
-                var dt = def.DeclaringType;
-                foreach (var e in l)
+                lock (DocAssemblies)
                 {
-                    var em = e.Key;
-                    if (!SameSignature.Equals(em, def))
-                        continue;
-                    var et = em.DeclaringType;
-                    if (et.IsAssignableFrom(dt))
+                    var dt = def.DeclaringType;
+                    if (dt == null)
+                        return;
+                    var name = def.Name;
+                    if (IsAllResolved())
                     {
-                        //  A base type or interface, prefer the closest one
-                        if ((bestType == null) || bestType.IsAssignableFrom(et))
-                        {
-                            best = e.Value;
-                            bestType = et;
-                        }
-                        continue;
+                        if (!Named[(int)kind - 1].TryGetValue(name, out var list))
+                            return;
+                        foreach (var i in list)
+                            Check(kind, Entries[i].Member, Entries[i].Doc, def, dt, ref best, ref bestType, ref other);
+                        return;
                     }
-                    other ??= e.Value;
+                    var first = FirstNamed(kind, name, out var all);
+                    if (all)
+                    {
+                        var count = Count;
+                        for (int i = 0; i < count; ++i)
+                        {
+                            if ((Entries[i].Kind == DocKind.Method) && CanBeNamed(in Entries[i], name))
+                                CheckEntry(i, kind, def, dt, ref best, ref bestType, ref other);
+                        }
+                        return;
+                    }
+                    for (int i = first; i >= 0; i = Entries[i].NextNamed)
+                        CheckEntry(i, kind, def, dt, ref best, ref bestType, ref other);
                 }
             }
+
+            /// <summary>
+            /// True if two types that aren't related have a base class in common (other than the base classes of everything), so that an entry of the first type
+            /// can find an inherited member that is a member of a base class of the second type too.
+            /// </summary>
+            static bool HaveCommonBase(Type t, Type dt)
+            {
+                if (t.IsInterface || dt.IsInterface)
+                    return false;
+                for (var b = t.BaseType; b != null; b = b.BaseType)
+                {
+                    if ((b == typeof(Object)) || (b == typeof(ValueType)) || (b == typeof(Enum)))
+                        return false;
+                    if (b.IsAssignableFrom(dt))
+                        return true;
+                }
+                return false;
+            }
+
+            /// <summary>
+            /// Test the member of an entry against a member, if the type of the entry is related to the declaring type of the member (only then the member of the entry is looked up):
+            /// a base type, an interface or a derived type, or a class with a common base class (its entry can name an inherited member; constructors aren't inherited).
+            /// </summary>
+            void CheckEntry(int index, DocKind kind, MemberInfo def, Type dt, ref DocInfo best, ref Type bestType, ref DocInfo other)
+            {
+                var t = GetType(Entries[index].Group);
+                if (t == null)
+                    return;
+                if (!t.IsAssignableFrom(dt) && !dt.IsAssignableFrom(t) && ((kind == DocKind.Constructor) || !HaveCommonBase(t, dt)))
+                    return;
+                if (!Resolve(index))
+                    return;
+                Check(kind, Entries[index].Member, Entries[index].Doc, def, dt, ref best, ref bestType, ref other);
+            }
+
+            static void Check(DocKind kind, MemberInfo em, DocInfo doc, MemberInfo def, Type dt, ref DocInfo best, ref Type bestType, ref DocInfo other)
+            {
+                if (!SameSignature(kind, em, def))
+                    return;
+                var et = em.DeclaringType;
+                if (et.IsAssignableFrom(dt))
+                {
+                    //  A base type or interface, prefer the closest one
+                    if ((bestType == null) || bestType.IsAssignableFrom(et))
+                    {
+                        best = doc;
+                        bestType = et;
+                    }
+                    return;
+                }
+                other ??= doc;
+            }
+
+            #endregion//Lookups
         }
 
         static readonly ReflectionCache<Assembly, DocAssembly> DocAssemblies = new(static x => x.IsCollectible);
-
-        static String Read(XElement x, String childName)
-        {
-            var c = x.Element(childName);
-            if (c == null)
-                return null;
-            return GetText(c);
-        }
-
-        /// <summary>
-        /// The text of a documentation element, with the references rendered as text (XElement.Value drops self closing tags such as &lt;see cref="..."/&gt;):
-        /// &lt;see cref&gt; / &lt;seealso cref&gt; give the name of the referenced type or member (or their own text if they have any), &lt;see langword&gt; the keyword,
-        /// &lt;see href&gt; the url, &lt;paramref&gt; / &lt;typeparamref&gt; the name, &lt;para&gt; and &lt;br/&gt; a line break; other elements (ex: &lt;c&gt;) give their text.
-        /// </summary>
-        /// <param name="e">The element</param>
-        /// <returns>The text (not trimmed)</returns>
-        static String GetText(XElement e)
-        {
-            var sb = new StringBuilder();
-            AppendText(sb, e);
-            return sb.ToString();
-        }
-
-        static void AppendText(StringBuilder sb, XElement e)
-        {
-            foreach (var n in e.Nodes())
-            {
-                if (n is XText t)
-                {
-                    sb.Append(t.Value);
-                    continue;
-                }
-                if (n is not XElement c)
-                    continue;
-                switch (c.Name.LocalName)
-                {
-                    case "see":
-                    case "seealso":
-                        {
-                            //  <see cref="X">text</see>: the text is what the author wants shown
-                            if (c.Nodes().Any())
-                            {
-                                AppendText(sb, c);
-                                break;
-                            }
-                            var cref = c.Attribute("cref")?.Value;
-                            if (!String.IsNullOrEmpty(cref))
-                            {
-                                sb.Append(CrefText(cref));
-                                break;
-                            }
-                            var word = c.Attribute("langword")?.Value;
-                            if (!String.IsNullOrEmpty(word))
-                            {
-                                sb.Append(word);
-                                break;
-                            }
-                            sb.Append(c.Attribute("href")?.Value);
-                        }
-                        break;
-                    case "paramref":
-                    case "typeparamref":
-                        sb.Append(c.Attribute(AttrName)?.Value);
-                        break;
-                    case "para":
-                        sb.Append('\n');
-                        AppendText(sb, c);
-                        sb.Append('\n');
-                        break;
-                    case "br":
-                        sb.Append('\n');
-                        break;
-                    default:
-                        AppendText(sb, c);
-                        break;
-                }
-            }
-        }
-
-        /// <summary>
-        /// The text of a cref: the name of a type ("T:Ns.MyType" => "MyType"), the type and member name of a member ("M:Ns.MyType.Method(System.String)" => "MyType.Method"),
-        /// the type name of a constructor; generic arity suffixes and arguments are removed. An unresolved cref ("!:text") gives its text.
-        /// </summary>
-        /// <param name="cref">The cref attribute value (as written by the compiler)</param>
-        /// <returns>The text</returns>
-        static String CrefText(String cref)
-        {
-            var kind = 'T';
-            if ((cref.Length > 2) && (cref[1] == ':'))
-            {
-                kind = cref[0];
-                cref = cref.Substring(2);
-            }
-            if (kind == '!')
-                return cref;
-            //  The parameters of a method, and generic arguments
-            var i = cref.IndexOf('(');
-            if (i >= 0)
-                cref = cref.Substring(0, i);
-            i = cref.IndexOf('{');
-            if (i >= 0)
-                cref = cref.Substring(0, i);
-            var parts = cref.Split('.');
-            for (int p = 0; p < parts.Length; ++p)
-            {
-                var b = parts[p].IndexOf('`');
-                if (b >= 0)
-                    parts[p] = parts[p].Substring(0, b);
-            }
-            var last = parts[parts.Length - 1];
-            if ((kind == 'T') || (kind == 'N') || (parts.Length < 2))
-                return last;
-            var type = parts[parts.Length - 2];
-            if (last == "#ctor")
-                return type;
-            return String.Concat(type, ".", last.Replace('#', '.'));
-        }
 
         const String AttrName = "name";
         const String ElementSummary = "summary";
@@ -869,7 +1618,114 @@ namespace SysWeaver.Docs
             => TryResolveType(out t, out typeName, names, names.Length - 1, asm);
 
         /// <summary>
-        /// Loads (once) and parses the documentation file of an assembly. Parse errors are swallowed, keeping what was parsed so far.
+        /// Read the documentation file of an assembly.
+        /// </summary>
+        /// <param name="doc">The documentation to add to</param>
+        /// <param name="docFile">The file</param>
+        /// <param name="asm">The assembly</param>
+        /// <returns>False if the file isn't well formed xml (nothing that was added can be used)</returns>
+        static bool ReadDocFile(DocAssembly doc, String docFile, Assembly asm)
+        {
+            using (var xml = XmlReader.Create(docFile, XmlReaderDocReader.CreateSettings()))
+            {
+                var r = new XmlReaderDocReader(xml);
+                new DocParser(doc, asm).Read(ref r);
+                return !r.Failed;
+            }
+        }
+
+        /// <summary>
+        /// True to first try the fast reader (<see cref="DocXmlScanner"/>), false to always use the xml reader (the result is the same, only used to compare the two)
+        /// </summary>
+        static bool UseScanner = true;
+
+        /// <summary>
+        /// Files larger than this are always read by the xml reader (the fast reader keeps the whole text in memory)
+        /// </summary>
+        const int MaxScanFileSize = 64 << 20;
+
+        /// <summary>
+        /// Read the documentation file of an assembly using the fast reader, that only supports files as the compilers write them.
+        /// </summary>
+        /// <param name="doc">The documentation to add to</param>
+        /// <param name="docFile">The file</param>
+        /// <param name="asm">The assembly</param>
+        /// <returns>False if the file must be read by the xml reader (nothing that was added can be used)</returns>
+        static bool TryScanDocFile(DocAssembly doc, String docFile, Assembly asm)
+        {
+            Byte[] bytes = null;
+            Char[] chars = null;
+            //  The buffers are as large as the file (megabytes): they are kept for the next file, but only until the next garbage collection.
+            //  (Rented arrays would stay in the array pool long after the last file was read: 12 MB for a 2 MB file.)
+            try
+            {
+                int size;
+                using (var h = File.OpenHandle(docFile, FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.SequentialScan))
+                {
+                    var length = RandomAccess.GetLength(h);
+                    if ((length <= 0) || (length > MaxScanFileSize))
+                        return false;
+                    size = (int)length;
+                    bytes = TakeScanBuffer(ref ScanBytes, size);
+                    int read = 0;
+                    while (read < size)
+                    {
+                        var n = RandomAccess.Read(h, bytes.AsSpan(read, size - read), read);
+                        if (n <= 0)
+                            return false;
+                        read += n;
+                    }
+                }
+                chars = TakeScanBuffer(ref ScanChars, size);
+                if (!DocXmlScanner.TryDecode(bytes.AsSpan(0, size), chars, out var count))
+                    return false;
+                KeepScanBuffer(ref ScanBytes, bytes);
+                bytes = null;
+                var r = new DocXmlScanner(chars, count);
+                if (!r.Prepare())
+                    return false;
+                new DocParser(doc, asm).Read(ref r);
+                return !r.Failed;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                if (bytes != null)
+                    KeepScanBuffer(ref ScanBytes, bytes);
+                if (chars != null)
+                    KeepScanBuffer(ref ScanChars, chars);
+            }
+        }
+
+        /// <summary>
+        /// The buffers of the last file that was read by the fast reader (weak: gone after the next garbage collection that collects them), null while they are used
+        /// </summary>
+        static WeakReference<Byte[]> ScanBytes;
+        static WeakReference<Char[]> ScanChars;
+
+        /// <summary>
+        /// Get a buffer with at least a number of elements: the one that was kept if it's still there and large enough, else a new one (the content is undefined)
+        /// </summary>
+        static T[] TakeScanBuffer<T>(ref WeakReference<T[]> kept, int size) where T : struct
+        {
+            var w = Interlocked.Exchange(ref kept, null);
+            if ((w != null) && w.TryGetTarget(out var buffer) && (buffer.Length >= size))
+                return buffer;
+            return GC.AllocateUninitializedArray<T>(size);
+        }
+
+        /// <summary>
+        /// Keep a buffer for the next file
+        /// </summary>
+        static void KeepScanBuffer<T>(ref WeakReference<T[]> kept, T[] buffer) where T : struct
+            => Volatile.Write(ref kept, new WeakReference<T[]>(buffer));
+
+        /// <summary>
+        /// Loads (once) and reads the documentation file of an assembly (the types and members that it documents are looked up when they are needed, see <see cref="DocAssembly"/>).
+        /// Errors are swallowed: a file that can't be read (ex: not well formed xml) gives no documentation.
         /// </summary>
         /// <param name="asm">The assembly.</param>
         /// <returns>The parsed documentation, or null if the assembly has no location or documentation file.</returns>
@@ -891,209 +1747,20 @@ namespace SysWeaver.Docs
                                 var docFile = Path.Combine(Path.GetDirectoryName(loc), Path.GetFileNameWithoutExtension(loc) + ".xml");
                                 if (File.Exists(docFile))
                                 {
-                                    docAsm = new DocAssembly(asm.FullName);
-                                    var types = docAsm.Types;
-                                    var xml = XDocument.Load(docFile);
-                                    foreach (var m in xml.XPathSelectElements("doc/members/member"))
+                                    var name = asm.FullName;
+                                    //  Used if the file can't be read
+                                    docAsm = new DocAssembly(name);
+                                    var doc = new DocAssembly(name);
+                                    if (UseScanner && TryScanDocFile(doc, docFile, asm))
                                     {
-                                        var name = m.Attribute(AttrName)?.Value;
-                                        if (String.IsNullOrEmpty(name))
-                                            continue;
-                                        name = name.Replace(GenericParameterReplaceFrom, GenericParameter);
-                                        var tn = name.Split(':');
-                                        if (tn.Length < 2)
-                                            continue;
-                                        var mt = tn[0][0];
-                                        switch (mt)
-                                        {
-                                            case 'T':
-                                                {
-                                                    var names = tn[1].Split('.');
-                                                    if (!TryResolveType(out var t, out var typeName, names, names.Length, asm))
-                                                        continue;
-                                                    types.TryAdd(t, new DocInfo(Read(m, ElementSummary), Read(m, ElementRemarks)));
-                                                }
-                                                break;
-                                            case 'F':
-                                                {
-                                                    var names = tn[1].Split('.');
-                                                    if (!TryFindType(out var t, out var typeName, names, asm))
-                                                        continue;
-                                                    var mi = t.GetField(names[names.Length - 1], BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static);
-                                                    if (mi == null)
-                                                        continue;
-                                                    if (!types.TryGetValue(t, out var dt))
-                                                    {
-                                                        dt = new DocInfo(null, null);
-                                                        types.TryAdd(t, dt);
-                                                    }
-                                                    docAsm.Add(docAsm.Fields, mi, new DocInfo(Read(m, ElementSummary), Read(m, ElementRemarks)));
-                                                }
-                                                break;
-                                            case 'P':
-                                                {
-                                                    var names = tn[1].Split('.');
-                                                    if (!TryFindType(out var t, out var typeName, names, asm))
-                                                        continue;
-                                                    var mi = t.GetProperty(names[names.Length - 1], BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static);
-                                                    if (mi == null)
-                                                        continue;
-                                                    if (!types.TryGetValue(t, out var dt))
-                                                    {
-                                                        dt = new DocInfo(null, null);
-                                                        types.TryAdd(t, dt);
-                                                    }
-                                                    docAsm.Add(docAsm.Properties, mi, new DocInfo(Read(m, ElementSummary), Read(m, ElementRemarks)));
-                                                }
-                                                break;
-                                            case 'M':
-                                                {
-
-                                                    var args = tn[1].Split('(');
-                                                    var names = args[0].Split('.');
-                                                    var argTypes = args.Length > 1 ? args[1].TrimEnd(')') : "";
-                                                    if (!TryFindType(out var t, out var typeName, names, asm))
-                                                        continue;
-                                                    var mname = names[names.Length - 1].Replace('#', '.');
-                                                    MethodInfo mi = null;
-                                                    ConstructorInfo ci = null;
-                                                    if (mname.StartsWith(".ctor", StringComparison.Ordinal))
-                                                    {
-                                                        try
-                                                        {
-                                                            ci = argTypes.Length > 0 ? null : t.GetConstructor(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static, null, EmptyTypes, null);
-                                                        }
-                                                        catch
-                                                        {
-                                                        }
-                                                        if (ci == null)
-                                                        {
-                                                            foreach (var mis in t.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static))
-                                                            {
-                                                                String sig = mis.Name;
-                                                                if (mis.IsGenericMethod)
-                                                                    sig += GenericParameter + mis.GetGenericArguments().Length;
-                                                                if (sig != mname)
-                                                                    continue;
-                                                                var pm = String.Join(',', mis.GetParameters().Select(x => GetParamaterSig(x))).Replace('+', '.');
-                                                                if (pm == argTypes)
-                                                                {
-                                                                    ci = mis;
-                                                                    break;
-                                                                }
-                                                            }
-                                                        }
-                                                        if (ci == null)
-                                                        {
-#if DEBUG
-                                                            foreach (var mis in t.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static))
-                                                            {
-                                                                String sig = mis.Name;
-                                                                if (mis.IsGenericMethod)
-                                                                    sig += GenericParameter + mis.GetGenericArguments().Length;
-                                                                if (sig != mname)
-                                                                    continue;
-                                                                var pm = String.Join(',', mis.GetParameters().Select(x => GetParamaterSig(x)));
-                                                                if (pm == argTypes)
-                                                                {
-                                                                    ci = mis;
-                                                                    break;
-                                                                }
-                                                            }
-#endif//DEBUG
-                                                            continue;
-                                                        }
-                                                    }
-                                                    else
-                                                    {
-                                                        try
-                                                        {
-                                                            mi = argTypes.Length > 0 ? null : t.GetMethod(mname, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static, null, EmptyTypes, null);
-                                                        }
-                                                        catch
-                                                        {
-                                                        }
-                                                        if (mi == null)
-                                                        {
-                                                            foreach (var mis in t.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static))
-                                                            {
-                                                                if (mis == null)
-                                                                    continue;
-                                                                String sig = mis.Name;
-                                                                if (mis.IsGenericMethod)
-                                                                    sig += GenericParameter + mis.GetGenericArguments().Length;
-                                                                if (sig != mname)
-                                                                    continue;
-                                                                var pm = String.Join(',', mis.GetParameters().Select(x => GetParamaterSig(x))).Replace('+', '.');
-                                                                if (pm == argTypes)
-                                                                {
-                                                                    mi = mis;
-                                                                    break;
-                                                                }
-                                                            }
-                                                            if (mi == null)
-                                                            {
-#if DEBUG
-                                                                foreach (var mis in t.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static))
-                                                                {
-                                                                    String sig = mis.Name;
-                                                                    if (mis.IsGenericMethod)
-                                                                        sig += GenericParameter + mis.GetGenericArguments().Length;
-                                                                    if (sig != mname)
-                                                                        continue;
-                                                                    var pm = String.Join(',', mis.GetParameters().Select(x => GetParamaterSig(x)));
-                                                                    if (pm == argTypes)
-                                                                    {
-                                                                        mi = mis;
-                                                                        break;
-                                                                    }
-                                                                }
-#endif//DEBUG
-                                                                continue;
-                                                            }
-                                                        }
-                                                    }
-                                                    if (!types.TryGetValue(t, out var dt))
-                                                    {
-                                                        dt = new DocInfo(null, null);
-                                                        types.TryAdd(t, dt);
-                                                    }
-                                                    IXmlDocParameterInfo[] ps = null;
-                                                    var psi = mi?.GetParameters() ?? ci?.GetParameters();
-                                                    if (psi != null)
-                                                    {
-                                                        var psil = psi.Length;
-                                                        if (psil > 0)
-                                                        {
-                                                            ps = new IXmlDocParameterInfo[psil];
-                                                            Dictionary<String, int> indices = new Dictionary<string, int>(StringComparer.Ordinal);
-                                                            for (int i = 0; i < psil; ++i)
-                                                            {
-                                                                var n = psi[i].Name;
-                                                                if (!String.IsNullOrEmpty(n))
-                                                                    indices[n] = i;
-                                                            }
-                                                            foreach (var pm in m.Elements(ElementParam))
-                                                            {
-                                                                var pname = pm.Attribute(AttrName)?.Value;
-                                                                if (String.IsNullOrEmpty(pname))
-                                                                    continue;
-                                                                if (!indices.ContainsKey(pname))
-                                                                    continue;
-                                                                ps[indices[pname]] = new DocParameterInfo(GetText(pm));
-                                                            }
-                                                        }
-                                                    }
-                                                    if (mi != null)
-                                                        docAsm.Add(docAsm.Methods, mi, new DocMethodInfo(Read(m, ElementSummary), Read(m, ElementRemarks), Read(m, ElementReturns), ps));
-                                                    else
-                                                    {
-                                                        if (ci != null)
-                                                            docAsm.Add(docAsm.Constructors, ci, new DocMethodInfo(Read(m, ElementSummary), Read(m, ElementRemarks), Read(m, ElementReturns), ps));
-                                                    }
-                                                }
-                                                break;
-                                        }
+                                        docAsm = doc;
+                                    }
+                                    else
+                                    {
+                                        //  Not a file that the fast reader supports (or not well formed): the xml reader decides
+                                        doc = new DocAssembly(name);
+                                        if (ReadDocFile(doc, docFile, asm))
+                                            docAsm = doc;
                                     }
                                 }
                             }

@@ -1,14 +1,18 @@
 ﻿using System;
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq.Expressions;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
+using System.Text.Unicode;
+using System.Threading;
 
 namespace SysWeaver
 {
@@ -82,21 +86,6 @@ namespace SysWeaver
     {
         static Config()
         {
-            var docType = TypeFinder.Get("SysWeaver.Docs.XmlDocExt, SysWeaver.Docs");
-            if (docType != null)
-            {
-                var m = docType.GetMethod("XmlSummary", BindingFlags.Static | BindingFlags.Public, [typeof(FieldInfo)]);
-                var p = Expression.Parameter(typeof(FieldInfo));
-                GetField = Expression.Lambda<Func<FieldInfo, String>>(Expression.Call(m, p), p).Compile();
-                m = docType.GetMethod("XmlSummary", BindingFlags.Static | BindingFlags.Public, [typeof(PropertyInfo)]);
-                p = Expression.Parameter(typeof(PropertyInfo));
-                GetProperty = Expression.Lambda<Func<PropertyInfo, String>>(Expression.Call(m, p), p).Compile();
-            }else
-            {
-                GetField = x => null;
-                GetProperty = x => null;
-            }
-
             if (Environment.IsPrivilegedProcess)
                 RemoveEveryoneFromSystemConfigFolder();
             var keys = new Dictionary<string, Tuple<JsonValueKind, Object>>(StringComparer.Ordinal);
@@ -110,8 +99,52 @@ namespace SysWeaver
         }
 
 
-        static readonly Func<FieldInfo, String> GetField;
-        static readonly Func<PropertyInfo, String> GetProperty;
+        /// <summary>
+        /// The XML doc summaries of members (from SysWeaver.Docs, if it's available), only needed when the comment of a new config file is made:
+        /// set up at the first use, so that a process that reads its config doesn't load SysWeaver.Docs (or compile anything) for it.
+        /// </summary>
+        static class Summaries
+        {
+            static Summaries()
+            {
+                Type docType = null;
+                try
+                {
+                    docType = TypeFinder.Get("SysWeaver.Docs.XmlDocExt, SysWeaver.Docs");
+                }
+                catch
+                {
+                }
+                GetField = Make<FieldInfo>(docType);
+                GetProperty = Make<PropertyInfo>(docType);
+            }
+
+            /// <summary>
+            /// A delegate to the static XmlSummary method for a kind of member, or one that returns null if there is none
+            /// </summary>
+            static Func<T, String> Make<T>(Type docType) where T : class
+            {
+                try
+                {
+                    var m = docType?.GetMethod("XmlSummary", BindingFlags.Static | BindingFlags.Public, [typeof(T)]);
+                    if (m != null)
+                    {
+                        if (Delegate.CreateDelegate(typeof(Func<T, String>), m, false) is Func<T, String> d)
+                            return d;
+                        //  Not a plain static method of the member that returns a string
+                        var p = Expression.Parameter(typeof(T));
+                        return Expression.Lambda<Func<T, String>>(Expression.Call(m, p), p).Compile();
+                    }
+                }
+                catch
+                {
+                }
+                return static x => null;
+            }
+
+            public static readonly Func<FieldInfo, String> GetField;
+            public static readonly Func<PropertyInfo, String> GetProperty;
+        }
 
         /// <summary>
         /// The folder of the system wide config files, "[CommonApplicationData]/SysWeaver"
@@ -238,55 +271,137 @@ namespace SysWeaver
         {
             var keys = new Dictionary<string, Tuple<JsonValueKind, Object>>(StringComparer.Ordinal);
             ReadConfig(keys, filename, comment, ct, true, true);
+            if (keys.Count <= 0)
+                return;
+            MemberSetter setter = null;
             foreach (var x in keys)
             {
+                var m = FindMember(ct, x.Key);
+                if (m.Skip)
+                    continue;
+                setter ??= new MemberSetter(config);
+                setter.Member = m;
+                SetData(x.Value.Item1, x.Value.Item2, m.Type, setter.Set);
+            }
+        }
+
+        /// <summary>
+        /// What a key of a config file sets in a type: a public instance property (looked for first) or field
+        /// </summary>
+        sealed class ConfigMember
+        {
+            public ConfigMember(PropertyInfo property, FieldInfo field, Type type, bool skip)
+            {
+                Property = property;
+                Field = field;
+                Type = type;
+                Skip = skip;
+            }
+
+            public readonly PropertyInfo Property;
+            public readonly FieldInfo Field;
+
+            /// <summary>
+            /// The type of the property or field
+            /// </summary>
+            public readonly Type Type;
+
+            /// <summary>
+            /// True if the key sets nothing: no such member, a property that can't be written, an init only field or a member with <see cref="ConfigIgnoreAttribute"/>
+            /// </summary>
+            public readonly bool Skip;
+
+            public static readonly ConfigMember None = new ConfigMember(null, null, null, true);
+        }
+
+        /// <summary>
+        /// Sets the members of one object (one instance and one delegate for all the keys of a file)
+        /// </summary>
+        sealed class MemberSetter
+        {
+            public MemberSetter(Object config)
+            {
+                Config = config;
+                Set = SetValue;
+            }
+
+            readonly Object Config;
+
+            /// <summary>
+            /// The member that <see cref="Set"/> sets
+            /// </summary>
+            public ConfigMember Member;
+
+            public readonly Func<Object, bool> Set;
+
+            bool SetValue(Object value)
+            {
+                try
                 {
-                    var d = ct.GetProperty(x.Key, BindingFlags.Public | BindingFlags.Instance);
-                    if (d != null)
-                    {
-                        if (!d.CanWrite)
-                            continue;
-                        if (d.GetCustomAttribute<ConfigIgnoreAttribute>()?.Ignore ?? false)
-                            continue;
-                        SetData(x.Value.Item1, x.Value.Item2, d.PropertyType, a =>
-                            {
-                                try
-                                {
-                                    d.SetValue(config, a);
-                                    return true;
-                                }
-                                catch
-                                {
-                                    return false;
-                                }
-                            });
-                        continue;
-                    }
+                    var m = Member;
+                    if (m.Property != null)
+                        m.Property.SetValue(Config, value);
+                    else
+                        m.Field.SetValue(Config, value);
+                    return true;
                 }
+                catch
                 {
-                    var d = ct.GetField(x.Key, BindingFlags.Public | BindingFlags.Instance);
-                    if (d != null)
-                    {
-                        if (d.IsInitOnly)
-                            continue;
-                        if (d.GetCustomAttribute<ConfigIgnoreAttribute>()?.Ignore ?? false)
-                            continue;
-                        SetData(x.Value.Item1, x.Value.Item2, d.FieldType, a =>
-                            {
-                                try
-                                {
-                                    d.SetValue(config, a);
-                                    return true;
-                                }
-                                catch
-                                {
-                                    return false;
-                                }
-                            });
-                        continue;
-                    }
+                    return false;
                 }
             }
+        }
+
+        /// <summary>
+        /// The members found per type and key (the keys without a member too), so that the lookups and the attributes are read once per type and key.
+        /// The entries don't keep the type alive.
+        /// </summary>
+        static readonly ConditionalWeakTable<Type, MemberCache> TypeMembers = new ConditionalWeakTable<Type, MemberCache>();
+
+        sealed class MemberCache
+        {
+            public readonly ConcurrentDictionary<String, ConfigMember> Members = new ConcurrentDictionary<String, ConfigMember>(StringComparer.Ordinal);
+
+            /// <summary>
+            /// The number of remembered keys (counting a concurrent dictionary takes all its locks)
+            /// </summary>
+            public int Count;
+        }
+
+        /// <summary>
+        /// The most keys that are remembered per type (keys come from files: a type has a limited number of members, but files can have any keys)
+        /// </summary>
+        const int MaxRememberedKeys = 1024;
+
+        /// <summary>
+        /// Find what a key sets in a type, the same lookups as before (a property is looked for first, then a field; case sensitive)
+        /// </summary>
+        /// <param name="ct">The type</param>
+        /// <param name="key">The key</param>
+        /// <returns>The member, <see cref="ConfigMember.Skip"/> is true if the key sets nothing</returns>
+        /// <exception cref="AmbiguousMatchException">The type has more than one property with the name (as before, not remembered)</exception>
+        static ConfigMember FindMember(Type ct, String key)
+        {
+            const BindingFlags flags = BindingFlags.Public | BindingFlags.Instance;
+            var cache = TypeMembers.GetValue(ct, static _ => new MemberCache());
+            var members = cache.Members;
+            if (members.TryGetValue(key, out var m))
+                return m;
+            m = ConfigMember.None;
+            var p = ct.GetProperty(key, flags);
+            if (p != null)
+            {
+                m = new ConfigMember(p, null, p.PropertyType, !p.CanWrite || (p.GetCustomAttribute<ConfigIgnoreAttribute>()?.Ignore ?? false));
+            }
+            else
+            {
+                var f = ct.GetField(key, flags);
+                if (f != null)
+                    m = new ConfigMember(null, f, f.FieldType, f.IsInitOnly || (f.GetCustomAttribute<ConfigIgnoreAttribute>()?.Ignore ?? false));
+            }
+            if ((Volatile.Read(ref cache.Count) < MaxRememberedKeys) && members.TryAdd(key, m))
+                Interlocked.Increment(ref cache.Count);
+            return m;
         }
 
         /// <summary>
@@ -339,8 +454,8 @@ namespace SysWeaver
                  
 
                             StringBuilder b = new StringBuilder();
-                            var gf = GetField;
-                            var gp = GetProperty;
+                            var gf = Summaries.GetField;
+                            var gp = Summaries.GetProperty;
 
                             void Add(String name, Type type, String com, bool haveDefault, Object def)
                             {
@@ -449,53 +564,7 @@ namespace SysWeaver
                 //  Fix the permissions of existing files (ex: written by older versions, that made them writable by everyone)
                 if (isSystem && Environment.IsPrivilegedProcess)
                     RestrictToAdmins(name);
-                var data = FileExt.ReadText(name);
-                var options = new JsonDocumentOptions
-                {
-                    AllowTrailingCommas = true,
-                    CommentHandling = JsonCommentHandling.Skip
-                };
-                using (JsonDocument document = JsonDocument.Parse(data, options))
-                {
-                    foreach (JsonProperty property in document.RootElement.EnumerateObject())
-                    {
-                        try
-                        {
-                            var key = property.Name;
-                            if (!caseSensitive)
-                                key = key.FastToLower();
-                            var val = property.Value;
-                            var prop = ParseValue(val);
-                            if (prop == null)
-                            {
-                                if (val.ValueKind == JsonValueKind.Array)
-                                {
-                                    var len = val.GetArrayLength();
-                                    var ar = new Tuple<JsonValueKind, Object>[len];
-                                    for (int i = 0; i < len; ++i)
-                                    {
-                                        var t = ParseValue(val[i]);
-                                        if (t == null)
-                                        {
-                                            ar = null;
-                                            break;
-                                        }
-                                        ar[i] = t;
-                                    }
-                                    if (ar != null)
-                                        prop = Tuple.Create(JsonValueKind.Array, (Object)ar);
-                                }
-                            }
-                            if (prop != null)
-                                keys[key] = prop;
-                        }
-                        catch (Exception ex2)
-                        {
-                            Console.WriteLine("Config - Warning: Failed parsing key " + property.Name.ToQuoted() + " in " + name.ToFilename() + ", excpetion:");
-                            Console.WriteLine(ex2);
-                        }
-                    }
-                }
+                ReadFile(keys, name, caseSensitive);
             }
             catch (Exception ex)
             {
@@ -507,35 +576,181 @@ namespace SysWeaver
             }
         }
 
-        static Tuple<JsonValueKind, Object> ParseValue(JsonElement val)
+        /// <summary>
+        /// Files up to this size are read to a buffer on the stack
+        /// </summary>
+        const int StackFileBytes = 4096;
+
+        /// <summary>
+        /// Read the keys of a config file: the UTF-8 bytes of the file are parsed as they are (no text of the file, no document)
+        /// </summary>
+        /// <param name="keys">The keys are added to (or replaced in) this</param>
+        /// <param name="name">The full name of the file</param>
+        /// <param name="caseSensitive">False to lower case the keys</param>
+        [SkipLocalsInit]
+        static void ReadFile(Dictionary<string, Tuple<JsonValueKind, Object>> keys, String name, bool caseSensitive)
         {
-            var k = val.ValueKind;
-            switch (k)
+            Span<Byte> stack = stackalloc Byte[StackFileBytes];
+            Byte[] rented;
+            int length;
+            using (var h = FileExt.OpenShared(name))
+                length = FileExt.ReadAll(h, stack, out rented);
+            try
             {
-                case JsonValueKind.String:
-                    return Tuple.Create(k, (Object)val.GetString());
-                case JsonValueKind.False:
-                    return Tuple.Create(k, (Object)false);
-                case JsonValueKind.True:
-                    return Tuple.Create(k, (Object)true);
-                case JsonValueKind.Null:
-                    return Tuple.Create(k, (Object)null);
-                case JsonValueKind.Number:
-                    var text = val.GetRawText().Trim();
-                    if (text.AsSpan().IndexOfAny('.', 'e', 'E') >= 0)
-                        return Tuple.Create(k, (Object)val.GetDecimal());
-                    if (text.StartsWith("-", StringComparison.Ordinal))
+                ReadOnlySpan<Byte> data = rented != null ? rented.AsSpan(0, length) : stack.Slice(0, length);
+                var preamble = Encoding.UTF8.Preamble;
+                if (data.StartsWith(preamble))
+                    data = data.Slice(preamble.Length);
+                //  Bytes that aren't valid UTF-8 are replaced as when a text is decoded (the file was read as text before)
+                if (!Utf8.IsValid(data))
+                    data = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(data));
+                ParseKeys(keys, data, name, caseSensitive);
+            }
+            finally
+            {
+                if (rented != null)
+                    ArrayPool<Byte>.Shared.Return(rented);
+            }
+        }
+
+        /// <summary>
+        /// Parse the top level properties of the root object of some JSON text (comments and trailing commas are allowed)
+        /// </summary>
+        /// <param name="keys">The keys are added to (or replaced in) this</param>
+        /// <param name="data">The UTF-8 JSON text</param>
+        /// <param name="name">The name of the file, for messages</param>
+        /// <param name="caseSensitive">False to lower case the keys</param>
+        /// <exception cref="JsonException">The text is not valid JSON (no key is used)</exception>
+        /// <exception cref="InvalidOperationException">The root is not an object (no key is used)</exception>
+        static void ParseKeys(Dictionary<string, Tuple<JsonValueKind, Object>> keys, ReadOnlySpan<Byte> data, String name, bool caseSensitive)
+        {
+            var options = new JsonReaderOptions
+            {
+                AllowTrailingCommas = true,
+                CommentHandling = JsonCommentHandling.Skip
+            };
+            //  All of the text must be valid before any key is used (it was parsed to a document before): one pass that makes nothing, it also counts the keys
+            var check = new Utf8JsonReader(data, options);
+            check.Read();
+            var root = check.TokenType;
+            int count = 0;
+            while (check.Read())
+            {
+                if ((check.TokenType == JsonTokenType.PropertyName) && (check.CurrentDepth == 1))
+                    ++count;
+            }
+            if (root != JsonTokenType.StartObject)
+                throw new InvalidOperationException("The root of a config file must be an object, it is: " + root);
+            keys.EnsureCapacity(keys.Count + count);
+            var reader = new Utf8JsonReader(data, options);
+            reader.Read();
+            while (reader.Read() && (reader.TokenType == JsonTokenType.PropertyName))
+            {
+                var keyName = reader.GetString();
+                reader.Read();
+                try
+                {
+                    var prop = ParseValue(ref reader);
+                    if (prop != null)
+                        keys[caseSensitive ? keyName : keyName.FastToLower()] = prop;
+                }
+                catch (Exception ex2)
+                {
+                    Console.WriteLine("Config - Warning: Failed parsing key " + keyName.ToQuoted() + " in " + name.ToFilename() + ", excpetion:");
+                    Console.WriteLine(ex2);
+                    //  A value in an array failed: go on after the array
+                    while (reader.CurrentDepth > 1)
+                        reader.Read();
+                }
+            }
+        }
+
+        static readonly Tuple<JsonValueKind, Object> TrueValue = Tuple.Create(JsonValueKind.True, (Object)true);
+        static readonly Tuple<JsonValueKind, Object> FalseValue = Tuple.Create(JsonValueKind.False, (Object)false);
+        static readonly Tuple<JsonValueKind, Object> NullValue = Tuple.Create(JsonValueKind.Null, (Object)null);
+
+        /// <summary>
+        /// Parse the value that the reader is at
+        /// </summary>
+        /// <param name="reader">The reader, at the first token of the value. It's at the last token of the value when the method returns (if it throws: at the value, or in the array, that failed)</param>
+        /// <returns>The value, null if it's not supported (an object, or an array with an object or an array in it)</returns>
+        static Tuple<JsonValueKind, Object> ParseValue(ref Utf8JsonReader reader)
+        {
+            switch (reader.TokenType)
+            {
+                case JsonTokenType.StartArray:
                     {
-                        if (val.TryGetInt64(out var sv))
-                            return Tuple.Create(k, (Object)sv);
+                        //  The number of values up to the end, or up to the first value that isn't supported (a copy of the reader looks ahead)
+                        var ahead = reader;
+                        int len = 0;
+                        bool supported = true;
+                        while (ahead.Read())
+                        {
+                            var t = ahead.TokenType;
+                            if (t == JsonTokenType.EndArray)
+                                break;
+                            if ((t == JsonTokenType.StartArray) || (t == JsonTokenType.StartObject))
+                            {
+                                supported = false;
+                                break;
+                            }
+                            ++len;
+                        }
+                        var ar = supported ? new Tuple<JsonValueKind, Object>[len] : null;
+                        for (int i = 0; i < len; ++i)
+                        {
+                            reader.Read();
+                            //  (the values before one that isn't supported are parsed too, a value that fails is reported as before)
+                            var e = ParseScalar(ref reader);
+                            if (ar != null)
+                                ar[i] = e;
+                        }
+                        //  To the end of the array
+                        do
+                        {
+                            reader.Read();
+                        }
+                        while (reader.CurrentDepth > 1);
+                        return supported ? Tuple.Create(JsonValueKind.Array, (Object)ar) : null;
+                    }
+                case JsonTokenType.StartObject:
+                    reader.Skip();
+                    return null;
+            }
+            return ParseScalar(ref reader);
+        }
+
+        /// <summary>
+        /// Parse the text, number, flag or null that the reader is at
+        /// </summary>
+        static Tuple<JsonValueKind, Object> ParseScalar(ref Utf8JsonReader reader)
+        {
+            switch (reader.TokenType)
+            {
+                case JsonTokenType.String:
+                    return Tuple.Create(JsonValueKind.String, (Object)reader.GetString());
+                case JsonTokenType.False:
+                    return FalseValue;
+                case JsonTokenType.True:
+                    return TrueValue;
+                case JsonTokenType.Null:
+                    return NullValue;
+                case JsonTokenType.Number:
+                    var text = reader.ValueSpan;
+                    if (text.IndexOfAny((Byte)'.', (Byte)'e', (Byte)'E') >= 0)
+                        return Tuple.Create(JsonValueKind.Number, (Object)reader.GetDecimal());
+                    if (text[0] == (Byte)'-')
+                    {
+                        if (reader.TryGetInt64(out var sv))
+                            return Tuple.Create(JsonValueKind.Number, (Object)sv);
                     }
                     else
                     {
-                        if (val.TryGetUInt64(out var uv))
-                            return Tuple.Create(k, (Object)uv);
+                        if (reader.TryGetUInt64(out var uv))
+                            return Tuple.Create(JsonValueKind.Number, (Object)uv);
                     }
                     //  Outside the 64-bit integer range, still valid for decimal / floating point members
-                    return Tuple.Create(k, (Object)val.GetDecimal());
+                    return Tuple.Create(JsonValueKind.Number, (Object)reader.GetDecimal());
             }
             return null;
         }
@@ -856,16 +1071,46 @@ namespace SysWeaver
             var vars = (Tuple<JsonValueKind, Object>[])data;
             var l = vars.Length;
             var dest = new T[l];
-            for (int i = 0; i < l; ++ i)
+            if (l > 0)
             {
-                var e = vars[i];
-                SetData(e.Item1, e.Item2, et, val => {
-                    dest[i] = (T)val;
-                    return true;
-                });
+                //  One setter for all the elements
+                var set = new ElementSetter<T>(dest);
+                for (int i = 0; i < l; ++i)
+                {
+                    var e = vars[i];
+                    set.Index = i;
+                    SetData(e.Item1, e.Item2, et, set.Set);
+                }
             }
             value = dest;
             return true;
+        }
+
+        /// <summary>
+        /// Sets the elements of an array (one instance and one delegate for all elements)
+        /// </summary>
+        sealed class ElementSetter<T>
+        {
+            public ElementSetter(T[] dest)
+            {
+                Dest = dest;
+                Set = SetValue;
+            }
+
+            readonly T[] Dest;
+
+            /// <summary>
+            /// The element that <see cref="Set"/> sets
+            /// </summary>
+            public int Index;
+
+            public readonly Func<Object, bool> Set;
+
+            bool SetValue(Object value)
+            {
+                Dest[Index] = (T)value;
+                return true;
+            }
         }
 
 

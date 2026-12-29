@@ -1,5 +1,6 @@
 ﻿using ExCSS;
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -31,7 +32,36 @@ namespace SysWeaver.Media
         /// <param name="coordFormat">The .NET number format, null for the general format</param>
         /// <returns>The formatted number</returns>
         public static String SvgValue(double value, String coordFormat = "0.###")
-            => value.ToString(coordFormat, Ci);
+        {
+            //  The usual formats ("0.#", "0.##", ..) are formatted without parsing the format (the same text)
+            var d = GetDecimalCount(coordFormat);
+            if (d >= 0)
+                return DecimalFormat.ToString(value, d);
+            return value.ToString(coordFormat, Ci);
+        }
+
+        /// <summary>
+        /// The number of decimals of a "0.###" format ("0." followed by only '#')
+        /// </summary>
+        /// <param name="coordFormat">A .NET number format</param>
+        /// <returns>The maximum number of decimals, -1 if it's some other format</returns>
+        internal static int GetDecimalCount(String coordFormat)
+        {
+            if (coordFormat == null)
+                return -1;
+            var l = coordFormat.Length;
+            //  "0" is the same as "0." (no decimals)
+            if ((l == 1) && (coordFormat[0] == '0'))
+                return 0;
+            if ((l < 2) || (l > (DecimalFormat.MaxFastDecimals + 2)) || (coordFormat[0] != '0') || (coordFormat[1] != '.'))
+                return -1;
+            for (int i = 2; i < l; ++i)
+            {
+                if (coordFormat[i] != '#')
+                    return -1;
+            }
+            return l - 2;
+        }
 
 
         /// <summary>
@@ -510,10 +540,82 @@ namespace SysWeaver.Media
         /// <returns>The svg document</returns>
         public String ToSvgString()
         {
-            using (var ms = new MemoryStream())
+            //  (the document is saved as UTF-8 bytes, as before, into a rented buffer: a MemoryStream grew through 10 or more new arrays for every text)
+            using (var ms = new RentedStream())
             {
                 Doc.Save(ms);
-                return Encoding.UTF8.GetStringWithoutBom(new ReadOnlySpan<Byte>(ms.GetBuffer(), 0, (int)ms.Length));
+                return Encoding.UTF8.GetStringWithoutBom(ms.Written);
+            }
+        }
+
+        /// <summary>
+        /// A write only stream that keeps the bytes in a rented buffer (returned when the stream is disposed).
+        /// Like a new <see cref="MemoryStream"/> to a writer: at the start, so a writer writes its byte order mark.
+        /// </summary>
+        sealed class RentedStream : Stream
+        {
+            /// <summary>
+            /// The size of the first buffer: most svg documents fit (no copy to a larger one)
+            /// </summary>
+            const int FirstSize = 128 * 1024;
+
+            Byte[] Buffer = ArrayPool<Byte>.Shared.Rent(FirstSize);
+            int Count;
+
+            /// <summary>
+            /// The bytes written so far (valid until the next write or the dispose)
+            /// </summary>
+            public ReadOnlySpan<Byte> Written => new ReadOnlySpan<Byte>(Buffer, 0, Count);
+
+            public override bool CanRead => false;
+            public override bool CanSeek => false;
+            public override bool CanWrite => true;
+            public override long Length => Count;
+
+            public override long Position
+            {
+                get => Count;
+                set => throw new NotSupportedException();
+            }
+
+            public override void Flush()
+            {
+            }
+
+            public override int Read(Byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+
+            public override void Write(Byte[] buffer, int offset, int count) => Write(new ReadOnlySpan<Byte>(buffer, offset, count));
+
+            public override void Write(ReadOnlySpan<Byte> data)
+            {
+                var b = Buffer;
+                ObjectDisposedException.ThrowIf(b == null, this);
+                var count = Count;
+                var need = (long)count + data.Length;
+                if (need > b.Length)
+                {
+                    if (need > Array.MaxLength)
+                        throw new IOException("The stream is too long");
+                    var n = ArrayPool<Byte>.Shared.Rent((int)Math.Min(Math.Max(need, b.Length * 2L), Array.MaxLength));
+                    new ReadOnlySpan<Byte>(b, 0, count).CopyTo(n);
+                    ArrayPool<Byte>.Shared.Return(b);
+                    Buffer = b = n;
+                }
+                data.CopyTo(new Span<Byte>(b, count, data.Length));
+                Count = count + data.Length;
+            }
+
+            public override void WriteByte(Byte value) => Write(new ReadOnlySpan<Byte>(in value));
+
+            protected override void Dispose(bool disposing)
+            {
+                var b = Buffer;
+                Buffer = null;
+                if (b != null)
+                    ArrayPool<Byte>.Shared.Return(b);
+                base.Dispose(disposing);
             }
         }
 

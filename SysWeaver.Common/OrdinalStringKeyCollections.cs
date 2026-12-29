@@ -719,6 +719,14 @@ namespace SysWeaver
         }
 
         /// <summary>
+        /// True if a frozen dictionary (or set) of these keys (unique, 2 to <see cref="SmallMaxCount"/>) enumerates the keys in this order:
+        /// the keys have a fingerprint, so the small implementation is used (it keeps the order of the keys).
+        /// Used to know the enumeration order without creating the dictionary.
+        /// </summary>
+        public static bool KeepsOrder(ReadOnlySpan<string> keys)
+            => (keys.Length <= SmallMaxCount) && TryAnalyze(keys, out _, out _, out _, out _);
+
+        /// <summary>
         /// Create a frozen dictionary, null if no good fingerprint was found (the caller should use another implementation).
         /// The keys and values are copied to the stack (a few keys) or to pooled arrays while the keys are analyzed.
         /// </summary>

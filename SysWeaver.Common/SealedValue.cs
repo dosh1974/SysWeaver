@@ -59,8 +59,55 @@ namespace SysWeaver
         {
             if (!IsSealed(value))
                 return value;
-            var data = Convert.FromBase64String(value.AsSpan(Prefix.Length).Trim().ToString());
-            return Encoding.UTF8.GetString(PlatformTools.Decrypt(data).Span);
+            return UnsealChars(value.AsSpan(Prefix.Length), default, default);
+        }
+
+        /// <summary>
+        /// The most Base64 chars of a sealed value that is unsealed on the stack (a password or a key is much shorter)
+        /// </summary>
+        const int MaxStackChars = 512;
+
+        /// <summary>
+        /// The most bytes that <see cref="MaxStackChars"/> Base64 chars decode to
+        /// </summary>
+        const int MaxStackBytes = (MaxStackChars / 4) * 3 + 3;
+
+        /// <summary>
+        /// Unseal the Base64 chars of a sealed value to a text, with text before and after it.
+        /// Only the text that is returned is created: the value is decoded, decrypted and made chars in buffers on the stack (that are cleared afterwards).
+        /// </summary>
+        /// <param name="data">The Base64 chars (after the prefix), white space is ignored</param>
+        /// <param name="before">Text to put before the value</param>
+        /// <param name="after">Text to put after the value</param>
+        /// <returns>The text before, the unsealed value and the text after</returns>
+        /// <exception cref="FormatException">The chars are not valid Base64</exception>
+        /// <exception cref="Exception">The value can't be unsealed (corrupt or sealed on another machine)</exception>
+        static String UnsealChars(ReadOnlySpan<Char> data, ReadOnlySpan<Char> before, ReadOnlySpan<Char> after)
+        {
+            if (data.Length <= MaxStackChars)
+            {
+                Span<Byte> enc = stackalloc Byte[MaxStackBytes];
+                if (Convert.TryFromBase64Chars(data, enc, out var encLen))
+                {
+                    Span<Byte> plain = stackalloc Byte[MaxStackBytes];
+                    Span<Char> chars = stackalloc Char[MaxStackBytes];
+                    try
+                    {
+                        var plainLen = MachineCrypto.Decrypt(enc.Slice(0, encLen), plain);
+                        var charCount = Encoding.UTF8.GetChars(plain.Slice(0, plainLen), chars);
+                        return String.Concat(before, chars.Slice(0, charCount), after);
+                    }
+                    finally
+                    {
+                        plain.Clear();
+                        chars.Clear();
+                    }
+                }
+            }
+            //  A long value, or chars that aren't Base64 (the conversion throws)
+            var bytes = Convert.FromBase64String(data.Trim().ToString());
+            var value = Encoding.UTF8.GetString(PlatformTools.Decrypt(bytes).Span);
+            return (before.IsEmpty && after.IsEmpty) ? value : String.Concat(before, value, after);
         }
 
         /// <summary>
@@ -156,17 +203,24 @@ namespace SysWeaver
         /// <exception cref="Exception">A sealed value can't be unsealed (corrupt or sealed on another machine)</exception>
         public static String UnsealText(String text)
         {
-            if (!ContainsSealed(text))
+            var i = FindSealed(text, 0, out var len);
+            if (i < 0)
                 return text;
+            var prefixLen = Prefix.Length;
+            int pos = i + len;
+            //  One sealed value (the whole text, or a part of a line): the text is made at once
+            if (text.IndexOf(Prefix, pos, StringComparison.Ordinal) < 0)
+                return UnsealChars(text.AsSpan(i + prefixLen, len - prefixLen), text.AsSpan(0, i), text.AsSpan(pos));
             var sb = new StringBuilder(text.Length);
-            int pos = 0;
+            sb.Append(text, 0, i);
+            sb.Append(UnsealChars(text.AsSpan(i + prefixLen, len - prefixLen), default, default));
             for (; ; )
             {
-                var i = FindSealed(text, pos, out var len);
+                i = FindSealed(text, pos, out len);
                 if (i < 0)
                     break;
                 sb.Append(text, pos, i - pos);
-                sb.Append(Unseal(text.Substring(i, len)));
+                sb.Append(UnsealChars(text.AsSpan(i + prefixLen, len - prefixLen), default, default));
                 pos = i + len;
             }
             sb.Append(text, pos, text.Length - pos);

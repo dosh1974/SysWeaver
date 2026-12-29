@@ -34,23 +34,21 @@ namespace SysWeaver
         /// Read the file now
         /// </summary>
         /// <returns>The data, or a data object with the exception (<see cref="ManagedFileData.Ex"/>) if the read failed (never null, never throws)</returns>
-        public async Task<ManagedFileData> TryGetNow()
+        public Task<ManagedFileData> TryGetNow()
         {
-            ManagedFileData data = null;
-            Exception ex = null;
+            ManagedFileData data;
             var f = Fn;
             try
             {
-                var fi = new FileInfo(f).LastWriteTimeUtc;
-                var b = await FileExt.ReadBytesAsync(f).ConfigureAwait(false);
-                data = new ManagedFileData(f, b, fi, ComputeHash(b), Manager, null);
+                //  One open of the file gives the time and the content (the file never was read asynchronously: the task is complete when it's returned, as before)
+                var b = FileExt.ReadBytes(f, out var time);
+                data = new ManagedFileData(f, b, time, ComputeHash(b), Manager, null);
             }
             catch (Exception e)
             {
-                ex = e;
-                data = new ManagedFileData(f, Memory<Byte>.Empty, DateTime.MinValue, null, Manager, ex);
+                data = new ManagedFileData(f, Memory<Byte>.Empty, DateTime.MinValue, null, Manager, e);
             }
-            return data;
+            return Task.FromResult(data);
         }
 
         readonly String Fn;

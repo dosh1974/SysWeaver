@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Security.Cryptography;
+using System.Threading;
 
 namespace SysWeaver
 {
@@ -53,8 +54,17 @@ namespace SysWeaver
             dest[0] = Version;
             var nonce = dest.Slice(1, NonceSize);
             RandomNumberGenerator.Fill(nonce);
-            using var aes = new AesGcm(key, TagSize);
-            aes.Encrypt(nonce, data, dest.Slice(HeaderSize), dest.Slice(1 + NonceSize, TagSize), Aad);
+            var c = RentCipher(key);
+            bool ok = false;
+            try
+            {
+                c.Aes.Encrypt(nonce, data, dest.Slice(HeaderSize), dest.Slice(1 + NonceSize, TagSize), Aad);
+                ok = true;
+            }
+            finally
+            {
+                ReturnCipher(c, ok);
+            }
         }
 
         public static ReadOnlyMemory<Byte> Decrypt(ReadOnlySpan<Byte> data)
@@ -65,9 +75,86 @@ namespace SysWeaver
                 throw new CryptographicException("Unsupported encrypted data version " + data[0]);
             var key = GetKey();
             var res = new Byte[data.Length - HeaderSize];
-            using var aes = new AesGcm(key, TagSize);
-            aes.Decrypt(data.Slice(1, NonceSize), data.Slice(HeaderSize), data.Slice(1 + NonceSize, TagSize), res, Aad);
+            Decrypt(key, data, res);
             return res;
+        }
+
+        /// <summary>
+        /// Decrypt data to an existing buffer (ex: a buffer on the stack, so that the plain data is never on the heap)
+        /// </summary>
+        /// <param name="data">The encrypted data</param>
+        /// <param name="dest">The buffer for the plain data, at least <see cref="Overhead"/> bytes smaller than the data is enough (it may not overlap the data)</param>
+        /// <returns>The number of bytes of plain data</returns>
+        /// <exception cref="CryptographicException">The data isn't encrypted by this machine key (or is corrupt)</exception>
+        internal static int Decrypt(ReadOnlySpan<Byte> data, Span<Byte> dest)
+        {
+            if (data.Length < HeaderSize)
+                throw new CryptographicException("Encrypted data is too short");
+            if (data[0] != Version)
+                throw new CryptographicException("Unsupported encrypted data version " + data[0]);
+            var key = GetKey();
+            var len = data.Length - HeaderSize;
+            Decrypt(key, data, dest.Slice(0, len));
+            return len;
+        }
+
+        static void Decrypt(Byte[] key, ReadOnlySpan<Byte> data, Span<Byte> dest)
+        {
+            var c = RentCipher(key);
+            bool ok = false;
+            try
+            {
+                c.Aes.Decrypt(data.Slice(1, NonceSize), data.Slice(HeaderSize), data.Slice(1 + NonceSize, TagSize), dest, Aad);
+                ok = true;
+            }
+            finally
+            {
+                ReturnCipher(c, ok);
+            }
+        }
+
+        /// <summary>
+        /// A cipher for a key: creating one imports the key into the crypto provider (and releasing it frees that), which cost more than a small encryption or decryption itself
+        /// </summary>
+        sealed class Cipher
+        {
+            public Cipher(Byte[] key)
+            {
+                Key = key;
+                Aes = new AesGcm(key, TagSize);
+            }
+            public readonly Byte[] Key;
+            public readonly AesGcm Aes;
+        }
+
+        /// <summary>
+        /// The cipher that isn't in use (one is kept: it's taken out while it's used, since a cipher object may only be used by one thread at a time)
+        /// </summary>
+        static Cipher IdleCipher;
+
+        /// <summary>
+        /// Take the kept cipher, or make one (it's in use by another thread, or it's for a key that has been replaced)
+        /// </summary>
+        static Cipher RentCipher(Byte[] key)
+        {
+            var c = Interlocked.Exchange(ref IdleCipher, null);
+            if (c != null)
+            {
+                if (ReferenceEquals(c.Key, key))
+                    return c;
+                c.Aes.Dispose();
+            }
+            return new Cipher(key);
+        }
+
+        /// <summary>
+        /// Keep a cipher for the next use (released if another one is kept already, or if the operation failed)
+        /// </summary>
+        static void ReturnCipher(Cipher c, bool ok)
+        {
+            if (ok && (Interlocked.CompareExchange(ref IdleCipher, c, null) == null))
+                return;
+            c.Aes.Dispose();
         }
 
         public static MachineSealMethod Method

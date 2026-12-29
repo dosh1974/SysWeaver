@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -78,9 +79,14 @@ namespace SysWeaver
     /// </summary>
     /// <remarks>
     /// Only one notification is pending / running at a time, changes made while waiting or while <see cref="Notify"/> is executing causes another wait and notification afterwards.
-    /// The folder of the file must exist when the instance is created, else the file is never monitored (a <see cref="DirectoryNotFoundException"/> is recorded in <see cref="LastExceptiion"/>).
+    /// If the folder of the file doesn't exist when the instance is created, a <see cref="DirectoryNotFoundException"/> is recorded in <see cref="LastExceptiion"/>,
+    /// the file is monitored from when the folder is created (found by the safety check).
     /// Exceptions are never thrown from the background notification, they are recorded in <see cref="LastExceptiion"/> and <see cref="ExceptionCount"/>.
     /// Derived classes must call <see cref="Start"/> at the end of their constructor.
+    /// A started instance is kept alive until it's disposed (also when nothing else references it).
+    /// All instances for files in the same folder share one <see cref="FileSystemWatcher"/>.
+    /// Every <see cref="SafetyCheckMs"/> the time and size of the file is compared to what was last seen, so a change is found even when no event is received
+    /// (ex: the folder was created later, deleted and created again or replaced by another folder, the file is a link, a file system without change events, lost events).
     /// </remarks>
     public abstract class OnFileChangeBase : IDisposable
     {
@@ -98,43 +104,423 @@ namespace SysWeaver
         /// <exception cref="ArgumentException"><paramref name="filename"/> is null, empty or not a valid path (from <see cref="Path.GetFullPath(string)"/>)</exception>
         protected OnFileChangeBase(string filename, int delayMs = 5000)
         {
-            var thread = Thread.CurrentThread;
             Name = filename;
             DelayMs = delayMs;
             //  Use the full path, so that a file name without a folder is watched in the current folder
             var fullName = Path.GetFullPath(filename);
-            FullName = fullName;
-            var f = Path.GetFileName(fullName);
-            Filter = f;
+            Filter = Path.GetFileName(fullName);
             var folder = Path.GetDirectoryName(fullName);
-            if (!Directory.Exists(folder))
+            Folder = folder;
+            Info = new FileInfo(fullName);
+            //  What the file looks like now: the safety check compares to it
+            try
             {
-                Ex = Tuple.Create<Exception, DateTime>(new DirectoryNotFoundException("The folder " + folder.ToQuoted() + " doesn't exist, the file " + fullName.ToQuoted() + " will not be monitored!"), DateTime.UtcNow);
-                Interlocked.Increment(ref ExCount);
+                ReadState(out SeenExists, out SeenTicks, out SeenLength);
             }
-            else
+            catch
             {
-                var w = new FileSystemWatcher(folder);
+            }
+            //  (a file that exists is in a folder that exists)
+            if ((!SeenExists) && !Directory.Exists(folder))
+                Record(new DirectoryNotFoundException("The folder " + folder.ToQuoted() + " doesn't exist, the file " + fullName.ToQuoted() + " will not be monitored until the folder is created!"));
+        }
+
+        /// <summary>
+        /// The interval in ms of the safety check: the time and size of every monitored file is compared to what was last seen (one file system call per file),
+        /// and a watcher is created for a folder that had none or whose watcher stopped. This finds changes that gave no event.
+        /// Default 5000, zero or less disables the check (then only events are used, as before 2026-12-29).
+        /// </summary>
+        public static int SafetyCheckMs
+        {
+            get => Volatile.Read(ref InternalSafetyCheckMs);
+            set
+            {
+                Volatile.Write(ref InternalSafetyCheckMs, value);
+                lock (Watches)
+                    SetTimer();
+            }
+        }
+
+        static int InternalSafetyCheckMs = 5000;
+
+        /// <summary>
+        /// The names in a folder are compared as the file system does (as the filter of a <see cref="FileSystemWatcher"/>)
+        /// </summary>
+        static readonly StringComparer NameComparer = (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()) ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
+        /// <summary>
+        /// The watched folders (by full path), every started and not disposed instance is in one of them: that keeps the instances alive.
+        /// Used as the lock for itself, <see cref="WatchList"/> and <see cref="CheckTimer"/>. Lock order: this, then a <see cref="FolderWatch"/>.
+        /// </summary>
+        static readonly Dictionary<String, FolderWatch> Watches = new Dictionary<String, FolderWatch>(NameComparer);
+
+        /// <summary>
+        /// The values of <see cref="Watches"/> (null: must be built again)
+        /// </summary>
+        static FolderWatch[] WatchList;
+
+        static Timer CheckTimer;
+        static int Checking;
+
+        /// <summary>
+        /// Start, change or stop the timer of the safety check (the lock of <see cref="Watches"/> must be held)
+        /// </summary>
+        static void SetTimer()
+        {
+            var ms = Volatile.Read(ref InternalSafetyCheckMs);
+            var t = CheckTimer;
+            if ((ms <= 0) || (Watches.Count <= 0))
+            {
+                if (t != null)
+                {
+                    CheckTimer = null;
+                    t.Dispose();
+                }
+                return;
+            }
+            if (t == null)
+                CheckTimer = new Timer(static _ => CheckAll(), null, ms, ms);
+            else
+                t.Change(ms, ms);
+        }
+
+        /// <summary>
+        /// The safety check of all folders (one at a time)
+        /// </summary>
+        static void CheckAll()
+        {
+            if (Interlocked.CompareExchange(ref Checking, 1, 0) != 0)
+                return;
+            try
+            {
+                FolderWatch[] all;
+                lock (Watches)
+                {
+                    all = WatchList;
+                    if (all == null)
+                    {
+                        all = new FolderWatch[Watches.Count];
+                        Watches.Values.CopyTo(all, 0);
+                        WatchList = all;
+                    }
+                }
+                foreach (var x in all)
+                {
+                    try
+                    {
+                        x.Check();
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+            finally
+            {
+                Volatile.Write(ref Checking, 0);
+            }
+        }
+
+        /// <summary>
+        /// One watcher for all monitored files of a folder
+        /// </summary>
+        sealed class FolderWatch
+        {
+            public FolderWatch(String folder)
+            {
+                Folder = folder;
+            }
+
+            readonly String Folder;
+
+            /// <summary>
+            /// The instances by file name: one instance (the common case) or an array of them (never changed, replaced under the lock). Read by the events without a lock.
+            /// It's only written to under the lock, so one lock inside it is enough.
+            /// </summary>
+            readonly System.Collections.Concurrent.ConcurrentDictionary<String, Object> ByName = new System.Collections.Concurrent.ConcurrentDictionary<String, Object>(1, 1, NameComparer);
+
+            /// <summary>
+            /// The number of names in <see cref="ByName"/>
+            /// </summary>
+            int NameCount;
+
+            /// <summary>
+            /// All instances (used under the lock)
+            /// </summary>
+            readonly List<OnFileChangeBase> Items = new List<OnFileChangeBase>(1);
+
+            /// <summary>
+            /// A copy of <see cref="Items"/> for use outside the lock, null if it must be made again (it's only needed by the safety check and when the watcher fails)
+            /// </summary>
+            OnFileChangeBase[] ItemsCopy;
+
+            /// <summary>
+            /// All instances as an array that is never changed (the lock must be held)
+            /// </summary>
+            OnFileChangeBase[] GetAll()
+            {
+                var all = ItemsCopy;
+                if (all == null)
+                {
+                    all = Items.ToArray();
+                    ItemsCopy = all;
+                }
+                return all;
+            }
+
+            /// <summary>
+            /// The watcher, null if the folder doesn't exist (or the watcher couldn't be created)
+            /// </summary>
+            volatile FileSystemWatcher W;
+
+            /// <summary>
+            /// The filter of the watcher: the file name while only one name is monitored (the watcher drops the events of other files without allocating), else all files
+            /// </summary>
+            String Filter;
+
+            /// <summary>
+            /// The watcher reported an error that isn't a buffer overflow (ex: the folder was deleted): it must be created again
+            /// </summary>
+            volatile bool Broken;
+
+            bool CreateFailed;
+
+            /// <summary>
+            /// True if no instance is left (the lock must be held)
+            /// </summary>
+            public bool IsEmpty => Items.Count <= 0;
+
+            /// <summary>
+            /// Add an instance and make sure the folder is watched (the lock must be held)
+            /// </summary>
+            public void Add(OnFileChangeBase x)
+            {
+                var name = x.Filter;
+                if (!ByName.TryGetValue(name, out var o))
+                {
+                    ByName[name] = x;
+                    ++NameCount;
+                }
+                else
+                {
+                    if (o is OnFileChangeBase[] list)
+                        ByName[name] = (OnFileChangeBase[])[.. list, x];
+                    else
+                        ByName[name] = (OnFileChangeBase[])[(OnFileChangeBase)o, x];
+                }
+                Items.Add(x);
+                ItemsCopy = null;
+                var filter = (Filter == AllFiles) || (NameCount != 1) ? AllFiles : name;
+                if ((W != null) && NameComparer.Equals(filter, Filter))
+                    return;
+                Filter = filter;
+                Watch();
+            }
+
+            /// <summary>
+            /// Remove an instance (the lock must be held), the watcher is closed when the last one is removed
+            /// </summary>
+            public void Remove(OnFileChangeBase x)
+            {
+                var name = x.Filter;
+                if (ByName.TryGetValue(name, out var o))
+                {
+                    if (o is OnFileChangeBase[] list)
+                    {
+                        var i = Array.IndexOf(list, x);
+                        if (i >= 0)
+                        {
+                            if (list.Length == 2)
+                                ByName[name] = list[1 - i];
+                            else
+                            {
+                                var n = new OnFileChangeBase[list.Length - 1];
+                                Array.Copy(list, 0, n, 0, i);
+                                Array.Copy(list, i + 1, n, i, n.Length - i);
+                                ByName[name] = n;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        if (ReferenceEquals(o, x) && ByName.TryRemove(name, out _))
+                            --NameCount;
+                    }
+                }
+                var items = Items;
+                var at = items.LastIndexOf(x);
+                if (at >= 0)
+                {
+                    //  The order doesn't matter: the last one takes its place
+                    var last = items.Count - 1;
+                    items[at] = items[last];
+                    items.RemoveAt(last);
+                    ItemsCopy = null;
+                }
+                if (items.Count > 0)
+                    return;
+                var w = W;
+                W = null;
+                w?.Dispose();
+            }
+
+            const String AllFiles = "*";
+
+            /// <summary>
+            /// Create a new watcher (the lock must be held), the old one is closed after the new one is running
+            /// </summary>
+            void Watch()
+            {
+                FileSystemWatcher w = null;
+                try
+                {
+                    if (Directory.Exists(Folder))
+                    {
+                        w = new FileSystemWatcher(Folder);
+                        w.NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName;
+                        w.InternalBufferSize = 1 << 15;
+                        w.Filter = Filter;
+                        w.Changed += OnEvent;
+                        w.Created += OnEvent;
+                        w.Renamed += OnRenamed;
+                        w.Error += OnError;
+                        w.IncludeSubdirectories = false;
+                        w.EnableRaisingEvents = true;
+                        CreateFailed = false;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    //  Ex: the limit of watchers of the system is reached. The safety check still finds changes, and tries again (only the first failure is recorded)
+                    try
+                    {
+                        w?.Dispose();
+                    }
+                    catch
+                    {
+                    }
+                    w = null;
+                    if (!CreateFailed)
+                    {
+                        CreateFailed = true;
+                        foreach (var x in Items)
+                            x.Record(ex);
+                    }
+                }
+                var old = W;
                 W = w;
-                w.NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName;
-                w.InternalBufferSize = 1 << 15;
-                w.Filter = f;
-                w.Changed += OnChanged;
-                w.Created += OnCreated;
-                w.Renamed += OnRenamed;
-                w.IncludeSubdirectories = false;
+                Broken = false;
+                try
+                {
+                    old?.Dispose();
+                }
+                catch
+                {
+                }
+            }
+
+            void OnEvent(object sender, FileSystemEventArgs e) => Dispatch(e.Name);
+
+            void OnRenamed(object sender, RenamedEventArgs e) => Dispatch(e.Name);
+
+            void Dispatch(String name)
+            {
+                if (name == null)
+                    return;
+                if (!ByName.TryGetValue(name, out var o))
+                    return;
+                if (o is OnFileChangeBase one)
+                {
+                    one.Trigger();
+                    return;
+                }
+                foreach (var x in (OnFileChangeBase[])o)
+                    x.Trigger();
+            }
+
+            /// <summary>
+            /// The watcher lost events (its buffer overflowed) or stopped (ex: the folder was deleted): record it and check the files now
+            /// </summary>
+            void OnError(object sender, ErrorEventArgs e)
+            {
+                if (!ReferenceEquals(sender, W))
+                    return;
+                var ex = e.GetException();
+                if (ex is not InternalBufferOverflowException)
+                    Broken = true;
+                //  Not on the thread of the watcher: the lock is needed, and it may be held by someone that is closing this watcher
+                ThreadPool.QueueUserWorkItem(static s =>
+                {
+                    try
+                    {
+                        OnFileChangeBase[] all;
+                        lock (s.Watch)
+                            all = s.Watch.GetAll();
+                        foreach (var x in all)
+                            x.Record(s.Ex);
+                        s.Watch.Check();
+                    }
+                    catch
+                    {
+                    }
+                }, (Watch: this, Ex: ex), false);
+            }
+
+            /// <summary>
+            /// The safety check: make sure the folder has a running watcher, then compare every file to what was last seen
+            /// </summary>
+            public void Check()
+            {
+                OnFileChangeBase[] all;
+                lock (this)
+                {
+                    if (Items.Count <= 0)
+                        return;
+                    all = GetAll();
+                    var w = W;
+                    if ((w == null) || Broken || !w.EnableRaisingEvents)
+                        Watch();
+                }
+                bool changed = false;
+                foreach (var x in all)
+                    changed |= x.CheckState();
+                if (!changed)
+                    return;
+                //  A change without an event: the watcher may be on another folder (a renamed folder keeps its watcher), watch what has the name now
+                lock (this)
+                {
+                    if (Items.Count > 0)
+                        Watch();
+                }
             }
         }
 
 
         /// <summary>
-        /// Start raising change events (does nothing if the folder didn't exist)
+        /// Start raising change events.
+        /// If the folder doesn't exist, the monitoring starts when it is created (see <see cref="SafetyCheckMs"/>).
+        /// If the watcher of the folder can't be created (ex: the limit of the system is reached), the exception is recorded and only the safety check finds changes.
         /// </summary>
         protected void Start()
         {
-            var w = W;
-            if (w != null)
-                w.EnableRaisingEvents = true;
+            var folder = Folder;
+            //  A path without a folder or a file name (ex: a drive) can't be monitored
+            if (String.IsNullOrEmpty(folder) || String.IsNullOrEmpty(Filter))
+                return;
+            lock (Watches)
+            {
+                if ((State != StateNew) || (Interlocked.CompareExchange(ref State, StateStarted, StateNew) != StateNew))
+                    return;
+                if (!Watches.TryGetValue(folder, out var fw))
+                {
+                    fw = new FolderWatch(folder);
+                    Watches.Add(folder, fw);
+                    WatchList = null;
+                }
+                lock (fw)
+                    fw.Add(this);
+                SetTimer();
+            }
         }
 
         /// <summary>
@@ -143,40 +529,145 @@ namespace SysWeaver
         /// </summary>
         public void Dispose()
         {
-            W?.Dispose();
+            if (Interlocked.Exchange(ref State, StateDisposed) != StateStarted)
+                return;
+            lock (Watches)
+            {
+                var folder = Folder;
+                if (!Watches.TryGetValue(folder, out var fw))
+                    return;
+                bool empty;
+                lock (fw)
+                {
+                    fw.Remove(this);
+                    empty = fw.IsEmpty;
+                }
+                if (!empty)
+                    return;
+                Watches.Remove(folder);
+                WatchList = null;
+                SetTimer();
+            }
         }
 
-        readonly FileSystemWatcher W;
+        const int StateNew = 0;
+        const int StateStarted = 1;
+        const int StateDisposed = 2;
+
+        /// <summary>
+        /// <see cref="StateNew"/>, <see cref="StateStarted"/> (in a <see cref="FolderWatch"/>) or <see cref="StateDisposed"/>
+        /// </summary>
+        int State;
+
+        /// <summary>
+        /// The file name without the folder
+        /// </summary>
         readonly String Filter;
+        /// <summary>
+        /// The full path of the folder (null for a path without a folder)
+        /// </summary>
+        readonly String Folder;
         /// <summary>
         /// The name of the monitored file (as supplied to the constructor)
         /// </summary>
         protected readonly String Name;
-        readonly String FullName;
         readonly int DelayMs;
 
-        void OnChanged(object sender, FileSystemEventArgs e)
+        /// <summary>
+        /// Used to read the time and size of the file (one instance that is refreshed), also the lock for itself and the seen state
+        /// </summary>
+        readonly FileInfo Info;
+
+        /// <summary>
+        /// The file as it was at the last notification (or when the instance was created): the safety check looks for a difference
+        /// </summary>
+        bool SeenExists;
+        long SeenTicks;
+        long SeenLength;
+
+        /// <summary>
+        /// Read if the file exists, its last write time (UTC ticks) and its size (-1 if it doesn't exist). For a link the target is read.
+        /// </summary>
+        /// <exception cref="IOException">The file system failed to read the file information (not thrown for a file that doesn't exist: the time is then the year 1601)</exception>
+        void ReadState(out bool exists, out long ticks, out long length)
         {
-            if (e.ChangeType != WatcherChangeTypes.Changed)
-                return;
-            OnCreated(sender, e);
+            var fi = Info;
+            lock (fi)
+            {
+                fi.Refresh();
+                FileSystemInfo x = fi;
+                var a = fi.Attributes;
+                if (((int)a != -1) && ((a & FileAttributes.ReparsePoint) != 0))
+                {
+                    //  A link: the file that changes is the target (not every reparse point is a link: null)
+                    try
+                    {
+                        x = fi.ResolveLinkTarget(true) ?? x;
+                    }
+                    catch
+                    {
+                    }
+                }
+                ticks = x.LastWriteTimeUtc.Ticks;
+                exists = x.Exists && (x is FileInfo);
+                length = exists ? ((FileInfo)x).Length : -1;
+            }
+        }
+
+        /// <summary>
+        /// The safety check of this file: start a notification if the file isn't as it was last seen (and no notification is pending)
+        /// </summary>
+        /// <returns>True if a change was found</returns>
+        bool CheckState()
+        {
+            if ((Volatile.Read(ref State) != StateStarted) || (Volatile.Read(ref Running) != 0))
+                return false;
+            bool exists;
+            long ticks, length;
+            try
+            {
+                ReadState(out exists, out ticks, out length);
+            }
+            catch
+            {
+                return false;
+            }
+            lock (Info)
+            {
+                if ((exists == SeenExists) && (ticks == SeenTicks) && (length == SeenLength))
+                    return false;
+                if (!exists)
+                {
+                    //  A removed file gives no notification (as there is no event for it), it does when it's back
+                    SeenExists = false;
+                    SeenTicks = ticks;
+                    SeenLength = length;
+                    return false;
+                }
+            }
+            Trigger();
+            return true;
+        }
+
+        void Record(Exception ex)
+        {
+            Ex = Tuple.Create(ex, DateTime.UtcNow);
+            Interlocked.Increment(ref ExCount);
         }
 
         int Running;
         int Dirty;
 
-        void OnCreated(object sender, FileSystemEventArgs e)
+        /// <summary>
+        /// The file changed (an event or the safety check): start the wait for the notification, unless one is running (it then runs again afterwards).
+        /// Never waits: it's called on the thread that reads the events of the folder.
+        /// </summary>
+        void Trigger()
         {
             Interlocked.Exchange(ref Dirty, 1);
             if (Interlocked.CompareExchange(ref Running, 1, 0) != 0)
                 return;
-            TaskExt.RunAsync(Wait());
-        }
-
-        void OnRenamed(object sender, RenamedEventArgs e)
-        {
-            if (String.Equals(e.Name, Filter, StringComparison.OrdinalIgnoreCase))
-                OnCreated(sender, e);
+            _ = Wait();
         }
 
 
@@ -206,6 +697,10 @@ namespace SysWeaver
         /// Wait until the file hasn't been written to for the delay, then notify (gives up after 5 failures to read the file time).
         /// Repeats if a change event was received after the wait started or while notifying.
         /// </summary>
+        /// <remarks>
+        /// "Not written to for the delay" is the last write time compared to the clock. A file time ahead of the clock (a file server with another clock,
+        /// a copy that kept the time of another machine) can't be compared: then the time and size must be unchanged for the delay.
+        /// </remarks>
         async Task Wait()
         {
             for (; ; )
@@ -215,17 +710,50 @@ namespace SysWeaver
                     Interlocked.Exchange(ref Dirty, 0);
                     var minAge = DelayMs;
                     var d = minAge;
-                    var n = FullName;
+                    //  The file as it is now and since when (only used for a file time ahead of the clock)
+                    long sameTicks = 0;
+                    long sameLength = 0;
+                    long sameSince = 0;
+                    bool haveSame = false;
+                    try
+                    {
+                        ReadState(out _, out sameTicks, out sameLength);
+                        sameSince = Environment.TickCount64;
+                        haveSame = true;
+                    }
+                    catch
+                    {
+                    }
                     for (int err = 0; err < 5;)
                     {
                         await Task.Delay(d + 100).ConfigureAwait(false);
                         try
                         {
-                            var now = DateTime.UtcNow;
-                            var dt = new FileInfo(n).LastWriteTimeUtc;
-                            var age = now - dt;
-                            if (age.TotalMilliseconds >= minAge)
+                            var now = DateTime.UtcNow.Ticks;
+                            ReadState(out var exists, out var ticks, out var length);
+                            bool ready;
+                            if (ticks <= now)
+                                ready = (now - ticks) >= (minAge * TimeSpan.TicksPerMillisecond);
+                            else
                             {
+                                var tick = Environment.TickCount64;
+                                if ((!haveSame) || (ticks != sameTicks) || (length != sameLength))
+                                {
+                                    haveSame = true;
+                                    sameTicks = ticks;
+                                    sameLength = length;
+                                    sameSince = tick;
+                                }
+                                ready = (tick - sameSince) >= minAge;
+                            }
+                            if (ready)
+                            {
+                                lock (Info)
+                                {
+                                    SeenExists = exists;
+                                    SeenTicks = ticks;
+                                    SeenLength = length;
+                                }
                                 //  Any change event after this point will cause another notification
                                 Interlocked.Exchange(ref Dirty, 0);
                                 try
@@ -234,16 +762,14 @@ namespace SysWeaver
                                 }
                                 catch (Exception ex)
                                 {
-                                    Ex = Tuple.Create(ex, DateTime.UtcNow);
-                                    Interlocked.Increment(ref ExCount);
+                                    Record(ex);
                                 }
                                 break;
                             }
                         }
                         catch (Exception ex)
                         {
-                            Ex = Tuple.Create(ex, DateTime.UtcNow);
-                            Interlocked.Increment(ref ExCount);
+                            Record(ex);
                             ++err;
                         }
                         if (d > 1000)
@@ -252,8 +778,7 @@ namespace SysWeaver
                 }
                 catch (Exception ex)
                 {
-                    Ex = Tuple.Create(ex, DateTime.UtcNow);
-                    Interlocked.Increment(ref ExCount);
+                    Record(ex);
                 }
                 Interlocked.Exchange(ref Running, 0);
                 //  A change event received while running (that didn't start a new wait) must be handled

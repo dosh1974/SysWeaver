@@ -79,22 +79,17 @@ namespace SysWeaver
                         throw new Exception("Credentials file " + fn.ToFilename() + " must exist!");
                     return false;
                 }
-                var l = FileExt.ReadLines(fn, null, true, true);
-                var lc = l.Length;
-                bool found = false;
-                for (int i = 0; i < lc; ++ i)
+                //  The first line that isn't blank and doesn't start with a '#' (only that line is created)
+                var t = FileExt.ReadNonCommentString(fn);
+                if (t != null)
                 {
-                    var t = l[i];
-                    if (t[0] == '#')
-                        continue;
                     //  Sealed parts (see SealedValue) are unsealed before parsing
                     t = SealedValue.UnsealCredentialLine(t);
                     var f = t.IndexOf(':');
                     if (f < 0)
                         throw new Exception("Credentials file " + fn.ToFilename() + " must only contain a user:password pair!");
-                    user = t.Substring(0, f).TrimEnd();
-                    password = t.Substring(f + 1).TrimStart();
-                    found = true;
+                    user = new String(t.AsSpan(0, f).TrimEnd());
+                    password = new String(t.AsSpan(f + 1).TrimStart());
                     if (mustBeValid)
                     {
                         if (user.Length <= 0)
@@ -102,9 +97,8 @@ namespace SysWeaver
                         if (password.Length <= 0)
                             throw new Exception("Credentials file " + fn.ToFilename() + " must contain a non-empty password!");
                     }
-                    break;
                 }
-                if (mustBeValid && !found)
+                else if (mustBeValid)
                     throw new Exception("Credentials file " + fn.ToFilename() + " must contain at least one line of text!");
             }else
             {

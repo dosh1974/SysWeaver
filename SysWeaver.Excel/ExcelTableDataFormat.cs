@@ -79,7 +79,7 @@ namespace SysWeaver.Excel
 
 
         /// <summary>
-        /// Format a column text format as the web client does (<see cref="TableDataTextFormat.Format"/>: "{n}", "{_n}" lower case, "{^n}" upper case,
+        /// Format a column text format as the web client does (<see cref="TableDataTextFormat.Format(string, object[])"/>: "{n}", "{_n}" lower case, "{^n}" upper case,
         /// "{$n}", "{#n}" digits only; never throws). Before 2026-11-28 the case modifiers were ignored and the rest went through String.Format
         /// (a brace or a missing argument threw).
         /// </summary>

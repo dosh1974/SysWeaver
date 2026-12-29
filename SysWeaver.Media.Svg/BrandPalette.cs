@@ -130,12 +130,36 @@ public sealed class BrandPalette
     }
 
     /// <summary>
+    /// <see cref="Channel"/> of every channel value
+    /// </summary>
+    static readonly double[] Channels = GetChannels();
+
+    static double[] GetChannels()
+    {
+        var c = new double[256];
+        for (int i = 0; i < c.Length; ++i)
+            c[i] = Channel(i);
+        return c;
+    }
+
+    /// <summary>
+    /// The relative luminance (WCAG) of a 0xrrggbb color
+    /// </summary>
+    static double Luminance(uint v)
+    {
+        var c = Channels;
+        return 0.2126 * c[(v >> 16) & 255] + 0.7152 * c[(v >> 8) & 255] + 0.0722 * c[v & 255];
+    }
+
+    static uint HsvRgb(double hue, double sat, double value) => ColorTools.HsvToRgb(((hue % 360) + 360) % 360, Math.Clamp(sat, 0, 1), Math.Clamp(value, 0, 1));
+
+    /// <summary>
     /// The relative luminance (WCAG) of a "#rrggbb" color
     /// </summary>
     public static double Luminance(String color)
     {
         var v = int.Parse(color.AsSpan(1, 6), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-        return 0.2126 * Channel((v >> 16) & 255) + 0.7152 * Channel((v >> 8) & 255) + 0.0722 * Channel(v & 255);
+        return Luminance((uint)v);
     }
 
     /// <summary>
@@ -154,10 +178,15 @@ public sealed class BrandPalette
     /// </summary>
     static String Ensure(double hue, double sat, double value, String bg, double minContrast)
     {
-        var col = Hsv(hue, sat, value);
-        var up = Luminance(bg) < 0.18;
-        for (int i = 0; (i < 80) && (Contrast(col, bg) < minContrast); ++i)
+        //  The color is kept as a number while searching (the same channels as the text has), the text is made once
+        var col = HsvRgb(hue, sat, value);
+        var lb = Luminance(bg);
+        var up = lb < 0.18;
+        for (int i = 0; i < 80; ++i)
         {
+            var la = Luminance(col);
+            if (!(((Math.Max(la, lb) + 0.05) / (Math.Min(la, lb) + 0.05)) < minContrast))
+                break;
             if (up)
             {
                 if (value < 1)
@@ -169,9 +198,9 @@ public sealed class BrandPalette
             {
                 value = Math.Max(0, value - 0.02);
             }
-            col = Hsv(hue, sat, value);
+            col = HsvRgb(hue, sat, value);
         }
-        return col;
+        return Hsv(hue, sat, value);
     }
 
     /// <summary>

@@ -27,27 +27,32 @@ namespace SysWeaver.Media
         /// <returns>The css declarations, empty if nothing is set</returns>
         public String GetCss()
         {
-            StringBuilder b = new StringBuilder();
+            //  Built in a pooled buffer (only the css text is allocated)
+            var nl = Environment.NewLine;
+            var b = new SvgTextBuilder(128);
             if (StrokeWidth > 0)
             {
                 b.Append("\t\t\tstroke-width: ");
-                b.Append(SvgTools.FullFormat(StrokeWidth));
-                b.AppendLine("px;");
+                b.Append(StrokeWidth, SvgTools.FullDecimals);
+                b.Append("px;");
+                b.Append(nl);
             }
             if (!String.IsNullOrEmpty(LineJoin))
             {
                 b.Append("\t\t\tstroke-linejoin: ");
                 b.Append(LineJoin);
-                b.AppendLine(";");
+                b.Append(';');
+                b.Append(nl);
             }
             var col = StrokeColor;
             if (!String.IsNullOrEmpty(col))
             {
                 b.Append("\t\t\tstroke: ");
                 b.Append(col);
-                b.AppendLine(";");
+                b.Append(';');
+                b.Append(nl);
             }
-            return b.ToString();
+            return b.ToStringAndDispose();
         }
 
         /// <summary>

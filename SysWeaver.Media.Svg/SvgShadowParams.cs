@@ -29,11 +29,7 @@ namespace SysWeaver.Media
         /// <returns>The css declaration</returns>
         public String GetCss()
         {
-            StringBuilder b = new StringBuilder();
-            b.Append("\t\t\tfill: ");
-            b.Append(String.IsNullOrEmpty(ShadowColor) ? "none" : ShadowColor);
-            b.AppendLine(";");
-            return b.ToString();
+            return String.Concat("\t\t\tfill: ", String.IsNullOrEmpty(ShadowColor) ? "none" : ShadowColor, ";", Environment.NewLine);
         }
 
         /// <summary>

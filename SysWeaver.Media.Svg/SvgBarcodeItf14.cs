@@ -119,15 +119,32 @@ namespace SysWeaver.Media
             Narrow = narrowPixelWidth;
             Wide = Narrow * wideMultiplier;
             Height = height == 0 ? (Narrow * 32) : (height < 0 ? (Narrow * -height) : height);
-            DecimalMask = decimalCount <= 0 ? "0" : ("0." + new string('#', decimalCount));
+            Decimals = Math.Max(0, decimalCount);
             BarBleed = Math.Max(0.0, Math.Min(0.5, barBleed)) * narrowPixelWidth;
+            //  The texts that are the same for every bar
+            WideText = S(Wide - BarBleed);
+            NarrowText = S(Narrow - BarBleed);
         }
 
         readonly double BarBleed;
-        readonly String DecimalMask;
+
+        /// <summary>
+        /// The maximum number of decimals
+        /// </summary>
+        readonly int Decimals;
+
+        /// <summary>
+        /// The formatted width of a wide bar
+        /// </summary>
+        readonly String WideText;
+
+        /// <summary>
+        /// The formatted width of a narrow bar
+        /// </summary>
+        readonly String NarrowText;
 
         String S(double v)
-            => v.ToString(DecimalMask, CultureInfo.InvariantCulture);
+            => DecimalFormat.ToString(v, Decimals);
 
         /// <summary>
         /// The height in pixels of the bar code
@@ -176,28 +193,31 @@ namespace SysWeaver.Media
         }
 
 
-        void Render(StringBuilder b, ref int value, ref int bitCount, ref double x, double y)
+        void Render(ref SvgTextBuilder b, ref int value, ref int bitCount, ref double x, String sy, String sh)
         {
             int c = bitCount & ~1;
             int mask = 1 << bitCount;
             bitCount -= c;
             var w = Wide;
             var n = Narrow;
-            var h = Height;
-            var bb = BarBleed;
-            var sw = S(w - bb);
-            var sn = S(n - bb);
-            var sh = S(h);
-            var sy = S(y);
+            var sw = WideText;
+            var sn = NarrowText;
+            var dec = Decimals;
             for (int i = 0; i < c; i += 2)
             {
                 mask >>= 1;
                 var iw = (value & mask) != 0;
                 var sdx = iw ? sw : sn;
-                b.Append('M').Append(S(x)).Append(' ').Append(sy);
-                b.Append('h').Append(sdx);
-                b.Append('v').Append(sh);
-                b.Append("h-").Append(sdx);
+                b.Append('M');
+                b.Append(x, dec);
+                b.Append(' ');
+                b.Append(sy);
+                b.Append('h');
+                b.Append(sdx);
+                b.Append('v');
+                b.Append(sh);
+                b.Append("h-");
+                b.Append(sdx);
                 b.Append('z');
                 var dx = iw ? w : n;
                 x += dx;
@@ -221,25 +241,36 @@ namespace SysWeaver.Media
             var l = text.Length;
             if ((l <= 0) || ((l & 1) != 0))
                 return null;
-            var sb = new StringBuilder();
-            int bitCount = 4;
-            int value = 0;
-            for (int i = 0; i < l; i += 2)
+            //  The height can be set after the constructor (init), so it's formatted here
+            var sh = S(Height);
+            var sy = S(y);
+            //  5 bars per digit pair, 2 for the start and 2 for the stop, built in a pooled buffer
+            var sb = new SvgTextBuilder((((l >> 1) * 5) + 4) * (16 + sy.Length + sh.Length + (Math.Max(WideText.Length, NarrowText.Length) << 1)) + 64);
+            try
             {
-                var d0 = Digit(text, i);
-                var d1 = Digit(text, i + 1);
-                value <<= 10;
-                value |= (Numbers[d0] << 1);
-                value |= Numbers[d1];
-                bitCount += 10;
-                if (bitCount > 20)
-                    Render(sb, ref value, ref bitCount, ref x, y);
+                int bitCount = 4;
+                int value = 0;
+                for (int i = 0; i < l; i += 2)
+                {
+                    var d0 = Digit(text, i);
+                    var d1 = Digit(text, i + 1);
+                    value <<= 10;
+                    value |= (Numbers[d0] << 1);
+                    value |= Numbers[d1];
+                    bitCount += 10;
+                    if (bitCount > 20)
+                        Render(ref sb, ref value, ref bitCount, ref x, sy, sh);
+                }
+                value <<= 4;
+                value |= 8;
+                bitCount += 4;
+                Render(ref sb, ref value, ref bitCount, ref x, sy, sh);
+                return sb.ToString();
             }
-            value <<= 4;
-            value |= 8;
-            bitCount += 4;
-            Render(sb, ref value, ref bitCount, ref x, y);
-            return sb.ToString();
+            finally
+            {
+                sb.Dispose();
+            }
         }
 
         static int[] GetNumbers()

@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Buffers;
 using System.Text;
 using System.Collections.Generic;
 using System.Globalization;
@@ -75,6 +76,22 @@ namespace SysWeaver.Data
                 (BodyPre, BodyPost) = Split(Body, "Rows");
             if (OnlyUses(Row, "Cells") && (!Uses(Header, "Cells")) && (!Uses(Cell, "Cells")) && (!Uses(Body, "Cells")))
                 (RowPre, RowPost) = Split(Row, "Cells");
+            //  The rows can be encoded as they are made when the text around the cells of a row (it has no variables) isn't only white space
+            if ((BodyPost != null) && (RowPost != null))
+            {
+                var sb = new StringBuilder();
+                var vars = new Vars();
+                RowPre.AppendMemoryValuesTo(sb, vars, Vars.Get);
+                RowPost.AppendMemoryValuesTo(sb, vars, Vars.Get);
+                foreach (var chunk in sb.GetChunks())
+                {
+                    foreach (var c in chunk.Span)
+                    {
+                        if (!Char.IsWhiteSpace(c))
+                            RowHasText = true;
+                    }
+                }
+            }
         }
 
         static bool Uses(TextTemplate t, String name)
@@ -147,6 +164,12 @@ namespace SysWeaver.Data
         readonly TextTemplate RowPre, RowPost;
 
         /// <summary>
+        /// True if the body and the rows are streamed and every row has text of its own that isn't white space (the text of the row template around the cells):
+        /// the white space that is removed at the end of the rows is then always in the text of the last row, so the rows before it can be encoded (see <see cref="TableDataExporterTools.Utf8Rows"/>).
+        /// </summary>
+        readonly bool RowHasText;
+
+        /// <summary>
         /// The template variables (the values of a dictionary that is reused for all templates, default = not set).
         /// The values are memory: a pre-formatted cell is written without its leading (Char)1, a cell title can be formatted into <see cref="TitleBuffer"/> (no string per cell).
         /// </summary>
@@ -181,6 +204,17 @@ namespace SysWeaver.Data
                 {
                     Title = s.AsMemory();
                     return;
+                }
+                if (value is Double d)
+                {
+                    //  Most numbers of a table have a few decimals: when the text with up to 6 decimals is the number (it reads back as the same double),
+                    //  that text is the shortest text of the number = the invariant text (in this range it's never written with an exponent), and it's made 10 times faster.
+                    var a = Math.Abs(d);
+                    if ((a >= 1e-4) && (a < 1e9) && (DecimalFormat.RoundAsText(d, 6) == d) && DecimalFormat.TryFormat(TitleBuffer, out var w, d, 6))
+                    {
+                        Title = new ReadOnlyMemory<Char>(TitleBuffer, 0, w);
+                        return;
+                    }
                 }
                 if (value is SByte or Int16 or Int32 or Int64 or Byte or UInt16 or UInt32 or UInt64 or Single or Double or Decimal
                     or DateTime or DateTimeOffset or DateOnly or TimeOnly or TimeSpan or Guid)
@@ -334,13 +368,14 @@ namespace SysWeaver.Data
 
 
 
-        static String FormatUrl(TableDataExporterTools.Formatter f, Object value, Object nextValue, TableDataColumn col)
+        static String FormatUrl(TableDataExporterTools.Formatter f, Object value, Object nextValue, TableDataColumn col, TableDataExporterTools.FormatInfo info)
         {
             if (value == null)
                 return "";
             // Url;{0};{1}/README.md;Click to open "{3}".
             var valueText = f(value, nextValue, col);
-            var t = col.Format.Split(';');
+            //  (the parts of the format are read once per column)
+            var t = TableDataExporterTools.GetParts(col, info);
             var text = TableDataTextFormat.Format(TableDataExporterTools.GetIndexed(t, 1, "{0}"), valueText, nextValue);
             var link = TableDataTextFormat.Format(TableDataExporterTools.GetIndexed(t, 2, "{2}"), value, nextValue, text);
             if (String.IsNullOrEmpty(link))
@@ -362,8 +397,8 @@ namespace SysWeaver.Data
                 return text;
             var title = TableDataTextFormat.Format(TableDataExporterTools.GetIndexed(t, 3, "Click to open \"{3}\"."), value, nextValue, text, link);
             if (!String.IsNullOrEmpty(title))
-                return String.Concat((Char)1,
-                    "<a href=\"",
+                return String.Concat(
+                    "\u0001<a href=\"",
                     HttpUtility.HtmlAttributeEncode(link),
                     "\" title=\"",
                     HttpUtility.HtmlAttributeEncode(title),
@@ -371,8 +406,8 @@ namespace SysWeaver.Data
                     HttpUtility.HtmlEncode(text),
                     "</a>"
                     );
-            return String.Concat((Char)1,
-                "<a href=\"",
+            return String.Concat(
+                "\u0001<a href=\"",
                 HttpUtility.HtmlAttributeEncode(link),
                 "\">",
                 HttpUtility.HtmlEncode(text),
@@ -380,7 +415,7 @@ namespace SysWeaver.Data
                 );
         }
 
-        static readonly IReadOnlyDictionary<String, TableDataExporterTools.SpecialFormatter> Formatters = new Dictionary<String, TableDataExporterTools.SpecialFormatter>(StringComparer.Ordinal)
+        static readonly IReadOnlyDictionary<String, TableDataExporterTools.SpecialInfoFormatter> Formatters = new Dictionary<String, TableDataExporterTools.SpecialInfoFormatter>(StringComparer.Ordinal)
         {
             { "Url", FormatUrl }
 
@@ -398,7 +433,12 @@ namespace SysWeaver.Data
         {
             options = options ?? new TableDataExportOptions();
             //  The whole document is rendered into one builder: the rows and cells are appended between the parts of the body / row templates (when possible, else rendered as a variable)
-            var sb = new StringBuilder(4096);
+            //  The rows of a large table are encoded as they are made (when possible, see Utf8Rows): the builder then only has the text of the last rows
+            var rows = tableData.Rows;
+            var rowCount = rows?.Length ?? 0;
+            var encodeRows = RowHasText && (rowCount > 16);
+            var sb = new StringBuilder(encodeRows ? TableDataExporterTools.FlushChars + 4096 : 4096);
+            TableDataExporterTools.Utf8Rows utf8 = null;
             var cols = tableData.Cols;
             var colMax = cols?.Length ?? 0;
             var colToStrings = new ValueTuple<TableDataExporterTools.Formatter, bool>[colMax];
@@ -423,7 +463,7 @@ namespace SysWeaver.Data
                 for (int i = 0; i < coll; ++i)
                 {
                     var col = cols[i];
-                    var colFmt = TableDataExporterTools.Get(col.Type, col.Format, Formatters);
+                    var colFmt = TableDataExporterTools.GetWithInfo(col.Type, col.Format, Formatters);
                     colToStrings[i] = colFmt;
                     dc.TryGetValue(col.Type ?? "", out var cl);
                     var wcl = ((col.Props & TableDataColumnProps.WordWrap) != 0) ? ("w " + cl) : (cl ?? "");
@@ -446,16 +486,20 @@ namespace SysWeaver.Data
                     End(sb, cellsStart, Row, rowPost, vals, false);
             }
 
-            var rows = tableData.Rows;
-            if (rows != null)
+            try
             {
-                foreach (var row in rows)
+                int rowsDone = 0;
+                if (rows != null)
                 {
-                    var t = row.Values;
-                    if (t != null)
+                    foreach (var row in rows)
                     {
+                        ++rowsDone;
+                        var t = row.Values;
+                        if (t == null)
+                            continue;
                         var tl = t.Length;
-                        if (tl > 0)
+                        if (tl <= 0)
+                            continue;
                         {
                             var cellsStart = Begin(sb, rowPre, vals);
                             for (int x = 0; x < tl; ++x)
@@ -491,17 +535,30 @@ namespace SysWeaver.Data
                                 Cell.AppendMemoryValuesTo(sb, vals, Vars.Get);
                             }
                             End(sb, cellsStart, Row, rowPost, vals, false);
+                            if (encodeRows && (sb.Length >= TableDataExporterTools.FlushChars))
+                            {
+                                utf8 ??= new TableDataExporterTools.Utf8Rows();
+                                utf8.Add(sb, rowsDone, rowCount);
+                            }
                         }
                     }
                 }
+                if (bodyVars == null)
+                {
+                    bodyVars = vals;
+                    vals.Title = (tableData.Title ?? name).AsMemory();
+                }
+                //  (when rows are encoded, the builder only has the white space at the end of the last encoded row and the rows after it: the rows start before it)
+                if ((utf8 != null) && (utf8.Chars > 0))
+                    rowsStart = 0;
+                End(sb, rowsStart, Body, bodyPost, bodyVars, true);
+                var data = utf8 == null ? TableDataExporterTools.GetUtf8Bytes(sb) : utf8.End(sb);
+                return Task.FromResult(new MemoryFile(name + ".html", Mimes.HtmlText, data));
             }
-            if (bodyVars == null)
+            finally
             {
-                bodyVars = vals;
-                vals.Title = (tableData.Title ?? name).AsMemory();
+                utf8?.Dispose();
             }
-            End(sb, rowsStart, Body, bodyPost, bodyVars, true);
-            return Task.FromResult(new MemoryFile(name + ".html", Mimes.HtmlText, TableDataExporterTools.GetUtf8Bytes(sb)));
         }
     }
 

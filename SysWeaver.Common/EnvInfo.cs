@@ -559,10 +559,36 @@ namespace SysWeaver
                 return path;
             if (path.FastIndexOf("://") >= 0)
                 return path;
-            path = path.Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
+            var alt = Path.AltDirectorySeparatorChar;
+            var sep = Path.DirectorySeparatorChar;
+            //  No alt separators to replace (always so when the platform has one separator)
+            if ((alt == sep) || !path.Contains(alt))
+            {
+                if (Path.IsPathRooted(path))
+                    return path;
+                return Path.Combine(useCurrentDir ? Environment.CurrentDirectory : ExecutableDir, path);
+            }
+            //  Rooted (both separators count, so it's the same before and after they are replaced)
             if (Path.IsPathRooted(path))
-                return path;
-            return Path.Combine(useCurrentDir ? Environment.CurrentDirectory : ExecutableDir, path);
+                return path.Replace(alt, sep);
+            //  A relative path with alt separators: the folder and the path with replaced separators are put together in one string (the same text as Path.Combine of the replaced path)
+            var dir = useCurrentDir ? Environment.CurrentDirectory : ExecutableDir;
+            var dl = dir.Length;
+            if (dl <= 0)
+                return path.Replace(alt, sep);
+            var last = dir[dl - 1];
+            var addSep = (last != sep) && (last != alt);
+            return String.Create(dl + (addSep ? 1 : 0) + path.Length, (Dir: dir, Path: path, AddSep: addSep), static (dest, s) =>
+            {
+                s.Dir.CopyTo(dest);
+                dest = dest.Slice(s.Dir.Length);
+                if (s.AddSep)
+                {
+                    dest[0] = Path.DirectorySeparatorChar;
+                    dest = dest.Slice(1);
+                }
+                s.Path.AsSpan().Replace(dest, Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
+            });
         }
 
 

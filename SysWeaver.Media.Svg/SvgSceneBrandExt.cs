@@ -1,8 +1,8 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
-using System.Text;
+using System.Runtime.CompilerServices;
 
 namespace SysWeaver.Media;
 
@@ -59,100 +59,118 @@ public static class SvgSceneBrandExt
         var w = scene.Width;
         var h = scene.Height;
         var s = Math.Min(w / LW, h / LH);
-        var g = new StringBuilder();
-        if (opaque)
-            g.Append($"<rect width='{F(w)}' height='{F(h)}' fill='{bg}'/>");
-        g.Append($"<g transform='translate({F((w - LW * s) * 0.5)} {F((h - LH * s) * 0.5)}) scale({S(s)})'>");
-        var panel = opaque ? "<rect width='512' height='384'/>" : "<rect width='512' height='384' rx='40'/>";
-        if (!opaque)
-            g.Append(WithFill(panel, bg));
-        const double m = 40;
-        //  Minimum cap heights (in the 512 x 384 layout): a name that would get smaller is wrapped to two lines, a smaller sub title is dropped
-        const double MinNameCap = 26;
-        const double MinSubCap = 9;
-        //  Text
-        var sub = subTitle?.Trim();
-        if (String.IsNullOrEmpty(sub) || String.Equals(sub, name, StringComparison.OrdinalIgnoreCase))
-            sub = null;
-        var cw = LW - 2 * m;
-        var ch = LH - 2 * m;
-        //  A mark without a tile has more padding (the tile is the clear space), so draw it larger
-        var markScale = d.LogoShowTile ? 1.0 : 1.35;
-        var markPal = d.LogoShowTile ? d.Palette : pal;
-        var one = new BrandText(name, BrandFonts.Saira);
-        var hasName = !one.IsEmpty;
-        var horizontal = d.LogoHorizontal && hasName;
-        if (horizontal)
+        var g = new SvgTextBuilder(16384);
+        try
         {
-            var icon = ch * (sub != null ? 0.5 : 0.46);
-            //  Very short names (ex: "X"): a larger tile, so the lockup is not a tiny tile beside a lone letter
-            if (name.Count(Char.IsLetterOrDigit) <= 2)
-                icon *= 1.35;
-            var gap = icon * (d.LogoShowTile ? 0.17 : 0.26);
-            var textW = cw - icon - gap;
-            var capN = Math.Min(icon * 0.5, textW / one.WidthPerCap);
-            if (capN < MinNameCap)
+            if (opaque)
+                AppendBackground(ref g, w, h, bg);
+            AppendGroup(ref g, (w - LW * s) * 0.5, (h - LH * s) * 0.5, s);
+            if (!opaque)
             {
-                horizontal = false;
+                g.Append("<rect width='512' height='384' rx='40' fill='");
+                g.Append(bg);
+                g.Append("'/>");
             }
-            else
+            const double m = 40;
+            //  Minimum cap heights (in the 512 x 384 layout): a name that would get smaller is wrapped to two lines, a smaller sub title is dropped
+            const double MinNameCap = 26;
+            const double MinSubCap = 9;
+            //  Text
+            var sub = subTitle?.Trim();
+            if (String.IsNullOrEmpty(sub) || String.Equals(sub, name, StringComparison.OrdinalIgnoreCase))
+                sub = null;
+            var cw = LW - 2 * m;
+            var ch = LH - 2 * m;
+            //  A mark without a tile has more padding (the tile is the clear space), so draw it larger
+            var markScale = d.LogoShowTile ? 1.0 : 1.35;
+            var markPal = d.LogoShowTile ? d.Palette : pal;
+            var one = new BrandText(name, BrandFonts.Saira);
+            var hasName = !one.IsEmpty;
+            var horizontal = d.LogoHorizontal && hasName;
+            if (horizontal)
             {
-                var nameW = capN * one.WidthPerCap;
-                var subLines = SubTitleLines(sub, capN * 0.42, MinSubCap, textW, out var capS, out var subW);
-                var gapS = subLines.Count > 0 ? Math.Max(capN * 0.36, one.DescentPerCap * capN + capS * 0.5) : 0;
-                var blockH = capN + (subLines.Count > 0 ? gapS + capS + (subLines.Count - 1) * capS * 1.7 : 0);
-                var totalW = icon + gap + Math.Max(nameW, subW);
-                var x0 = m + (cw - totalW) * 0.5;
+                var icon = ch * (sub != null ? 0.5 : 0.46);
+                //  Very short names (ex: "X"): a larger tile, so the lockup is not a tiny tile beside a lone letter
+                if (CountLettersOrDigits(name) <= 2)
+                    icon *= 1.35;
+                var gap = icon * (d.LogoShowTile ? 0.17 : 0.26);
+                var textW = cw - icon - gap;
+                var capN = Math.Min(icon * 0.5, textW / one.WidthPerCap);
+                if (capN < MinNameCap)
+                {
+                    horizontal = false;
+                }
+                else
+                {
+                    var nameW = capN * one.WidthPerCap;
+                    var subCount = SubTitleLines(sub, capN * 0.42, MinSubCap, textW, out var capS, out var subW, out var sub0, out var sub1);
+                    var gapS = subCount > 0 ? Math.Max(capN * 0.36, one.DescentPerCap * capN + capS * 0.5) : 0;
+                    var blockH = capN + (subCount > 0 ? gapS + capS + (subCount - 1) * capS * 1.7 : 0);
+                    var totalW = icon + gap + Math.Max(nameW, subW);
+                    var x0 = m + (cw - totalW) * 0.5;
+                    var mark = icon * markScale;
+                    DrawMark(scene, ref g, d, markPal, x0 + (icon - mark) * 0.5, m + (ch - mark) * 0.5, mark, d.LogoShowTile, false, 0);
+                    var tx = x0 + icon + gap;
+                    var ty = m + (ch - blockH) * 0.5;
+                    Wordmark(ref g, one, 0, capN, tx, ty, pal, d.LogoHighlightStart, d.LogoHighlightLength);
+                    var sy = ty + capN + gapS;
+                    for (int i = 0; i < subCount; ++i)
+                    {
+                        var line = i == 0 ? sub0 : sub1;
+                        Fill(ref g, line.Place(capS, tx, sy), pal.Secondary);
+                        sy += capS * 1.7;
+                    }
+                }
+            }
+            if (!horizontal)
+            {
+                var icon = ch * (sub != null ? 0.46 : 0.54);
+                if (!hasName)
+                    icon = ch * 0.8;
+                var gap1 = ch * (d.LogoShowTile ? 0.08 : 0.06);
+                double capN = 0;
+                BrandText name0 = null;
+                BrandText name1 = null;
+                int split = 0;
+                var nameCount = hasName ? NameLines(name, one, ch * 0.15, MinNameCap, cw, out capN, out name0, out name1, out split) : 0;
+                if (nameCount > 1)
+                    icon *= 0.8;
+                var lineStep = nameCount > 0 ? capN * (1.3 + MaxDescent(name0, name1)) : 0;
+                var nameH = nameCount > 0 ? capN + (nameCount - 1) * lineStep : 0;
+                double capS = 0;
+                BrandText sub0 = null;
+                BrandText sub1 = null;
+                var subCount = hasName ? SubTitleLines(sub, ch * 0.064, MinSubCap, cw, out capS, out _, out sub0, out sub1) : 0;
+                var gapS = subCount > 0 ? Math.Max(ch * 0.06, (name1 ?? name0).DescentPerCap * capN + ch * 0.03) : 0;
+                var total = icon + (hasName ? gap1 + nameH : 0) + (subCount > 0 ? gapS + capS + (subCount - 1) * capS * 1.7 : 0);
+                var y0 = m + (ch - total) * 0.5;
                 var mark = icon * markScale;
-                DrawMark(scene, g, d, markPal, x0 + (icon - mark) * 0.5, m + (ch - mark) * 0.5, mark, d.LogoShowTile, false, 0);
-                var tx = x0 + icon + gap;
-                var ty = m + (ch - blockH) * 0.5;
-                Wordmark(g, one, 0, capN, tx, ty, pal, d.LogoHighlightStart, d.LogoHighlightLength);
-                var sy = ty + capN + gapS;
-                foreach (var line in subLines)
+                DrawMark(scene, ref g, d, markPal, (LW - mark) * 0.5, y0 + (icon - mark) * 0.5, mark, d.LogoShowTile, false, 0);
+                if (hasName)
                 {
-                    Fill(g, line.Place(capS, tx, sy), pal.Secondary);
-                    sy += capS * 1.7;
+                    var ty = y0 + icon + gap1;
+                    for (int i = 0; i < nameCount; ++i)
+                    {
+                        var text = i == 0 ? name0 : name1;
+                        Wordmark(ref g, text, i == 0 ? 0 : split, capN, (LW - capN * text.WidthPerCap) * 0.5, ty, pal, d.LogoHighlightStart, d.LogoHighlightLength);
+                        ty += lineStep;
+                    }
+                    var sy = y0 + icon + gap1 + nameH + gapS;
+                    for (int i = 0; i < subCount; ++i)
+                    {
+                        var line = i == 0 ? sub0 : sub1;
+                        Fill(ref g, line.Place(capS, (LW - capS * line.WidthPerCap) * 0.5, sy), pal.Secondary);
+                        sy += capS * 1.7;
+                    }
                 }
             }
+            g.Append("</g>");
+            scene.AddGeometry(g.ToString());
         }
-        if (!horizontal)
+        finally
         {
-            var icon = ch * (sub != null ? 0.46 : 0.54);
-            if (!hasName)
-                icon = ch * 0.8;
-            var gap1 = ch * (d.LogoShowTile ? 0.08 : 0.06);
-            double capN = 0;
-            var nameLines = hasName ? NameLines(name, one, ch * 0.15, MinNameCap, cw, out capN) : new List<(BrandText Text, int Offset)>();
-            if (nameLines.Count > 1)
-                icon *= 0.8;
-            var lineStep = nameLines.Count > 0 ? capN * (1.3 + nameLines.Max(x => x.Text.DescentPerCap)) : 0;
-            var nameH = nameLines.Count > 0 ? capN + (nameLines.Count - 1) * lineStep : 0;
-            double capS = 0;
-            var subLines = hasName ? SubTitleLines(sub, ch * 0.064, MinSubCap, cw, out capS, out _) : new List<BrandText>();
-            var gapS = subLines.Count > 0 ? Math.Max(ch * 0.06, nameLines[^1].Text.DescentPerCap * capN + ch * 0.03) : 0;
-            var total = icon + (hasName ? gap1 + nameH : 0) + (subLines.Count > 0 ? gapS + capS + (subLines.Count - 1) * capS * 1.7 : 0);
-            var y0 = m + (ch - total) * 0.5;
-            var mark = icon * markScale;
-            DrawMark(scene, g, d, markPal, (LW - mark) * 0.5, y0 + (icon - mark) * 0.5, mark, d.LogoShowTile, false, 0);
-            if (hasName)
-            {
-                var ty = y0 + icon + gap1;
-                foreach (var (text, offset) in nameLines)
-                {
-                    Wordmark(g, text, offset, capN, (LW - capN * text.WidthPerCap) * 0.5, ty, pal, d.LogoHighlightStart, d.LogoHighlightLength);
-                    ty += lineStep;
-                }
-                var sy = y0 + icon + gap1 + nameH + gapS;
-                foreach (var line in subLines)
-                {
-                    Fill(g, line.Place(capS, (LW - capS * line.WidthPerCap) * 0.5, sy), pal.Secondary);
-                    sy += capS * 1.7;
-                }
-            }
+            g.Dispose();
         }
-        g.Append("</g>");
-        scene.AddGeometry(g.ToString());
     }
 
     /// <summary>
@@ -175,58 +193,67 @@ public static class SvgSceneBrandExt
         var w = scene.Width;
         var h = scene.Height;
         var s = Math.Min(w / BW, h / BH);
-        var g = new StringBuilder();
-        if (opaque)
-            g.Append($"<rect width='{F(w)}' height='{F(h)}' fill='{pal.Background}'/>");
-        g.Append($"<g transform='translate({F((w - BW * s) * 0.5)} {F((h - BH * s) * 0.5)}) scale({S(s)})'>");
-        //  The icon, with the tile stretched to the full width (small scenes get the same small variant as the icon would at that size)
-        var px = BH * s;
-        DrawMark(scene, g, d, pal, 0, 0, BH, true, opaque, px <= SmallSize ? px : 0, U * BW / BH);
-        //  Text, left aligned next to the icon (the mark has its own padding inside the tile) and centered vertically on the icon
-        const double m = 30;
-        const double gap = 6;
-        //  Minimum cap heights (in the 1260 x 280 layout): a name that would get smaller is wrapped to two lines, a smaller sub title is dropped
-        const double MinNameCap = 46;
-        const double MinSubCap = 10;
-        var sub = subTitle?.Trim();
-        if (String.IsNullOrEmpty(sub) || String.Equals(sub, name, StringComparison.OrdinalIgnoreCase))
-            sub = null;
-        var one = new BrandText(name, BrandFonts.Saira);
-        if (!one.IsEmpty)
+        var g = new SvgTextBuilder(16384);
+        try
         {
-            var tx = BH + gap;
-            var textW = BW - tx - m;
-            var nameLines = NameLines(name, one, sub != null ? 92 : 110, MinNameCap, textW, out var capN);
-            var lineStep = capN * (1.3 + nameLines.Max(x => x.Text.DescentPerCap));
-            var subLines = SubTitleLines(sub, capN * 0.5, MinSubCap, textW, out var capS, out _);
-            var gapS = subLines.Count > 0 ? Math.Max(capN * 0.36, nameLines[^1].Text.DescentPerCap * capN + capS * 0.5) : 0;
-            var subStep = capS * 1.7;
-            var nameH = capN + (nameLines.Count - 1) * lineStep;
-            var blockH = nameH + (subLines.Count > 0 ? gapS + capS + (subLines.Count - 1) * subStep : 0);
-            //  Too tall (two name lines and two sub title lines): scale the whole text block down
-            var k = Math.Min(1, (BH - 2 * m) / blockH);
-            capN *= k;
-            lineStep *= k;
-            capS *= k;
-            gapS *= k;
-            subStep *= k;
-            nameH *= k;
-            blockH *= k;
-            var ty = (BH - blockH) * 0.5;
-            var sy = ty + nameH + gapS;
-            foreach (var (text, offset) in nameLines)
+            if (opaque)
+                AppendBackground(ref g, w, h, pal.Background);
+            AppendGroup(ref g, (w - BW * s) * 0.5, (h - BH * s) * 0.5, s);
+            //  The icon, with the tile stretched to the full width (small scenes get the same small variant as the icon would at that size)
+            var px = BH * s;
+            DrawMark(scene, ref g, d, pal, 0, 0, BH, true, opaque, px <= SmallSize ? px : 0, U * BW / BH);
+            //  Text, left aligned next to the icon (the mark has its own padding inside the tile) and centered vertically on the icon
+            const double m = 30;
+            const double gap = 6;
+            //  Minimum cap heights (in the 1260 x 280 layout): a name that would get smaller is wrapped to two lines, a smaller sub title is dropped
+            const double MinNameCap = 46;
+            const double MinSubCap = 10;
+            var sub = subTitle?.Trim();
+            if (String.IsNullOrEmpty(sub) || String.Equals(sub, name, StringComparison.OrdinalIgnoreCase))
+                sub = null;
+            var one = new BrandText(name, BrandFonts.Saira);
+            if (!one.IsEmpty)
             {
-                Wordmark(g, text, offset, capN, tx, ty, pal, d.LogoHighlightStart, d.LogoHighlightLength);
-                ty += lineStep;
+                var tx = BH + gap;
+                var textW = BW - tx - m;
+                var nameCount = NameLines(name, one, sub != null ? 92 : 110, MinNameCap, textW, out var capN, out var name0, out var name1, out var split);
+                var lineStep = capN * (1.3 + MaxDescent(name0, name1));
+                var subCount = SubTitleLines(sub, capN * 0.5, MinSubCap, textW, out var capS, out _, out var sub0, out var sub1);
+                var gapS = subCount > 0 ? Math.Max(capN * 0.36, (name1 ?? name0).DescentPerCap * capN + capS * 0.5) : 0;
+                var subStep = capS * 1.7;
+                var nameH = capN + (nameCount - 1) * lineStep;
+                var blockH = nameH + (subCount > 0 ? gapS + capS + (subCount - 1) * subStep : 0);
+                //  Too tall (two name lines and two sub title lines): scale the whole text block down
+                var k = Math.Min(1, (BH - 2 * m) / blockH);
+                capN *= k;
+                lineStep *= k;
+                capS *= k;
+                gapS *= k;
+                subStep *= k;
+                nameH *= k;
+                blockH *= k;
+                var ty = (BH - blockH) * 0.5;
+                var sy = ty + nameH + gapS;
+                for (int i = 0; i < nameCount; ++i)
+                {
+                    var text = i == 0 ? name0 : name1;
+                    Wordmark(ref g, text, i == 0 ? 0 : split, capN, tx, ty, pal, d.LogoHighlightStart, d.LogoHighlightLength);
+                    ty += lineStep;
+                }
+                for (int i = 0; i < subCount; ++i)
+                {
+                    var line = i == 0 ? sub0 : sub1;
+                    Fill(ref g, line.Place(capS, tx, sy), pal.Secondary);
+                    sy += subStep;
+                }
             }
-            foreach (var line in subLines)
-            {
-                Fill(g, line.Place(capS, tx, sy), pal.Secondary);
-                sy += subStep;
-            }
+            g.Append("</g>");
+            scene.AddGeometry(g.ToString());
         }
-        g.Append("</g>");
-        scene.AddGeometry(g.ToString());
+        finally
+        {
+            g.Dispose();
+        }
     }
 
     /// <summary>
@@ -238,19 +265,66 @@ public static class SvgSceneBrandExt
     /// <param name="minCap">The min cap height</param>
     /// <param name="width">The available width</param>
     /// <param name="cap">The cap height to use</param>
-    /// <returns>The lines and the char offset of each line in the name</returns>
-    static List<(BrandText Text, int Offset)> NameLines(String name, BrandText one, double maxCap, double minCap, double width, out double cap)
+    /// <param name="a">The first line</param>
+    /// <param name="b">The second line (null if there is one line), starts at char <paramref name="split"/> of the name</param>
+    /// <param name="split">The char offset of the second line in the name</param>
+    /// <returns>The number of lines (1 or 2)</returns>
+    static int NameLines(String name, BrandText one, double maxCap, double minCap, double width, out double cap, out BrandText a, out BrandText b, out int split)
     {
         cap = Math.Min(maxCap, width / one.WidthPerCap);
+        a = one;
+        b = null;
+        split = 0;
+        if (cap >= minCap)
+            return 1;
         var words = MarkDesign.SplitWords(name);
-        if ((cap >= minCap) || (words.Count < 2))
-            return new List<(BrandText Text, int Offset)> { (one, 0) };
+        var wc = words.Count;
+        if (wc < 2)
+            return 1;
+        //  The start of the word (not the first) that is closest to the middle, the first one if several are equally close
         var mid = name.Length / 2;
-        var split = words.Skip(1).Select(x => x.Start).MinBy(x => Math.Abs(x - mid));
-        var a = new BrandText(name.Substring(0, split).TrimEnd(), BrandFonts.Saira);
-        var b = new BrandText(name.Substring(split), BrandFonts.Saira);
+        split = words[1].Start;
+        var best = Math.Abs(split - mid);
+        for (int i = 2; i < wc; ++i)
+        {
+            var start = words[i].Start;
+            var dist = Math.Abs(start - mid);
+            if (dist < best)
+            {
+                best = dist;
+                split = start;
+            }
+        }
+        a = new BrandText(name.Substring(0, split).TrimEnd(), BrandFonts.Saira);
+        b = new BrandText(name.Substring(split), BrandFonts.Saira);
         cap = Math.Min(maxCap, width / Math.Max(a.WidthPerCap, b.WidthPerCap));
-        return new List<(BrandText Text, int Offset)> { (a, 0), (b, split) };
+        return 2;
+    }
+
+    /// <summary>
+    /// The largest descent of one or two lines (as the max of a sequence: a NaN is only returned if all are NaN)
+    /// </summary>
+    static double MaxDescent(BrandText a, BrandText b)
+    {
+        var v = a.DescentPerCap;
+        if (b == null)
+            return v;
+        var x = b.DescentPerCap;
+        if (double.IsNaN(v))
+            return x;
+        return x > v ? x : v;
+    }
+
+    /// <summary>
+    /// The number of letters and digits in a text
+    /// </summary>
+    static int CountLettersOrDigits(String s)
+    {
+        int c = 0;
+        foreach (var x in s)
+            if (Char.IsLetterOrDigit(x))
+                ++c;
+        return c;
     }
 
     /// <summary>
@@ -263,17 +337,20 @@ public static class SvgSceneBrandExt
     /// <param name="width">The available width</param>
     /// <param name="cap">The cap height to use</param>
     /// <param name="maxWidth">The width of the widest line</param>
-    /// <returns>The lines (0, 1 or 2)</returns>
-    static List<BrandText> SubTitleLines(String sub, double maxCap, double minCap, double width, out double cap, out double maxWidth)
+    /// <param name="a">The first line (null if there are no lines)</param>
+    /// <param name="b">The second line (null if there are less than two lines)</param>
+    /// <returns>The number of lines (0, 1 or 2)</returns>
+    static int SubTitleLines(String sub, double maxCap, double minCap, double width, out double cap, out double maxWidth, out BrandText a, out BrandText b)
     {
         cap = 0;
         maxWidth = 0;
-        var res = new List<BrandText>();
+        a = null;
+        b = null;
         if (sub == null)
-            return res;
+            return 0;
         var one = new BrandText(sub, BrandFonts.BarlowMedium);
         if (one.IsEmpty)
-            return res;
+            return 0;
         var oneCap = Math.Min(maxCap, width / one.WidthPerCap);
         var mid = sub.Length / 2;
         var split = -1;
@@ -284,23 +361,23 @@ public static class SvgSceneBrandExt
         if ((oneCap >= maxCap * 0.85) || (split < 0))
         {
             if (oneCap < minCap)
-                return res;
+                return 0;
             cap = oneCap;
-            res.Add(one);
+            a = one;
             maxWidth = cap * one.WidthPerCap;
-            return res;
+            return 1;
         }
-        var a = new BrandText(sub.Substring(0, split), BrandFonts.BarlowMedium);
-        var b = new BrandText(sub.Substring(split + 1), BrandFonts.BarlowMedium);
-        var wpc = Math.Max(a.WidthPerCap, b.WidthPerCap);
+        var l0 = new BrandText(sub.Substring(0, split), BrandFonts.BarlowMedium);
+        var l1 = new BrandText(sub.Substring(split + 1), BrandFonts.BarlowMedium);
+        var wpc = Math.Max(l0.WidthPerCap, l1.WidthPerCap);
         var twoCap = Math.Min(maxCap, width / wpc);
         if (twoCap < minCap)
-            return res;
+            return 0;
         cap = twoCap;
         maxWidth = cap * wpc;
-        res.Add(a);
-        res.Add(b);
-        return res;
+        a = l0;
+        b = l1;
+        return 2;
     }
 
 
@@ -311,40 +388,95 @@ public static class SvgSceneBrandExt
     /// </summary>
     const double U = 256;
 
-    static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+    /// <summary>
+    /// The number of decimals of sizes and positions ("0.##")
+    /// </summary>
+    const int FD = 2;
 
-    static String F(double v) => v.ToString("0.##", Inv);
+    /// <summary>
+    /// The number of decimals of scales ("0.#####")
+    /// </summary>
+    const int SD = 5;
 
-    static String S(double v) => v.ToString("0.#####", Inv);
+    static String F(double v) => DecimalFormat.ToString(v, FD);
 
-    static String WithFill(String element, String fill) => element.Replace("/>", $" fill='{fill}'/>");
-
-    static void Fill(StringBuilder g, IEnumerable<String> paths, String color)
+    /// <summary>
+    /// A rectangle covering the scene
+    /// </summary>
+    static void AppendBackground(ref SvgTextBuilder g, double w, double h, String color)
     {
-        var d = SvgPath.JoinPaths(paths);
-        if (!String.IsNullOrEmpty(d))
-            g.Append($"<path d='{d}' fill='{color}'/>");
+        g.Append("<rect width='");
+        g.Append(w, FD);
+        g.Append("' height='");
+        g.Append(h, FD);
+        g.Append("' fill='");
+        g.Append(color);
+        g.Append("'/>");
     }
 
-    static void Wordmark(StringBuilder g, BrandText text, int offset, double cap, double x, double capTop, BrandPalette pal, int highlightStart, int highlightLength)
+    /// <summary>
+    /// The start of a translated and scaled group
+    /// </summary>
+    static void AppendGroup(ref SvgTextBuilder g, double x, double y, double scale)
+    {
+        g.Append("<g transform='translate(");
+        g.Append(x, FD);
+        g.Append(' ');
+        g.Append(y, FD);
+        g.Append(") scale(");
+        g.Append(scale, SD);
+        g.Append(")'>");
+    }
+
+    /// <summary>
+    /// Append an element (that ends with "/>") with a fill attribute added
+    /// </summary>
+    static void AppendWithFill(ref SvgTextBuilder g, String element, String fill)
+    {
+        g.Append(element.AsSpan(0, element.Length - 2));
+        g.Append(" fill='");
+        g.Append(fill);
+        g.Append("'/>");
+    }
+
+    static void Fill(ref SvgTextBuilder g, BrandText.Placed glyphs, String color)
+    {
+        var start = g.Length;
+        g.Append("<path d='");
+        if (!glyphs.Append(ref g))
+        {
+            g.Length = start;
+            return;
+        }
+        g.Append("' fill='");
+        g.Append(color);
+        g.Append("'/>");
+    }
+
+    static void Wordmark(ref SvgTextBuilder g, BrandText text, int offset, double cap, double x, double capTop, BrandPalette pal, int highlightStart, int highlightLength)
     {
         var glyphs = text.Place(cap, x, capTop);
         var map = text.CharIndex;
         if ((highlightStart < 0) || (map == null))
         {
-            Fill(g, glyphs, pal.Text);
+            Fill(ref g, glyphs, pal.Text);
             return;
         }
-        var normal = new List<String>();
-        var accent = new List<String>();
-        for (int i = 0; i < glyphs.Count; ++i)
+        //  The glyphs outside of the highlight, then the highlighted glyphs in
+        //  the accent letter color (at least 4.5:1, the wordmark is not "large text" at the minimum logo size)
+        for (int pass = 0; pass < 2; ++pass)
         {
-            var c = map[i] + offset;
-            ((c >= highlightStart) && (c < highlightStart + highlightLength) ? accent : normal).Add(glyphs[i]);
+            var start = g.Length;
+            g.Append("<path d='");
+            if (!glyphs.Append(ref g, map, offset, highlightStart, highlightLength, pass != 0))
+            {
+                g.Length = start;
+                continue;
+            }
+            g.Append("' fill='");
+            g.Append(pass == 0 ? pal.Text : pal.AccentLetters);
+            g.Append("'/>");
         }
-        Fill(g, normal, pal.Text);
-        //  The accent letter color (at least 4.5:1, the wordmark is not "large text" at the minimum logo size)
-        Fill(g, accent, pal.AccentLetters);
     }
 
     static void AddIcon(SvgScene scene, MarkDesign d, bool opaque)
@@ -352,34 +484,68 @@ public static class SvgSceneBrandExt
         var w = scene.Width;
         var h = scene.Height;
         var size = Math.Min(w, h);
-        var g = new StringBuilder();
-        if (opaque)
-            g.Append($"<rect width='{F(w)}' height='{F(h)}' fill='{d.Palette.Background}'/>");
-        DrawMark(scene, g, d, d.Palette, (w - size) * 0.5, (h - size) * 0.5, size, true, opaque, size <= SmallSize ? size : 0);
-        scene.AddGeometry(g.ToString());
+        var g = new SvgTextBuilder(8192);
+        try
+        {
+            if (opaque)
+                AppendBackground(ref g, w, h, d.Palette.Background);
+            DrawMark(scene, ref g, d, d.Palette, (w - size) * 0.5, (h - size) * 0.5, size, true, opaque, size <= SmallSize ? size : 0);
+            scene.AddGeometry(g.ToString());
+        }
+        finally
+        {
+            g.Dispose();
+        }
     }
 
     /// <summary>
-    /// A thread (a stroked poly line with round caps)
+    /// The most threads of a mark
     /// </summary>
-    sealed class Thread
+    const int MaxThreads = 3;
+
+    /// <summary>
+    /// The most ranges where a thread goes over other threads
+    /// </summary>
+    const int MaxOver = 8;
+
+    /// <summary>
+    /// The most points of a thread
+    /// </summary>
+    const int MaxThreadPoints = 161;
+
+    /// <summary>
+    /// A thread (a stroked poly line with round caps), the points are in a shared buffer
+    /// </summary>
+    struct Thread
     {
-        public List<(double X, double Y)> Pts;
+        /// <summary>
+        /// The index of the first value (the x of the first point) in the buffer
+        /// </summary>
+        public int Start;
+        /// <summary>
+        /// The number of points
+        /// </summary>
+        public int Count;
         public String Color;
         public double Width;
         /// <summary>
-        /// Point index ranges where this thread goes over other threads (drawn before the letters)
+        /// The number of point index ranges where this thread goes over other threads (drawn before the letters)
         /// </summary>
-        public readonly List<(int From, int To)> OverThreads = new();
-        /// <summary>
-        /// Point index ranges where this thread goes over the letters (drawn after the letters)
-        /// </summary>
-        public readonly List<(int From, int To)> OverLetters = new();
+        public int OverCount;
     }
 
-    static List<(double X, double Y)> Cubic((double X, double Y) p0, (double X, double Y) p1, (double X, double Y) p2, (double X, double Y) p3, int n = 64)
+    [InlineArray(MaxThreads)]
+    struct Threads
     {
-        var res = new List<(double X, double Y)>(n + 1);
+        Thread First;
+    }
+
+    /// <summary>
+    /// Points on a cubic bezier curve
+    /// </summary>
+    /// <returns>The number of points</returns>
+    static int Cubic(Span<double> dst, double p0x, double p0y, double p1x, double p1y, double p2x, double p2y, double p3x, double p3y, int n = 64)
+    {
         for (int i = 0; i <= n; ++i)
         {
             var t = (double)i / n;
@@ -388,14 +554,18 @@ public static class SvgSceneBrandExt
             var b = 3 * it * it * t;
             var c = 3 * it * t * t;
             var e = t * t * t;
-            res.Add((a * p0.X + b * p1.X + c * p2.X + e * p3.X, a * p0.Y + b * p1.Y + c * p2.Y + e * p3.Y));
+            dst[i * 2] = a * p0x + b * p1x + c * p2x + e * p3x;
+            dst[i * 2 + 1] = a * p0y + b * p1y + c * p2y + e * p3y;
         }
-        return res;
+        return n + 1;
     }
 
-    static List<(double X, double Y)> Ellipse(double cx, double cy, double rx, double ry, double tiltDegrees, double t0, double t1, int n)
+    /// <summary>
+    /// Points on an ellipse arc
+    /// </summary>
+    /// <returns>The number of points</returns>
+    static int Ellipse(Span<double> dst, double cx, double cy, double rx, double ry, double tiltDegrees, double t0, double t1, int n)
     {
-        var res = new List<(double X, double Y)>(n + 1);
         var th = tiltDegrees * Math.PI / 180;
         var ct = Math.Cos(th);
         var st = Math.Sin(th);
@@ -404,64 +574,175 @@ public static class SvgSceneBrandExt
             var t = t0 + (t1 - t0) * i / n;
             var ex = rx * Math.Cos(t);
             var ey = ry * Math.Sin(t);
-            res.Add((cx + ex * ct - ey * st, cy + ex * st + ey * ct));
+            dst[i * 2] = cx + ex * ct - ey * st;
+            dst[i * 2 + 1] = cy + ex * st + ey * ct;
         }
-        return res;
+        return n + 1;
     }
 
-    static List<(double X, double Y)> MirrorX(List<(double X, double Y)> pts, bool mirror)
+    static void MirrorX(Span<double> pts, int count, bool mirror)
     {
         if (!mirror)
-            return pts;
-        return pts.Select(p => (U - p.X, p.Y)).ToList();
+            return;
+        for (int i = 0; i < count; ++i)
+            pts[i * 2] = U - pts[i * 2];
     }
 
-    static String ToPath(List<(double X, double Y)> pts, int from, int to)
+    /// <summary>
+    /// Append the path data of a poly line
+    /// </summary>
+    static void AppendPolyLine(ref SvgTextBuilder g, scoped ReadOnlySpan<double> pts, int from, int to)
     {
-        var sb = new StringBuilder();
         for (int i = from; i <= to; ++i)
         {
-            var p = pts[i];
-            sb.Append(i == from ? 'M' : 'L').Append(F(p.X)).Append(' ').Append(F(p.Y));
+            g.Append(i == from ? 'M' : 'L');
+            g.Append(pts[i * 2], FD);
+            g.Append(' ');
+            g.Append(pts[i * 2 + 1], FD);
         }
-        return sb.ToString();
     }
 
-    static void Stroke(StringBuilder g, String path, String color, double width)
-        => g.Append($"<path d='{path}' fill='none' stroke='{color}' stroke-width='{F(width)}' stroke-linecap='round' stroke-linejoin='round'/>");
+    /// <summary>
+    /// Append a stroked poly line
+    /// </summary>
+    static void Stroke(ref SvgTextBuilder g, scoped ReadOnlySpan<double> pts, int from, int to, String color, double width)
+    {
+        g.Append("<path d='");
+        AppendPolyLine(ref g, pts, from, to);
+        g.Append("' fill='none' stroke='");
+        g.Append(color);
+        g.Append("' stroke-width='");
+        g.Append(width, FD);
+        g.Append("' stroke-linecap='round' stroke-linejoin='round'/>");
+    }
 
     /// <summary>
     /// Draw a part of a thread over what's already drawn, with a gap (in the background color) around it
     /// </summary>
-    static void Over(StringBuilder g, Thread t, (int From, int To) r, String bg, double gap)
+    static void Over(ref SvgTextBuilder g, scoped ReadOnlySpan<double> pts, String color, double width, int from, int to, String bg, double gap)
     {
-        var pts = t.Pts;
         //  The gap has round caps, so trim it to end where the thread part ends
-        var trim = t.Width * 0.5 + gap;
-        int a = r.From;
+        var trim = width * 0.5 + gap;
+        int a = from;
         double len = 0;
-        while ((a < r.To) && (len < trim))
+        while ((a < to) && (len < trim))
         {
-            len += Dist(pts[a], pts[a + 1]);
+            len += Dist(pts[a * 2], pts[a * 2 + 1], pts[a * 2 + 2], pts[a * 2 + 3]);
             ++a;
         }
-        int b = r.To;
+        int b = to;
         len = 0;
         while ((b > a) && (len < trim))
         {
-            len += Dist(pts[b], pts[b - 1]);
+            len += Dist(pts[b * 2], pts[b * 2 + 1], pts[b * 2 - 2], pts[b * 2 - 1]);
             --b;
         }
         if (b > a)
-            Stroke(g, ToPath(pts, a, b), bg, t.Width + gap * 2);
-        Stroke(g, ToPath(pts, r.From, r.To), t.Color, t.Width);
+            Stroke(ref g, pts, a, b, bg, width + gap * 2);
+        Stroke(ref g, pts, from, to, color, width);
     }
 
-    static double Dist((double X, double Y) a, (double X, double Y) b)
+    static double Dist(double ax, double ay, double bx, double by)
     {
-        var dx = a.X - b.X;
-        var dy = a.Y - b.Y;
+        var dx = ax - bx;
+        var dy = ay - by;
         return Math.Sqrt(dx * dx + dy * dy);
+    }
+
+    /// <summary>
+    /// The path data of a plain weave: the threads and the thread in a different color (null if there is none)
+    /// </summary>
+    sealed class WeavePaths
+    {
+        public String Tone;
+        public String Copper;
+    }
+
+    /// <summary>
+    /// The weaves that have been drawn (the mark only uses one size, with a few different columns)
+    /// </summary>
+    static readonly ConcurrentDictionary<(double Width, double Height, double Pitch, double Tw, double Gap, int Column), WeavePaths> Weaves = new();
+
+    /// <summary>
+    /// The most cached weaves
+    /// </summary>
+    const int MaxWeaves = 64;
+
+    static void WeaveRect(ref SvgTextBuilder sb, double x, double y, double w, double h)
+    {
+        if ((w > 0) && (h > 0))
+        {
+            sb.Append('M');
+            sb.Append(x, FD);
+            sb.Append(' ');
+            sb.Append(y, FD);
+            sb.Append('h');
+            sb.Append(w, FD);
+            sb.Append('v');
+            sb.Append(h, FD);
+            sb.Append('h');
+            sb.Append(-w, FD);
+            sb.Append('z');
+        }
+    }
+
+    static WeavePaths CreateWeave(double width, double height, double pitch, double tw, double gap, int copperColumn)
+    {
+        int nx = (int)Math.Ceiling(width / pitch);
+        int ny = (int)Math.Ceiling(height / pitch);
+        var off = (pitch - tw) * 0.5;
+        var tp = new SvgTextBuilder(4096);
+        var cp = new SvgTextBuilder(256);
+        try
+        {
+            //  Horizontal threads, under the vertical threads where (i + j) is even
+            for (int j = 0; j < ny; ++j)
+            {
+                var y = j * pitch + off;
+                var start = -pitch;
+                for (int i = -1; i <= nx; ++i)
+                {
+                    if (((i + j + 2) & 1) != 0)
+                        continue;
+                    var xi = i * pitch + off;
+                    WeaveRect(ref tp, start, y, xi - gap - start, tw);
+                    start = xi + tw + gap;
+                }
+                WeaveRect(ref tp, start, y, (nx + 1) * pitch - start, tw);
+            }
+            //  Vertical threads, under the horizontal threads where (i + j) is odd
+            for (int i = 0; i < nx; ++i)
+            {
+                var x = i * pitch + off;
+                var isCopper = i == copperColumn;
+                var start = -pitch;
+                for (int j = -1; j <= ny; ++j)
+                {
+                    if (((i + j + 2) & 1) == 0)
+                        continue;
+                    var yj = j * pitch + off;
+                    if (isCopper)
+                        WeaveRect(ref cp, x, start, tw, yj - gap - start);
+                    else
+                        WeaveRect(ref tp, x, start, tw, yj - gap - start);
+                    start = yj + tw + gap;
+                }
+                if (isCopper)
+                    WeaveRect(ref cp, x, start, tw, (ny + 1) * pitch - start);
+                else
+                    WeaveRect(ref tp, x, start, tw, (ny + 1) * pitch - start);
+            }
+            return new WeavePaths
+            {
+                Tone = tp.Length > 0 ? tp.ToString() : null,
+                Copper = cp.Length > 0 ? cp.ToString() : null,
+            };
+        }
+        finally
+        {
+            tp.Dispose();
+            cp.Dispose();
+        }
     }
 
     /// <summary>
@@ -476,53 +757,33 @@ public static class SvgSceneBrandExt
     /// <param name="tone">The thread color</param>
     /// <param name="copperColumn">The index of a vertical thread to draw in a different color, -1 for none</param>
     /// <param name="copper">The color of that thread</param>
-    static void Weave(StringBuilder g, double width, double height, double pitch, double tw, double gap, String tone, int copperColumn, String copper)
+    static void Weave(ref SvgTextBuilder g, double width, double height, double pitch, double tw, double gap, String tone, int copperColumn, String copper)
     {
-        int nx = (int)Math.Ceiling(width / pitch);
-        int ny = (int)Math.Ceiling(height / pitch);
-        var off = (pitch - tw) * 0.5;
-        var tp = new StringBuilder();
-        var cp = new StringBuilder();
-        static void Rect(StringBuilder sb, double x, double y, double w, double h)
+        //  The path data only depends on the geometry, so it's made once
+        var cache = Weaves;
+        var key = (width, height, pitch, tw, gap, copperColumn);
+        if (!cache.TryGetValue(key, out var p))
         {
-            if ((w > 0) && (h > 0))
-                sb.Append($"M{F(x)} {F(y)}h{F(w)}v{F(h)}h{F(-w)}z");
+            p = CreateWeave(width, height, pitch, tw, gap, copperColumn);
+            if (cache.Count < MaxWeaves)
+                cache.TryAdd(key, p);
         }
-        //  Horizontal threads, under the vertical threads where (i + j) is even
-        for (int j = 0; j < ny; ++j)
+        if (p.Tone != null)
         {
-            var y = j * pitch + off;
-            var start = -pitch;
-            for (int i = -1; i <= nx; ++i)
-            {
-                if (((i + j + 2) & 1) != 0)
-                    continue;
-                var xi = i * pitch + off;
-                Rect(tp, start, y, xi - gap - start, tw);
-                start = xi + tw + gap;
-            }
-            Rect(tp, start, y, (nx + 1) * pitch - start, tw);
+            g.Append("<path d='");
+            g.Append(p.Tone);
+            g.Append("' fill='");
+            g.Append(tone);
+            g.Append("'/>");
         }
-        //  Vertical threads, under the horizontal threads where (i + j) is odd
-        for (int i = 0; i < nx; ++i)
+        if (p.Copper != null)
         {
-            var x = i * pitch + off;
-            var sb = i == copperColumn ? cp : tp;
-            var start = -pitch;
-            for (int j = -1; j <= ny; ++j)
-            {
-                if (((i + j + 2) & 1) == 0)
-                    continue;
-                var yj = j * pitch + off;
-                Rect(sb, x, start, tw, yj - gap - start);
-                start = yj + tw + gap;
-            }
-            Rect(sb, x, start, tw, (ny + 1) * pitch - start);
+            g.Append("<path d='");
+            g.Append(p.Copper);
+            g.Append("' fill='");
+            g.Append(copper);
+            g.Append("'/>");
         }
-        if (tp.Length > 0)
-            g.Append($"<path d='{tp}' fill='{tone}'/>");
-        if (cp.Length > 0)
-            g.Append($"<path d='{cp}' fill='{copper}'/>");
     }
 
     /// <summary>
@@ -532,27 +793,114 @@ public static class SvgSceneBrandExt
     public const double SmallSize = 48;
 
     /// <summary>
-    /// Keep the longest run of points that are inside an area
+    /// The area that threads must stay inside
     /// </summary>
-    static List<(double X, double Y)> KeepInside(List<(double X, double Y)> pts, Func<(double X, double Y), bool> inside)
+    readonly struct Area
     {
-        int bestStart = 0, bestLen = 0, start = -1;
-        for (int i = 0; i <= pts.Count; ++i)
+        /// <summary>
+        /// 0 = no tile, 1 = a circle, 2 = a (rounded) square
+        /// </summary>
+        readonly int Kind;
+        readonly double Safe;
+        readonly double IR;
+
+        public Area(int kind, double safe, double ir)
         {
-            var ok = (i < pts.Count) && inside(pts[i]);
-            if (ok && (start < 0))
-                start = i;
-            if (!ok && (start >= 0))
+            Kind = kind;
+            Safe = safe;
+            IR = ir;
+        }
+
+        public bool Inside(double x, double y)
+        {
+            switch (Kind)
             {
-                if (i - start > bestLen)
-                {
-                    bestLen = i - start;
-                    bestStart = start;
-                }
-                start = -1;
+                case 0:
+                    return (x >= 0.04 * U) && (x <= 0.96 * U) && (y >= 0.04 * U) && (y <= 0.96 * U);
+                case 1:
+                    return Dist(x, y, U * 0.5, U * 0.5) <= U * 0.5 - Safe;
+                default:
+                    {
+                        //  Inside the tile shape inset by the safe distance (a rounded rect with the radius reduced by the inset)
+                        var safe = Safe;
+                        var ir = IR;
+                        if ((x < safe) || (x > U - safe) || (y < safe) || (y > U - safe))
+                            return false;
+                        var ccx = Math.Clamp(x, safe + ir, U - safe - ir);
+                        var ccy = Math.Clamp(y, safe + ir, U - safe - ir);
+                        return Dist(x, y, ccx, ccy) <= ir + 0.001;
+                    }
             }
         }
-        return pts.GetRange(bestStart, bestLen);
+    }
+
+    /// <summary>
+    /// Find the longest run of points that are inside an area
+    /// </summary>
+    /// <param name="pts">The points</param>
+    /// <param name="count">The number of points</param>
+    /// <param name="inside">The area</param>
+    /// <param name="start">The first point of the run</param>
+    /// <returns>The number of points in the run</returns>
+    static int KeepInside(ReadOnlySpan<double> pts, int count, in Area inside, out int start)
+    {
+        int bestStart = 0, bestLen = 0, cur = -1;
+        for (int i = 0; i <= count; ++i)
+        {
+            var ok = (i < count) && inside.Inside(pts[i * 2], pts[i * 2 + 1]);
+            if (ok && (cur < 0))
+                cur = i;
+            if (!ok && (cur >= 0))
+            {
+                if (i - cur > bestLen)
+                {
+                    bestLen = i - cur;
+                    bestStart = cur;
+                }
+                cur = -1;
+            }
+        }
+        start = bestStart;
+        return bestLen;
+    }
+
+    /// <summary>
+    /// The index of the point on a ring (of count points around cx, cy) that is closest to a position
+    /// </summary>
+    static int RingIndex(double ax, double ay, double cx, double cy, int count)
+        => (int)Math.Round(((Math.Atan2(ay - cy, ax - cx) + Math.PI * 2) % (Math.PI * 2)) / (Math.PI * 2) * count) % count;
+
+    const String SquareShape = "<rect width='256' height='256'/>";
+    const String CircleShape = "<circle cx='128' cy='128' r='128'/>";
+
+    /// <summary>
+    /// The solid band behind the initials of a weave panel (up to the fill color)
+    /// </summary>
+    static readonly String WeaveBand = String.Concat("<rect x='", F(0.08 * U), "' y='", F(0.27 * U), "' width='", F(0.84 * U), "' height='", F(0.46 * U), "' rx='", F(0.06 * U), "' fill='");
+
+    static void Letters(ref SvgTextBuilder g, BrandText.Placed glyphs, int from, int to, String color, double bold)
+    {
+        var start = g.Length;
+        g.Append("<path d='");
+        if (!glyphs.Append(ref g, from, to))
+        {
+            g.Length = start;
+            return;
+        }
+        g.Append("' fill='");
+        g.Append(color);
+        if (bold > 0)
+        {
+            g.Append("' stroke='");
+            g.Append(color);
+            g.Append("' stroke-width='");
+            g.Append(bold, FD);
+            g.Append("' stroke-linejoin='round'/>");
+        }
+        else
+        {
+            g.Append("'/>");
+        }
     }
 
     /// <summary>
@@ -569,26 +917,44 @@ public static class SvgSceneBrandExt
     /// <param name="square">True to draw a full bleed square tile</param>
     /// <param name="px">If greater than zero, draw the small variant made for this pixel size</param>
     /// <param name="tileWidth">The width of the tile (in the 256 x 256 mark coordinate system), a wider tile stretches the background to the right (the mark itself is unchanged)</param>
-    static void DrawMark(SvgScene scene, StringBuilder g, MarkDesign d, BrandPalette pal, double x, double y, double size, bool tile, bool square, double px, double tileWidth = U)
+    [SkipLocalsInit]
+    static void DrawMark(SvgScene scene, ref SvgTextBuilder g, MarkDesign d, BrandPalette pal, double x, double y, double size, bool tile, bool square, double px, double tileWidth = U)
     {
         var bg = pal.Background;
         var small = px > 0;
-        g.Append($"<g transform='translate({F(x)} {F(y)}) scale({S(size / U)})'>");
+        AppendGroup(ref g, x, y, size / U);
         var circle = d.IsCircle && !square;
         var radius = d.TileRadius * U;
         var wide = tileWidth > U;
         if (tile)
         {
             var shape = square
-                ? "<rect width='256' height='256'/>"
-                : (circle ? "<circle cx='128' cy='128' r='128'/>" : $"<rect width='256' height='256' rx='{F(radius)}'/>");
+                ? SquareShape
+                : (circle ? CircleShape : String.Concat("<rect width='256' height='256' rx='", F(radius), "'/>"));
             //  A wide tile only stretches the background, the contents are still clipped to the square tile shape (so the mark is identical)
-            var bgShape = !wide
-                ? shape
-                : (square ? $"<rect width='{F(tileWidth)}' height='256'/>" : $"<rect width='{F(tileWidth)}' height='256' rx='{F(radius)}'/>");
-            g.Append(WithFill(bgShape, bg));
+            if (!wide)
+            {
+                AppendWithFill(ref g, shape, bg);
+            }
+            else
+            {
+                g.Append("<rect width='");
+                g.Append(tileWidth, FD);
+                g.Append("' height='256'");
+                if (!square)
+                {
+                    g.Append(" rx='");
+                    g.Append(radius, FD);
+                    g.Append('\'');
+                }
+                g.Append(" fill='");
+                g.Append(bg);
+                g.Append("'/>");
+            }
             var mask = scene.AddMask(shape);
-            g.Append($"<g mask='url(#{mask})'>");
+            g.Append("<g mask='url(#");
+            g.Append(mask);
+            g.Append(")'>");
         }
         var tw = d.ThreadWidth * U;
         var gap = tw * 0.42;
@@ -605,28 +971,13 @@ public static class SvgSceneBrandExt
         var threadColor2 = threadColor == pal.Accent ? pal.Accent2 : pal.Accent;
         //  Safe area: threads (including their round caps) stay at least 8% inside the tile
         var safe = 0.08 * U + tw * 0.5;
-        Func<(double X, double Y), bool> inside;
+        Area inside;
         if (!tile)
-        {
-            inside = p => (p.X >= 0.04 * U) && (p.X <= 0.96 * U) && (p.Y >= 0.04 * U) && (p.Y <= 0.96 * U);
-        }
+            inside = new Area(0, 0, 0);
         else if (circle)
-        {
-            inside = p => Dist(p, (U * 0.5, U * 0.5)) <= U * 0.5 - safe;
-        }
+            inside = new Area(1, safe, 0);
         else
-        {
-            //  Inside the tile shape inset by the safe distance (a rounded rect with the radius reduced by the inset)
-            var ir = Math.Max(0, (square ? 0 : radius) - safe);
-            inside = p =>
-            {
-                if ((p.X < safe) || (p.X > U - safe) || (p.Y < safe) || (p.Y > U - safe))
-                    return false;
-                var ccx = Math.Clamp(p.X, safe + ir, U - safe - ir);
-                var ccy = Math.Clamp(p.Y, safe + ir, U - safe - ir);
-                return Dist(p, (ccx, ccy)) <= ir + 0.001;
-            };
-        }
+            inside = new Area(2, safe, Math.Max(0, (square ? 0 : radius) - safe));
 
         //  Small variant accent shape (a solid band or bar, at least 3 pixels), not at the tiniest sizes where the letters need all the space
         var smallAccent = small && tile && (px >= 24) ? d.SmallAccent : 0;
@@ -639,9 +990,23 @@ public static class SvgSceneBrandExt
             _ => pal.Accent,
         };
         if (smallAccent == 1)
-            g.Append($"<rect y='{F(U - barSize)}' width='256' height='{F(barSize)}' fill='{bandColor}'/>");
+        {
+            g.Append("<rect y='");
+            g.Append(U - barSize, FD);
+            g.Append("' width='256' height='");
+            g.Append(barSize, FD);
+            g.Append("' fill='");
+            g.Append(bandColor);
+            g.Append("'/>");
+        }
         else if (smallAccent == 2)
-            g.Append($"<rect width='{F(barSize)}' height='256' fill='{bandColor}'/>");
+        {
+            g.Append("<rect width='");
+            g.Append(barSize, FD);
+            g.Append("' height='256' fill='");
+            g.Append(bandColor);
+            g.Append("'/>");
+        }
 
         //  Letter layout, at the smallest sizes two letters are kept (the condensed font allows it), so apps sharing a first letter still differ
         var initials = d.Initials;
@@ -711,72 +1076,91 @@ public static class SvgSceneBrandExt
             cap = maxW / text.WidthPerCap;
         var lw = text.WidthPerCap * cap;
         var glyphs = text.Place(cap, cx - lw * 0.5, cy - cap * 0.5);
-        var lb = SvgPath.GetMinMaxForPaths(glyphs);
         var baseline = cy + cap * 0.5;
 
-        //  Threads
-        var threads = new List<Thread>();
-        Thread Add(List<(double X, double Y)> pts, String color, double width = 0)
-        {
-            var t = new Thread
-            {
-                Pts = pts,
-                Color = color,
-                Width = width > 0 ? width : tw,
-            };
-            threads.Add(t);
-            return t;
-        }
+        //  Threads, the points of all threads are in one buffer (each thread has room for the most points)
+        Span<double> pts = stackalloc double[MaxThreads * MaxThreadPoints * 2];
+        //  Per thread: the point index ranges where it goes over other threads (from, to)
+        Span<int> over = stackalloc int[MaxThreads * MaxOver * 2];
+        var threadData = new Threads();
+        Span<Thread> threads = threadData;
+        int threadCount = 0;
+        const int Stride = MaxThreadPoints * 2;
         bool halo = motif != MarkMotif.None;
         if (n == 0)
         {
             //  No drawable initials (ex: non latin names): interlocked thread rings (weaving over / under each other),
             //  the ring count and arrangement varies, so these marks differ in shape (not only in color)
             const int count = 120;
-            (double X, double Y)[] centers;
+            //  The centers (x, y)
+            Span<double> centers = stackalloc double[MaxThreads * 2];
+            int numCenters;
             double rr;
             switch (d.FallbackVariant)
             {
                 case 1:
-                    centers = [(0.32 * U, 0.5 * U), (0.5 * U, 0.5 * U), (0.68 * U, 0.5 * U)];
+                    centers[0] = 0.32 * U;
+                    centers[1] = 0.5 * U;
+                    centers[2] = 0.5 * U;
+                    centers[3] = 0.5 * U;
+                    centers[4] = 0.68 * U;
+                    centers[5] = 0.5 * U;
+                    numCenters = 3;
                     rr = 0.14 * U;
                     break;
                 case 2:
-                    centers = [(0.39 * U, 0.55 * U), (0.61 * U, 0.45 * U)];
+                    centers[0] = 0.39 * U;
+                    centers[1] = 0.55 * U;
+                    centers[2] = 0.61 * U;
+                    centers[3] = 0.45 * U;
+                    numCenters = 2;
                     rr = 0.18 * U;
                     break;
                 default:
-                    centers = [(0.4 * U, 0.5 * U), (0.6 * U, 0.5 * U)];
+                    centers[0] = 0.4 * U;
+                    centers[1] = 0.5 * U;
+                    centers[2] = 0.6 * U;
+                    centers[3] = 0.5 * U;
+                    numCenters = 2;
                     rr = 0.19 * U;
                     break;
             }
             var rw = rr * 0.38;
-            String[] cols = [pal.Main, pal.Accent, pal.Accent2];
-            var rings = centers.Select((c, i) => Add(Ellipse(c.X, c.Y, rr, rr, 0, 0, Math.PI * 2, count), cols[i % cols.Length], rw)).ToList();
-            //  Each pair of overlapping rings cross twice: the first ring goes over at one crossing, the second at the other
-            int Index(double ax, double ay, (double X, double Y) c) => (int)Math.Round(((Math.Atan2(ay - c.Y, ax - c.X) + Math.PI * 2) % (Math.PI * 2)) / (Math.PI * 2) * count) % count;
-            for (int i = 0; i < centers.Length; ++i)
+            for (int i = 0; i < numCenters; ++i)
             {
-                for (int j = i + 1; j < centers.Length; ++j)
+                ref var t = ref threads[threadCount];
+                t.Start = threadCount * Stride;
+                t.Count = Ellipse(pts.Slice(t.Start), centers[i * 2], centers[i * 2 + 1], rr, rr, 0, 0, Math.PI * 2, count);
+                t.Color = i == 0 ? pal.Main : (i == 1 ? pal.Accent : pal.Accent2);
+                t.Width = rw > 0 ? rw : tw;
+                t.OverCount = 0;
+                ++threadCount;
+            }
+            //  Each pair of overlapping rings cross twice: the first ring goes over at one crossing, the second at the other
+            for (int i = 0; i < numCenters; ++i)
+            {
+                for (int j = i + 1; j < numCenters; ++j)
                 {
-                    var a = centers[i];
-                    var b = centers[j];
-                    var dd = Dist(a, b);
+                    var ax = centers[i * 2];
+                    var ay = centers[i * 2 + 1];
+                    var bx = centers[j * 2];
+                    var by = centers[j * 2 + 1];
+                    var dd = Dist(ax, ay, bx, by);
                     if ((dd >= rr * 2) || (dd <= 0))
                         continue;
                     //  The crossing points
-                    var mx = (a.X + b.X) * 0.5;
-                    var my = (a.Y + b.Y) * 0.5;
+                    var mx = (ax + bx) * 0.5;
+                    var my = (ay + by) * 0.5;
                     var hh = Math.Sqrt(rr * rr - dd * dd * 0.25);
-                    var ox = -(b.Y - a.Y) / dd * hh;
-                    var oy = (b.X - a.X) / dd * hh;
+                    var ox = -(by - ay) / dd * hh;
+                    var oy = (bx - ax) / dd * hh;
                     var span = count / 18;
-                    var ia = Index(mx + ox, my + oy, a);
-                    var ib = Index(mx - ox, my - oy, b);
+                    var ia = RingIndex(mx + ox, my + oy, ax, ay, count);
+                    var ib = RingIndex(mx - ox, my - oy, bx, by, count);
                     if ((ia - span >= 0) && (ia + span <= count))
-                        rings[i].OverThreads.Add((ia - span, ia + span));
+                        AddOver(over, ref threads[i], i, ia - span, ia + span);
                     if ((ib - span >= 0) && (ib + span <= count))
-                        rings[j].OverThreads.Add((ib - span, ib + span));
+                        AddOver(over, ref threads[j], j, ib - span, ib + span);
                 }
             }
             halo = false;
@@ -786,25 +1170,39 @@ public static class SvgSceneBrandExt
             switch (motif)
             {
                 case MarkMotif.Swoosh:
-                    if (d.IsUser)
                     {
-                        //  Under the letters, never crossing them
-                        var by = baseline;
-                        Add(KeepInside(MirrorX(Cubic((lb.MinX - 0.05 * U, by + 0.15 * U), (cx - 0.1 * U, by + 0.21 * U), (lb.MaxX - 0.04 * U, by + 0.13 * U), (lb.MaxX + 0.07 * U, by + 0.02 * U)), d.Mirror), inside), threadColor);
-                    }
-                    else
-                    {
-                        //  An asymmetric hook: a flat thread under the letters that rises steeply past the last letter (not a centered "smile")
-                        var by = baseline + 0.1 * U;
-                        //  The curve is made unmirrored (rising at the right) and mirrored afterwards
-                        var ex = d.Mirror ? U - lb.MinX + 0.13 * U : lb.MaxX + 0.13 * U;
-                        Add(KeepInside(MirrorX(Cubic((0.1 * U, by + 0.02 * U), (0.55 * U, by + 0.04 * U), (ex, by + 0.03 * U), (ex + 0.02 * U, cy + cap * 0.05)), d.Mirror), inside), threadColor);
+                        var lb = glyphs.GetBounds();
+                        int count;
+                        if (d.IsUser)
+                        {
+                            //  Under the letters, never crossing them
+                            var by = baseline;
+                            count = Cubic(pts, lb.MinX - 0.05 * U, by + 0.15 * U, cx - 0.1 * U, by + 0.21 * U, lb.MaxX - 0.04 * U, by + 0.13 * U, lb.MaxX + 0.07 * U, by + 0.02 * U);
+                        }
+                        else
+                        {
+                            //  An asymmetric hook: a flat thread under the letters that rises steeply past the last letter (not a centered "smile")
+                            var by = baseline + 0.1 * U;
+                            //  The curve is made unmirrored (rising at the right) and mirrored afterwards
+                            var ex = d.Mirror ? U - lb.MinX + 0.13 * U : lb.MaxX + 0.13 * U;
+                            count = Cubic(pts, 0.1 * U, by + 0.02 * U, 0.55 * U, by + 0.04 * U, ex, by + 0.03 * U, ex + 0.02 * U, cy + cap * 0.05);
+                        }
+                        MirrorX(pts, count, d.Mirror);
+                        ref var t = ref threads[0];
+                        t.Count = KeepInside(pts, count, inside, out var first);
+                        t.Start = first * 2;
+                        t.Color = threadColor;
+                        t.Width = tw;
+                        t.OverCount = 0;
+                        threadCount = 1;
                     }
                     break;
                 case MarkMotif.WeavePanel:
                     {
-                        Weave(g, U, U, 32, 9, 2.5, pal.Surface, d.Mirror ? 7 - d.CopperColumn : d.CopperColumn, pal.Accent);
-                        g.Append($"<rect x='{F(0.08 * U)}' y='{F(0.27 * U)}' width='{F(0.84 * U)}' height='{F(0.46 * U)}' rx='{F(0.06 * U)}' fill='{bg}'/>");
+                        Weave(ref g, U, U, 32, 9, 2.5, pal.Surface, d.Mirror ? 7 - d.CopperColumn : d.CopperColumn, pal.Accent);
+                        g.Append(WeaveBand);
+                        g.Append(bg);
+                        g.Append("'/>");
                         halo = false;
                     }
                     break;
@@ -817,94 +1215,118 @@ public static class SvgSceneBrandExt
                         var amp = 0.032 * U;
                         var freq = Math.PI * 2 * 1.0 / (0.7 * U);
                         double x0 = 0, x1 = U;
-                        while ((x0 < U * 0.5) && !(inside((x0, y0 - amp)) && inside((x0, y0 + amp))))
+                        while ((x0 < U * 0.5) && !(inside.Inside(x0, y0 - amp) && inside.Inside(x0, y0 + amp)))
                             x0 += 1;
-                        while ((x1 > U * 0.5) && !(inside((x1, y0 - amp)) && inside((x1, y0 + amp))))
+                        while ((x1 > U * 0.5) && !(inside.Inside(x1, y0 - amp) && inside.Inside(x1, y0 + amp)))
                             x1 -= 1;
-                        List<(double X, double Y)> Wave(double phase)
+                        for (int k = 0; k < 2; ++k)
                         {
-                            var res = new List<(double X, double Y)>(count + 1);
+                            var phase = k == 0 ? d.Phase : d.Phase + Math.PI;
+                            ref var t = ref threads[k];
+                            t.Start = k * Stride;
+                            var dst = pts.Slice(t.Start);
                             for (int i = 0; i <= count; ++i)
                             {
                                 var wx = x0 + (x1 - x0) * i / count;
-                                res.Add((wx, y0 + amp * Math.Sin(wx * freq + phase)));
+                                dst[i * 2] = wx;
+                                dst[i * 2 + 1] = y0 + amp * Math.Sin(wx * freq + phase);
                             }
-                            return res;
+                            t.Count = count + 1;
+                            t.Color = k == 0 ? threadColor : threadColor2;
+                            t.Width = bw > 0 ? bw : tw;
+                            t.OverCount = 0;
                         }
-                        var w1 = Add(Wave(d.Phase), threadColor, bw);
-                        var w2 = Add(Wave(d.Phase + Math.PI), threadColor2, bw);
+                        threadCount = 2;
                         var half = (int)Math.Round(0.07 * U / ((x1 - x0) / count));
-                        int k = 0;
+                        int cross = 0;
                         for (int i = 1; i <= count; ++i)
                         {
-                            var s0 = Math.Sin(w1.Pts[i - 1].X * freq + d.Phase);
-                            var s1 = Math.Sin(w1.Pts[i].X * freq + d.Phase);
+                            var s0 = Math.Sin(pts[(i - 1) * 2] * freq + d.Phase);
+                            var s1 = Math.Sin(pts[i * 2] * freq + d.Phase);
                             if ((s0 < 0) == (s1 < 0))
                                 continue;
-                            var r = (Math.Max(0, i - half), Math.Min(count, i + half));
-                            ((k & 1) == 0 ? w1 : w2).OverThreads.Add(r);
-                            ++k;
+                            var w = cross & 1;
+                            AddOver(over, ref threads[w], w, Math.Max(0, i - half), Math.Min(count, i + half));
+                            ++cross;
                         }
                     }
                     break;
                 case MarkMotif.Underline:
                     {
+                        var lb = glyphs.GetBounds();
                         var uy = baseline + 0.085 * U;
                         var ux0 = lb.MinX + tw * 0.5;
                         var ux1 = lb.MaxX - tw * 0.5;
                         if (d.Mirror)
                             ux1 = ux0 + (ux1 - ux0) * 0.55;
-                        Add(new List<(double X, double Y)> { (ux0, uy), (ux1, uy) }, threadColor);
+                        pts[0] = ux0;
+                        pts[1] = uy;
+                        pts[2] = ux1;
+                        pts[3] = uy;
+                        ref var t = ref threads[0];
+                        t.Start = 0;
+                        t.Count = 2;
+                        t.Color = threadColor;
+                        t.Width = tw;
+                        t.OverCount = 0;
+                        threadCount = 1;
                     }
                     break;
             }
         }
         //  Threads behind the letters
-        foreach (var t in threads)
-            if (t.Pts.Count > 1)
-                Stroke(g, ToPath(t.Pts, 0, t.Pts.Count - 1), t.Color, t.Width);
-        foreach (var t in threads)
-            foreach (var r in t.OverThreads)
-                Over(g, t, r, bg, gap);
+        for (int i = 0; i < threadCount; ++i)
+        {
+            ref var t = ref threads[i];
+            if (t.Count > 1)
+                Stroke(ref g, pts.Slice(t.Start), 0, t.Count - 1, t.Color, t.Width);
+        }
+        for (int i = 0; i < threadCount; ++i)
+        {
+            ref var t = ref threads[i];
+            var tp = pts.Slice(t.Start);
+            for (int k = 0; k < t.OverCount; ++k)
+            {
+                var o = (i * MaxOver + k) * 2;
+                Over(ref g, tp, t.Color, t.Width, over[o], over[o + 1], bg, gap);
+            }
+        }
         //  Letters, with a gap to the threads behind
-        if (halo && (threads.Count > 0) && (glyphs.Count > 0))
-            g.Append($"<path d='{SvgPath.JoinPaths(glyphs)}' fill='{bg}' stroke='{bg}' stroke-width='{F(gap * 2)}' stroke-linejoin='round'/>");
+        if (halo && (threadCount > 0) && (glyphs.Count > 0))
+        {
+            g.Append("<path d='");
+            glyphs.Append(ref g);
+            g.Append("' fill='");
+            g.Append(bg);
+            g.Append("' stroke='");
+            g.Append(bg);
+            g.Append("' stroke-width='");
+            g.Append(gap * 2, FD);
+            g.Append("' stroke-linejoin='round'/>");
+        }
         //  Small sizes: slightly bolder letters (a third of a pixel)
         var bold = small ? U / px * 0.33 : 0;
-        void Letters(IEnumerable<String> paths, String color)
-        {
-            var path = SvgPath.JoinPaths(paths);
-            if (String.IsNullOrEmpty(path))
-                return;
-            if (bold > 0)
-                g.Append($"<path d='{path}' fill='{color}' stroke='{color}' stroke-width='{F(bold)}' stroke-linejoin='round'/>");
-            else
-                g.Append($"<path d='{path}' fill='{color}'/>");
-        }
+        var all = int.MaxValue;
         switch (d.Letters)
         {
             case LetterStyle.TwoTone:
-                Letters(glyphs.Take(1), d.TwoToneFirst ?? pal.Main);
-                Letters(glyphs.Skip(1), pal.AccentLetters);
+                Letters(ref g, glyphs, 0, 1, d.TwoToneFirst ?? pal.Main, bold);
+                Letters(ref g, glyphs, 1, all, pal.AccentLetters, bold);
                 break;
             case LetterStyle.Accent:
-                Letters(glyphs, pal.AccentLetters);
+                Letters(ref g, glyphs, 0, all, pal.AccentLetters, bold);
                 break;
             case LetterStyle.Tint:
-                Letters(glyphs, pal.Tint);
+                Letters(ref g, glyphs, 0, all, pal.Tint, bold);
                 break;
             case LetterStyle.TintTwoTone:
-                Letters(glyphs.Take(1), d.TintFirst ?? pal.Main);
-                Letters(glyphs.Skip(1), pal.Tint);
+                Letters(ref g, glyphs, 0, 1, d.TintFirst ?? pal.Main, bold);
+                Letters(ref g, glyphs, 1, all, pal.Tint, bold);
                 break;
             default:
-                Letters(glyphs, pal.Main);
+                Letters(ref g, glyphs, 0, all, pal.Main, bold);
                 break;
         }
-        //  Threads in front of the letters
-        foreach (var t in threads)
-            foreach (var r in t.OverLetters)
-                Over(g, t, r, bg, gap);
         if (tile)
         {
             //  A thin edge, so the tile is visible on any background: one pixel for small sizes,
@@ -918,14 +1340,47 @@ public static class SvgSceneBrandExt
                 var ew = small ? U / px : 0.012 * U;
                 var h = ew * 0.5;
                 if (circle && !wide)
-                    g.Append($"<circle cx='128' cy='128' r='{F(128 - h)}' fill='none' stroke='{pal.Edge}' stroke-width='{F(ew)}'/>");
+                {
+                    g.Append("<circle cx='128' cy='128' r='");
+                    g.Append(128 - h, FD);
+                }
                 else
-                    g.Append($"<rect x='{F(h)}' y='{F(h)}' width='{F(tileWidth - ew)}' height='{F(U - ew)}' rx='{F(Math.Max(0, radius - h))}' fill='none' stroke='{pal.Edge}' stroke-width='{F(ew)}'/>");
+                {
+                    g.Append("<rect x='");
+                    g.Append(h, FD);
+                    g.Append("' y='");
+                    g.Append(h, FD);
+                    g.Append("' width='");
+                    g.Append(tileWidth - ew, FD);
+                    g.Append("' height='");
+                    g.Append(U - ew, FD);
+                    g.Append("' rx='");
+                    g.Append(Math.Max(0, radius - h), FD);
+                }
+                g.Append("' fill='none' stroke='");
+                g.Append(pal.Edge);
+                g.Append("' stroke-width='");
+                g.Append(ew, FD);
+                g.Append("'/>");
             }
             if (!wide)
                 g.Append("</g>");
         }
         g.Append("</g>");
+    }
+
+    /// <summary>
+    /// Add a point index range where a thread goes over other threads
+    /// </summary>
+    static void AddOver(Span<int> over, ref Thread t, int thread, int from, int to)
+    {
+        var c = t.OverCount;
+        if (c >= MaxOver)
+            throw new InvalidOperationException("Too many thread crossings!");
+        var o = (thread * MaxOver + c) * 2;
+        over[o] = from;
+        over[o + 1] = to;
+        t.OverCount = c + 1;
     }
 
     #endregion

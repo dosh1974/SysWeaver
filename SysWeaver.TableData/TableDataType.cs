@@ -13,6 +13,120 @@ using SysWeaver.Translation;
 namespace SysWeaver.Data
 {
 
+    /// <summary>
+    /// Shared boxes of the column values that only have a few values (bool, enums, small numbers): the rows of a table are Object arrays,
+    /// so every value of a value type is boxed (24 bytes or more per cell). The values of these types are boxed once and the boxes are shared
+    /// (a box can't be changed, the value and its type are the same as a new box).
+    /// </summary>
+    static class TableDataBoxes
+    {
+        static readonly Object True = true;
+        static readonly Object False = false;
+
+        public static Object Box(bool value) => value ? True : False;
+
+        public static Object Box(bool? value) => value.HasValue ? (value.GetValueOrDefault() ? True : False) : null;
+
+        /// <summary>
+        /// The smallest number that has a shared box
+        /// </summary>
+        const int MinInt32 = -1;
+
+        /// <summary>
+        /// The number of numbers that have a shared box (-1 to 255)
+        /// </summary>
+        const int Int32Count = 257;
+
+        static readonly Object[] Int32s = CreateInt32s();
+
+        static Object[] CreateInt32s()
+        {
+            var b = new Object[Int32Count];
+            for (int i = 0; i < b.Length; ++i)
+                b[i] = i + MinInt32;
+            return b;
+        }
+
+        public static Object Box(int value)
+        {
+            var i = (uint)(value - MinInt32);
+            var b = Int32s;
+            if (i < (uint)b.Length)
+                return b[i];
+            return value;
+        }
+
+        public static Object Box(int? value) => value.HasValue ? Box(value.GetValueOrDefault()) : null;
+
+        static readonly Object[] Bytes = CreateBytes();
+
+        static Object[] CreateBytes()
+        {
+            var b = new Object[256];
+            for (int i = 0; i < b.Length; ++i)
+                b[i] = (Byte)i;
+            return b;
+        }
+
+        public static Object Box(Byte value) => Bytes[value];
+
+        public static Object Box(Byte? value) => value.HasValue ? Bytes[value.GetValueOrDefault()] : null;
+
+        /// <summary>
+        /// The boxes of an enum type: the values 0 to 255 (as unsigned), made when first used
+        /// </summary>
+        static class Enums<TEnum> where TEnum : struct, Enum
+        {
+            public static readonly Object[] Boxes = new Object[256];
+        }
+
+        public static Object BoxEnum<TEnum>(TEnum value) where TEnum : struct, Enum
+        {
+            ulong v;
+            switch (Unsafe.SizeOf<TEnum>())
+            {
+                case 1:
+                    v = Unsafe.As<TEnum, Byte>(ref value);
+                    break;
+                case 2:
+                    v = Unsafe.As<TEnum, UInt16>(ref value);
+                    break;
+                case 4:
+                    v = Unsafe.As<TEnum, UInt32>(ref value);
+                    break;
+                default:
+                    v = Unsafe.As<TEnum, UInt64>(ref value);
+                    break;
+            }
+            if (v >= 256)
+                return value;
+            var boxes = Enums<TEnum>.Boxes;
+            return boxes[(int)v] ?? (boxes[(int)v] = value);
+        }
+
+        public static Object BoxNullableEnum<TEnum>(TEnum? value) where TEnum : struct, Enum
+            => value.HasValue ? BoxEnum(value.GetValueOrDefault()) : null;
+
+        /// <summary>
+        /// Get the expression that boxes a value: with a shared box for the types that have them, else a new box
+        /// </summary>
+        /// <param name="value">The value (of any type but Object)</param>
+        /// <returns>An expression of the type Object</returns>
+        public static Expression ToObject(Expression value)
+        {
+            var t = value.Type;
+            if (t.IsValueType)
+            {
+                var ut = Nullable.GetUnderlyingType(t);
+                var vt = ut ?? t;
+                if (vt.IsEnum)
+                    return Expression.Call(typeof(TableDataBoxes).GetMethod(ut != null ? nameof(BoxNullableEnum) : nameof(BoxEnum)).MakeGenericMethod(vt), value);
+                if ((vt == typeof(bool)) || (vt == typeof(int)) || (vt == typeof(Byte)))
+                    return Expression.Call(typeof(TableDataBoxes).GetMethod(nameof(Box), [t]), value);
+            }
+            return Expression.Convert(value, typeof(Object));
+        }
+    }
 
     /// <summary>
     /// Compares members by name and declaring type full name, so that the same member obtained through different
@@ -104,12 +218,12 @@ namespace SysWeaver.Data
             List<Expression> extract = new();
             List<TableDataColumn> cols = new();
             List<Type> colTypes = new();
-            List<Func<IEnumerable<T>, IEnumerable<T>>> sort = new();
-            List<Func<IEnumerable<T>, IEnumerable<T>>> sortDesc = new();
-            List<Func<IEnumerable<T>, IEnumerable<T>>> thenBy = new();
-            List<Func<IEnumerable<T>, IEnumerable<T>>> thenByDesc = new();
+            List<LazyFn<Func<IEnumerable<T>, IEnumerable<T>>>> sort = new();
+            List<LazyFn<Func<IEnumerable<T>, IEnumerable<T>>>> sortDesc = new();
+            List<LazyFn<Func<IEnumerable<T>, IEnumerable<T>>>> thenBy = new();
+            List<LazyFn<Func<IEnumerable<T>, IEnumerable<T>>>> thenByDesc = new();
 
-            List<Func<IEnumerable<T>, String, IEnumerable<T>>[]> filters = new();
+            List<LazyFn<Func<IEnumerable<T>, String, IEnumerable<T>>>[]> filters = new();
             List<Func<T, String, bool>[]> singleFilters = new();
 
             Dictionary<String, int> nameToColumnIndex = new(StringComparer.Ordinal);
@@ -197,7 +311,14 @@ namespace SysWeaver.Data
             if (count > 0)
             {
                 var ordered = getSearchText.OrderByDescending(x => x.Item1).ToArray();
-                GetTexts = Expression.Lambda<Func<T, String[]>>(Expression.NewArrayInit(strType, ordered.Select(x => x.Item2)), op).Compile();
+                //  Compiled when a text search is first used
+                GetTexts = new LazyFn<Func<T, String[]>>(() => Expression.Lambda<Func<T, String[]>>(Expression.NewArrayInit(strType, ordered.Select(x => x.Item2)), op));
+                FillTexts = new LazyFn<Action<T, String[]>>(() =>
+                {
+                    var textsParam = Expression.Parameter(typeof(String[]), "texts");
+                    return Expression.Lambda<Action<T, String[]>>(
+                        Expression.Block(ordered.Select((x, i) => (Expression)Expression.Assign(Expression.ArrayAccess(textsParam, Expression.Constant(i)), x.Item2))), op, textsParam);
+                });
                 //  The ranker weight of a text is its search weight times 0.95 per preceding searched member (in this order),
                 //  so the attribute weight scales the score and members with equal weights still prefer the first one
                 var weights = new double[count];
@@ -554,7 +675,7 @@ namespace SysWeaver.Data
             Dictionary<MemberInfo, int> members,
             List<TableDataColumn> cols,
             List<Type> colTypes,
-            List<Func<IEnumerable<T>, String, IEnumerable<T>>[]> filters,
+            List<LazyFn<Func<IEnumerable<T>, String, IEnumerable<T>>>[]> filters,
             List<Func<T, String, bool>[]> singleFilters,
             Dictionary<String, int> nameToColumnIndex,
             List<Expression> extract,
@@ -565,10 +686,10 @@ namespace SysWeaver.Data
             List<String> key,
             List<String> primaryKey,
             HashSet<String> primaryKeys,
-            List<Func<IEnumerable<T>, IEnumerable<T>>> sort,
-            List<Func<IEnumerable<T>, IEnumerable<T>>> sortDesc,
-            List<Func<IEnumerable<T>, IEnumerable<T>>> thenBy,
-            List<Func<IEnumerable<T>, IEnumerable<T>>> thenByDesc,
+            List<LazyFn<Func<IEnumerable<T>, IEnumerable<T>>>> sort,
+            List<LazyFn<Func<IEnumerable<T>, IEnumerable<T>>>> sortDesc,
+            List<LazyFn<Func<IEnumerable<T>, IEnumerable<T>>>> thenBy,
+            List<LazyFn<Func<IEnumerable<T>, IEnumerable<T>>>> thenByDesc,
             List<(MemberInfo Member, bool IsRowMember)> protectedMembers,
             String namePrefix = "",
             String titlePrefix = ""
@@ -753,22 +874,18 @@ namespace SysWeaver.Data
             var sortKey = canSort ? ee : stringValue;
             {
                 var sorType = sortKey.Type;
-                var ft = typeof(Func<,>).MakeGenericType(t, sorType);
-                var l = Expression.Lambda(ft, sortKey, op);
-                var prog = Expression.Lambda<Func<IEnumerable<T>, IEnumerable<T>>>(Expression.Call(null, TableDataTools.Order.MakeGenericMethod(t, sorType), ep, l), ep);
-                var s = prog.Compile();
-                prog = Expression.Lambda<Func<IEnumerable<T>, IEnumerable<T>>>(Expression.Call(null, TableDataTools.OrderDesc.MakeGenericMethod(t, sorType), ep, l), ep);
-                var sd = prog.Compile();
+                //  The functions are built and compiled when they are first used (most columns are never sorted on)
+                LambdaExpression getKey() => Expression.Lambda(typeof(Func<,>).MakeGenericType(t, sorType), sortKey, op);
+                var s = new LazyFn<Func<IEnumerable<T>, IEnumerable<T>>>(() => Expression.Lambda<Func<IEnumerable<T>, IEnumerable<T>>>(Expression.Call(null, TableDataTools.Order.MakeGenericMethod(t, sorType), ep, getKey()), ep));
+                var sd = new LazyFn<Func<IEnumerable<T>, IEnumerable<T>>>(() => Expression.Lambda<Func<IEnumerable<T>, IEnumerable<T>>>(Expression.Call(null, TableDataTools.OrderDesc.MakeGenericMethod(t, sorType), ep, getKey()), ep));
                 //  A TableDataSortDescAttribute (sortRev) is only a hint for the client (its first sort is descending): "Name" always sorts
                 //  ascending and "-Name" descending (the sort functions used to be swapped, so a client asking for "-Name" got ascending rows)
                 sort.Add(s);
                 sortDesc.Add(sd);
 
                 var eot = typeof(IOrderedEnumerable<T>);
-                prog = Expression.Lambda<Func<IEnumerable<T>, IEnumerable<T>>>(Expression.Call(null, TableDataTools.ThenBy.MakeGenericMethod(t, sorType), Expression.Convert(ep, eot), l), ep);
-                s = prog.Compile();
-                prog = Expression.Lambda<Func<IEnumerable<T>, IEnumerable<T>>>(Expression.Call(null, TableDataTools.ThenByDesc.MakeGenericMethod(t, sorType), Expression.Convert(ep, eot), l), ep);
-                sd = prog.Compile();
+                s = new LazyFn<Func<IEnumerable<T>, IEnumerable<T>>>(() => Expression.Lambda<Func<IEnumerable<T>, IEnumerable<T>>>(Expression.Call(null, TableDataTools.ThenBy.MakeGenericMethod(t, sorType), Expression.Convert(ep, eot), getKey()), ep));
+                sd = new LazyFn<Func<IEnumerable<T>, IEnumerable<T>>>(() => Expression.Lambda<Func<IEnumerable<T>, IEnumerable<T>>>(Expression.Call(null, TableDataTools.ThenByDesc.MakeGenericMethod(t, sorType), Expression.Convert(ep, eot), getKey()), ep));
                 thenBy.Add(s);
                 thenByDesc.Add(sd);
 
@@ -777,10 +894,19 @@ namespace SysWeaver.Data
             Expression cmpGetValue = TableDataTools.CmpValueExp;
             if (textToObj != null)
                 cmpGetValue = Expression.Call(Expression.Constant(textToObj.Target), textToObj.Method, cmpGetValue);
-            GetFilters(out var fs, out var ss, cmpGetValue, sortKey, stringValue, TableDataTools.CmpValueExp, op, ep);
-
-            singleFilters.Add(ss.ToArray());
-            filters.Add(fs.ToArray());
+            {
+                //  The filters are built and compiled when they are first used: the first use of a filter builds the expressions of all filters of the column and keeps the one that is used
+                var fs = new LazyFn<Func<IEnumerable<T>, String, IEnumerable<T>>>[FilterCount];
+                var filterValue = sortKey;
+                var filterString = stringValue;
+                for (int i = 0; i < fs.Length; ++i)
+                {
+                    var index = i;
+                    fs[i] = new LazyFn<Func<IEnumerable<T>, String, IEnumerable<T>>>(() => GetFilters(cmpGetValue, filterValue, filterString, TableDataTools.CmpValueExp, op, ep)[index]);
+                }
+                singleFilters.Add([]);
+                filters.Add(fs);
+            }
 
             //  Convert
             if (convert != null)
@@ -789,8 +915,9 @@ namespace SysWeaver.Data
                 vt = ee.Type;
             }
             var ot = typeof(Object);
+            //  (the values of bool, enum and small number columns share their boxes, see TableDataBoxes)
             if (vt != ot)
-                ee = Expression.Convert(ee, ot);
+                ee = TableDataBoxes.ToObject(ee);
             extract.Add(ee);
             return true;
         }
@@ -801,10 +928,9 @@ namespace SysWeaver.Data
         /// Create the filter functions for a column, one per <see cref="TableDataFilterOps"/> value times 4 (case sensitivity and inversion),
         /// in the order expected by <see cref="Filters"/>.
         /// </summary>
-        static void GetFilters(out List<Func<IEnumerable<T>, String, IEnumerable<T>>> filters, out List<Func<T, String, bool>> singleFilter, Expression getCompareValueExp, Expression value, Expression valueString, ParameterExpression compareValueObject, ParameterExpression op, ParameterExpression ep)
+        static List<Expression<Func<IEnumerable<T>, String, IEnumerable<T>>>> GetFilters(Expression getCompareValueExp, Expression value, Expression valueString, ParameterExpression compareValueObject, ParameterExpression op, ParameterExpression ep)
         {
-            filters = new();
-            singleFilter = new();
+            List<Expression<Func<IEnumerable<T>, String, IEnumerable<T>>>> filters = new(FilterCount);
             ParameterExpression[] ps = null;
             Expression assignVar = null;
             var getComapreStringExp = getCompareValueExp;
@@ -820,15 +946,14 @@ namespace SysWeaver.Data
             }
             var ft = typeof(Func<,>).MakeGenericType(typeof(T), typeof(Boolean));
 
-            void addOne(List<Func<IEnumerable<T>, String, IEnumerable<T>>> to, Expression cmpExp)
+            void addOne(List<Expression<Func<IEnumerable<T>, String, IEnumerable<T>>>> to, Expression cmpExp)
             {
                 var l = Expression.Lambda(ft, cmpExp, op);
                 Expression prog = Expression.Call(null, TableDataTools.Where.MakeGenericMethod(typeof(T)), ep, l);
                 if (ps != null)
                     prog = Expression.Block(ps, assignVar, prog);
                 var p = Expression.Lambda<Func<IEnumerable<T>, String, IEnumerable<T>>>(prog, ep, compareValueObject);
-                var e = p.Compile();
-                to.Add(e);
+                to.Add(p);
             }
 
 
@@ -846,13 +971,12 @@ namespace SysWeaver.Data
                 addOne(filters, cmpExp);
             }
 
-            void addOneStr(List<Func<IEnumerable<T>, String, IEnumerable<T>>> to, Expression cmpExp)
+            void addOneStr(List<Expression<Func<IEnumerable<T>, String, IEnumerable<T>>>> to, Expression cmpExp)
             {
                 var l = Expression.Lambda(ft, cmpExp, op);
                 Expression prog = Expression.Call(null, TableDataTools.Where.MakeGenericMethod(typeof(T)), ep, l);
                 var p = Expression.Lambda<Func<IEnumerable<T>, String, IEnumerable<T>>>(prog, ep, compareValueObject);
-                var e = p.Compile();
-                to.Add(e);
+                to.Add(p);
             }
             foreach (var cmp in TableDataTools.StringCmpFuncs)
             {
@@ -872,7 +996,7 @@ namespace SysWeaver.Data
             var valueHashSetTrue = TableDataTools.GetHashSetFromEnum(enumValues, true);
             var valueHashSetFalse = TableDataTools.GetHashSetFromEnum(enumValues, false);
            
-            void addHash(List<Func<IEnumerable<T>, String, IEnumerable<T>>> to, bool not, bool caseSensitive)
+            void addHash(List<Expression<Func<IEnumerable<T>, String, IEnumerable<T>>>> to, bool not, bool caseSensitive)
             {
                 Expression valueHelper = Expression.Call(
                     (not ? HashSetHelper.CheckNot : HashSetHelper.Check).MakeGenericMethod(typeof(T), value.Type),
@@ -883,8 +1007,7 @@ namespace SysWeaver.Data
                 Expression prog = Expression.Call(null, TableDataTools.Where.MakeGenericMethod(typeof(T)), ep, l);
                 prog = Expression.Block([tempVar], [assignTemp, prog]);
                 var p = Expression.Lambda<Func<IEnumerable<T>, String, IEnumerable<T>>>(prog, ep, compareValueObject);
-                var e = p.Compile();
-                to.Add(e);
+                to.Add(p);
             }
 
 
@@ -913,7 +1036,7 @@ namespace SysWeaver.Data
             var paramVal = Expression.Parameter(value.Type, "val");
 
 
-            void addMinMax(List<Func<IEnumerable<T>, String, IEnumerable<T>>> to, bool not, Expression cmpExp)
+            void addMinMax(List<Expression<Func<IEnumerable<T>, String, IEnumerable<T>>>> to, bool not, Expression cmpExp)
             {
                 var lam = Expression.Lambda(cmpExp, [paramMin, paramMax, paramVal]);
                 //        static Func<T, bool> DoIt<T, M>(M min, M max, Func<T, M> getM, Func<M, M, M, bool> func)
@@ -927,8 +1050,7 @@ namespace SysWeaver.Data
                 Expression prog = Expression.Call(null, TableDataTools.Where.MakeGenericMethod(typeof(T)), ep, l);
                 prog = Expression.Block([tempVar], [assignTemp, prog]);
                 var p = Expression.Lambda<Func<IEnumerable<T>, String, IEnumerable<T>>>(prog, ep, compareValueObject);
-                var e = p.Compile();
-                to.Add(e);
+                to.Add(p);
             }
 
             foreach (var cmp in TableDataTools.MinMaxCmpFuncs)
@@ -951,7 +1073,13 @@ namespace SysWeaver.Data
         */
 
             // TODO: Add the four new methods!
+            return filters;
         }
+
+        /// <summary>
+        /// The number of filter functions of a column (see <see cref="GetFilters"/>): 4 per compare, text compare and range function and 8 for "any of" / "none of"
+        /// </summary>
+        static readonly int FilterCount = ((TableDataTools.CmpFuncs.Length + TableDataTools.StringCmpFuncs.Length + TableDataTools.MinMaxCmpFuncs.Length) << 2) + 8;
 
         /// <summary>
         /// The columns used for typed tables (<see cref="TypedTableData{T}"/>), i.e. <see cref="Cols"/> excluding read only and computed members.
@@ -1025,15 +1153,53 @@ namespace SysWeaver.Data
             return Expression.Lambda<Func<T, T>>(prog, src).Compile();
         }
 
-        static readonly Func<IEnumerable<T>, IEnumerable<T>>[] SortFn;
-        static readonly Func<IEnumerable<T>, IEnumerable<T>>[] SortDesc;
-        static readonly Func<IEnumerable<T>, IEnumerable<T>>[] ThenBy;
-        static readonly Func<IEnumerable<T>, IEnumerable<T>>[] ThenByDesc;
+        /// <summary>
+        /// A function that is built (as an expression) and compiled the first time it's used.
+        /// A row type has more than 50 filter and sort functions per column, most of them are never used: nothing is built, compiled or kept for those.
+        /// </summary>
+        /// <typeparam name="TDelegate">The type of the function</typeparam>
+        internal sealed class LazyFn<TDelegate> where TDelegate : class
+        {
+            /// <param name="build">Builds the expression of the function (called once, by the first use)</param>
+            public LazyFn(Func<Expression<TDelegate>> build)
+            {
+                Build = build;
+            }
+
+            Func<Expression<TDelegate>> Build;
+            volatile TDelegate Fn;
+
+            /// <summary>
+            /// Get the function (compiled by the first call)
+            /// </summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public TDelegate Get() => Fn ?? Compile();
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            TDelegate Compile()
+            {
+                lock (this)
+                {
+                    var fn = Fn;
+                    if (fn == null)
+                    {
+                        fn = Build().Compile();
+                        Fn = fn;
+                        Build = null;
+                    }
+                    return fn;
+                }
+            }
+        }
+        static readonly LazyFn<Func<IEnumerable<T>, IEnumerable<T>>>[] SortFn;
+        static readonly LazyFn<Func<IEnumerable<T>, IEnumerable<T>>>[] SortDesc;
+        static readonly LazyFn<Func<IEnumerable<T>, IEnumerable<T>>>[] ThenBy;
+        static readonly LazyFn<Func<IEnumerable<T>, IEnumerable<T>>>[] ThenByDesc;
 
         /// <summary>
         /// [Column index][(FilterOp * 4) | (CaseSensitive ? 2 : 0) | (Invert ? 1 : 0)]
         /// </summary>
-        static readonly Func<IEnumerable<T>, String, IEnumerable<T>>[][] Filters;
+        static readonly LazyFn<Func<IEnumerable<T>, String, IEnumerable<T>>>[][] Filters;
 
 
         /// <summary>
@@ -1070,7 +1236,7 @@ namespace SysWeaver.Data
                     findex |= 1;
                 if (f.CaseSensitive)
                     findex |= 2;
-                var filter = colFilters[findex];
+                var filter = colFilters[findex].Get();
                 data = filter(data, filterVal);
             }
             return data;
@@ -1084,6 +1250,16 @@ namespace SysWeaver.Data
         /// <param name="data">The source data.</param>
         /// <returns>The sorted sequence, null if <paramref name="data"/> is null.</returns>
         public static IEnumerable<T> Sort(String[] o, IEnumerable<T> data)
+            => Sort(o, data, true);
+
+        /// <summary>
+        /// Sort data (lazily, using LINQ), see <see cref="Sort(string[], IEnumerable{T})"/>.
+        /// </summary>
+        /// <param name="o">Column names to sort by.</param>
+        /// <param name="data">The source data.</param>
+        /// <param name="first">False if the data is ordered already (an <see cref="IOrderedEnumerable{TElement}"/>): the sort order only decides the order of items that are equal in that order.</param>
+        /// <returns>The sorted sequence (<paramref name="data"/> itself if there is nothing to sort by), null if <paramref name="data"/> is null.</returns>
+        static IEnumerable<T> Sort(String[] o, IEnumerable<T> data, bool first)
         {
             if (data == null)
                 return null;
@@ -1092,7 +1268,6 @@ namespace SysWeaver.Data
                 o = DefaultOrder;
             if (o == null)
                 return data;
-            bool first = true;
             var nameToCol = NameToColumnIndex;
             foreach (var x in o)
             {
@@ -1108,7 +1283,7 @@ namespace SysWeaver.Data
                 var s = ss[colIndex];
                 if (s != null)
                 {
-                    data = s(data);
+                    data = s.Get()(data);
                     first = false;
                 }
             }
@@ -1302,6 +1477,25 @@ namespace SysWeaver.Data
             return SkipLongIterator(data, skip);
         }
 
+        /// <summary>
+        /// Limit a sequence to the items that <see cref="ExtractGet"/> / <see cref="ExtractTypedGet"/> read (the rows and the look ahead), the result of reading it is the same.
+        /// It lets an ordered sequence sort only the part that is read (a page of a large table), not every item.
+        /// </summary>
+        /// <param name="data">The data (filtered, sorted and skipped).</param>
+        /// <param name="limit">The maximum number of rows that are extracted, zero or negative means no limit.</param>
+        /// <param name="lookAhead">The number of additional items that are counted.</param>
+        /// <returns>The data, limited if there is a limit.</returns>
+        static IEnumerable<T> TakeRead(IEnumerable<T> data, long limit, long lookAhead)
+        {
+            if ((data == null) || (limit <= 0))
+                return data;
+            if (lookAhead < 0)
+                lookAhead = 0;
+            if ((limit > int.MaxValue) || (lookAhead > (int.MaxValue - limit)))
+                return data;
+            return data.Take((int)(limit + lookAhead));
+        }
+
         static IEnumerable<T> SkipLongIterator(IEnumerable<T> data, long skip)
         {
             using var it = data.GetEnumerator();
@@ -1378,7 +1572,19 @@ namespace SysWeaver.Data
         /// plus non-public or ignored string members that have a <see cref="TableDataSearchAttribute"/>. Compiler generated members (backing fields) are never searched.
         /// Null if the type has no searchable members.
         /// </summary>
-        static readonly Func<T, String[]> GetTexts;
+        static readonly LazyFn<Func<T, String[]>> GetTexts;
+
+        /// <summary>
+        /// Put the searchable texts of a row (the same texts as <see cref="GetTexts"/>) into an existing array (of at least that many texts).
+        /// Null if the type has no searchable members.
+        /// </summary>
+        static readonly LazyFn<Action<T, String[]>> FillTexts;
+
+        /// <summary>
+        /// A texts array of the thread, used when a row is ranked by the default search (no array per row)
+        /// </summary>
+        [ThreadStatic]
+        static String[] TextsBuffer;
 
         /// <summary>
         /// The ranker weight of each text returned by <see cref="GetTexts"/> (same order): the <see cref="TableDataSearchAttribute"/> weight (default 1)
@@ -1402,7 +1608,36 @@ namespace SysWeaver.Data
             var rank = CreateRank(st, search);
             if (rank == null)
                 return data;
-            return data.Select(x => ValueTuple.Create(rank(x), x)).Where(x => x.Item1 > 0.0).OrderByDescending(x => x.Item1).Select(x => x.Item2);
+            return TextSearch(data, rank);
+        }
+
+        static IEnumerable<T> TextSearch(IEnumerable<T> data, Func<T, double> rank)
+            => data.Select(x => ValueTuple.Create(rank(x), x)).Where(x => x.Item1 > 0.0).OrderByDescending(x => x.Item1).Select(x => x.Item2);
+
+        /// <summary>
+        /// Sort data and apply the text search of a request, the result is the same as <see cref="Sort(string[], IEnumerable{T})"/> followed by <see cref="TextSearch(IEnumerable{T}, string, ITextSearch)"/>:
+        /// the matching rows by descending rank, rows with the same rank in the sort order.
+        /// Only the matching rows are sorted (one sort: by rank, then by the sort order), not every row before the search.
+        /// </summary>
+        /// <param name="o">Column names to sort by, see <see cref="Sort(string[], IEnumerable{T})"/>.</param>
+        /// <param name="data">The rows (filtered).</param>
+        /// <param name="st">The trimmed, non empty search text.</param>
+        /// <param name="search">The text search, null for <see cref="TableDataTools.DefaultSearch"/>.</param>
+        /// <returns>The matching rows by descending rank and then in the sort order, the sorted input if the type has no searchable members.</returns>
+        static IEnumerable<T> SortAndTextSearch(String[] o, IEnumerable<T> data, String st, ITextSearch search)
+        {
+            if (data == null)
+                return TextSearch(Sort(o, data), st, search);
+            var rank = CreateRank(st, search);
+            if (rank == null)
+                return Sort(o, data);
+            //  By rank, then by the sort order (the same order as a stable sort by rank of the sorted rows)
+            IEnumerable<T> byRank = data.Where(x => rank(x) > 0.0).OrderByDescending(rank);
+            var sorted = Sort(o, byRank, false);
+            if (!ReferenceEquals(sorted, byRank))
+                return sorted;
+            //  No sort order: every row is ranked once
+            return TextSearch(data, rank);
         }
 
         /// <summary>
@@ -1413,12 +1648,29 @@ namespace SysWeaver.Data
         /// <returns>The rank of a row (0 for no match), null if the type has no searchable members.</returns>
         static Func<T, double> CreateRank(String st, ITextSearch search)
         {
-            var gt = GetTexts;
-            if (gt == null)
+            var sw = SearchWeights;
+            if (sw == null)
                 return null;
             var s = search ?? TableDataTools.DefaultSearch;
+            if (s is SimpleTextSearch simple)
+            {
+                //  The default search: one ranker that tests every word (the texts are lower cased and scanned once per row),
+                //  the texts of a row are put in an array of the thread (nothing is allocated per row)
+                var all = simple.CreateAllWordsRanker(st);
+                var fill = FillTexts.Get();
+                return x =>
+                {
+                    var texts = TextsBuffer ?? new String[sw.Length];
+                    TextsBuffer = null;
+                    fill(x, texts);
+                    var r = all.Rank(sw, texts);
+                    Array.Clear(texts);
+                    TextsBuffer = texts;
+                    return r;
+                };
+            }
+            var gt = GetTexts.Get();
             var ranker = s.CreateRanker(st);
-            var sw = SearchWeights;
             var words = st.ExtractWordsAndNumbers().Select(x => x.FastToLower()).Distinct(StringComparer.Ordinal).ToArray();
             var each = words.Length > 1 ? words.Select(s.CreateRanker).ToArray() : null;
             return x =>
@@ -1460,15 +1712,16 @@ namespace SysWeaver.Data
             try
             {
                 //  Filter and sort
-                data = SortAndFilter(request, data);
-                //  Text search
                 var st = request.SearchText?.Trim();
-                if (!String.IsNullOrEmpty(st))
-                    data = TextSearch(data, st, search);
+                if (String.IsNullOrEmpty(st))
+                    data = SortAndFilter(request, data);
+                else
+                    //  Text search (only the matching rows are sorted)
+                    data = SortAndTextSearch(request.Order, Filter(request.Filters, data), st, search);
                 //  Skip
                 data = SkipLong(data, request.Row);
                 CapLimit(request, maxAllowedRows, out var limit, out var lookAhead);
-                rows = ExtractGet(out count, data, limit, lookAhead);
+                rows = ExtractGet(out count, TakeRead(data, limit, lookAhead), limit, lookAhead);
                 count += Math.Max(0, request.Row);
             }
             catch
@@ -1503,15 +1756,16 @@ namespace SysWeaver.Data
             try
             {
                 //  Filter and sort
-                data = SortAndFilter(request, data);
-                //  Text search
                 var st = request.SearchText?.Trim();
-                if (!String.IsNullOrEmpty(st))
-                    data = TextSearch(data, st, search);
+                if (String.IsNullOrEmpty(st))
+                    data = SortAndFilter(request, data);
+                else
+                    //  Text search (only the matching rows are sorted)
+                    data = SortAndTextSearch(request.Order, Filter(request.Filters, data), st, search);
                 //  Skip
                 data = SkipLong(data, request.Row);
                 CapLimit(request, maxAllowedRows, out var limit, out var lookAhead);
-                rows = ExtractTypedGet(out count, data, limit, lookAhead);
+                rows = ExtractTypedGet(out count, TakeRead(data, limit, lookAhead), limit, lookAhead);
                 count += Math.Max(0, request.Row);
             }
             catch

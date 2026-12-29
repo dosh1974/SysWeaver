@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Buffers;
 using System.Text;
 using System.Collections.Generic;
 using System.Globalization;
@@ -70,13 +71,14 @@ namespace SysWeaver.Data
         /// </summary>
         public bool RequireUser => false;
 
-        static String FormatUrl(TableDataExporterTools.Formatter f, Object value, Object nextValue, TableDataColumn col)
+        static String FormatUrl(TableDataExporterTools.Formatter f, Object value, Object nextValue, TableDataColumn col, TableDataExporterTools.FormatInfo info)
         {
             if (value == null)
                 return "";
             // Url;{0};{1}/README.md;Click to open "{3}".
             var valueText = f(value, nextValue, col);
-            var t = col.Format.Split(';');
+            //  (the parts of the format are read once per column)
+            var t = TableDataExporterTools.GetParts(col, info);
             var text = TableDataTextFormat.Format(TableDataExporterTools.GetIndexed(t, 1, "{0}"), valueText, nextValue);
             var link = TableDataTextFormat.Format(TableDataExporterTools.GetIndexed(t, 2, "{2}"), value, nextValue, text);
             if (String.IsNullOrEmpty(link))
@@ -98,11 +100,11 @@ namespace SysWeaver.Data
                 return text;
             var title = TableDataTextFormat.Format(TableDataExporterTools.GetIndexed(t, 3, "Click to open \"{3}\"."), value, nextValue, text, link);
             if (!String.IsNullOrEmpty(title))
-                return String.Concat((Char)1, '[', StringTools.EscapeMD(text, true), "](", StringTools.EscapeMD(link), " \"", StringTools.EscapeMD(title).Replace("\"", "\\\""), "\")");
-            return String.Concat((Char)1, '[', StringTools.EscapeMD(text, true), "](", StringTools.EscapeMD(link), ')');
+                return String.Concat("\u0001[", StringTools.EscapeMD(text, true), "](", StringTools.EscapeMD(link), " \"", StringTools.EscapeMD(title).Replace("\"", "\\\""), "\")");
+            return String.Concat("\u0001[", StringTools.EscapeMD(text, true), "](", StringTools.EscapeMD(link), ")");
         }
 
-        static readonly IReadOnlyDictionary<String, TableDataExporterTools.SpecialFormatter> Formatters = new Dictionary<String, TableDataExporterTools.SpecialFormatter>(StringComparer.Ordinal)
+        static readonly IReadOnlyDictionary<String, TableDataExporterTools.SpecialInfoFormatter> Formatters = new Dictionary<String, TableDataExporterTools.SpecialInfoFormatter>(StringComparer.Ordinal)
         {
             { "Url", FormatUrl }
 
@@ -121,7 +123,7 @@ namespace SysWeaver.Data
         /// <remarks>Missing values (rows shorter than the column count, or rows without values) are written as empty cells, values beyond the column count are ignored.
         /// Every cell is formatted once (the text used to measure the column width is the text written).</remarks>
         public String GetMarkDownText(BaseTableData tableData, Object context = null, TableDataExportOptions options = null)
-            => Build(tableData, options).ToString();
+            => Build(tableData, options, null).ToString();
 
         /// <summary>
         /// Append a text padded with spaces to a width (as PadLeft / PadRight)
@@ -144,7 +146,12 @@ namespace SysWeaver.Data
         /// Build the Markdown text (see GetMarkDownText).
         /// Every cell is formatted once: the texts of the measure pass are kept and written (with formatters that return the same text for the same value, the result is the same as formatting twice).
         /// </summary>
-        static StringBuilder Build(BaseTableData tableData, TableDataExportOptions options)
+        /// <param name="tableData">The table</param>
+        /// <param name="options">The options, may be null</param>
+        /// <param name="utf8">If not null, the text is encoded as the rows are written (when it has <see cref="TableDataExporterTools.FlushChars"/> chars):
+        /// the returned text is then only the text after the encoded chars (see <see cref="TableDataExporterTools.Utf8Rows"/>)</param>
+        /// <returns>The text (the rest of it when <paramref name="utf8"/> has encoded chars)</returns>
+        static StringBuilder Build(BaseTableData tableData, TableDataExportOptions options, TableDataExporterTools.Utf8Rows utf8)
         {
             //  Measure and get data
             options = options ?? new TableDataExportOptions();
@@ -169,7 +176,7 @@ namespace SysWeaver.Data
                 for (int i = 0; i < coll; ++i)
                 {
                     var col = cols[i];
-                    colToStrings[i] = TableDataExporterTools.Get(col.Type, col.Format, Formatters);
+                    colToStrings[i] = TableDataExporterTools.GetWithInfo(col.Type, col.Format, Formatters);
                     if ((col.Props & TableDataColumnProps.Hide) != 0)
                     {
                         hide[i] = true;
@@ -204,7 +211,10 @@ namespace SysWeaver.Data
             // Measure columns widths, keep the cell texts
             var rows = tableData.Rows;
             var rowCount = rows?.Length ?? 0;
-            var cells = new String[(long)rowCount * visible];
+            //  (the array is rented: for more than 10,000 cells a new one is a large object for every export)
+            var cellCount = (long)rowCount * visible;
+            var rentCells = cellCount <= MaxRentedCells;
+            var cells = rentCells ? ArrayPool<String>.Shared.Rent((int)cellCount) : new String[cellCount];
             Span<int> colWidths = stackalloc int[coll];
             int ci = 0;
             for (int r = 0; r < rowCount; ++r)
@@ -222,7 +232,10 @@ namespace SysWeaver.Data
                     var (fmt, rightAlign) = colToStrings[i];
                     if (fmt == null)
                         (fmt, rightAlign) = TableDataExporterTools.GetDefault(value);
-                    var valueText = StringTools.EscapeMD(fmt(value, nextValue, cols == null ? null : cols[i]), colNbsps[i]).Replace("\r", "").Replace("\n", "<br>");
+                    var valueText = StringTools.EscapeMD(fmt(value, nextValue, cols == null ? null : cols[i]), colNbsps[i]);
+                    //  (one search for the two chars, most cells have neither)
+                    if (valueText.AsSpan().IndexOfAny('\r', '\n') >= 0)
+                        valueText = valueText.Replace("\r", "").Replace("\n", "<br>");
                     cells[ci] = valueText;
                     ++ci;
                     var strLen = valueText.Length;
@@ -233,7 +246,18 @@ namespace SysWeaver.Data
 
             //  Build text
 
-            StringBuilder sb = new StringBuilder();
+            StringBuilder sb = null;
+            if (utf8 != null)
+            {
+                //  The text is encoded in parts: when the rows are more than a part, the builder has room for a part and a row at once (it's emptied after every part)
+                long rowChars = linePrefix.Length + 1 + Environment.NewLine.Length;
+                for (int i = 0; i < coll; ++i)
+                    if (!hide[i])
+                        rowChars += colWidths[i] + 3L;
+                if ((rowChars * rowCount) >= TableDataExporterTools.FlushChars)
+                    sb = new StringBuilder(TableDataExporterTools.FlushChars + (int)Math.Min(rowChars, 64 * 1024) + 256);
+            }
+            sb ??= new StringBuilder();
 
             //  Title
             if (!String.IsNullOrEmpty(tableData.Title))
@@ -293,9 +317,22 @@ namespace SysWeaver.Data
                     sb.Append(' ');
                 }
                 sb.AppendLine("|");
+                //  The text so far is encoded (the same bytes as encoding the whole text at the end), so the text of a large file is not kept
+                if ((utf8 != null) && (sb.Length >= TableDataExporterTools.FlushChars))
+                    utf8.AddAll(sb, r + 1, rowCount);
+            }
+            if (rentCells)
+            {
+                Array.Clear(cells, 0, (int)cellCount);
+                ArrayPool<String>.Shared.Return(cells);
             }
             return sb;
         }
+
+        /// <summary>
+        /// The array of the cell texts is rented for tables of up to this many cells
+        /// </summary>
+        const int MaxRentedCells = 1024 * 1024;
 
         /// <summary>
         /// Export the table as a Markdown file (completes synchronously), see <see cref="GetMarkDownText(BaseTableData, object, TableDataExportOptions)"/>.
@@ -307,10 +344,26 @@ namespace SysWeaver.Data
         public Task<MemoryFile> Export(BaseTableData tableData, Object context = null, TableDataExportOptions options = null)
         {
             options = options ?? new TableDataExportOptions();
-            var text = Build(tableData, options);
+            //  The rows of a table with many rows are encoded as they are written (a small table: the whole text at the end, as before)
+            var utf8 = (tableData.Rows?.Length ?? 0) >= EncodeRowsFrom ? new TableDataExporterTools.Utf8Rows() : null;
+            Byte[] data;
+            try
+            {
+                var text = Build(tableData, options, utf8);
+                data = (utf8 != null) && (utf8.Chars > 0) ? utf8.End(text) : TableDataExporterTools.GetUtf8Bytes(text);
+            }
+            finally
+            {
+                utf8?.Dispose();
+            }
             var name = String.IsNullOrEmpty(options.Filename) ? "Table" : options.Filename;
-            return Task.FromResult(new MemoryFile(name + ".md", Mimes.MarkdownText, TableDataExporterTools.GetUtf8Bytes(text)));
+            return Task.FromResult(new MemoryFile(name + ".md", Mimes.MarkdownText, data));
         }
+
+        /// <summary>
+        /// The rows of a table with this many rows are encoded as they are written (see <see cref="TableDataExporterTools.Utf8Rows"/>)
+        /// </summary>
+        const int EncodeRowsFrom = 64;
     }
 
 }
