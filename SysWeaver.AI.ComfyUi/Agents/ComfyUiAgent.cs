@@ -8,6 +8,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using SysWeaver.Chat;
 using SysWeaver.Net;
 
 namespace SysWeaver.AI
@@ -260,7 +261,9 @@ namespace SysWeaver.AI
             "- Reference images (edits, a new image in the style of another, an image to animate, the picture of a 3D model, a voice to clone): give their " +
             "urls in `References`. An edit workflow needs the image itself, say what to change.\n" +
             "- Check every image with `ComfyLookAt(url, question)` (your own model sees it) before you deliver it: the subject, cut off parts, " +
-            "artifacts, text, a clean transparent edge. Fix with a new prompt (or another seed) and look again; only a second look after a big change. " +
+            "artifacts, text, a clean transparent edge. Fix what is broken with a new prompt (or another seed) and look again; only a second look after a big change. " +
+            "**Make as many as the query asks for, no more:** what is a matter of taste, or a detail that isn't quite as ordered, goes into your answer and the one that ordered it decides. " +
+            "An image can be changed once within a query. When the query asks for several candidates, don't repair them: one good one is enough, say what is wrong with each. " +
             "Audio, video and 3D can't be looked at: report what you can't verify.\n" +
             "- A tool that fails (a refused size, a missing capability) says why: change the request, don't repeat it.\n" +
             "- Answer with the file urls, what each is (workflow, seed, size or length) and what remains wrong.\n\n" +
@@ -318,7 +321,48 @@ namespace SysWeaver.AI
             public readonly AiServiceBase Service = service;
             public readonly AiChatSessionBase Session = session;
             public readonly HashSet<ComfyTaskTypes> Types = types;
+
+            readonly Lock RepairLock = new();
+            /// <summary>How many times each image of the current query was repaired, by its url</summary>
+            readonly Dictionary<String, int> Repairs = new(StringComparer.Ordinal);
+            int RepairQuery;
+
+            /// <summary>
+            /// The repairs that an image made from these references has behind it. An image from the references of the query itself has none
+            /// </summary>
+            /// <param name="references">The urls of the reference images</param>
+            /// <returns>0 for a new image, 1 for a changed image of the same query, 2 for a change of a changed one ...</returns>
+            public int CountRepairs(String[] references)
+            {
+                int queries;
+                lock (Session.Messages)
+                    queries = Session.Messages.Count(x => (x.Flags & ChatMessageFlags.FromAi) == 0);
+                lock (RepairLock)
+                {
+                    //  (the next query can ask for changes of what this one made)
+                    if (queries != RepairQuery)
+                        Repairs.Clear();
+                    RepairQuery = queries;
+                    return (references ?? []).Select(x => Repairs.TryGetValue((x ?? "").Trim(), out var n) ? n + 1 : 0).DefaultIfEmpty(0).Max();
+                }
+            }
+
+            /// <summary>
+            /// Remember an image that was made
+            /// </summary>
+            /// <param name="url">Its url</param>
+            /// <param name="repairs">What <see cref="CountRepairs"/> said about its references</param>
+            public void Made(String url, int repairs)
+            {
+                lock (RepairLock)
+                    Repairs[url] = repairs;
+            }
         }
+
+        /// <summary>
+        /// How many times an image can be changed within one query: each takes minutes, and the one that ordered it knows better what matters
+        /// </summary>
+        const int MostRepairs = 1;
 
         /// <summary>
         /// The chats of the ComfyUI agents (gone with the chat)
@@ -567,6 +611,9 @@ namespace SysWeaver.AI
             var c = Of(request, out var tc);
             ArgumentNullException.ThrowIfNull(args);
             Required(args.Prompt);
+            var repairs = c.CountRepairs(args.References);
+            if (repairs > MostRepairs)
+                throw new InvalidOperationException("This image was changed already in this query: deliver the best version you have now and say what is still wrong with it. The one that ordered it decides if it's changed again");
             var refs = await LoadFiles(args.References, true, request).ConfigureAwait(false);
             ComfyParams p;
             if (refs.Length > 0)
@@ -586,7 +633,9 @@ namespace SysWeaver.AI
                 p = i;
             }
             CommonSettings(p, args);
-            return await Run(c, p, args.Name, "image", request, tc).ConfigureAwait(false);
+            var made = await Run(c, p, args.Name, "image", request, tc).ConfigureAwait(false);
+            c.Made(made.Url, repairs);
+            return made;
         }
 
         /// <summary>

@@ -503,6 +503,36 @@ namespace SysWeaver.AI
         public Func<AiAgentRun, HttpServerRequest, System.Threading.Tasks.Task> OnAgentRun { get; set; }
 
         /// <summary>
+        /// Asked before an agent of this chat starts on a query of its AI, with the id of the agent's template, its enhancer (null for none), the query and the request: the reason why it can't start now
+        /// (the AI gets it as the response and the agent isn't asked), null to let it start. Null for none.
+        /// </summary>
+        public Func<String, String, AiAgentQuery, HttpServerRequest, System.Threading.Tasks.Task<String>> CheckAgentQuery { get; set; }
+
+        /// <summary>
+        /// Called when the AI of this chat, or one of its agents (of their agents too), calls a tool and again when the tool is over (<see cref="AiToolRun.Ended"/> is set then, on the same
+        /// object), with the request of the call. The call waits for it: be quick. Null for none.
+        /// </summary>
+        public Func<AiToolRun, HttpServerRequest, System.Threading.Tasks.Task> OnToolRun { get; set; }
+
+        private protected override async Task ReportTool(AiToolRun run, HttpServerRequest request)
+        {
+            run.Agent = AgentDepth > 0 ? AgentName : null;
+            for (var c = this; c != null; c = c.ParentChat)
+            {
+                if (c.OnToolRun is not { } on)
+                    continue;
+                try
+                {
+                    await on(run, request).ConfigureAwait(false);
+                }
+                catch
+                {
+                    //  (a record that can't be kept must not stop the work)
+                }
+            }
+        }
+
+        /// <summary>
         /// The prompt enhancer of the chat: its instructions follow the system prompt of <see cref="GetSystemPrompt"/>, null for none.
         /// It may be changed at any time, the next user message uses it.
         /// </summary>
@@ -1218,6 +1248,13 @@ namespace SysWeaver.AI
         /// The open agents that this chat created
         /// </summary>
         internal readonly AiAgentList Agents = new AiAgentList();
+
+        /// <summary>
+        /// The chats of the agents that work on a query now, those of agents of agents too, with the ids of their chats (<see cref="AiAgentRun.ChatId"/>)
+        /// </summary>
+        /// <returns>The chat id and the chat of each</returns>
+        public IEnumerable<(String ChatId, AiChatSessionBase Chat)> GetWorkingAgents()
+            => Agents.All.Where(x => x.IsRunning).SelectMany(x => x.Session.GetWorkingAgents().Prepend((x.ChatId, x.Session)));
 
         /// <summary>
         /// How many more agents the chat can have open at the same time (<see cref="AiServiceParams.MaxAgentsPerChat"/>)

@@ -225,10 +225,12 @@ namespace SysWeaver.AI
                     return new Part { Text = x.Text };
                 case AiContentPartKinds.Image:
                 case AiContentPartKinds.File:
+                    //  (the API looks at one frame a second unless it is told otherwise, and takes at most 24)
+                    var video = x.VideoFps > 0 ? new VideoMetadata { Fps = Math.Min(x.VideoFps, 24) } : null;
                     if (x.Uri != null)
-                        return new Part { FileData = new FileData { FileUri = x.Uri.ToString(), MimeType = x.MimeType } };
+                        return new Part { FileData = new FileData { FileUri = x.Uri.ToString(), MimeType = x.MimeType }, VideoMetadata = video };
                     //  No display name: the Gemini API (not Vertex AI) refuses it on inline data
-                    return new Part { InlineData = new Blob { Data = x.Data.ToArray(), MimeType = x.MimeType } };
+                    return new Part { InlineData = new Blob { Data = x.Data.ToArray(), MimeType = x.MimeType }, VideoMetadata = video };
             }
             throw new NotSupportedException("Content of kind " + x.Kind + " is not supported!");
         }

@@ -96,7 +96,7 @@ namespace SysWeaver.AI
         public String Parent;
 
         /// <summary>
-        /// A query: the session whose tool makes it (the one that answers that session answers the query too), null if none
+        /// A question (<see cref="McpAiSessionKinds.Query"/>): the session whose tool asks it (the one that answers that session never answers the question), null if none
         /// </summary>
         public McpAiConversation Owner;
 
@@ -115,6 +115,32 @@ namespace SysWeaver.AI
         /// Who got the last step (the mailbox for the agent's main loop, else a <see cref="McpAiHelper"/>), null if none
         /// </summary>
         Object GivenTo;
+
+        /// <summary>
+        /// The urls of the files that the one that got the last step opened in this session
+        /// </summary>
+        readonly HashSet<String> Opened = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// A file of this session was opened (or tried to)
+        /// </summary>
+        public void SetOpened(String url)
+        {
+            lock (Lock)
+                Opened.Add(url);
+        }
+
+        /// <summary>
+        /// The pictures of the session's messages that weren't opened yet by the one that got the last step
+        /// </summary>
+        public String[] NotOpened()
+        {
+            lock (Lock)
+                return History.Where(x => x.Files != null).SelectMany(x => x.Files)
+                    .Where(x => (x.Mime?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) ?? false) && !Opened.Contains(x.Url)
+                        && (!x.Url.StartsWith("file:", StringComparison.Ordinal) || Attachments.ContainsKey(x.Url)))
+                    .Select(x => x.Url).Distinct(StringComparer.Ordinal).ToArray();
+        }
 
         readonly List<McpAiMsg> History = new();
 
@@ -377,6 +403,8 @@ namespace SysWeaver.AI
             {
                 var prev = GivenTo;
                 GivenTo = to;
+                if (!ReferenceEquals(prev, to))
+                    Opened.Clear();
                 if ((prev == null) || ReferenceEquals(prev, to))
                     return step;
                 var max = MaxMessageChars;
