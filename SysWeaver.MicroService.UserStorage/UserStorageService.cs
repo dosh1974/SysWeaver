@@ -758,12 +758,12 @@ namespace SysWeaver.MicroService
                 filename = TrimLinkFilename(filename);
                 if (filename == null)
                     return false;
+                //  The name on the disc: the random name of a link can end with a "."
+                filename = String.Concat(filename, ".", Ser.Extension);
             }
             //  The url segments must be plain names inside the shard (no path traversal, the file name was decoded)
             if (!TryCombineSafe(out var fname, paths[shardIndex], userPath, scopeS, rngFlags, filename))
                 return false;
-            if (isLink)
-                fname = String.Join(".", fname, Ser.Extension);
             if (!GetDiscFile(out var ext, out compType, out fi, fname))
                 return false;
             if (scopeS != "public")

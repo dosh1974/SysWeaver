@@ -754,7 +754,10 @@ namespace SysWeaver.Translation
             if (box != null)
             {
                 //  Value type: the box translator writes in place, the by value translator translates a boxed copy (translations are lost)
-                program = Expression.Condition(Expression.Equal(box, Expression.Constant(null, box.Type)), TypeTranslator.ConstCompletedTask, program);
+                Expression isNull = Expression.Equal(box, Expression.Constant(null, box.Type));
+                if (Nullable.GetUnderlyingType(t) != null)
+                    isNull = Expression.OrElse(isNull, Expression.Not(Expression.Property(inst, nameof(Nullable<int>.HasValue))));
+                program = Expression.Condition(isNull, TypeTranslator.ConstCompletedTask, program);
                 var boxExp = Expression.Lambda<Func<ITranslator, String, StrongBox<T>, TranslationEffort, TranslationCacheRetention, Task>>(program, TypeTranslator.ParamTranslator, TypeTranslator.ParamTo, box, TypeTranslator.ParamEffort, TypeTranslator.ParamRetention);
                 Func<ITranslator, String, StrongBox<T>, TranslationEffort, TranslationCacheRetention, Task> translateBox = null;
                 TranslateBox = (tr, to, b, effort, retention) => (translateBox ??= boxExp.Compile())(tr, to, b, effort, retention);

@@ -81,6 +81,7 @@ namespace SysWeaver.Excel
             int colCount = cols?.Length ?? 0;
             var fmts = new ExcelTableDataFormat.FormatCellDelegate[colCount];
             bool headers = (!options.NoHeaders) && haveCols;
+            int maxCol = 0;
             if (haveCols)
             {
                 var cc = cols.Length;
@@ -108,11 +109,15 @@ namespace SysWeaver.Excel
                     }
                 }
                 if (headers)
+                {
                     ++row;
+                    //  The columns of a table without rows
+                    if ((tableData.Rows?.Length ?? 0) <= 0)
+                        maxCol = colIndex;
+                }
             }
             int rowCount = 0;
             var rows = tableData.Rows;
-            int maxCol = 0;
             if (rows != null)
             {
                 rowCount = rows.Length;
@@ -157,11 +162,20 @@ namespace SysWeaver.Excel
                     ++row;
                 }
             }
+            //  A table needs a row below the headers, it's empty if there are no rows (as in a table made in Excel)
             if (headers)
-                rowCount += 1;
-            var table = s.Tables.Add("DataTables", s.Cells.GetSubrangeAbsolute(rowOffset, colOffset, rowOffset + rowCount - 1, maxCol - 1), headers);
-            table.BuiltInStyle = BuiltInTableStyleName.TableStyleMedium2;
-            table.StyleOptions |= TableStyleOptions.BandedRows;
+                rowCount = Math.Max(rowCount, 1) + 1;
+            if (maxCol > colOffset)
+            {
+                var table = s.Tables.Add("DataTables", s.Cells.GetSubrangeAbsolute(rowOffset, colOffset, rowOffset + rowCount - 1, maxCol - 1), headers);
+                table.BuiltInStyle = BuiltInTableStyleName.TableStyleMedium2;
+                table.StyleOptions |= TableStyleOptions.BandedRows;
+            }
+            else if (isPdf)
+            {
+                //  Nothing to show: a document without any content can't be saved, make it an empty page
+                s.Cells[0, 0].Value = " ";
+            }
 
             var ctc = Thread.CurrentThread.CurrentCulture;
             var ctuc = Thread.CurrentThread.CurrentUICulture;
