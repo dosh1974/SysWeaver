@@ -51,6 +51,9 @@ namespace SysWeaver.MicroService
         public static String GetManifestFileName()
         {
             var b = EnvInfo.ExecutableBase;
+            var v = ManifestVariant;
+            if (!String.IsNullOrEmpty(v))
+                b = String.Join('.', b, v);
             var fn = String.Join('.', b, "Services", EnvInfo.OsPlatform.MakeFirstUppercase(), "json");
             if (File.Exists(fn))
                 return fn;
@@ -59,6 +62,12 @@ namespace SysWeaver.MicroService
                 return fn;
             return null;
         }
+
+        /// <summary>
+        /// Optional variant of the manifest file, for a process that runs the same executable with other services, ex: "User" gives "ExecutableFile.User.Services.json"
+        /// (the default manifest is never used when a variant is set). Must be set before the service manager is created.
+        /// </summary>
+        public static String ManifestVariant;
 
         /// <summary>
         /// Restart the process
@@ -523,8 +532,9 @@ namespace SysWeaver.MicroService
                 return null;
             if (type.IsInterface)
             {
-                if (m.TryGetParamAs(out var remoteConnection, typeof(RemoteConnection)))
-                    return remoteConnection;
+                var ct = TypeFinder.Get(GetConnectionTypeName(type));
+                if ((ct != null) && m.TryGetParamAs(out var connection, ct))
+                    return connection;
             }
             if (typeof(ISerializerType).IsAssignableFrom(type))
                 return null;
@@ -575,8 +585,8 @@ namespace SysWeaver.MicroService
                 return null;
             if (type.IsInterface)
             {
-                if (typeof(IRemoteApi).IsAssignableFrom(type))
-                    return typeof(RemoteConnection);
+                if (typeof(IRemoteApi).IsAssignableFrom(type) || IsIpcInterface(type))
+                    return TypeFinder.Get(GetConnectionTypeName(type));
             }
             if (typeof(ISerializerType).IsAssignableFrom(type))
                 return null;
@@ -619,6 +629,16 @@ namespace SysWeaver.MicroService
 
 
         /// <summary>
+        /// Get the name of the type (an <see cref="IInterfaceConnection"/>) that creates instances of an interface in a manifest.
+        /// Found by name: only applications that use such interfaces have to reference the assembly.
+        /// </summary>
+        static String GetConnectionTypeName(Type type) => IsIpcInterface(type)
+            ? "SysWeaver.Ipc.IpcConnection, SysWeaver.Ipc.Connection"
+            : "SysWeaver.Remote.RemoteConnection, SysWeaver.Remote.Connection";
+
+        static bool IsIpcInterface(Type type) => (!typeof(IRemoteApi).IsAssignableFrom(type)) && IpcApiAttribute.IsIpcInterface(type);
+
+        /// <summary>
         /// Register a service manifest entry
         /// </summary>
         /// <param name="m">The entry to register</param>
@@ -633,26 +653,37 @@ namespace SysWeaver.MicroService
                 Flush();
                 throw ex;
             }
-            if (type.IsInterface)
+            //  An IPC interface doesn't need any params
+            if (type.IsInterface && ((m.Params != null) || IsIpcInterface(type)))
             {
-                if (m.TryGetParamAs(out var remoteConnection, typeof(RemoteConnection)))
+                var ctName = GetConnectionTypeName(type);
+                var ct = TypeFinder.Get(ctName);
+                if (ct == null)
                 {
-                    Object inst;
-                    try
-                    {
-                        using (Tab())
-                        {
-                            inst = ((RemoteConnection)remoteConnection).Create(type);
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        AddMessage(MessageLevels.Error, $"{Tag} Failed to create remote connetion of type {m.Type.ToQuoted()}", ex);
-                        throw;
-                    }
-                    Register(inst, m.Name, true, typeof(RemoteConnection), remoteConnection).StartDuration = PerfMonitor.GetEllapsed(start);
-                    return;
+                    var ex = new Exception("The interface " + m.Type.ToQuoted() + " needs the type " + ctName.ToQuoted() + ", add a reference to that assembly (or deploy it next to the executable)");
+                    AddMessage(MessageLevels.Error, $"{Tag} Failed to create connection of type {m.Type.ToQuoted()}", ex);
+                    Flush();
+                    throw ex;
                 }
+                Object connection = null;
+                Object inst;
+                try
+                {
+                    if ((m.Params != null) && !m.TryGetParamAs(out connection, ct))
+                        throw new Exception("The params aren't valid for the type " + ct.FullName.ToQuoted());
+                    using (Tab())
+                    {
+                        connection = connection ?? Activator.CreateInstance(ct);
+                        inst = ((IInterfaceConnection)connection).Create(type);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    AddMessage(MessageLevels.Error, $"{Tag} Failed to create connection of type {m.Type.ToQuoted()}", ex);
+                    throw;
+                }
+                Register(inst, m.Name, true, ct, connection).StartDuration = PerfMonitor.GetEllapsed(start);
+                return;
             }
             if (typeof(ISerializerType).IsAssignableFrom(type))
             {

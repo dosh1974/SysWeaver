@@ -51,6 +51,7 @@ The `ServiceManager` *is* a `MessageHost`, so every service logs through the sam
 | AI tools | `AiToolAttribute` / `AiUseAttribute`, `AiToolPrefixAttribute`, `AiToolNameAttribute`, `AiIgnoreAttribute`, `AiOptionalAttribute`, `AiDescriptionAttribute`, `AiHideMcpAttribute`, `AiTableRowTypeAttribute`, `IHaveAiTools`, `IAiToolContext`, `IAiFileStore` / `IAiFileStores` | AI chat services and the MCP service |
 | Text formats | `IValidator`, `IBeautifier`, `IFormatConverter`, `IHaveValidators`, `IHaveBeautifiers`, `IHaveFormatConverters`, `ValidationProblem`, `FormatConvertOptions`, `ImageConvertOptions`, `MarkdownFormatConverter` | ServiceManager (registry), AI document tools, svg agent |
 | Platform | `IPlatformTools`, `PlatformTools.Current` | Common.Windows, Common.Linux |
+| Inter process communication | `IpcApiAttribute`, `IpcApiPrefixAttribute`, `IpcContext`, `IIpcServer`, `IIpcClient`, `IPlatformTools.CreateIpcPipe` | MicroService.Ipc, IpcConnection |
 | Monitoring | `IPerfMonitored` / `PerfMonitor`, `IHaveStats` / `Stats` | ServiceManager |
 
 ## Key features

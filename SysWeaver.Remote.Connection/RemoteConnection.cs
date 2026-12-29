@@ -22,7 +22,7 @@ namespace SysWeaver.Remote
     /// Credentials (<see cref="CredentialParams.User"/>, <see cref="CredentialParams.Password"/> or <see cref="CredentialParams.CredFile"/>) are used according to <see cref="AuthMethod"/>.
     /// Creating a connection updates some fields of this instance with resolved values (base url, serializers, timeout).
     /// </remarks>
-    public class RemoteConnection : CredentialParams
+    public class RemoteConnection : CredentialParams, IInterfaceConnection
     {
 
 #if DEBUG        

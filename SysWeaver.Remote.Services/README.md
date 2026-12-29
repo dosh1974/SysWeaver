@@ -15,7 +15,7 @@ Show and provide the pattern for wrapping an external HTTP API as a SysWeaver re
 
 ## How it fits into SysWeaver
 
-The interfaces only declare the HTTP contract using [SysWeaver.Remote](../SysWeaver.Remote/README.md) attributes; listing one in a manifest with connection parameters makes the service manager create a client through [SysWeaver.Remote.Connection](../SysWeaver.Remote.Connection/README.md), which other services can then look up like any local service.
+The interfaces only declare the HTTP contract using [SysWeaver.Remote](../SysWeaver.Remote/README.md) attributes; listing one in a manifest with connection parameters makes the service manager create a client through [SysWeaver.Remote.Connection](../SysWeaver.Remote.Connection/README.md), which other services can then look up like any local service (the application must reference it, the service manager finds it by name).
 
 ## Key features
 

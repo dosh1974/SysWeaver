@@ -92,6 +92,7 @@ namespace SysWeaver.OsServices
             { "unseal", ServiceVerbs.Unseal },
             { "backup_tpm", ServiceVerbs.BackupTpm },
             { "restore_tpm", ServiceVerbs.RestoreTpm },
+            { "user", ServiceVerbs.User },
         }.Freeze();
 
 
@@ -208,6 +209,8 @@ namespace SysWeaver.OsServices
             item("restart", "restart the service process.");
             item("execute", "run as a command line program.");
             item("debug", "run as a command line program with more verbose output.");
+            if (p.UserProcess != null)
+                item("user", "run only the user process (to debug it), it's normally started by the service.");
             item("hash [user] [password]", "compute and display a users file line with a password verifier (\"$s1$...\", for the simple authorizer of this service).");
             item("seal [file|base64]", "seal (machine bound encryption, TPM if available) the key or password in a credentials file in place, or Base64 data (output as Base64).");
             item("unseal [file|base64]", "unseal a credentials file in place, or Base64 data (output as Base64). Interactive only, elevated.");
@@ -837,7 +840,7 @@ namespace SysWeaver.OsServices
         {
             try
             {
-                var fn = EnvInfo.ExecutableBase + ".err";
+                var fn = GetErrorFile();
                 //  Only the verb, the other arguments may be secret (the password of "hash")
                 var args = Environment.GetCommandLineArgs();
                 text = String.Concat(
@@ -985,6 +988,9 @@ namespace SysWeaver.OsServices
                     }
                     ArgCounts.TryGetValue(verb, out var expectedCount);
                     expectedCount += 2;
+                    //  The pipe name is optional
+                    if ((verb == ServiceVerbs.User) && (al == 3))
+                        expectedCount = 3;
                     if (al != expectedCount)
                     {
                         //  Only the counts, the arguments may be secret (ex: the password of "hash")
@@ -1028,11 +1034,23 @@ namespace SysWeaver.OsServices
                         {
                             if (p.AutoRecover)
                                 WatchFaultyManifest(() => serviceManager.RequestRestart(null, true));
+                            if ((p.UserProcess != null) && !OperatingSystem.IsWindows())
+                            {
+                                var ss = onStart;
+                                onStart = man =>
+                                {
+                                    ss?.Invoke(man);
+                                    man.AddMessage("User processes are only supported by Windows services", MessageLevels.Warning);
+                                };
+                            }
                             return serviceManager.Run(onStart);
                         };
                         forceElevation = p.NeedToRunElevated;
                         terminal = true;
                         break;
+                    case ServiceVerbs.User:
+                        //  Never elevated, runs as the user
+                        return RunUser(p, al > 2 ? args[2] : null);
                     case ServiceVerbs.Hash:
                         var hashResult = Hash(p, serviceManager, args[2], args[3]);
                         setProgress(ConsoleProgressDisplays.Disabled, 0);
@@ -1140,6 +1158,8 @@ namespace SysWeaver.OsServices
                                 }, Restart))
                                 {
                                     onStart?.Invoke(manager);
+                                    if (p.UserProcess != null)
+                                        UserProcessSupervisor.Create(manager, p.UserProcess, new ConsoleUserProcessLauncher()).Refresh();
                                     ConsoleTools.ForegroundColor = ConsoleColor.Cyan;
                                     manager.AddMessage("Press 'Esc' to exit.");
                                     setProgress(ConsoleProgressDisplays.Disabled, 0);

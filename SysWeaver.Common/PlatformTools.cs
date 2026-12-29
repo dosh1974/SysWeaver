@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO.Pipes;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -294,6 +295,32 @@ namespace SysWeaver
         /// </summary>
         /// <returns>The information</returns>
         MachineSealInfo GetMachineSealInfo();
+
+        /// <summary>
+        /// Create the server end of a (duplex, asynchronous, byte mode) named pipe that only the specified user can connect to, see IpcService.
+        /// Windows: a named pipe with an access list, never accessible from other machines.
+        /// Linux: a unix domain socket, protected by the file permissions.
+        /// </summary>
+        /// <param name="pipeName">The name of the pipe</param>
+        /// <param name="user">Who may connect in addition to the user of this process: null for no one else, <see cref="IpcPipe.AllUsers"/> for all users of this machine,
+        /// else a user name or id (Windows: an account name or a SID, Linux: a user name or a numeric user id, only root can use another user).</param>
+        /// <param name="first">True for the first instance of the pipe (fails if any process already has a pipe with this name), false for additional instances</param>
+        /// <returns>The pipe, not connected</returns>
+        /// <exception cref="Exception">The pipe can't be created</exception>
+        NamedPipeServerStream CreateIpcPipe(String pipeName, String user, bool first)
+        {
+            if (user != null)
+                throw new NotSupportedException("Can't create an IPC pipe for another user on this platform");
+            return new NamedPipeServerStream(pipeName, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances, PipeTransmissionMode.Byte,
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly | (first ? PipeOptions.FirstPipeInstance : PipeOptions.None));
+        }
+
+        /// <summary>
+        /// Get the pipe name that a <see cref="NamedPipeClientStream"/> should use to connect to a pipe created by <see cref="CreateIpcPipe"/>.
+        /// </summary>
+        /// <param name="pipeName">The name of the pipe</param>
+        /// <returns>The name to use</returns>
+        String GetIpcClientPipeName(String pipeName) => pipeName;
 
     }
 
