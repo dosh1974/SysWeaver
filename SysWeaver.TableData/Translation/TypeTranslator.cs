@@ -172,10 +172,14 @@ namespace SysWeaver.Translation
             var c = Translators;
             if (c.TryGetValue(t, out tr))
                 return tr != null;
-            var type = typeof(TypeTranslatorT<>).MakeGenericType(t);
-            var tt = Activator.CreateInstance(type);
-            var tti = tt as ITypeTranslator;
-            tr = (tti?.ObjTranslator == null) ? null : tti;
+            //  (tr is null) the types that never have a translator, don't create the generic type to find that out
+            if (!(t.IsPrimitive || PrimTypes.Contains(t) || t.IsInterface || t.IsAbstract || t.IsEnum))
+            {
+                var type = typeof(TypeTranslatorT<>).MakeGenericType(t);
+                var tt = Activator.CreateInstance(type);
+                var tti = tt as ITypeTranslator;
+                tr = (tti?.ObjTranslator == null) ? null : tti;
+            }
             c.TryAdd(t, tr);
             return tr != null;
         }
@@ -320,7 +324,6 @@ namespace SysWeaver.Translation
         internal static readonly MethodInfo TaskWhenAllArrayMethod = typeof(Task).GetMethod(nameof(Task.WhenAll), BindingFlags.Static | BindingFlags.Public, [typeof(Task[])]);
 
 
-        internal static readonly ParameterExpression ParamObj = Expression.Parameter(typeof(Object), "obj");
         internal static readonly ParameterExpression ParamTo = Expression.Parameter(typeof(String), "to");
         internal static readonly ParameterExpression ParamTranslator = Expression.Parameter(typeof(ITranslator), "tr");
 
@@ -367,6 +370,13 @@ namespace SysWeaver.Translation
             {
             }
         }
+
+        /// <summary>
+        /// Get a function that saves a translated text in an array of values
+        /// </summary>
+        static Action<String> SaveTo(Object[] values, int index) => text => values[index] = text;
+
+        internal static readonly MethodInfo SaveToMethod = typeof(TypeTranslator).GetMethod(nameof(SaveTo), BindingFlags.Static | BindingFlags.NonPublic);
 
         static readonly Task<String> NullTask = Task.FromResult((String)null);
         static readonly Task<String> EmptyTask = Task.FromResult("");

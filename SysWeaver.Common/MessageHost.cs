@@ -131,15 +131,15 @@ namespace SysWeaver
             while (ms.Count > 1000)
                 ms.TryDequeue(out var _);
 
-            var mh = MessageHandlers;
-            List<Task> syncTasks = new List<Task>(mh.Count);
-            foreach (var h in mh)
+            //  Only ForceSync handlers have a task to wait for
+            List<Task> syncTasks = null;
+            foreach (var h in MessageHandlers)
             {
                 var t = h.Key.StartProcessing(m);
                 if (t != null)
-                    syncTasks.Add(t);
+                    (syncTasks ??= new List<Task>()).Add(t);
             }
-            if (syncTasks.Count > 0)
+            if (syncTasks != null)
                 WaitAll(syncTasks);
         }
 

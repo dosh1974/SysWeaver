@@ -283,9 +283,6 @@ namespace SysWeaver.Net
                 MinDelay = min;
                 MaxDelay = Math.Max(min, p.MaxDelayMs);
                 MaxConcurrent = Math.Max(0, p.MaxConcurrent);
-                Plain = CreatePlain(Math.Max(0, p.UncompressedSize));
-                Headers = CreateHeaders(urls);
-                Cookies = CreateCookies(p.BanMinutes > 0 ? p.BanMinutes * 60 : 3600);
                 if (p.UseDecoys)
                 {
                     Decoy = new ProbeDecoy(GetDecoySecret(), String.IsNullOrEmpty(p.DecoyName) ? EnvInfo.AppName : p.DecoyName, p.DecoyIdentities, p.CanaryAwsKeys);
@@ -362,9 +359,14 @@ namespace SysWeaver.Net
             public readonly int MinDelay;
             public readonly int MaxDelay;
             public readonly int MaxConcurrent;
-            public readonly Byte[] Plain;
-            public readonly KeyValuePair<String, String>[] Headers;
-            public readonly String[] Cookies;
+
+            //  The trap answer (more than a megabyte) is created when the first probe is trapped
+            public Byte[] Plain => PlainData ??= CreatePlain(Math.Max(0, P.UncompressedSize));
+            public KeyValuePair<String, String>[] Headers => HeadersData ??= CreateHeaders(Urls);
+            public String[] Cookies => CookiesData ??= CreateCookies(P.BanMinutes > 0 ? P.BanMinutes * 60 : 3600);
+            Byte[] PlainData;
+            KeyValuePair<String, String>[] HeadersData;
+            String[] CookiesData;
 
             /// <summary>
             /// The number of trap answers in progress

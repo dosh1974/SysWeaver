@@ -49,7 +49,7 @@ namespace SysWeaver.Translation
         static bool AddMember(HashSet<Type> seenTypes, MemberInfo mi, Type t, bool haveTrans = false)
         {
             if (t == typeof(String))
-                return mi.GetCustomAttribute<AutoTranslateAttribute>(true) != null;
+                return Attribute.IsDefined(mi, typeof(AutoTranslateAttribute), true);
             return HaveTranslations(seenTypes, t, haveTrans);
         }
 
@@ -90,7 +90,8 @@ namespace SysWeaver.Translation
                         break;
                 }
             }
-            foreach (var m in t.GetMembers(BindingFlags.Instance | BindingFlags.Public))
+            //  The order of GetMembers, without the methods
+            foreach (var m in t.GetProperties(BindingFlags.Instance | BindingFlags.Public).Concat<MemberInfo>(t.GetFields(BindingFlags.Instance | BindingFlags.Public)))
             {
                 if (m is FieldInfo)
                 {
@@ -201,6 +202,20 @@ namespace SysWeaver.Translation
 
 
         /// <summary>
+        /// Saves a translated text in a member of an instance: a nested expression would create a new dynamic delegate (slow) for every translated text
+        /// </summary>
+        sealed class MemberSaver(Expression<Action<T, String>> exp)
+        {
+            Action<T, String> Set;
+
+            public Action<String> SaveTo(T instance)
+            {
+                var set = Set ??= exp.Compile();
+                return text => set(instance, text);
+            }
+        }
+
+        /// <summary>
         /// Adds code to <paramref name="prog"/> that starts the translation of a single string member (if not null) and adds the task to the task list.
         /// The context is built from the XML doc summary, <see cref="AutoTranslateContextAttribute"/> (formatted using member values) and the translator type,
         /// the source language from the attribute or the member named by <paramref name="fromLanguageMember"/>.
@@ -211,7 +226,9 @@ namespace SysWeaver.Translation
             var strParams = TypeTranslator.ParamString;
             var value = Expression.Variable(src.Type);
             prog.Add(Expression.Assign(value, src));
-            var save = Expression.Lambda<Action<String>>(Expression.Assign(src, strParams), strParams);
+            Expression save = p is ParameterExpression instance
+                ? Expression.Call(Expression.Constant(new MemberSaver(Expression.Lambda<Action<T, String>>(Expression.Assign(src, strParams), instance, strParams))), nameof(MemberSaver.SaveTo), null, p)
+                : Expression.Lambda<Action<String>>(Expression.Assign(src, strParams), strParams);
 
 
             //  Get the context expression
@@ -472,7 +489,8 @@ namespace SysWeaver.Translation
             {
                 taskList
             };
-            foreach (var m in t.GetMembers(BindingFlags.Instance | BindingFlags.Public))
+            //  The order of GetMembers, without the methods
+            foreach (var m in t.GetProperties(BindingFlags.Instance | BindingFlags.Public).Concat<MemberInfo>(t.GetFields(BindingFlags.Instance | BindingFlags.Public)))
             {
                 if (m is FieldInfo)
                 {
@@ -736,9 +754,13 @@ namespace SysWeaver.Translation
             if (box != null)
             {
                 //  Value type: the box translator writes in place, the by value translator translates a boxed copy (translations are lost)
-                program = Expression.Condition(Expression.Equal(box, Expression.Constant(null, box.Type)), TypeTranslator.ConstCompletedTask, program);
+                Expression isNull = Expression.Equal(box, Expression.Constant(null, box.Type));
+                if (Nullable.GetUnderlyingType(t) != null)
+                    isNull = Expression.OrElse(isNull, Expression.Not(Expression.Property(inst, nameof(Nullable<int>.HasValue))));
+                program = Expression.Condition(isNull, TypeTranslator.ConstCompletedTask, program);
                 var boxExp = Expression.Lambda<Func<ITranslator, String, StrongBox<T>, TranslationEffort, TranslationCacheRetention, Task>>(program, TypeTranslator.ParamTranslator, TypeTranslator.ParamTo, box, TypeTranslator.ParamEffort, TypeTranslator.ParamRetention);
-                TranslateBox = boxExp.Compile();
+                Func<ITranslator, String, StrongBox<T>, TranslationEffort, TranslationCacheRetention, Task> translateBox = null;
+                TranslateBox = (tr, to, b, effort, retention) => (translateBox ??= boxExp.Compile())(tr, to, b, effort, retention);
                 program = Expression.Invoke(boxExp, TypeTranslator.ParamTranslator, TypeTranslator.ParamTo, Expression.New(typeof(StrongBox<T>).GetConstructor([t]), p), TypeTranslator.ParamEffort, TypeTranslator.ParamRetention);
             }
             else
@@ -746,17 +768,14 @@ namespace SysWeaver.Translation
                 program = Expression.Condition(Expression.Equal(p, Expression.Constant(null, t)), TypeTranslator.ConstCompletedTask, program);
             }
             var transExp = Expression.Lambda<Func<ITranslator, String, T, TranslationEffort, TranslationCacheRetention, Task>>(program, TypeTranslator.ParamTranslator, TypeTranslator.ParamTo, p, TypeTranslator.ParamEffort, TypeTranslator.ParamRetention);
-            var translate = transExp.Compile();
+            //  Compiled when something is translated (most types of a service never are)
+            Func<ITranslator, String, T, TranslationEffort, TranslationCacheRetention, Task> compiled = null;
+            Func<ITranslator, String, T, TranslationEffort, TranslationCacheRetention, Task> translate = (tr, to, v, effort, retention) => (compiled ??= transExp.Compile())(tr, to, v, effort, retention);
             Translate = translate;
             Exp = transExp;
             if (box == null)
                 TranslateBox = (tr, to, b, effort, retention) => b == null ? Task.CompletedTask : translate(tr, to, b.Value, effort, retention);
-
-            var o = TypeTranslator.ParamObj;
-            var prExp = Expression.Invoke(transExp, TypeTranslator.ParamTranslator, TypeTranslator.ParamTo, Expression.Convert(o, t), TypeTranslator.ParamEffort, TypeTranslator.ParamRetention);
-            var translateExpObj = Expression.Lambda<Func<ITranslator, String, Object, TranslationEffort, TranslationCacheRetention, Task>>(prExp, TypeTranslator.ParamTranslator, TypeTranslator.ParamTo, o, TypeTranslator.ParamEffort, TypeTranslator.ParamRetention);
-            var translateObj = translateExpObj.Compile();
-            TranslateObj = translateObj;
+            TranslateObj = (tr, to, o, effort, retention) => translate(tr, to, (T)o, effort, retention);
             InternalHaveDynamicSourceLanguage = haveDynamicSourceLanguage;
 /*            if (members.Count > 0)
                 GetMember = members.Freeze();

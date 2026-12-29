@@ -433,7 +433,7 @@ namespace SysWeaver.IsoData
             {
                 for (; ; )
                 {
-                    var i = s.IndexOf(split);
+                    var i = s.IndexOf(split, StringComparison.Ordinal);
                     if (i < 0)
                         return;
                     AddOne(s.Substring(0, i), c);

@@ -76,8 +76,8 @@ namespace SysWeaver.Docs
         /// <summary>
         /// Get the value of an attribute (in no namespace) of the current element.
         /// </summary>
-        /// <returns>The value, null if the element has no such attribute</returns>
-        String GetAttribute(String name);
+        /// <returns>The value (still valid after the next <see cref="Read"/>), empty if the element has no such attribute</returns>
+        ReadOnlySpan<Char> GetAttribute(String name);
 
         /// <summary>
         /// Append the value of the current text node to a buffer
@@ -246,7 +246,7 @@ namespace SysWeaver.Docs
 
         public readonly bool NoNamespace => R.NamespaceURI.Length == 0;
 
-        public readonly String GetAttribute(String name) => R.GetAttribute(name);
+        public readonly ReadOnlySpan<Char> GetAttribute(String name) => R.GetAttribute(name);
 
         public void AppendValue(DocTextBuffer text)
         {
@@ -287,10 +287,15 @@ namespace SysWeaver.Docs
         /// </remarks>
         sealed class DocParser
         {
-            public DocParser(DocAssembly doc, Assembly asm)
+            /// <param name="doc">The documentation to add to</param>
+            /// <param name="asm">The assembly</param>
+            /// <param name="sizeHint">The expected number of members in the file</param>
+            public DocParser(DocAssembly doc, Assembly asm, int sizeHint = 64)
             {
                 Doc = doc;
-                doc.Begin(asm);
+                doc.Begin(asm, sizeHint);
+                //  A member has about three different texts (its name, parameter types, summary, parameter names etc)
+                Strings = new HashSet<String>(sizeHint * 3, StringComparer.Ordinal);
                 StringLookup = Strings.GetAlternateLookup<ReadOnlySpan<Char>>();
             }
 
@@ -305,7 +310,7 @@ namespace SysWeaver.Docs
             /// <summary>
             /// The texts read so far, the same text is only kept once (ex: the documentation of a parameter is often the same for all overloads)
             /// </summary>
-            readonly HashSet<String> Strings = new HashSet<String>(StringComparer.Ordinal);
+            readonly HashSet<String> Strings;
             readonly HashSet<String>.AlternateLookup<ReadOnlySpan<Char>> StringLookup;
 
             /// <summary>
@@ -408,12 +413,13 @@ namespace SysWeaver.Docs
             void Member<TReader>(ref TReader r) where TReader : struct, IDocXmlReader
             {
                 var name = r.GetAttribute(AttrName);
-                if (String.IsNullOrEmpty(name))
+                if (name.IsEmpty)
                 {
                     Skip(ref r);
                     return;
                 }
-                name = name.Replace(GenericParameterReplaceFrom, GenericParameter);
+                if (name.Contains(GenericParameterReplaceFrom, StringComparison.Ordinal))
+                    name = new String(name).Replace(GenericParameterReplaceFrom, GenericParameter);
                 //  "kind:id", anything after a second ':' is ignored
                 var c1 = name.IndexOf(':');
                 if (c1 < 0)
@@ -423,8 +429,10 @@ namespace SysWeaver.Docs
                 }
                 if (c1 == 0)
                     throw new IndexOutOfRangeException();
-                var c2 = name.IndexOf(':', c1 + 1);
-                var id = c2 < 0 ? name.AsSpan(c1 + 1) : name.AsSpan(c1 + 1, c2 - c1 - 1);
+                var id = name.Slice(c1 + 1);
+                var c2 = id.IndexOf(':');
+                if (c2 >= 0)
+                    id = id.Slice(0, c2);
                 var doc = Doc;
                 var kind = name[0];
                 switch (kind)
@@ -557,10 +565,10 @@ namespace SysWeaver.Docs
                         }
                         if (method && r.IsName(ElementParam))
                         {
-                            var pname = r.GetAttribute(AttrName);
-                            if (!String.IsNullOrEmpty(pname))
+                            var attr = r.GetAttribute(AttrName);
+                            if (!attr.IsEmpty)
                             {
-                                pname = Intern(pname);
+                                var pname = Intern(attr);
                                 list.Add(new KeyValuePair<String, String>(pname, ReadText(ref r)));
                                 continue;
                             }
@@ -622,28 +630,16 @@ namespace SysWeaver.Docs
                 if (r.IsName("see") || r.IsName("seealso"))
                 {
                     //  <see cref="X">text</see>: the text is what the author wants shown
-                    String word = null;
-                    String href = null;
                     var cref = r.GetAttribute("cref");
-                    if (String.IsNullOrEmpty(cref))
-                    {
-                        word = r.GetAttribute("langword");
-                        if (String.IsNullOrEmpty(word))
-                            href = r.GetAttribute("href");
-                    }
+                    var word = cref.IsEmpty ? r.GetAttribute("langword") : default;
+                    if (cref.IsEmpty && word.IsEmpty)
+                        word = r.GetAttribute("href");
                     if (AppendContent(ref r))
                         return;
-                    if (!String.IsNullOrEmpty(cref))
-                    {
-                        AppendCrefText(text, cref);
-                        return;
-                    }
-                    if (!String.IsNullOrEmpty(word))
-                    {
+                    if (cref.IsEmpty)
                         text.Append(word);
-                        return;
-                    }
-                    text.Append(href);
+                    else
+                        AppendCrefText(text, cref);
                     return;
                 }
                 if (r.IsName("paramref") || r.IsName("typeparamref"))
@@ -676,11 +672,10 @@ namespace SysWeaver.Docs
         /// the type name of a constructor; generic arity suffixes and arguments are removed. An unresolved cref ("!:text") gives its text.
         /// </summary>
         /// <param name="text">The text to append to</param>
-        /// <param name="cref">The cref attribute value (as written by the compiler)</param>
-        static void AppendCrefText(DocTextBuffer text, String cref)
+        /// <param name="s">The cref attribute value (as written by the compiler)</param>
+        static void AppendCrefText(DocTextBuffer text, ReadOnlySpan<Char> s)
         {
             var kind = 'T';
-            var s = cref.AsSpan();
             if ((s.Length > 2) && (s[1] == ':'))
             {
                 kind = s[0];

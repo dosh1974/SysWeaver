@@ -62,6 +62,23 @@ namespace SysWeaver.Search
         /// <summary>
         /// The lower case words and numbers of a search text
         /// </summary>
+        /// <summary>
+        /// True if the lower case version of a text (may be null) contains a (lower case) word
+        /// </summary>
+        [SkipLocalsInit]
+        static bool LowerContains(String text, String word)
+        {
+            var l = text?.Length ?? 0;
+            if (l < word.Length)
+                return false;
+            Char[] rented = null;
+            Span<Char> buffer = l <= StackChars ? stackalloc Char[StackChars] : (rented = ArrayPool<Char>.Shared.Rent(l));
+            var found = StringExt.FastToLowerChars(text, buffer).IndexOf(word) >= 0;
+            if (rented != null)
+                ArrayPool<Char>.Shared.Return(rented);
+            return found;
+        }
+
         static String[] GetSearchWords(String text)
         {
             var searchWords = text.ExtractWordsAndNumbers().ToArray();
@@ -172,6 +189,23 @@ namespace SysWeaver.Search
             }
 
             /// <summary>
+            /// A word that must be found and wasn't found the last time, null if everything was found: tested before anything is ranked,
+            /// as texts without the word often follow each other (any of the words gives the same result).
+            /// </summary>
+            String First;
+
+            bool HaveFirst(double[] weights, String[] texts)
+            {
+                var first = First;
+                if (first == null)
+                    return true;
+                for (int t = 0; t < texts.Length; ++t)
+                    if (((weights == null) || (weights[t] > 0)) && LowerContains(texts[t], first))
+                        return true;
+                return false;
+            }
+
+            /// <summary>
             /// The lower case search words
             /// </summary>
             readonly String[] W;
@@ -195,10 +229,13 @@ namespace SysWeaver.Search
             public double Rank(params String[] texts)
             {
                 var search = W;
-                var need = Need;
+                if (Need == null)
+                    return new Ranker(search).Rank(texts);
+                if (!HaveFirst(null, texts))
+                    return 0;
                 var sl = search.Length;
                 Span<bool> found = sl <= StackWords ? stackalloc bool[StackWords] : new bool[sl];
-                found = need == null ? default : found.Slice(0, sl);
+                found = found.Slice(0, sl);
                 found.Clear();
                 double textWeight = 1.0;
                 var tl = texts.Length;
@@ -211,19 +248,22 @@ namespace SysWeaver.Search
                     RankText(ref score, search, tt, textWeight, found);
                     textWeight *= 0.95;
                 }
-                if ((need == null) || !(score > 0.0))
+                if (FoundAll(found, null, texts) && (score > 0.0))
                     return score;
-                return FoundAll(found, null, texts) ? score : 0;
+                return 0;
             }
 
             [SkipLocalsInit]
             public double Rank(double[] weights, params String[] texts)
             {
                 var search = W;
-                var need = Need;
+                if (Need == null)
+                    return new Ranker(search).Rank(weights, texts);
+                if (!HaveFirst(weights, texts))
+                    return 0;
                 var sl = search.Length;
                 Span<bool> found = sl <= StackWords ? stackalloc bool[StackWords] : new bool[sl];
-                found = need == null ? default : found.Slice(0, sl);
+                found = found.Slice(0, sl);
                 found.Clear();
                 var tl = texts.Length;
                 double score = 0;
@@ -237,9 +277,9 @@ namespace SysWeaver.Search
                         continue;
                     RankText(ref score, search, tt, w, found);
                 }
-                if ((need == null) || !(score > 0.0))
+                if (FoundAll(found, weights, texts) && (score > 0.0))
                     return score;
-                return FoundAll(found, weights, texts) ? score : 0;
+                return 0;
             }
 
             /// <summary>
@@ -249,7 +289,11 @@ namespace SysWeaver.Search
             {
                 foreach (var i in Need)
                     if (!found[i])
+                    {
+                        First = W[i];
                         return false;
+                    }
+                First = null;
                 var other = Other;
                 if (other == null)
                     return true;

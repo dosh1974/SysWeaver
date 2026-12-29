@@ -99,7 +99,7 @@ namespace SysWeaver
                 throw new ArgumentException("At least 2 chars must be valid", nameof(invalid));
             var va = valid.ToArray();
             Valid = va;
-            Values = vals.Freeze();
+            Values = vals.AsReadOnly();
             ValidChars = va;
             Base = (uint)va.Length;
             var lookup = new byte[128];

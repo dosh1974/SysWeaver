@@ -294,7 +294,9 @@ namespace SysWeaver
                 Exception e = Exception;
                 int headerWidth = 0;
                 //  Date / time
-                var sb = new StringBuilder();
+                //  Taken while in use (an exception can log a message when it's read)
+                var sb = Builder ?? new StringBuilder(512);
+                Builder = null;
                 if (style >= TextStyles.Verbose)
                 {
                     headerWidth += 8;
@@ -332,9 +334,17 @@ namespace SysWeaver
                 }
                 st = sb.ToString();
                 t[si] = st;
+                if (sb.Capacity <= 4096)
+                    Builder = sb.Clear();
                 return st;
             }
         }
+
+        /// <summary>
+        /// Reused by <see cref="GetText(TextStyles)"/>, every message is rendered at least once
+        /// </summary>
+        [ThreadStatic]
+        static StringBuilder Builder;
 
         /// <summary>
         /// Append a text with leading and trailing new line chars ('\n' and '\r') removed, every new line ('\n') is followed by an indentation.

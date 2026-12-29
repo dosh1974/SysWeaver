@@ -1699,18 +1699,18 @@ namespace SysWeaver.Net
 
         }
 
-        static readonly IReadOnlyDictionary<Type, CallTypes> NoRetSerTypes = new Dictionary<Type, CallTypes>
+        static readonly Dictionary<Type, CallTypes> NoRetSerTypes = new Dictionary<Type, CallTypes>
         {
             { typeof(void), CallTypes.Sync },
             { typeof(Task), CallTypes.AsyncTask },
             { typeof(ValueTask), CallTypes.AsyncValueTask },
-        }.Freeze();
+        };
 
-        static readonly IReadOnlyDictionary<Type, CallTypes> GenTaskTypes = new Dictionary<Type, CallTypes>
+        static readonly Dictionary<Type, CallTypes> GenTaskTypes = new Dictionary<Type, CallTypes>
         { 
             { typeof(Task<>), CallTypes.AsyncTask  },
             { typeof(ValueTask<>), CallTypes.AsyncValueTask },
-        }.Freeze();
+        };
 
 
 

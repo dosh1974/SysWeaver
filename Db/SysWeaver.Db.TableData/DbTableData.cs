@@ -49,7 +49,9 @@ namespace SysWeaver.Db
     /// Search (TableDataRequest.SearchText): every word of the text must match (a prefix match per word), see
     /// <see cref="DbTableDataOptions.SearchIndex"/> for where it searches. Rows are not ranked by relevance (the request order applies).
     /// Round trips per page: the page, + 1 EXPLAIN when the request is checked, + 1 transaction scoped time limit on PostgreSql (and its
-    /// rollback), + 1 COUNT(*) for RowCount Exact.
+    /// rollback), + 1 COUNT(*) for RowCount Exact. All on the one session of the request.
+    /// The structure of a typed table (columns, indices) is read by the first request and kept for a minute, or until this Database changes a table
+    /// (ensure, index tool, partition maintenance): an index made or dropped by another process or with raw SQL is noticed within a minute.
     /// Thread safety: the static methods and the returned handlers are thread safe (one session per call of a handler).
     /// </remarks>
     public static class DbTableData
@@ -61,8 +63,8 @@ namespace SysWeaver.Db
         {
             ArgumentNullException.ThrowIfNull(s);
             ArgumentNullException.ThrowIfNull(table);
-            var (dyn, o, layout, attr) = await TypedAsync(table, options, ct);
-            var (page, cols) = await GetCoreAsync(s, dyn, request, o, SensitiveOf(table.Db, dyn.Ref, table), ct);
+            var (dyn, o, layout, attr) = await TypedAsync(s, table, options, ct);
+            var (page, cols) = await TypedCoreAsync(s, table, dyn, request, o, ct);
             MemberTypes(table, page, cols, attr);
             if (layout != null || o.Extras != null)
                 cols = WithComputed(table, page, cols, layout, o.Extras);
@@ -121,8 +123,8 @@ namespace SysWeaver.Db
         {
             ArgumentNullException.ThrowIfNull(s);
             ArgumentNullException.ThrowIfNull(table);
-            var (dyn, o, _, attr) = await TypedAsync(table, options, ct);
-            var (page, cols) = await GetCoreAsync(s, dyn, request, o, SensitiveOf(table.Db, dyn.Ref, table), ct);
+            var (dyn, o, _, attr) = await TypedAsync(s, table, options, ct);
+            var (page, cols) = await TypedCoreAsync(s, table, dyn, request, o, ct);
             MemberTypes(table, page, cols, attr);
             Edit(table, cols, o.Edits);
             var members = MembersOf(table, cols);
@@ -210,9 +212,9 @@ namespace SysWeaver.Db
         /// The table, the options and (when the page gets computed columns: the default column list, ServeComputed and T has computed members
         /// TableDataTools serves) the TableDataTools columns of T
         /// </summary>
-        static async ValueTask<(DbDynTable, DbTableDataOptions<T>, TableDataColumn[], TableDataColumn[])> TypedAsync<T>(DbTable<T> table, Action<DbTableDataOptions<T>> options, CancellationToken ct)
+        static async ValueTask<(DbDynTable, DbTableDataOptions<T>, TableDataColumn[], TableDataColumn[])> TypedAsync<T>(DbSession s, DbTable<T> table, Action<DbTableDataOptions<T>> options, CancellationToken ct)
         {
-            var dyn = await table.Db.DynTableAsync(table.Name, table.Schema, ct) ?? throw new ArgumentException(String.Concat("The table ", table.Ref.Quoted, " doesn't exist"), nameof(table));
+            var dyn = await table.Db.KeptDynTableAsync(s, table.Name, table.Schema, ct) ?? throw new ArgumentException(String.Concat("The table ", table.Ref.Quoted, " doesn't exist"), nameof(table));
             var o = new DbTableDataOptions<T> { Title = typeof(T).Name };
             options?.Invoke(o);
             var attr = AttributeColumns<T>();
@@ -257,6 +259,23 @@ namespace SysWeaver.Db
             o.ColumnOverrides = WithAttributeOverrides(table, attr, o.ColumnOverrides);
             Unindexed(table, o);
             return (dyn, o, layout, attr);
+        }
+
+        /// <summary>
+        /// The page of a typed table. When a statement fails the structure is read again by the next request: another process may have changed
+        /// the table since it was read
+        /// </summary>
+        static async ValueTask<(TableData, TableDataColumn[])> TypedCoreAsync<T>(DbSession s, DbTable<T> table, DbDynTable dyn, TableDataRequest request, DbTableDataOptions<T> o, CancellationToken ct)
+        {
+            try
+            {
+                return await GetCoreAsync(s, dyn, request, o, SensitiveOf(table.Db, dyn.Ref, table), ct);
+            }
+            catch (DbStatementException)
+            {
+                table.Db.ForgetStructure(table.Name, table.Schema);
+                throw;
+            }
         }
 
         /// <summary>
@@ -1781,7 +1800,7 @@ namespace SysWeaver.Db
                                 var estimate = filtered || o.Where != null ? planRows : -1;
                                 if (estimate < 0 && !filtered)
                                 {
-                                    var info = await table.Db.Catalog.GetTableAsync(table.Name, table.Ref.Schema, true, ct);
+                                    var info = await table.Db.Catalog.ReadTableAsync(s, table.Name, table.Ref.Schema, true, ct);
                                     estimate = info?.Stats?.ApproxRows ?? -1;
                                 }
                                 exact = estimate >= 0 && estimate <= o.MaxEstimatedRows || estimate < 0 && explain == null;
@@ -1792,7 +1811,7 @@ namespace SysWeaver.Db
                     case DbRowCountMode.Estimate:
                         if (!filtered && o.Where == null)
                         {
-                            var info = await table.Db.Catalog.GetTableAsync(table.Name, table.Ref.Schema, true, ct);
+                            var info = await table.Db.Catalog.ReadTableAsync(s, table.Name, table.Ref.Schema, true, ct);
                             res.RowCount = Math.Max(seen, info?.Stats?.ApproxRows ?? 0);
                         }
                         else

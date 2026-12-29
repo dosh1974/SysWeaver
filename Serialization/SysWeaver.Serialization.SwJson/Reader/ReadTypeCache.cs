@@ -136,7 +136,6 @@ namespace SysWeaver.Serialization.SwJson.Reader
         /// The end condition parameter of all compiled readers.
         /// </summary>
         public static readonly ParameterExpression ParEndOn = Expression.Parameter(typeof(Func<char, bool>), "end");
-        static readonly ParameterExpression ParHeader = Expression.Parameter(typeof(ReadOnlySpan<byte>), "h");
 
         static readonly Expression ExpReadAsciiMaybeQuoted = Expression.Call(MethodReadAsciiMaybeQuoted, ParState, ParEndOn);
         static readonly Expression ExpReadAsciiQuotedString = Expression.Call(MethodReadAsciiQuotedString, ParState);
@@ -170,12 +169,10 @@ namespace SysWeaver.Serialization.SwJson.Reader
         public delegate object CreateAndPopulateDel(ReadOnlySpan<byte> header, JsonParserState state, Func<char, bool> endOn);
 
         /// <summary>
-        /// Set <see cref="ReadTyped{T}.Create"/> for the type (using reflection).
+        /// Get a delegate to a public static method of <see cref="ReadTyped{T}"/> for the type.
         /// </summary>
-        static void SetStatic(Type t, Expression v)
-        {
-            Helper.SafeGetMethod(typeof(ReadTyped<>).MakeGenericType(t), nameof(ReadTyped<int>.Set), BindingFlags.Static | BindingFlags.Public).Invoke(null, [v.Type == t ? v : Expression.Convert(v, t)]);
-        }
+        static D GetTyped<D>(Type t, String name) where D : Delegate
+            => Helper.SafeGetMethod(typeof(ReadTyped<>).MakeGenericType(t), name, BindingFlags.Static | BindingFlags.Public).CreateDelegate<D>();
 
         /// <summary>
         /// Create the readers for a type that is read from a (quoted, escaped) string.
@@ -183,27 +180,8 @@ namespace SysWeaver.Serialization.SwJson.Reader
         /// <param name="t">The type</param>
         /// <param name="onStringExp">Converts the string read expression to an expression of the type</param>
         public ReadTypeCache(Type t, Func<Expression, Expression> onStringExp)
+            : this(t, onStringExp(ExpReadQuotedString))
         {
-#if VERBOSE
-            try
-            {
-#endif//VERBOSE
-                CreateNewBoxed = Expression.Lambda<Func<Object>>(Expression.Call(Helper.SafeGetMethod(typeof(ReadTyped<>).MakeGenericType(t), nameof(ReadTyped<int>.CreateNewBoxed), BindingFlags.Static | BindingFlags.Public))).Compile();
-                var v = onStringExp(ExpReadQuotedString);
-            CreateExp = v.Type == t ? v : Expression.Convert(v, t);
-            SetStatic(t, v);
-            if (v.Type != typeof(object))
-                v = Expression.Convert(v, typeof(object));
-            Create = Expression.Lambda<Creator>(v, ParState, ParEndOn).Compile();
-            if (t.IsValueType || (t.GetConstructor(BindingFlags.Instance | BindingFlags.Public, null, Type.EmptyTypes, null) != null))
-                Cp = MakeCreateAndPopulate(t);
-#if VERBOSE
-                }
-                catch (Exception ex)
-                {
-                    throw new Exception("Type \"" + t.CleanTypename() + "\" can't be processed", ex);
-                }
-#endif//VERBOSE
         }
 
         /// <summary>
@@ -217,14 +195,12 @@ namespace SysWeaver.Serialization.SwJson.Reader
                 try
                 {
 #endif//VERBOSE
-                CreateNewBoxed = Expression.Lambda<Func<Object>>(Expression.Call(Helper.SafeGetMethod(typeof(ReadTyped<>).MakeGenericType(t), nameof(ReadTyped<int>.CreateNewBoxed), BindingFlags.Static | BindingFlags.Public))).Compile();
-                CreateExp = v.Type == t ? v : Expression.Convert(v, t);
-            SetStatic(t, v);
-            if (v.Type != typeof(object))
-                v = Expression.Convert(v, typeof(object));
-            Create = Expression.Lambda<Creator>(v, ParState, ParEndOn).Compile();
+            CreateNewBoxed = GetTyped<Func<Object>>(t, nameof(ReadTyped<int>.CreateNewBoxed));
+            CreateExp = v.Type == t ? v : Expression.Convert(v, t);
+            GetTyped<Action<Expression>>(t, nameof(ReadTyped<int>.Set))(CreateExp);
+            Create = GetTyped<Creator>(t, nameof(ReadTyped<int>.CreateBoxed));
             if (t.IsValueType || (t.GetConstructor(BindingFlags.Instance | BindingFlags.Public, null, Type.EmptyTypes, null) != null))
-                Cp = MakeCreateAndPopulate(t);
+                Cp = GetTyped<CreateAndPopulateDel>(t, nameof(ReadTyped<int>.NewAndPopulateBoxed));
 #if VERBOSE
                 }
                 catch (Exception ex)
@@ -248,17 +224,6 @@ namespace SysWeaver.Serialization.SwJson.Reader
         /// </summary>
         public readonly CreateAndPopulateDel Cp;
 
-        /// <summary>
-        /// Build <see cref="Cp"/>: <see cref="JsonReader.NewAndPopulate{T}"/> for the type, boxed.
-        /// </summary>
-        static CreateAndPopulateDel MakeCreateAndPopulate(Type t)
-        {
-            Expression call = Expression.Call(MethodNewAndPopulate.MakeGenericMethod(t), ParHeader, ParState, ParEndOn);
-            if (t.IsValueType)
-                call = Expression.Convert(call, typeof(Object));
-            return Expression.Lambda<CreateAndPopulateDel>(call, ParHeader, ParState, ParEndOn).Compile();
-        }
-
         static readonly Type JsonReaderType = typeof(JsonReader);
         static readonly MethodInfo EnumParse = Helper.SafeGetMethod(typeof(Enum), nameof(Enum.Parse), [typeof(Type), typeof(string)]);
 
@@ -271,7 +236,6 @@ namespace SysWeaver.Serialization.SwJson.Reader
         static readonly MethodInfo MethodCreateNullableObject = Helper.SafeGetMethod(JsonReaderType, nameof(JsonReader.CreateNullableObject), BindingFlags.Static | BindingFlags.NonPublic);
         static readonly MethodInfo MethodCreateSealedNullableObject = Helper.SafeGetMethod(JsonReaderType, nameof(JsonReader.CreateSealedNullableObject), BindingFlags.Static | BindingFlags.NonPublic);
         static readonly MethodInfo MethodCreateStruct = Helper.SafeGetMethod(JsonReaderType, nameof(JsonReader.CreateStruct), BindingFlags.Static | BindingFlags.NonPublic);
-        static readonly MethodInfo MethodNewAndPopulate = Helper.SafeGetMethod(JsonReaderType, nameof(JsonReader.NewAndPopulate), BindingFlags.Static | BindingFlags.NonPublic);
         static readonly MethodInfo MethodIsNull = Helper.SafeGetMethod(JsonParserType, nameof(Utf8JsonParser.IsNullState), BindingFlags.Static | BindingFlags.Public);
 
         static readonly MethodInfo MethodReadUtf8MaybeQuoted = Helper.SafeGetMethod(JsonParserType, nameof(Utf8JsonParser.ReadUtf8MaybeQuoted), BindingFlags.Static | BindingFlags.Public);

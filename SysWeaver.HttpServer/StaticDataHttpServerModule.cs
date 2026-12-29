@@ -529,7 +529,7 @@ namespace SysWeaver.Net
 
         static readonly ICompType Comp = CompManager.GetFromHttp("br");
 
-        readonly SemiFrozenDictionary<String, IStaticHttpRequestHandler> Handlers = new SemiFrozenDictionary<string, IStaticHttpRequestHandler>(StringComparer.Ordinal);
+        readonly SemiFrozenDictionary<String, IStaticHttpRequestHandler> Handlers = new SemiFrozenDictionary<string, IStaticHttpRequestHandler>(4096, StringComparer.Ordinal);
 
         /// <summary>
         /// Remove a resource.

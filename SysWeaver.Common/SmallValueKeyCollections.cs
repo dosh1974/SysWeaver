@@ -173,7 +173,10 @@ namespace SysWeaver
                 foreach (var x in dd)
                     return x;
             }
-            return d.First();
+            //  Not d.First(): it must be compiled at runtime for every value type
+            foreach (var x in d)
+                return x;
+            throw new InvalidOperationException("The dictionary is empty!");
         }
 
         /// <summary>

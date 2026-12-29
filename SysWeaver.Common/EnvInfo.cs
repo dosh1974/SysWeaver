@@ -31,7 +31,7 @@ namespace SysWeaver
 
         static String GetHostExecutable()
         {
-            var t = Process.GetCurrentProcess()?.MainModule?.FileName;
+            var t = Environment.ProcessPath;
             if (!String.IsNullOrEmpty(t))
                 return t;
             return Environment.GetCommandLineArgs()[0];
@@ -310,7 +310,7 @@ namespace SysWeaver
         /// <summary>
         /// The current process Id
         /// </summary>
-        public static readonly int ProcessId = Process.GetCurrentProcess().Id;
+        public static readonly int ProcessId = Environment.ProcessId;
 
 
         /// <summary>

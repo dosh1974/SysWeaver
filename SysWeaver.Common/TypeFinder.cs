@@ -324,19 +324,19 @@ namespace SysWeaver
         /// Successfully resolved data type names (including the case insensitive and moved assembly fallbacks), at most <see cref="MaxCachedNames"/> entries.
         /// Separate from <see cref="Types"/>, so that the fallbacks never affects trusted lookups.
         /// </summary>
-        static readonly LowAllocConcurrentDictionary<String, Type> DataTypes = new (StringComparer.Ordinal);
+        static readonly LowAllocConcurrentDictionary<String, Type> DataTypes = new (256, StringComparer.Ordinal);
 
         /// <summary>
         /// Trusted type names that failed to resolve, at most <see cref="MaxCachedNames"/> entries, cleared when an assembly is loaded (see <see cref="ClearNotFound"/>).
         /// Separate from <see cref="Types"/>, so that failed lookups never prevents successful lookups from being cached.
         /// </summary>
-        static readonly LowAllocConcurrentDictionary<String, bool> NotFoundTypes = new (StringComparer.Ordinal);
+        static readonly LowAllocConcurrentDictionary<String, bool> NotFoundTypes = new (64, StringComparer.Ordinal);
 
         /// <summary>
         /// Data type names that failed to resolve, at most <see cref="MaxCachedNames"/> entries, cleared when an assembly is loaded (see <see cref="ClearNotFound"/>).
         /// Separate from <see cref="DataTypes"/>, so that failed lookups (from untrusted input) never prevents successful lookups from being cached.
         /// </summary>
-        static readonly LowAllocConcurrentDictionary<String, bool> NotFoundDataTypes = new (StringComparer.Ordinal);
+        static readonly LowAllocConcurrentDictionary<String, bool> NotFoundDataTypes = new (64, StringComparer.Ordinal);
 
         /// <summary>
         /// Incremented (before the failed lookup caches are cleared) every time the failed lookup caches are cleared
@@ -500,7 +500,7 @@ namespace SysWeaver
         /// <summary>
         /// Loaded assemblies by simple name
         /// </summary>
-        static readonly LowAllocConcurrentDictionary<String, Assembly> Assemblies = new (StringComparer.OrdinalIgnoreCase);
+        static readonly LowAllocConcurrentDictionary<String, Assembly> Assemblies = new (256, StringComparer.OrdinalIgnoreCase);
 
         /// <summary>
         /// Loaded (non dynamic, non collectible) assemblies, used to search for types without an assembly name (copy on write)
@@ -523,7 +523,7 @@ namespace SysWeaver
         /// <summary>
         /// Assemblies in the executable folder or trusted platform assemblies that failed to load (bounded by the number of dll files and platform assemblies)
         /// </summary>
-        static readonly LowAllocConcurrentDictionary<String, ExceptionDispatchInfo> FailedLoads = new (StringComparer.OrdinalIgnoreCase);
+        static readonly LowAllocConcurrentDictionary<String, ExceptionDispatchInfo> FailedLoads = new (64, StringComparer.OrdinalIgnoreCase);
 
         static readonly Object LoadLock = new Object();
 

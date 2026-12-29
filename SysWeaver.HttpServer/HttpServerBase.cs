@@ -839,7 +839,7 @@ namespace SysWeaver.Net
             {
                 const int maxWork = 100000;
                 var sessions = Sessions;
-                List<String> remove = new List<string>(maxWork);
+                List<String> remove = new List<string>();
                 var now = DateTime.UtcNow.Ticks;
                 foreach (var x in sessions)
                 {
@@ -1286,7 +1286,7 @@ namespace SysWeaver.Net
         /// The folders that are redirected (the keys of Redirects), rebuilt when a redirect is added or removed (in a lock of Redirects)
         /// </summary>
         StringPrefixLookup RedirectSearch = new StringPrefixLookup([]);
-        readonly LowAllocConcurrentDictionary<String, ValueTuple<int, String>> Redirects = new (StringComparer.Ordinal);
+        readonly LowAllocConcurrentDictionary<String, ValueTuple<int, String>> Redirects = new (64, StringComparer.Ordinal);
 
 
         static async Task<IHttpRequestHandler> CheckModule(IReadOnlyList<IHttpServerModule> modules, HttpServerRequest data, IHttpServerModule ignoreThis)
@@ -3632,15 +3632,16 @@ namespace SysWeaver.Net
             var m = Modules;
             lock (m)
             {
-                var c = m.Count;
+                var keys = m.Keys;
+                var c = keys.Count;
                 List<IHttpServerModule> mods = new (c);
                 IHttpServerModule[] allMods = new IHttpServerModule[c];
                 List<Tuple<String, IHttpServerModule>> prefixes = new(c + c);
                 int i = -1;
-                foreach (var x in m.OrderBy(x => x.Value))
+                //  A module that is removed in between comes last, until the remover updates
+                foreach (var mod in keys.OrderBy(x => m.TryGetValue(x, out var order) ? order : int.MaxValue))
                 {
                     ++i;
-                    var mod = x.Key;
                     allMods[i] = mod;
                     var pres = mod.OnlyForPrefixes;
                     if (pres != null)
@@ -3671,7 +3672,12 @@ namespace SysWeaver.Net
                 }
                 OrderedMods = mods.ToArray();
                 AllMods = allMods;
-                PrefixMods = prefixes.Count > 0 ? StringPrefixLookup.BuildList(prefixes) : null;
+                //  Most modules have no prefixes: the lookup is only built when a prefix was added or removed
+                if (!prefixes.SequenceEqual(PrefixModsSource))
+                {
+                    PrefixMods = prefixes.Count > 0 ? StringPrefixLookup.BuildList(prefixes) : null;
+                    PrefixModsSource = prefixes;
+                }
             }
         }
 
@@ -3703,7 +3709,8 @@ namespace SysWeaver.Net
             return true;
         }
 
-        readonly LowAllocConcurrentDictionary<IHttpServerModule, int> Modules = new LowAllocConcurrentDictionary<IHttpServerModule, int>();
+        //  Only used when a module is added or removed: this type is precompiled, a LowAllocConcurrentDictionary with these types isn't
+        readonly ConcurrentDictionary<IHttpServerModule, int> Modules = new ConcurrentDictionary<IHttpServerModule, int>();
 
 
         /// <summary>
@@ -3718,6 +3725,10 @@ namespace SysWeaver.Net
         /// A tree with modules that respond to certain prefixes only
         /// </summary>
         StringPrefixLookup<IReadOnlyList<IHttpServerModule>> PrefixMods;
+        /// <summary>
+        /// What <see cref="PrefixMods"/> was built from (the prefixes and their modules, in order)
+        /// </summary>
+        List<Tuple<String, IHttpServerModule>> PrefixModsSource = [];
 
         /// <summary>
         /// True if a module serves the language / country flag images under "iso_data/" (the optional IsoData module, a prefix module).
@@ -3810,7 +3821,7 @@ namespace SysWeaver.Net
             return true;
         }
 
-        readonly LowAllocConcurrentDictionary<IHttpServerRawModule, int> RawModules = new LowAllocConcurrentDictionary<IHttpServerRawModule, int>();
+        readonly ConcurrentDictionary<IHttpServerRawModule, int> RawModules = new ConcurrentDictionary<IHttpServerRawModule, int>();
 
         /// <summary>
         /// All RawMods in order that doesn't respond to certain prefixes only
@@ -5166,7 +5177,6 @@ namespace SysWeaver.Net
         public void Dispose()
         {
             StopMessages = true;
-            Thread.Sleep(20);
             PushMessageAllSessions(MessageServerShutDown);
             OnDispose();
             PruneTask.Dispose();

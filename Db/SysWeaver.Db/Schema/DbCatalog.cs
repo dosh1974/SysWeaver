@@ -95,9 +95,16 @@ namespace SysWeaver.Db
         public async ValueTask<DbTableInfo> GetTableAsync(String name, String schema = null, bool stats = false, CancellationToken ct = default)
         {
             ArgumentException.ThrowIfNullOrEmpty(name);
-            IReadOnlyDictionary<String, DbTableInfo> map;
-            await using (var s = await Db.OpenAsync(ct))
-                map = await Reader.ReadAsync(s, SchemaOf(schema), [name], stats, ct);
+            await using var s = await Db.OpenAsync(ct);
+            return await ReadTableAsync(s, name, schema, stats, ct);
+        }
+
+        /// <summary>
+        /// The description of one table read on an open session (a request that has a session must not wait for a second connection)
+        /// </summary>
+        internal async ValueTask<DbTableInfo> ReadTableAsync(DbSession s, String name, String schema, bool stats, CancellationToken ct)
+        {
+            var map = await Reader.ReadAsync(s, SchemaOf(schema), [name], stats, ct);
             return map.TryGetValue(name, out var info) ? info : null;
         }
 

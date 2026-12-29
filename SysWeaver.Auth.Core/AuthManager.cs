@@ -655,9 +655,10 @@ namespace SysWeaver.Auth
             var a = Auths;
             lock (a)
             {
-                OrderdAuths = a.OrderBy(x => x.Value).Select(x => x.Key).ToArray();
+                //  An authorizer that is removed in between comes last, until the remover updates
+                OrderdAuths = a.Keys.OrderBy(x => a.TryGetValue(x, out var i) ? i : long.MaxValue).ToArray();
                 PasswordAuths = OrderdAuths.Where(x => x.HasPasswordLogins).ToArray();
-                Interlocked.Exchange(ref InternalCommonPasswordPolicy, PasswordPolicyExt.Min(a.Select(x => x.Key.PasswordPolicy)));
+                Interlocked.Exchange(ref InternalCommonPasswordPolicy, PasswordPolicyExt.Min(OrderdAuths.Select(x => x.PasswordPolicy)));
             }
         }
 

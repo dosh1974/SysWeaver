@@ -390,7 +390,7 @@ namespace SysWeaver.Data
                     TypeConverters.TryAdd(key, cc);
                     return cc;
                 }
-                cc = value => Convert.ChangeType(value, to);
+                cc = value => ChangeType(value, to);
             }
             catch
             {
@@ -398,6 +398,12 @@ namespace SysWeaver.Data
             TypeConverters.TryAdd(key, cc);
             return cc;
         }
+
+        /// <summary>
+        /// Same as <see cref="Convert.ChangeType(object, Type)"/>, but a value that has the type already is returned as it is (not in a new box)
+        /// </summary>
+        internal static Object ChangeType(Object value, Type type)
+            => value?.GetType() == type ? value : Convert.ChangeType(value, type);
 
     }
 
