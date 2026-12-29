@@ -101,6 +101,7 @@
   <Project Path="SysWeaver.Inspection/SysWeaver.Inspection.csproj" />
   <Project Path="SysWeaver.IpLocation.MySqlCache/SysWeaver.IpLocation.MySqlCache.csproj" />
   <Project Path="SysWeaver.IpLocation/SysWeaver.IpLocation.csproj" />
+  <Project Path="SysWeaver.Ipc.Connection/SysWeaver.Ipc.Connection.csproj" />
   <Project Path="SysWeaver.IsoData/SysWeaver.IsoData.csproj" />
   <Project Path="SysWeaver.Knowledge/SysWeaver.Knowledge.csproj" />
   <Project Path="SysWeaver.LanguageIdentifier.FastText/SysWeaver.LanguageIdentifier.FastText.csproj" />
@@ -125,6 +126,7 @@
   <Project Path="SysWeaver.MicroService.FileUploader/SysWeaver.MicroService.FileUploader.csproj" />
   <Project Path="SysWeaver.MicroService.FolderSync/SysWeaver.MicroService.FolderSync.csproj" />
   <Project Path="SysWeaver.MicroService.HttpServer/SysWeaver.MicroService.HttpServer.csproj" />
+  <Project Path="SysWeaver.MicroService.Ipc/SysWeaver.MicroService.Ipc.csproj" />
   <Project Path="SysWeaver.MicroService.LanCertificateManager/SysWeaver.MicroService.LanCertificateManager.csproj" />
   <Project Path="SysWeaver.MicroService.Map/SysWeaver.MicroService.Map.csproj" />
   <Project Path="SysWeaver.MicroService.Media/SysWeaver.MicroService.Media.csproj" />

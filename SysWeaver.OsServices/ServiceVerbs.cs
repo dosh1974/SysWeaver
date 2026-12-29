@@ -85,6 +85,10 @@ namespace SysWeaver.OsServices
         /// "restore_tpm [zip] [password]": restore the machine key from a backup. Interactive only, always elevated.
         /// </summary>
         RestoreTpm,
+        /// <summary>
+        /// "user {pipe}": run the user process (see <see cref="ServiceParams.UserProcess"/>), used by the service. Can be used without the argument to debug it.
+        /// </summary>
+        User,
     }
 
 

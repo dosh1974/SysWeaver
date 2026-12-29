@@ -451,6 +451,8 @@ flowchart LR
 | [SysWeaver.Remote](SysWeaver.Remote/README.md) | Declarative HTTP client contracts: describe a remote API as a C# interface with attributes, and SysWeaver generates the implementation. |
 | [SysWeaver.Remote.Connection](SysWeaver.Remote.Connection/README.md) | Runtime engine for remote APIs: generates classes implementing `IRemoteApi` interfaces that perform HTTP calls with SysWeaver serialization, compression, caching, authentication and concurrency limits. Enables local and remote services to be interchangeable. |
 | [SysWeaver.Remote.Services](SysWeaver.Remote.Services/README.md) | Ready-made remote API definitions for third-party services — currently the ip-api.com geolocation API. |
+| [SysWeaver.Ipc.Connection](SysWeaver.Ipc.Connection/README.md) | Client for calls between processes on the same machine: describe the api as a C# interface and call it through a named pipe. |
+| [SysWeaver.MicroService.Ipc](SysWeaver.MicroService.Ipc/README.md) | Micro service that makes the `[IpcApi]` methods of the running services available to other processes on the same machine (named pipes, unix domain sockets on Linux). |
 | [SysWeaver.Tor](SysWeaver.Tor/README.md) | An `HttpClient` that routes requests through the Tor network. |
 | [SysWeaver.IpLocation](SysWeaver.IpLocation/README.md) | IP geolocation as a service, with pluggable data sources (commercial web APIs or another SysWeaver server) and pluggable caches. |
 | [SysWeaver.IpLocation.MySqlCache](SysWeaver.IpLocation.MySqlCache/README.md) | Persistent MySQL cache for IP location lookups. |

@@ -33,6 +33,7 @@ flowchart TB
 - Restart-on-failure for the installed service: SCM failure actions on Windows (`RestartOnFail`, `RestartDelaySeconds`, ...), `Restart=always` in the systemd unit (SysVinit has none)
 - Start-up mode (`ServiceStarts`: disabled, manual, normal, delayed) applied when installing (Windows only)
 - Exit codes that follow the common 0 = success convention, with LSB init script codes for failures
+- **User processes** (`ServiceParams.UserProcess`, Windows): a service can't interact with the users, so it runs this application again as every logged in user, see [User processes](#user-processes)
 - **Manifest auto-recovery** (`AutoRecover`): after a successful start the manifest is saved as `[Manifest].LastGood.json`; if an unhandled exception occurs during a later start-up, the current manifest is saved as `[Manifest].Replace.json`, the last good manifest is restored and the service (or console process) restarted (`IServiceHost.RequestRestart`). Overwritten manifests are backed up as `Bak_[date]_[date].[Manifest].json` (see `ServiceHost.BackupConfig` / `IsConfigBackupName`) and can be inspected from the [server manager](../SysWeaver.MicroService.ServerManager/README.md).
 
 ## Key components
@@ -90,12 +91,31 @@ MyService start
 | `debug` | Run in the console showing all message levels |
 | `execute` | Run in the console with normal verbosity |
 | `daemon` | The entry point used by the OS service manager |
+| `user` | Run only the user process (to debug it), normally started by the service |
 | `hash [user] [password]` | Prints a users file line `user:$s1$...` (a SCRAM verifier, `AuthTools.ComputeSimpleVerifier`) for the `SimpleAuthorizer` of this service: the binding (`AppHashString`) and `ScramIterations` are read from the service manifest, else the defaults (entry assembly name). Add the tokens (and domain) to the line, see [SysWeaver.Auth.Core](../SysWeaver.Auth.Core/README.md) |
 | `help` (also `-h`, `/h`, `-help`, `/help`, `-?`, `/?`, `?`; or none, in a console) | Usage; with no arguments and no console, `start` is used |
 
 Verbs are matched case insensitively. Before starting, console mode waits up to 15 seconds for another console mode instance of the *same application* (same executable / entry assembly path, tracked with a global named mutex) to exit, ex: the old process during a restart.
 
 `restart` stops the service and starts it again (a service that isn't running is just started); `reinstall` uninstalls and then starts the service if it was running, starting, pausing, paused or resuming, else only installs it.
+
+### User processes
+
+```csharp
+ServiceHost.Run(new ServiceParams
+{
+    Name = "MyService",
+    UserProcess = new UserProcessParams { PhysicalUsersOnly = false },
+});
+```
+
+- The Windows service starts `MyService.exe user` in the session of every user that is logged in (or logs in), as that user. With `PhysicalUsersOnly` only for the user at the physical screen, not for remote desktop users or users that are switched out
+- The process creates the services of `MyService.User.Services.json` (never those of the service manifest). `UserProcessParams.OnStart` runs after that, `UserProcessParams.Run` replaces it (ex: to show a window with [SysWeaver.OsApplication](../SysWeaver.OsApplication/README.md))
+- It's started again if it exits (`KeepAlive`), paused and resumed with the service, and stopped when the user logs out or the service stops (also if the service crashes)
+- To call the service, add the `IpcService` of [SysWeaver.MicroService.Ipc](../SysWeaver.MicroService.Ipc/README.md) to the service manifest and an `[IpcApi]` interface ([SysWeaver.Ipc.Connection](../SysWeaver.Ipc.Connection/README.md)) to the user manifest. Every process gets its own pipe
+- `debug` and `execute` start one user process as the current user (on any OS)
+- The service must run as LocalSystem (the default). Not elevated, even if the user is an administrator
+- The folder of the executable is often read only for the user: use `$(LocalApplicationData)` for the log file etc. in the user manifest. Startup errors are written to `[LocalApplicationData]/[AppName]/MyService.User.err`
 
 ### Exit codes
 

@@ -16,6 +16,7 @@
     <ProjectReference Include="..\SysWeaver.FileTranslation\SysWeaver.FileTranslation.csproj" />
     <ProjectReference Include="..\SysWeaver.IsoData\SysWeaver.IsoData.csproj" />
     <ProjectReference Include="..\SysWeaver.MicroServices.ServiceManager\SysWeaver.MicroServices.ServiceManager.csproj" />
+    <ProjectReference Include="..\SysWeaver.Remote.Connection\SysWeaver.Remote.Connection.csproj" />
   </ItemGroup>
 
 </Project>

@@ -42,6 +42,7 @@ sequenceDiagram
 - [`ServiceHostFactoryWin32NT`](ServiceHostFactoryWin32NT.cs) — the `IServiceHostFactory` found by name by `ServiceHost.Run`
 - [`ServiceHostWindows`](ServiceHostWindows.cs) — internal `IServiceHost` (install, control, status)
 - [`ServiceInstance`](ServiceInstance.cs) — the `ServiceBase` that hosts the `ServiceManager`
+- [`Win32UserProcessLauncher`](Win32UserProcessLauncher.cs) — internal, finds the sessions of the logged in users and starts the user process (`ServiceParams.UserProcess`) in them (`WTSQueryUserToken`, `CreateProcessAsUser`)
 - [`Win32ServiceManager`](ServiceManager/Win32ServiceManager.cs) — internal SCM interop
 - [`ElevatedProcessWin32NT`](ElevatedProcessWin32NT.cs) — `IsElevated` (Administrators role) and `RunElevated`
 - [`Win32SystemServices`](Win32SystemServices.cs) — internal `ISystemServices`: lists all Win32 services (`EnumServicesStatusEx`, configuration, failure actions etc) and controls them (`ServiceController`)

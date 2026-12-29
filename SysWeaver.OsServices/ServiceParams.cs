@@ -66,6 +66,12 @@ namespace SysWeaver.OsServices
         /// The last working manifest is named "[Manifest].LastGood.json", the replaced one "[Manifest].Replace.json", backups are named "Bak_[Now]_[LastWrite].[Manifest].json".
         /// </summary>
         public bool AutoRecover = true;
+
+        /// <summary>
+        /// Optional, if set the service runs a process as every logged in user (this application again, using the "user" verb), so that it can interact with the user.
+        /// Only supported by Windows services (the service must run as LocalSystem, the default when installed) and the console mode ("debug" and "execute", on any OS).
+        /// </summary>
+        public UserProcessParams UserProcess;
     }
 
     /// <summary>

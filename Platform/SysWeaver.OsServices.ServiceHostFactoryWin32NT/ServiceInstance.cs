@@ -27,6 +27,39 @@ namespace SysWeaver.OsServices
             CanStop = true;
             ServiceName = p.Name;
             OnStartFn = onStart;
+            UserProcess = p.UserProcess;
+            if (UserProcess != null)
+            {
+                Launcher = new Win32UserProcessLauncher(UserProcess.PhysicalUsersOnly);
+                CanHandleSessionChangeEvent = true;
+            }
+        }
+
+        readonly UserProcessParams UserProcess;
+        readonly Win32UserProcessLauncher Launcher;
+        //  Owned by the service manager
+        UserProcessSupervisor Supervisor;
+
+        /// <summary>
+        /// Starts and stops the user processes when users log in and out (or the user at the physical screen changes).
+        /// </summary>
+        /// <param name="changeDescription">What happened</param>
+        protected override void OnSessionChange(SessionChangeDescription changeDescription)
+        {
+            base.OnSessionChange(changeDescription);
+            switch (changeDescription.Reason)
+            {
+                case SessionChangeReason.SessionLogon:
+                    Launcher?.OnLog(changeDescription.SessionId, true);
+                    break;
+                case SessionChangeReason.SessionLogoff:
+                    Launcher?.OnLog(changeDescription.SessionId, false);
+                    break;
+                case SessionChangeReason.SessionLock:
+                case SessionChangeReason.SessionUnlock:
+                    return;
+            }
+            Supervisor?.Refresh();
         }
 
         Action<SysWeaver.MicroService.ServiceManager> OnStartFn;
@@ -43,6 +76,13 @@ namespace SysWeaver.OsServices
             var manager = new MicroService.ServiceManager(true, null, ServiceHost.RestartService);
             var fn = Interlocked.Exchange(ref OnStartFn, null);
             fn?.Invoke(manager);
+            //  Last: the services must be ready for the user processes, and is disposed first
+            if (UserProcess != null)
+            {
+                var s = UserProcessSupervisor.Create(manager, UserProcess, Launcher);
+                Supervisor = s;
+                s.Refresh();
+            }
             Interlocked.Exchange(ref Manager, manager)?.Dispose();
         }
 

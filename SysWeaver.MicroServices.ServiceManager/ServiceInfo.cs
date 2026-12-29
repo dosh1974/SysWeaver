@@ -50,7 +50,7 @@ namespace SysWeaver.MicroService
         internal ServiceInfo(Object instance, string name, bool owned, Type paramType, Object createParams = null)
         {
             Name = name;
-            Remote = instance is IRemoteApi;
+            Remote = (instance is IRemoteApi) || (instance is IIpcClient);
             When = DateTime.UtcNow;
             Order = Interlocked.Increment(ref CcIndex);
             Instance = instance;
