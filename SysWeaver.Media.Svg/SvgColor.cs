@@ -60,14 +60,48 @@ namespace SysWeaver.Media
                 return c - 'A' + 10;
             throw new FormatException("Invalid hex char '" + c + "'!");
         }
-        static int H1(String s, int pos)
+        static int H1(ReadOnlySpan<Char> s, int pos)
         {
             var c = H(s[pos]);
             c = (c << 4) | c;
             return c;
         }
 
-        static int H2(String s, int pos)
+        /// <summary>
+        /// The comma separated parts of a text (trimmed), like text.Split(',') without creating any strings
+        /// </summary>
+        ref struct Parts
+        {
+            ReadOnlySpan<Char> Rest;
+            bool Done;
+
+            public Parts(ReadOnlySpan<Char> text)
+            {
+                Rest = text;
+                Done = false;
+            }
+
+            /// <summary>
+            /// The next part
+            /// </summary>
+            /// <exception cref="IndexOutOfRangeException">There are no more parts</exception>
+            public ReadOnlySpan<Char> Next()
+            {
+                if (Done)
+                    throw new IndexOutOfRangeException();
+                var r = Rest;
+                var i = r.IndexOf(',');
+                if (i < 0)
+                {
+                    Done = true;
+                    return r.Trim();
+                }
+                Rest = r.Slice(i + 1);
+                return r.Slice(0, i).Trim();
+            }
+        }
+
+        static int H2(ReadOnlySpan<Char> s, int pos)
         {
             var c = H(s[pos]);
             c <<= 4;
@@ -90,30 +124,29 @@ namespace SysWeaver.Media
             ArgumentNullException.ThrowIfNull(s);
 #endif//DEBUG
             var ci = CultureInfo.InvariantCulture;
+            //  Parsed in place (no sub strings)
             if (s.StartsWith("rgba", StringComparison.Ordinal))
             {
-                s = s.Substring(4).Trim("() \t".ToCharArray());
-                var vals = s.Split(',');
+                var vals = new Parts(s.AsSpan(4).Trim("() \t"));
                 return new SvgColor(
-                    int.Parse(vals[0].Trim(), ci),
-                    int.Parse(vals[1].Trim(), ci),
-                    int.Parse(vals[2].Trim(), ci),
-                    double.Parse(vals[3].Trim(), ci)
+                    int.Parse(vals.Next(), NumberStyles.Integer, ci),
+                    int.Parse(vals.Next(), NumberStyles.Integer, ci),
+                    int.Parse(vals.Next(), NumberStyles.Integer, ci),
+                    double.Parse(vals.Next(), NumberStyles.Float | NumberStyles.AllowThousands, ci)
                     );
             }
             if (s.StartsWith("rgb", StringComparison.Ordinal))
             {
-                s = s.Substring(3).Trim("() \t".ToCharArray());
-                var vals = s.Split(',');
+                var vals = new Parts(s.AsSpan(3).Trim("() \t"));
                 return new SvgColor(
-                    int.Parse(vals[0].Trim(), ci),
-                    int.Parse(vals[1].Trim(), ci),
-                    int.Parse(vals[2].Trim(), ci)
+                    int.Parse(vals.Next(), NumberStyles.Integer, ci),
+                    int.Parse(vals.Next(), NumberStyles.Integer, ci),
+                    int.Parse(vals.Next(), NumberStyles.Integer, ci)
                     );
             }
             if (s.StartsWith('#'))
             {
-                var h = s.Substring(1).Trim();
+                var h = s.AsSpan(1).Trim();
                 var l = h.Length;
                 if (l == 3)
                     return new SvgColor(

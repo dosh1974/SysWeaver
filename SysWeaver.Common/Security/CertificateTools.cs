@@ -1,6 +1,7 @@
 ﻿
 using System.Threading.Tasks;
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Net;
 using System.Linq;
@@ -309,7 +310,20 @@ namespace SysWeaver.Security
         /// <returns>The DER encoded certificate</returns>
         /// <exception cref="Exception">The text doesn't contain a certificate header or footer</exception>
         /// <exception cref="FormatException">The text between the header and footer isn't valid base64</exception>
-        public static Byte[] GetCertBytes(ReadOnlySpan<Byte> data) => GetCertBytes(Encoding.UTF8.GetString(data));
+        public static Byte[] GetCertBytes(ReadOnlySpan<Byte> data)
+        {
+            var utf8 = Encoding.UTF8;
+            var chars = ArrayPool<Char>.Shared.Rent(utf8.GetMaxCharCount(data.Length));
+            try
+            {
+                var l = utf8.GetChars(data, chars);
+                return GetCertBytes(chars.AsSpan(0, l));
+            }
+            finally
+            {
+                ArrayPool<Char>.Shared.Return(chars);
+            }
+        }
 
         /// <summary>
         /// Get the DER encoded bytes of a PEM encoded certificate.
@@ -321,26 +335,51 @@ namespace SysWeaver.Security
         /// <exception cref="FormatException">The text between the header and footer isn't valid base64</exception>
         public static Byte[] GetCertBytes(String cert)
         {
+            if (cert == null)
+                throw new NullReferenceException();
+            return GetCertBytes(cert.AsSpan());
+        }
+
+        /// <summary>
+        /// Get the DER encoded bytes of the first certificate of a PEM text, see <see cref="GetCertBytes(string)"/>.
+        /// </summary>
+        static Byte[] GetCertBytes(ReadOnlySpan<Char> cert)
+        {
             const String header = "-----BEGIN CERTIFICATE-----";
             const String footer = "-----END CERTIFICATE-----";
             var start = cert.IndexOf(header, StringComparison.OrdinalIgnoreCase);
             if (start < 0)
                 throw new Exception("Not a valid certificate (no header)!");
-            start += header.Length;
-
-            var end = cert.IndexOf(footer, start, StringComparison.OrdinalIgnoreCase);
+            cert = cert.Slice(start + header.Length);
+            var end = cert.IndexOf(footer, StringComparison.OrdinalIgnoreCase);
             if (end < 0)
                 throw new Exception("Not a valid certificate (no footer)!");
-            var sb = new StringBuilder(cert.Length);
-            for (int i = start; i < end; ++ i)
+            cert = cert.Slice(0, end);
+            //  The base64 text without white space and control chars (everything up to the space char)
+            var chars = ArrayPool<Char>.Shared.Rent(cert.Length);
+            try
             {
-                var c = cert[i];
-                if (c > 32)
-                    sb.Append(c);
+                int l = 0;
+                while (cert.Length > 0)
+                {
+                    //  Copy up to the next char that is removed (ex: a line of the text)
+                    var n = cert.IndexOfAnyInRange('\0', ' ');
+                    if (n < 0)
+                        n = cert.Length;
+                    cert.Slice(0, n).CopyTo(chars.AsSpan(l));
+                    l += n;
+                    cert = cert.Slice(n);
+                    n = cert.IndexOfAnyExceptInRange('\0', ' ');
+                    if (n < 0)
+                        break;
+                    cert = cert.Slice(n);
+                }
+                return Convert.FromBase64CharArray(chars, 0, l);
             }
-            cert = sb.ToString();
-            var certBytes = Convert.FromBase64String(cert);
-            return certBytes;
+            finally
+            {
+                ArrayPool<Char>.Shared.Return(chars);
+            }
         }
 
 

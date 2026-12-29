@@ -4,6 +4,7 @@ using System.Text;
 using System.Collections.Generic;
 using System.Net;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 
 namespace SysWeaver.Security
@@ -227,55 +228,40 @@ namespace SysWeaver.Security
         /// Only non-empty fields are included, in a fixed order: CN, C, ST, L, O, OU, dnQualifier, serialNumber, title, SN, GN, initials, pseudonym (as "OID.2.5.4.65") , generationQualifier (as "OID.2.5.4.44") and E.
         /// </summary>
         /// <returns>The subject distinguished name.</returns>
+        [SkipLocalsInit]
         public String GetSubject()
         {
-            var sb = new StringBuilder();
-            String t;
-            sb.Append("CN=").Append(CommonName);
-            t = Country;
-            if (!String.IsNullOrEmpty(t))
-                sb.Append(",C=").Append(t);
-            t = State;
-            if (!String.IsNullOrEmpty(t))
-                sb.Append(",ST=").Append(t);
-            t = Locality;
-            if (!String.IsNullOrEmpty(t))
-                sb.Append(",L=").Append(t);
-            t = Organization;
-            if (!String.IsNullOrEmpty(t))
-                sb.Append(",O=").Append(t);
-            t = Unit;
-            if (!String.IsNullOrEmpty(t))
-                sb.Append(",OU=").Append(t);
-            t = DistinguishedNameQualifier;
-            if (!String.IsNullOrEmpty(t))
-                sb.Append(", dnQualifier=").Append(t);
-            t = SerialNumber;
-            if (!String.IsNullOrEmpty(t))
-                sb.Append(", serialNumber=").Append(t);
-            t = Title;
-            if (!String.IsNullOrEmpty(t))
-                sb.Append(", title=").Append(t);
-            t = SurName;
-            if (!String.IsNullOrEmpty(t))
-                sb.Append(", SN=").Append(t);
-            t = GivenName;
-            if (!String.IsNullOrEmpty(t))
-                sb.Append(", GN=").Append(t);
-            t = Initials;
-            if (!String.IsNullOrEmpty(t))
-                sb.Append(", initials=").Append(t);
+            //  Built on the stack (a subject is short), only the result is allocated
+            var sb = new DefaultInterpolatedStringHandler(0, 0, null, stackalloc Char[512]);
+            sb.AppendLiteral("CN=");
+            sb.AppendFormatted(CommonName);
+            AddField(ref sb, ",C=", Country);
+            AddField(ref sb, ",ST=", State);
+            AddField(ref sb, ",L=", Locality);
+            AddField(ref sb, ",O=", Organization);
+            AddField(ref sb, ",OU=", Unit);
+            AddField(ref sb, ", dnQualifier=", DistinguishedNameQualifier);
+            AddField(ref sb, ", serialNumber=", SerialNumber);
+            AddField(ref sb, ", title=", Title);
+            AddField(ref sb, ", SN=", SurName);
+            AddField(ref sb, ", GN=", GivenName);
+            AddField(ref sb, ", initials=", Initials);
             //  The names "pseudonym" and "generationQualifier" aren't understood by the platform X500 parser (security-cov-1), use the OID's
-            t = Pseudonym;
-            if (!String.IsNullOrEmpty(t))
-                sb.Append(", OID.2.5.4.65=").Append(t);
-            t = GenerationQualifier;
-            if (!String.IsNullOrEmpty(t))
-                sb.Append(", OID.2.5.4.44=").Append(t);
-            t = Email;
-            if (!String.IsNullOrEmpty(t))
-                sb.Append(", E=").Append(t);
-            return sb.ToString();
+            AddField(ref sb, ", OID.2.5.4.65=", Pseudonym);
+            AddField(ref sb, ", OID.2.5.4.44=", GenerationQualifier);
+            AddField(ref sb, ", E=", Email);
+            return sb.ToStringAndClear();
+        }
+
+        /// <summary>
+        /// Add a field of the subject, if it has a value
+        /// </summary>
+        static void AddField(ref DefaultInterpolatedStringHandler sb, String name, String value)
+        {
+            if (String.IsNullOrEmpty(value))
+                return;
+            sb.AppendLiteral(name);
+            sb.AppendFormatted(value);
         }
 
 
@@ -291,20 +277,235 @@ namespace SysWeaver.Security
         /// and the names used by <see cref="GetSubject"/>.
         /// A subject containing duplicate attribute names is considered different (returns false).
         /// </remarks>
+        [SkipLocalsInit]
         public bool IsSame(X509Certificate2 cert)
         {
             var expectedNames = cert.GetSubjectAlternativeNames().ToList();
-            var configNames = GetSans().Build().GetSubjectAlternativeNames().ToList();
+            var configNames = GetSanNames();
             var l = expectedNames.Count;
-            if (l != configNames.Count)
+            if (l != configNames.Length)
                 return false;
             for (int i = 0; i < l; i++)
             {
                 if (!String.Equals(expectedNames[i], configNames[i], StringComparison.Ordinal))
                     return false;
             }
+            var subject = cert.Subject;
+            var fields = new SubjectFields(subject, stackalloc Range[SubjectFields.MaxFields * 2]);
+            var parsed = fields.Parse();
+            if (parsed == 0)
+                return false;
+            if (parsed < 0)
+                return IsSameSubject(subject);
+            if (fields.Differs(CommonName, "cn", "commonname"))
+                return false;
+            if (fields.Differs(Country, "c", "countryname"))
+                return false;
+            //  .NET formats some attribute names Windows style (S, T, G, I, OID.2.5.4.x), test those as well
+            if (fields.Differs(State, "s", "st", "stateorprovincename"))
+                return false;
+            if (fields.Differs(Locality, "l", "locality"))
+                return false;
+            if (fields.Differs(Organization, "o", "organizationname"))
+                return false;
+            if (fields.Differs(Unit, "ou", "organizationalunitname"))
+                return false;
+            if (fields.Differs(DistinguishedNameQualifier, "oid.2.5.4.46", "dnqualifier"))
+                return false;
+            if (fields.Differs(SerialNumber, "serialnumber"))
+                return false;
+            if (fields.Differs(Title, "t", "title"))
+                return false;
+            if (fields.Differs(SurName, "sn", "surname"))
+                return false;
+            if (fields.Differs(GivenName, "g", "gn", "givenname"))
+                return false;
+            if (fields.Differs(Initials, "i", "initials"))
+                return false;
+            if (fields.Differs(Pseudonym, "oid.2.5.4.65", "pseudonym"))
+                return false;
+            if (fields.Differs(GenerationQualifier, "oid.2.5.4.44", "generationqualifier"))
+                return false;
+            if (fields.Differs(Email, "e"))
+                return false;
+            return true;
+        }
+
+        /// <summary>
+        /// The fields ("name=value", separated by ',') of the subject of a certificate, without creating any strings.
+        /// Only for subjects with plain ASCII field names (they all are), else <see cref="IsSameSubject"/> is used.
+        /// </summary>
+        ref struct SubjectFields
+        {
+            /// <summary>
+            /// The most fields that are handled
+            /// </summary>
+            public const int MaxFields = 32;
+
+            /// <param name="subject">The subject</param>
+            /// <param name="ranges">Room for the ranges of the names and the values (<see cref="MaxFields"/> * 2)</param>
+            public SubjectFields(String subject, Span<Range> ranges)
+            {
+                Subject = subject;
+                Ranges = ranges;
+                Count = 0;
+            }
+
+            readonly ReadOnlySpan<Char> Subject;
+            /// <summary>
+            /// The range of the trimmed name and the trimmed value of every field
+            /// </summary>
+            readonly Span<Range> Ranges;
+            int Count;
+
+            static Range Trim(ReadOnlySpan<Char> s, int start, int end)
+            {
+                while ((start < end) && Char.IsWhiteSpace(s[start]))
+                    ++start;
+                while ((end > start) && Char.IsWhiteSpace(s[end - 1]))
+                    --end;
+                return new Range(start, end);
+            }
+
+            /// <summary>
+            /// Find the fields of the subject.
+            /// </summary>
+            /// <returns>1 = ok, 0 = not a subject that a creator makes (a field without a '=' or two fields with the same name), -1 = can't be handled here</returns>
+            public int Parse()
+            {
+                var s = Subject;
+                var ranges = Ranges;
+                int count = 0;
+                int pos = 0;
+                for (; ; )
+                {
+                    var e = s.Slice(pos).IndexOf(',');
+                    var end = e < 0 ? s.Length : pos + e;
+                    var t = s.Slice(pos, end - pos).IndexOf('=');
+                    if (t < 0)
+                        return 0;
+                    t += pos;
+                    var nameRange = Trim(s, pos, t);
+                    var name = s[nameRange];
+                    if (!Ascii.IsValid(name))
+                        return -1;
+                    //  Field names never repeat in the subject of a creator, so it's not the same
+                    for (int i = 0; i < count; ++i)
+                    {
+                        if (Ascii.EqualsIgnoreCase(s[ranges[i * 2]], name))
+                            return 0;
+                    }
+                    if (count >= MaxFields)
+                        return -1;
+                    ranges[count * 2] = nameRange;
+                    ranges[count * 2 + 1] = Trim(s, t + 1, end);
+                    ++count;
+                    if (e < 0)
+                        break;
+                    pos = end + 1;
+                }
+                Count = count;
+                return 1;
+            }
+
+            /// <summary>
+            /// Test a field of the creator against the subject.
+            /// </summary>
+            /// <param name="value">The value of the creator</param>
+            /// <param name="name1">The name of the field in a subject (lower case)</param>
+            /// <param name="name2">Another name of the field, optional</param>
+            /// <param name="name3">Another name of the field, optional</param>
+            /// <returns>True if the creator has a value, and the subject doesn't have the field or has it with another value (the first name that exists is used)</returns>
+            public readonly bool Differs(String value, String name1, String name2 = null, String name3 = null)
+            {
+                if (String.IsNullOrEmpty(value))
+                    return false;
+                var i = Find(name1);
+                if ((i < 0) && (name2 != null))
+                    i = Find(name2);
+                if ((i < 0) && (name3 != null))
+                    i = Find(name3);
+                if (i < 0)
+                    return true;
+                return !Subject[Ranges[i * 2 + 1]].SequenceEqual(value);
+            }
+
+            readonly int Find(String name)
+            {
+                var s = Subject;
+                var ranges = Ranges;
+                var count = Count;
+                for (int i = 0; i < count; ++i)
+                {
+                    if (Ascii.EqualsIgnoreCase(s[ranges[i * 2]], name))
+                        return i;
+                }
+                return -1;
+            }
+        }
+
+        /// <summary>
+        /// The subject alternative names that a certificate of this creator has now, for a machine name and local addresses
+        /// </summary>
+        sealed class SanNames
+        {
+            public String MachineName;
+            public IPAddress[] LocalIps;
+            /// <summary>
+            /// A copy of the additional names that were used
+            /// </summary>
+            public String[] DnsNames;
+            public String[] Names;
+        }
+
+        /// <summary>
+        /// The names last built by <see cref="GetSanNames"/>
+        /// </summary>
+        volatile SanNames LastSanNames;
+
+        /// <summary>
+        /// The subject alternative names that a certificate made now would have (as <see cref="CertificateTools.GetSubjectAlternativeNames(X509Extension)"/> returns them).
+        /// The names are only built again when the machine name or the local addresses have changed (building them is the expensive part of <see cref="IsSame"/>).
+        /// </summary>
+        String[] GetSanNames()
+        {
+            var machineName = IncludeMachineName ? Environment.MachineName : null;
+            var ips = IncludeLanIPs ? NetworkTools.GetLocalIps().ToArray() : [];
+            var last = LastSanNames;
+            if ((last != null) && String.Equals(last.MachineName, machineName, StringComparison.Ordinal))
+            {
+                var lastIps = last.LocalIps;
+                bool same = lastIps.Length == ips.Length;
+                for (int i = 0; same && (i < ips.Length); ++i)
+                    same = ips[i].Equals(lastIps[i]);
+                //  The array of names is the one of the parameters (it can be changed by the owner of the parameters)
+                var dnsNames = Names;
+                var lastDnsNames = last.DnsNames;
+                same &= lastDnsNames.Length == dnsNames.Length;
+                for (int i = 0; same && (i < dnsNames.Length); ++i)
+                    same = String.Equals(dnsNames[i], lastDnsNames[i], StringComparison.Ordinal);
+                if (same)
+                    return last.Names;
+            }
+            var copy = (String[])Names.Clone();
+            var names = GetSans(machineName, ips, copy).Build().GetSubjectAlternativeNames().ToArray();
+            LastSanNames = new SanNames
+            {
+                MachineName = machineName,
+                LocalIps = ips,
+                DnsNames = copy,
+                Names = names,
+            };
+            return names;
+        }
+
+        /// <summary>
+        /// Test the subject of a certificate against the fields of this creator (for subjects that <see cref="SubjectFields"/> doesn't handle).
+        /// </summary>
+        bool IsSameSubject(String subject)
+        {
             Dictionary<String, String> vals = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var s in cert.Subject.Split(','))
+            foreach (var s in subject.Split(','))
             {
                 var t = s.IndexOf('=');
                 if (t < 0)
@@ -360,6 +561,15 @@ namespace SysWeaver.Security
         }
 
         SubjectAlternativeNameBuilder GetSans()
+            => GetSans(IncludeMachineName ? Environment.MachineName : null, IncludeLanIPs ? NetworkTools.GetLocalIps() : null, Names);
+
+        /// <summary>
+        /// Build the subject alternative names: localhost, the machine name, the additional names (sorted) and the local addresses (as configured), every name once.
+        /// </summary>
+        /// <param name="machineName">The machine name, null if it's not included</param>
+        /// <param name="localIps">The local addresses, null if they are not included</param>
+        /// <param name="dnsNames">The additional names (<see cref="Names"/>)</param>
+        SubjectAlternativeNameBuilder GetSans(String machineName, IEnumerable<IPAddress> localIps, String[] dnsNames)
         {
             var sanBuilder = new SubjectAlternativeNameBuilder();
             HashSet<String> seen = new HashSet<string>(StringComparer.Ordinal);
@@ -382,13 +592,13 @@ namespace SysWeaver.Security
                 AddIP(IPAddress.Loopback);
                 AddIP(IPAddress.IPv6Loopback);
             }
-            if (IncludeMachineName)
-                AddDns(Environment.MachineName);
-            foreach (var x in Names.OrderBy(x => x))
+            if (machineName != null)
+                AddDns(machineName);
+            foreach (var x in dnsNames.OrderBy(x => x))
                 AddDns(x);
-            if (IncludeLanIPs)
+            if (localIps != null)
             {
-                foreach (var x in NetworkTools.GetLocalIps())
+                foreach (var x in localIps)
                     AddIP(x);
             }
             return sanBuilder;

@@ -3,6 +3,7 @@ using System.Collections.Frozen;
 using System.Collections.Generic;
 using System.Buffers;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Web;
@@ -71,8 +72,9 @@ namespace SysWeaver
         /// Example: $(_#Var)
         /// </param>
         /// <exception cref="NullReferenceException"><paramref name="text"/>, <paramref name="varBegin"/> or <paramref name="varEnd"/> is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="varBegin"/> and <paramref name="varEnd"/> are both empty.</exception>
         public TextTemplate(String text, String varBegin = "$(", String varEnd = ")", bool caseInSensitive = false, bool allowTransforms = true)
-            : this(text, varBegin, varEnd, null, caseInSensitive, allowTransforms)
+            : this(text, varBegin, varEnd, null, null, caseInSensitive, allowTransforms, 0, false)
         {
         }
 
@@ -87,21 +89,52 @@ namespace SysWeaver
         /// <param name="caseInSensitive">If true, the variable is case insensitive</param>
         /// <param name="allowTransforms">If true, the variable can be transformed, see <see cref="TextTemplate(string, string, string, bool, bool)"/></param>
         /// <exception cref="NullReferenceException"><paramref name="text"/>, <paramref name="varBegin"/> or <paramref name="varEnd"/> is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="varBegin"/> and <paramref name="varEnd"/> are both empty, or <paramref name="varBegin"/> is empty and <paramref name="isVariable"/> isn't null.</exception>
         public TextTemplate(String text, String varBegin, String varEnd, Func<String, bool> isVariable, bool caseInSensitive = false, bool allowTransforms = true)
+            : this(text, varBegin, varEnd, isVariable, null, caseInSensitive, allowTransforms, 0, false)
+        {
+        }
+
+        /// <summary>
+        /// Throws if a text can't be searched for variables with these tokens (the search would never end): both tokens are empty,
+        /// or the begin token is empty and a function selects the variables (a name that it doesn't accept is skipped by continuing after the begin token).
+        /// Tokens that are equal (ex: "%" and "%") are fine, and so is one empty token without a function.
+        /// </summary>
+        /// <param name="beginLen">The length of the begin token</param>
+        /// <param name="endLen">The length of the end token</param>
+        /// <param name="haveIsVariable">True if a function selects the variables</param>
+        /// <exception cref="ArgumentException">The tokens can't be used</exception>
+        static void ValidateTokens(int beginLen, int endLen, bool haveIsVariable)
+        {
+            if (beginLen != 0)
+                return;
+            if (endLen == 0)
+                throw new ArgumentException("The tokens that a variable begins and ends with may not both be empty!", "varBegin");
+            if (haveIsVariable)
+                throw new ArgumentException("The token that a variable begins with may not be empty when a function selects the variables!", "varBegin");
+        }
+
+        /// <summary>
+        /// Creates a token template, see <see cref="TextTemplate(string, string, string, Func{string, bool}, bool, bool)"/>.
+        /// </summary>
+        /// <param name="text">The original text (may not be null)</param>
+        /// <param name="varBegin">Variable begin with this</param>
+        /// <param name="varEnd">Variables end with this</param>
+        /// <param name="isVariable">Accepts the names that are variables, null accepts all</param>
+        /// <param name="isVariableSpan">The same as <paramref name="isVariable"/>, for a name that isn't a string (no string is created for a name that it doesn't accept). Only one of them may be used</param>
+        /// <param name="caseInSensitive">If true, the variable is case insensitive</param>
+        /// <param name="allowTransforms">If true, the variable can be transformed</param>
+        /// <param name="search">The position to start searching for tokens at: 0, or the position of the first variable when the caller has found it (everything before it is static text)</param>
+        /// <param name="firstIsVariable">True if the first token (at <paramref name="search"/>) is already accepted by the function (it's not asked again)</param>
+        TextTemplate(String text, String varBegin, String varEnd, Func<String, bool> isVariable, Func<ReadOnlySpan<Char>, bool> isVariableSpan, bool caseInSensitive, bool allowTransforms, int search, bool firstIsVariable)
         {
             var beginLen = varBegin.Length;
             var endLen = varEnd.Length;
-
-            List<Block> blocks = new ();
             int start = 0;
             int len = text.Length;
-            int staticLen = 0;
-            Dictionary<String, Tuple<int, String, bool, int>> vars = caseInSensitive ? new Dictionary<string, Tuple<int, string, bool, int>>(StringComparer.InvariantCultureIgnoreCase) : new Dictionary<string, Tuple<int, string, bool, int>>(StringComparer.Ordinal);
-            Dictionary<String, Tuple<String, Func<String, String>>> transformedVars = null;
-            if (allowTransforms)
-                transformedVars = caseInSensitive ? new Dictionary<string, Tuple<string, Func<string, string>>>(StringComparer.InvariantCultureIgnoreCase) : new Dictionary<string, Tuple<string, Func<string, string>>>(StringComparer.Ordinal);
+            ValidateTokens(beginLen, endLen, (isVariable != null) || (isVariableSpan != null));
+            var b = new Builder(caseInSensitive);
             var fmt = TransformsLookup;
-            int search = 0;
             while (search < len)
             {
                 var f = text.IndexOf(varBegin, search, StringComparison.Ordinal);
@@ -110,74 +143,77 @@ namespace SysWeaver
                 var e = text.IndexOf(varEnd, f + beginLen, StringComparison.Ordinal);
                 if (e < 0)
                     break;
-                var key = text.Substring(f + beginLen, e - f - beginLen);
+                var keySpan = text.AsSpan(f + beginLen, e - f - beginLen);
                 Func<String, String> format = null;
-                String name = key;
+                //  The length of the transform prefix
+                int prefix = 0;
                 if (allowTransforms)
                 {
                     //  Look up the transform prefixes without allocating them
-                    var kl = key.Length;
+                    var kl = keySpan.Length;
                     if (kl > 1)
                     {
-                        if (fmt.TryGetValue(key.AsSpan(0, 2), out format))
+                        if (fmt.TryGetValue(keySpan.Slice(0, 2), out format))
                         {
-                            name = key.Substring(2);
+                            prefix = 2;
                         }
                         else
                         {
-                            if (fmt.TryGetValue(key.AsSpan(0, 1), out format))
-                            {
-                                name = key.Substring(1);
-                            }
+                            if (fmt.TryGetValue(keySpan.Slice(0, 1), out format))
+                                prefix = 1;
                         }
                     }else
                     {
                         if (kl > 0)
                         {
-                            if (fmt.TryGetValue(key.AsSpan(0, 1), out format))
-                            {
-                                name = key.Substring(1);
-                            }
+                            if (fmt.TryGetValue(keySpan.Slice(0, 1), out format))
+                                prefix = 1;
                         }
                     }
                 }
-                //  Not a variable, keep the token as static text (continue searching after the begin token)
-                if ((isVariable != null) && !isVariable(name))
+                //  Not a variable, asked before any string is created (continue searching after the begin token)
+                if ((isVariableSpan != null) && !firstIsVariable && !isVariableSpan(keySpan.Slice(prefix)))
                 {
                     search = f + beginLen;
                     continue;
                 }
-                if (format != null)
-                    transformedVars[key] = Tuple.Create(name, format);
-                if (f > start)
+                //  The strings of an earlier occurrence are reused when they are the same (char by char)
+                var vi = b.Find(keySpan, out var sameKey);
+                var key = sameKey ? b.Vars[vi].Key : new String(keySpan);
+                String name = key;
+                if (prefix != 0)
                 {
-                    var flen = f - start;
-                    blocks.Add(new Block(start, flen));
-                    staticLen += flen;
+                    var nameSpan = keySpan.Slice(prefix);
+                    var prev = vi >= 0 ? b.GetTransformName(vi) : null;
+                    name = ((prev != null) && nameSpan.SequenceEqual(prev)) ? prev : new String(nameSpan);
                 }
+                //  Not a variable, keep the token as static text (continue searching after the begin token)
+                if ((isVariable != null) && !firstIsVariable && !isVariable(name))
+                {
+                    search = f + beginLen;
+                    continue;
+                }
+                firstIsVariable = false;
+                b.AddStatic(start, f - start);
                 start = e + endLen;
                 search = start;
-                bool isTransformed = format != null;
                 var tokenLen = start - f;
-                blocks.Add(new Block(key, isTransformed, f, tokenLen));
-                vars.TryGetValue(key, out var v);
-                vars[key] = new Tuple<int, String, bool, int>(1 + (v?.Item1 ?? 0), null, isTransformed, (v?.Item4 ?? 0) + tokenLen);
+                if (vi < 0)
+                    vi = b.Add(key);
+                //  The name and transform of the last occurrence is used
+                if (format != null)
+                    b.SetTransform(vi, key, name, format);
+                ref var v = ref b.Vars[vi];
+                ++v.Count;
+                v.IsTransformed = format != null;
+                v.TokenLen += tokenLen;
+                b.AddVar(vi, f, tokenLen);
             }
-            if (start < len)
-            {
-                var flen = len - start;
-                blocks.Add(new Block(start, flen));
-                staticLen += flen;
-            }
+            b.AddStatic(start, len - start);
             KeepUnresolved = true;
             Template = text;
-            TransformedVars = transformedVars.Freeze();
-            VarsAndFrequency = vars.Freeze();
-            VarList = VarsAndFrequency.ToArray();
-            TransformedList = (TransformedVars?.Count ?? 0) > 0 ? TransformedVars.ToArray() : null;
-            Blocks = blocks.ToArray();
-            (Lookups, Slots) = CreateSlots(VarList, vars.Comparer, TransformedList, transformedVars?.Comparer, TransformDefaults, Blocks);
-            StaticLen = staticLen;
+            StaticLen = b.StaticLen;
+            b.Finish(true, null, out VarNames, out Blocks, out Lookups, out Slots);
         }
 
 
@@ -210,53 +246,43 @@ namespace SysWeaver
         /// </param>
         public TextTemplate(String text, IReadOnlySet<String> replace, bool caseInSensitive = false, bool allowTransforms = true)
         {
-            var tree = StringTree.Build(replace, caseInSensitive);
-            var transforms = AddTransforms(ref tree, replace, caseInSensitive, allowTransforms);
-            Dictionary<String, Tuple<String, Func<String, String>>> transformedVars = null;
-            if (allowTransforms)
-                transformedVars = caseInSensitive ? new Dictionary<string, Tuple<string, Func<string, string>>>(StringComparer.InvariantCultureIgnoreCase) : new Dictionary<string, Tuple<string, Func<string, string>>>(StringComparer.Ordinal);
-            Template = text;
-
-            List<Block> blocks = new();
-            int start = 0;
-            int len = text.Length;
-            int staticLen = 0;
-            Dictionary<String, Tuple<int, String, bool, int>> vars = caseInSensitive ? new Dictionary<string, Tuple<int, string, bool, int>>(StringComparer.InvariantCultureIgnoreCase) : new Dictionary<string, Tuple<int, string, bool, int>>(StringComparer.Ordinal);
-            while (start < len)
+            var tree = new KeyMatcher(replace, caseInSensitive);
+            try
             {
-                var f = tree.IndexOfAny(out var keyN, text, start);
-                if (f < 0)
-                    break;
-                var key = keyN ?? throw new NullReferenceException();
-                if (f > start)
+                var transforms = AddTransforms(ref tree, replace, caseInSensitive, allowTransforms, text);
+                var haveTransforms = (transforms != null) && (transforms.Count > 0);
+                int start = 0;
+                int len = text.Length;
+                var b = new Builder(caseInSensitive);
+                while (start < len)
                 {
-                    var flen = f - start;
-                    blocks.Add(new Block(start, flen));
-                    staticLen += flen;
+                    var f = tree.IndexOfAny(out var keyN, text, start);
+                    if (f < 0)
+                        break;
+                    var key = keyN ?? throw new NullReferenceException();
+                    b.AddStatic(start, f - start);
+                    start = f + key.Length;
+                    var vi = b.FindOrAdd(key);
+                    Tuple<String, Func<String, String>> transform = null;
+                    //  The name and transform of the last occurrence is used
+                    if (haveTransforms && transforms.TryGetValue(key, out transform))
+                        b.SetTransform(vi, key, transform.Item1, transform.Item2);
+                    ref var v = ref b.Vars[vi];
+                    ++v.Count;
+                    v.IsTransformed = transform != null;
+                    v.TokenLen += key.Length;
+                    b.AddVar(vi, f, key.Length);
                 }
-                start = f + key.Length;
-                if (transforms.TryGetValue(key, out var transform))
-                    transformedVars[key] = transform;
-                bool isTransformed = transform != null;
-                blocks.Add(new Block(key, isTransformed, f, key.Length));
-                vars.TryGetValue(key, out var v);
-                vars[key] = new Tuple<int, String, bool, int>(1 + (v?.Item1 ?? 0), null, isTransformed, (v?.Item4 ?? 0) + key.Length);
+                b.AddStatic(start, len - start);
+                KeepUnresolved = true;
+                Template = text;
+                StaticLen = b.StaticLen;
+                b.Finish(true, null, out VarNames, out Blocks, out Lookups, out Slots);
             }
-            if (start < len)
+            finally
             {
-                var flen = len - start;
-                blocks.Add(new Block(start, flen));
-                staticLen += flen;
+                tree.Dispose();
             }
-            KeepUnresolved = true;
-            TransformedVars = transformedVars.Freeze();
-            Template = text;
-            VarsAndFrequency = vars.Freeze();
-            VarList = VarsAndFrequency.ToArray();
-            TransformedList = (TransformedVars?.Count ?? 0) > 0 ? TransformedVars.ToArray() : null;
-            Blocks = blocks.ToArray();
-            (Lookups, Slots) = CreateSlots(VarList, vars.Comparer, TransformedList, transformedVars?.Comparer, TransformDefaults, Blocks);
-            StaticLen = staticLen;
         }
 
         /// <summary>
@@ -288,67 +314,795 @@ namespace SysWeaver
         /// </param>
         public TextTemplate(String text, IReadOnlyDictionary<String, String> varsWithDefaults, bool caseInSensitive = false, bool allowTransforms = true)
         {
-            var tree = StringTree.Build(varsWithDefaults.Keys, caseInSensitive);
-            var transforms = AddTransforms(ref tree, varsWithDefaults.Keys, caseInSensitive, allowTransforms);
-            Dictionary<String, Tuple<String, Func<String, String>>> transformedVars = null;
-            Dictionary<String, String> transformDefaults = null;
-            if (allowTransforms)
+            var tree = new KeyMatcher(varsWithDefaults.Keys, caseInSensitive);
+            try
             {
-                transformedVars = caseInSensitive ? new Dictionary<string, Tuple<string, Func<string, string>>>(StringComparer.InvariantCultureIgnoreCase) : new Dictionary<string, Tuple<string, Func<string, string>>>(StringComparer.Ordinal);
-                transformDefaults = new Dictionary<string, string>(caseInSensitive ? StringComparer.InvariantCultureIgnoreCase : StringComparer.Ordinal);
-            }
-
-            Template = text;
-
-            List<Block> blocks = new();
-            int start = 0;
-            int len = text.Length;
-            int staticLen = 0;
-            Dictionary<String, Tuple<int, String, bool, int>> vars = caseInSensitive ? new Dictionary<string, Tuple<int, string, bool, int>>(StringComparer.InvariantCultureIgnoreCase) : new Dictionary<string, Tuple<int, string, bool, int>>(StringComparer.Ordinal);
-            while (start < len)
-            {
-                var f = tree.IndexOfAny(out var key, text, start);
-                if ((f < 0) || (key == null))
-                    break;
-                if (f > start)
+                var transforms = AddTransforms(ref tree, varsWithDefaults.Keys, caseInSensitive, allowTransforms, text);
+                var haveTransforms = (transforms != null) && (transforms.Count > 0);
+                //  The default values of the (untransformed) variables used by transformed variables, created when the first one is found
+                Dictionary<String, String> transformDefaults = null;
+                int start = 0;
+                int len = text.Length;
+                var b = new Builder(caseInSensitive);
+                while (start < len)
                 {
-                    var flen = f - start;
-                    blocks.Add(new Block(start, flen));
-                    staticLen += flen;
+                    var f = tree.IndexOfAny(out var key, text, start);
+                    if ((f < 0) || (key == null))
+                        break;
+                    b.AddStatic(start, f - start);
+                    start = f + key.Length;
+                    var vi = b.FindOrAdd(key);
+                    String defValue;
+                    Tuple<String, Func<String, String>> transform = null;
+                    if (haveTransforms && transforms.TryGetValue(key, out transform))
+                    {
+                        //  The name and transform of the last occurrence is used
+                        b.SetTransform(vi, key, transform.Item1, transform.Item2);
+                        varsWithDefaults.TryGetValue(transform.Item1, out defValue);
+                        transformDefaults ??= new Dictionary<String, String>(caseInSensitive ? StringComparer.InvariantCultureIgnoreCase : StringComparer.Ordinal);
+                        transformDefaults[transform.Item1] = defValue;
+                    }
+                    else
+                    {
+                        varsWithDefaults.TryGetValue(key, out defValue);
+                    }
+                    ref var v = ref b.Vars[vi];
+                    ++v.Count;
+                    v.Default = defValue;
+                    v.IsTransformed = transform != null;
+                    b.AddVar(vi, f, key.Length);
                 }
-                start = f + key.Length;
-                String defValue;
-                if (transforms.TryGetValue(key, out var transform))
+                b.AddStatic(start, len - start);
+                Template = text;
+                StaticLen = b.StaticLen;
+                b.Finish(false, transformDefaults, out VarNames, out Blocks, out Lookups, out Slots);
+            }
+            finally
+            {
+                tree.Dispose();
+            }
+        }
+
+        #region TryGet
+
+        /// <summary>
+        /// Create a text template where variables have a start and end token, only if the text contains any variable.
+        /// The template is the same as <see cref="TextTemplate(string, string, string, bool, bool)"/> creates.
+        /// </summary>
+        /// <remarks>
+        /// Nothing is allocated when the text has no variable (no begin token that is followed by an end token).
+        /// When it has, the text is copied to a string once (use the overload that takes a string if the text already is one).
+        /// </remarks>
+        /// <param name="text">The original text</param>
+        /// <param name="varBegin">Variable begin with this</param>
+        /// <param name="varEnd">Variables end with this</param>
+        /// <param name="caseInSensitive">If true, the variable is case insensitive</param>
+        /// <param name="allowTransforms">If true, the variable can be transformed, see <see cref="TextTemplate(string, string, string, bool, bool)"/></param>
+        /// <returns>The template, null if the text doesn't contain any variable</returns>
+        /// <exception cref="NullReferenceException"><paramref name="varBegin"/> or <paramref name="varEnd"/> is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="varBegin"/> and <paramref name="varEnd"/> are both empty.</exception>
+        public static TextTemplate TryGet(ReadOnlySpan<Char> text, String varBegin = "$(", String varEnd = ")", bool caseInSensitive = false, bool allowTransforms = true)
+            => TryGetTokens(text, null, varBegin, varEnd, null, null, caseInSensitive, allowTransforms);
+
+        /// <summary>
+        /// Create a text template where variables have a start and end token, only if the text contains any variable.
+        /// The template is the same as <see cref="TextTemplate(string, string, string, bool, bool)"/> creates.
+        /// </summary>
+        /// <remarks>Nothing is allocated when the text has no variable (no begin token that is followed by an end token). When it has, the text is used as is (not copied).</remarks>
+        /// <param name="text">The original text, null gives null</param>
+        /// <param name="varBegin">Variable begin with this</param>
+        /// <param name="varEnd">Variables end with this</param>
+        /// <param name="caseInSensitive">If true, the variable is case insensitive</param>
+        /// <param name="allowTransforms">If true, the variable can be transformed, see <see cref="TextTemplate(string, string, string, bool, bool)"/></param>
+        /// <returns>The template, null if the text doesn't contain any variable</returns>
+        /// <exception cref="NullReferenceException"><paramref name="varBegin"/> or <paramref name="varEnd"/> is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="varBegin"/> and <paramref name="varEnd"/> are both empty.</exception>
+        public static TextTemplate TryGet(String text, String varBegin = "$(", String varEnd = ")", bool caseInSensitive = false, bool allowTransforms = true)
+            => TryGetTokens(text, text, varBegin, varEnd, null, null, caseInSensitive, allowTransforms);
+
+        /// <summary>
+        /// Create a text template where only the variables accepted by <paramref name="isVariable"/> are replaced, only if the text contains any such variable.
+        /// The template is the same as <see cref="TextTemplate(string, string, string, Func{string, bool}, bool, bool)"/> creates.
+        /// </summary>
+        /// <remarks>
+        /// Nothing is allocated when the text has no token (no begin token that is followed by an end token).
+        /// The names of the tokens up to the first accepted one are created as strings to ask <paramref name="isVariable"/> (one string per name; it's asked once per token, in text order, as the constructor does).
+        /// When the text has a variable, the text is copied to a string once (use the overload that takes a string if the text already is one).
+        /// </remarks>
+        /// <param name="text">The original text</param>
+        /// <param name="varBegin">Variable begin with this</param>
+        /// <param name="varEnd">Variables end with this</param>
+        /// <param name="isVariable">Called with the variable name (without any transform prefix), return true if it's a variable, false to keep the token as static text. Null accepts all names</param>
+        /// <param name="caseInSensitive">If true, the variable is case insensitive</param>
+        /// <param name="allowTransforms">If true, the variable can be transformed, see <see cref="TextTemplate(string, string, string, bool, bool)"/></param>
+        /// <returns>The template, null if the text doesn't contain any variable</returns>
+        /// <exception cref="NullReferenceException"><paramref name="varBegin"/> or <paramref name="varEnd"/> is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="varBegin"/> and <paramref name="varEnd"/> are both empty, or <paramref name="varBegin"/> is empty and <paramref name="isVariable"/> isn't null.</exception>
+        public static TextTemplate TryGet(ReadOnlySpan<Char> text, String varBegin, String varEnd, Func<String, bool> isVariable, bool caseInSensitive = false, bool allowTransforms = true)
+            => TryGetTokens(text, null, varBegin, varEnd, isVariable, null, caseInSensitive, allowTransforms);
+
+        /// <summary>
+        /// Create a text template where only the variables accepted by <paramref name="isVariable"/> are replaced, only if the text contains any such variable.
+        /// The template is the same as <see cref="TextTemplate(string, string, string, Func{string, bool}, bool, bool)"/> creates.
+        /// </summary>
+        /// <remarks>
+        /// Nothing is allocated when the text has no token (no begin token that is followed by an end token).
+        /// The names of the tokens up to the first accepted one are created as strings to ask <paramref name="isVariable"/> (one string per name; it's asked once per token, in text order, as the constructor does).
+        /// When the text has a variable, the text is used as is (not copied).
+        /// </remarks>
+        /// <param name="text">The original text, null gives null</param>
+        /// <param name="varBegin">Variable begin with this</param>
+        /// <param name="varEnd">Variables end with this</param>
+        /// <param name="isVariable">Called with the variable name (without any transform prefix), return true if it's a variable, false to keep the token as static text. Null accepts all names</param>
+        /// <param name="caseInSensitive">If true, the variable is case insensitive</param>
+        /// <param name="allowTransforms">If true, the variable can be transformed, see <see cref="TextTemplate(string, string, string, bool, bool)"/></param>
+        /// <returns>The template, null if the text doesn't contain any variable</returns>
+        /// <exception cref="NullReferenceException"><paramref name="varBegin"/> or <paramref name="varEnd"/> is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="varBegin"/> and <paramref name="varEnd"/> are both empty, or <paramref name="varBegin"/> is empty and <paramref name="isVariable"/> isn't null.</exception>
+        public static TextTemplate TryGet(String text, String varBegin, String varEnd, Func<String, bool> isVariable, bool caseInSensitive = false, bool allowTransforms = true)
+            => TryGetTokens(text, text, varBegin, varEnd, isVariable, null, caseInSensitive, allowTransforms);
+
+        /// <summary>
+        /// Create a text template where only the variables accepted by <paramref name="isVariable"/> are replaced, only if the text contains any such variable.
+        /// The same as <see cref="TryGet(ReadOnlySpan{char}, string, string, Func{string, bool}, bool, bool)"/>, but the function gets the name as chars:
+        /// no string is created to ask it, so nothing is allocated when the text has no variable that it accepts.
+        /// </summary>
+        /// <remarks>
+        /// The function is asked once per token, in text order (the tokens after the first accepted one are asked when the template is created).
+        /// When the text has a variable, the text is copied to a string once (use the overload that takes a string if the text already is one).
+        /// The function comes before the tokens (the function that gets a string comes after them): in the same place the compiler can't tell the two apart for a method or a lambda.
+        /// Compare the chars with <see cref="System.MemoryExtensions.SequenceEqual{T}(ReadOnlySpan{T}, ReadOnlySpan{T})"/>
+        /// (or look them up with the alternate lookup of a set), not with "==" (that compares where the chars are, not what they are).
+        /// </remarks>
+        /// <param name="text">The original text</param>
+        /// <param name="isVariable">Called with the variable name (without any transform prefix), return true if it's a variable, false to keep the token as static text. Null accepts all names.
+        /// The chars are only valid during the call</param>
+        /// <param name="varBegin">Variable begin with this</param>
+        /// <param name="varEnd">Variables end with this</param>
+        /// <param name="caseInSensitive">If true, the variable is case insensitive</param>
+        /// <param name="allowTransforms">If true, the variable can be transformed, see <see cref="TextTemplate(string, string, string, bool, bool)"/></param>
+        /// <returns>The template, null if the text doesn't contain any variable</returns>
+        /// <exception cref="NullReferenceException"><paramref name="varBegin"/> or <paramref name="varEnd"/> is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="varBegin"/> and <paramref name="varEnd"/> are both empty, or <paramref name="varBegin"/> is empty and <paramref name="isVariable"/> isn't null.</exception>
+        public static TextTemplate TryGet(ReadOnlySpan<Char> text, Func<ReadOnlySpan<Char>, bool> isVariable, String varBegin = "$(", String varEnd = ")", bool caseInSensitive = false, bool allowTransforms = true)
+            => TryGetTokens(text, null, varBegin, varEnd, null, isVariable, caseInSensitive, allowTransforms);
+
+        /// <summary>
+        /// Create a text template where only the variables accepted by <paramref name="isVariable"/> are replaced, only if the text contains any such variable.
+        /// The same as <see cref="TryGet(string, string, string, Func{string, bool}, bool, bool)"/>, but the function gets the name as chars:
+        /// no string is created to ask it, so nothing is allocated when the text has no variable that it accepts.
+        /// </summary>
+        /// <remarks>
+        /// The function is asked once per token, in text order (the tokens after the first accepted one are asked when the template is created).
+        /// When the text has a variable, the text is used as is (not copied).
+        /// The function comes before the tokens (the function that gets a string comes after them): in the same place the compiler can't tell the two apart for a method or a lambda.
+        /// Compare the chars with <see cref="System.MemoryExtensions.SequenceEqual{T}(ReadOnlySpan{T}, ReadOnlySpan{T})"/>
+        /// (or look them up with the alternate lookup of a set), not with "==" (that compares where the chars are, not what they are).
+        /// </remarks>
+        /// <param name="text">The original text, null gives null</param>
+        /// <param name="isVariable">Called with the variable name (without any transform prefix), return true if it's a variable, false to keep the token as static text. Null accepts all names.
+        /// The chars are only valid during the call</param>
+        /// <param name="varBegin">Variable begin with this</param>
+        /// <param name="varEnd">Variables end with this</param>
+        /// <param name="caseInSensitive">If true, the variable is case insensitive</param>
+        /// <param name="allowTransforms">If true, the variable can be transformed, see <see cref="TextTemplate(string, string, string, bool, bool)"/></param>
+        /// <returns>The template, null if the text doesn't contain any variable</returns>
+        /// <exception cref="NullReferenceException"><paramref name="varBegin"/> or <paramref name="varEnd"/> is null.</exception>
+        /// <exception cref="ArgumentException"><paramref name="varBegin"/> and <paramref name="varEnd"/> are both empty, or <paramref name="varBegin"/> is empty and <paramref name="isVariable"/> isn't null.</exception>
+        public static TextTemplate TryGet(String text, Func<ReadOnlySpan<Char>, bool> isVariable, String varBegin = "$(", String varEnd = ")", bool caseInSensitive = false, bool allowTransforms = true)
+            => TryGetTokens(text, text, varBegin, varEnd, null, isVariable, caseInSensitive, allowTransforms);
+
+        /// <summary>
+        /// Create a text template where the specified strings can be replaced, only if the text contains any of them.
+        /// The template is the same as <see cref="TextTemplate(string, IReadOnlySet{string}, bool, bool)"/> creates.
+        /// </summary>
+        /// <remarks>
+        /// Nothing is allocated when the text has none of the strings (and, when transforms are allowed, none of their transformed variants)
+        /// and the set is a <see cref="HashSet{T}"/> or a <see cref="FrozenSet{T}"/> (other sets allocate their enumerator).
+        /// When the text has a variable, the text is copied to a string once (use the overload that takes a string if the text already is one).
+        /// An empty string in the set always throws, the other errors of the constructor (the same string twice when the case is ignored, clashing transformed variants)
+        /// are only thrown when the text has a variable.
+        /// </remarks>
+        /// <param name="text">The original text</param>
+        /// <param name="replace">A set of strings that can be replaced</param>
+        /// <param name="caseInSensitive">If true, the variable is case insensitive</param>
+        /// <param name="allowTransforms">If true, the variable can be transformed, see <see cref="TextTemplate(string, IReadOnlySet{string}, bool, bool)"/></param>
+        /// <returns>The template, null if the text doesn't contain any variable</returns>
+        public static TextTemplate TryGet(ReadOnlySpan<Char> text, IReadOnlySet<String> replace, bool caseInSensitive = false, bool allowTransforms = true)
+            => ContainsAny(text, replace, caseInSensitive, allowTransforms) ? new TextTemplate(new String(text), replace, caseInSensitive, allowTransforms) : null;
+
+        /// <summary>
+        /// Create a text template where the specified strings can be replaced, only if the text contains any of them.
+        /// The template is the same as <see cref="TextTemplate(string, IReadOnlySet{string}, bool, bool)"/> creates.
+        /// </summary>
+        /// <remarks>
+        /// Nothing is allocated when the text has none of the strings (and, when transforms are allowed, none of their transformed variants)
+        /// and the set is a <see cref="HashSet{T}"/> or a <see cref="FrozenSet{T}"/> (other sets allocate their enumerator).
+        /// When the text has a variable, the text is used as is (not copied).
+        /// An empty string in the set always throws, the other errors of the constructor (the same string twice when the case is ignored, clashing transformed variants)
+        /// are only thrown when the text has a variable.
+        /// </remarks>
+        /// <param name="text">The original text, null gives null</param>
+        /// <param name="replace">A set of strings that can be replaced</param>
+        /// <param name="caseInSensitive">If true, the variable is case insensitive</param>
+        /// <param name="allowTransforms">If true, the variable can be transformed, see <see cref="TextTemplate(string, IReadOnlySet{string}, bool, bool)"/></param>
+        /// <returns>The template, null if the text doesn't contain any variable</returns>
+        public static TextTemplate TryGet(String text, IReadOnlySet<String> replace, bool caseInSensitive = false, bool allowTransforms = true)
+            => ContainsAny(text, replace, caseInSensitive, allowTransforms) ? new TextTemplate(text, replace, caseInSensitive, allowTransforms) : null;
+
+        /// <summary>
+        /// Create a text template where the specified strings (the keys of the dictionary) can be replaced, only if the text contains any of them.
+        /// The template is the same as <see cref="TextTemplate(string, IReadOnlyDictionary{string, string}, bool, bool)"/> creates.
+        /// </summary>
+        /// <remarks>
+        /// Nothing is allocated when the text has none of the strings (and, when transforms are allowed, none of their transformed variants)
+        /// and the dictionary is a <see cref="Dictionary{TKey, TValue}"/> or a <see cref="FrozenDictionary{TKey, TValue}"/> (other dictionaries allocate their enumerator).
+        /// When the text has a variable, the text is copied to a string once (use the overload that takes a string if the text already is one).
+        /// An empty key always throws, the other errors of the constructor (the same key twice when the case is ignored, clashing transformed variants)
+        /// are only thrown when the text has a variable.
+        /// </remarks>
+        /// <param name="text">The original text</param>
+        /// <param name="varsWithDefaults">A dictionary whose keys are the strings that can be replaced, and whose values are the default values to use if a variable is unresolved</param>
+        /// <param name="caseInSensitive">If true, the variable is case insensitive</param>
+        /// <param name="allowTransforms">If true, the variable can be transformed, see <see cref="TextTemplate(string, IReadOnlyDictionary{string, string}, bool, bool)"/></param>
+        /// <returns>The template, null if the text doesn't contain any variable</returns>
+        public static TextTemplate TryGet(ReadOnlySpan<Char> text, IReadOnlyDictionary<String, String> varsWithDefaults, bool caseInSensitive = false, bool allowTransforms = true)
+            => ContainsAny(text, varsWithDefaults, caseInSensitive, allowTransforms) ? new TextTemplate(new String(text), varsWithDefaults, caseInSensitive, allowTransforms) : null;
+
+        /// <summary>
+        /// Create a text template where the specified strings (the keys of the dictionary) can be replaced, only if the text contains any of them.
+        /// The template is the same as <see cref="TextTemplate(string, IReadOnlyDictionary{string, string}, bool, bool)"/> creates.
+        /// </summary>
+        /// <remarks>
+        /// Nothing is allocated when the text has none of the strings (and, when transforms are allowed, none of their transformed variants)
+        /// and the dictionary is a <see cref="Dictionary{TKey, TValue}"/> or a <see cref="FrozenDictionary{TKey, TValue}"/> (other dictionaries allocate their enumerator).
+        /// When the text has a variable, the text is used as is (not copied).
+        /// An empty key always throws, the other errors of the constructor (the same key twice when the case is ignored, clashing transformed variants)
+        /// are only thrown when the text has a variable.
+        /// </remarks>
+        /// <param name="text">The original text, null gives null</param>
+        /// <param name="varsWithDefaults">A dictionary whose keys are the strings that can be replaced, and whose values are the default values to use if a variable is unresolved</param>
+        /// <param name="caseInSensitive">If true, the variable is case insensitive</param>
+        /// <param name="allowTransforms">If true, the variable can be transformed, see <see cref="TextTemplate(string, IReadOnlyDictionary{string, string}, bool, bool)"/></param>
+        /// <returns>The template, null if the text doesn't contain any variable</returns>
+        public static TextTemplate TryGet(String text, IReadOnlyDictionary<String, String> varsWithDefaults, bool caseInSensitive = false, bool allowTransforms = true)
+            => ContainsAny(text, varsWithDefaults, caseInSensitive, allowTransforms) ? new TextTemplate(text, varsWithDefaults, caseInSensitive, allowTransforms) : null;
+
+        /// <summary>
+        /// Find the first variable of a token template (the same search as the constructor does) and create the template from there, null if there is none
+        /// </summary>
+        /// <param name="text">The text</param>
+        /// <param name="str">The text as a string, null to create it when a variable is found</param>
+        /// <param name="varBegin">Variable begin with this</param>
+        /// <param name="varEnd">Variables end with this</param>
+        /// <param name="isVariable">Accepts the names that are variables, null accepts all</param>
+        /// <param name="isVariableSpan">The same as <paramref name="isVariable"/>, asked without creating a string. Only one of them may be used</param>
+        /// <param name="caseInSensitive">If true, the variable is case insensitive</param>
+        /// <param name="allowTransforms">If true, the variable can be transformed</param>
+        static TextTemplate TryGetTokens(ReadOnlySpan<Char> text, String str, String varBegin, String varEnd, Func<String, bool> isVariable, Func<ReadOnlySpan<Char>, bool> isVariableSpan, bool caseInSensitive, bool allowTransforms)
+        {
+            if ((varBegin == null) || (varEnd == null))
+                throw new NullReferenceException();
+            var begin = varBegin.AsSpan();
+            var end = varEnd.AsSpan();
+            var beginLen = begin.Length;
+            ValidateTokens(beginLen, end.Length, (isVariable != null) || (isVariableSpan != null));
+            int len = text.Length;
+            int search = 0;
+            //  The names asked for so far: tokens that aren't variables often have the same few names, a string is only created once per name
+            Inline8<String> names = default;
+            int nameCount = 0;
+            int nameNext = 0;
+            while (search < len)
+            {
+                var f = text.Slice(search).IndexOf(begin);
+                if (f < 0)
+                    break;
+                f += search;
+                var keyAt = f + beginLen;
+                var keyLen = text.Slice(keyAt).IndexOf(end);
+                if (keyLen < 0)
+                    break;
+                if (isVariableSpan != null)
                 {
-                    transformedVars[key] = transform;
-                    varsWithDefaults.TryGetValue(transform.Item1, out defValue);
-                    transformDefaults[transform.Item1] = defValue;
+                    var name = text.Slice(keyAt, keyLen);
+                    if (allowTransforms)
+                        name = name.Slice(TransformPrefixLength(name));
+                    if (!isVariableSpan(name))
+                    {
+                        //  Not a variable (continue searching after the begin token)
+                        search = keyAt;
+                        continue;
+                    }
+                }
+                else if (isVariable != null)
+                {
+                    var name = text.Slice(keyAt, keyLen);
+                    if (allowTransforms)
+                        name = name.Slice(TransformPrefixLength(name));
+                    String asked = null;
+                    for (int i = 0; i < nameCount; ++i)
+                    {
+                        var known = names[i];
+                        if (name.SequenceEqual(known))
+                        {
+                            asked = known;
+                            break;
+                        }
+                    }
+                    if (asked == null)
+                    {
+                        asked = new String(name);
+                        //  More names than there is room for: the oldest one is replaced
+                        names[nameNext] = asked;
+                        nameNext = (nameNext + 1) & (SmallValueKeys<int>.MaxCount - 1);
+                        if (nameCount < SmallValueKeys<int>.MaxCount)
+                            ++nameCount;
+                    }
+                    if (!isVariable(asked))
+                    {
+                        //  Not a variable (continue searching after the begin token)
+                        search = keyAt;
+                        continue;
+                    }
+                }
+                return new TextTemplate(str ?? new String(text), varBegin, varEnd, isVariable, isVariableSpan, caseInSensitive, allowTransforms, f, true);
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// The length of the transform prefix of a token (the text between the begin and end tokens): the longest prefix that is a transform, as the token constructor finds it
+        /// </summary>
+        static int TransformPrefixLength(ReadOnlySpan<Char> key)
+        {
+            var fmt = TransformsLookup;
+            var kl = key.Length;
+            if (kl > 1)
+            {
+                if (fmt.ContainsKey(key.Slice(0, 2)))
+                    return 2;
+                return fmt.ContainsKey(key.Slice(0, 1)) ? 1 : 0;
+            }
+            if (kl > 0)
+                return fmt.ContainsKey(key.Slice(0, 1)) ? 1 : 0;
+            return 0;
+        }
+
+        /// <summary>
+        /// True if the text contains any of the strings of a set (or, if transforms are allowed, any of their transformed variants): the texts that a set template has variables for
+        /// </summary>
+        static bool ContainsAny(ReadOnlySpan<Char> text, IReadOnlySet<String> replace, bool caseInSensitive, bool allowTransforms)
+        {
+            var count = replace.Count;
+            if (count <= 0)
+                return false;
+            if (replace is FrozenSet<String> frozen)
+                return ContainsAny(text, frozen.Items.AsSpan(), caseInSensitive, allowTransforms);
+            //  A few strings are copied to the stack, more to a rented array
+            Inline8<String> few = default;
+            Span<String> keys = few;
+            String[] rented = null;
+            if (count > SmallValueKeys<int>.MaxCount)
+            {
+                rented = ArrayPool<String>.Shared.Rent(count);
+                keys = rented;
+            }
+            int n = 0;
+            try
+            {
+                if (replace is HashSet<String> set)
+                {
+                    foreach (var x in set)
+                    {
+                        if (n >= keys.Length)
+                            break;
+                        keys[n++] = x;
+                    }
                 }
                 else
                 {
-                    varsWithDefaults.TryGetValue(key, out defValue);
+                    foreach (var x in replace)
+                    {
+                        if (n >= keys.Length)
+                            break;
+                        keys[n++] = x;
+                    }
                 }
-                bool isTransformed = transform != null;
-                blocks.Add(new Block(key, isTransformed, f, key.Length));
-                vars.TryGetValue(key, out var v);
-                vars[key] = new Tuple<int, String, bool, int>(1 + (v?.Item1 ?? 0), defValue, isTransformed, 0);
+                return ContainsAny(text, keys.Slice(0, n), caseInSensitive, allowTransforms);
             }
-            if (start < len)
+            finally
             {
-                var flen = len - start;
-                blocks.Add(new Block(start, flen));
-                staticLen += flen;
+                if (rented != null)
+                {
+                    Array.Clear(rented, 0, n);
+                    ArrayPool<String>.Shared.Return(rented);
+                }
             }
-            Template = text;
-            TransformedVars = transformedVars.Freeze();
-            TransformDefaults = transformDefaults.Freeze();
-            VarsAndFrequency = vars.Freeze();
-            VarList = VarsAndFrequency.ToArray();
-            TransformedList = (TransformedVars?.Count ?? 0) > 0 ? TransformedVars.ToArray() : null;
-            Blocks = blocks.ToArray();
-            (Lookups, Slots) = CreateSlots(VarList, vars.Comparer, TransformedList, transformedVars?.Comparer, TransformDefaults, Blocks);
-            StaticLen = staticLen;
         }
+
+        /// <summary>
+        /// True if the text contains any of the keys of a dictionary (or, if transforms are allowed, any of their transformed variants): the texts that a dictionary template has variables for
+        /// </summary>
+        static bool ContainsAny(ReadOnlySpan<Char> text, IReadOnlyDictionary<String, String> varsWithDefaults, bool caseInSensitive, bool allowTransforms)
+        {
+            var count = varsWithDefaults.Count;
+            if (count <= 0)
+                return false;
+            if (varsWithDefaults is FrozenDictionary<String, String> frozen)
+                return ContainsAny(text, frozen.Keys.AsSpan(), caseInSensitive, allowTransforms);
+            //  A few strings are copied to the stack, more to a rented array
+            Inline8<String> few = default;
+            Span<String> keys = few;
+            String[] rented = null;
+            if (count > SmallValueKeys<int>.MaxCount)
+            {
+                rented = ArrayPool<String>.Shared.Rent(count);
+                keys = rented;
+            }
+            int n = 0;
+            try
+            {
+                if (varsWithDefaults is Dictionary<String, String> dictionary)
+                {
+                    foreach (var x in dictionary)
+                    {
+                        if (n >= keys.Length)
+                            break;
+                        keys[n++] = x.Key;
+                    }
+                }
+                else
+                {
+                    foreach (var x in varsWithDefaults.Keys)
+                    {
+                        if (n >= keys.Length)
+                            break;
+                        keys[n++] = x;
+                    }
+                }
+                return ContainsAny(text, keys.Slice(0, n), caseInSensitive, allowTransforms);
+            }
+            finally
+            {
+                if (rented != null)
+                {
+                    Array.Clear(rented, 0, n);
+                    ArrayPool<String>.Shared.Return(rented);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Up to this many case sensitive strings are searched for one by one (a vectorized search per string) when they have no common chars to look for,
+        /// more strings (and case insensitive strings) are then found by testing every char of the text
+        /// </summary>
+        const int MaxSearchPerKey = 32;
+
+        /// <summary>
+        /// Up to this many different chars are searched for with one vectorized search
+        /// </summary>
+        const int MaxAnchors = 5;
+
+        /// <summary>
+        /// The position of the transform prefix in a string of a set / dictionary template (the first letter or digit), -1 if the string has no transformed variants
+        /// </summary>
+        static int TransformPosition(String key)
+        {
+            for (int i = 0; i < key.Length; ++i)
+            {
+                if (Char.IsLetterOrDigit(key[i]))
+                    return i;
+            }
+            return -1;
+        }
+
+        /// <summary>
+        /// Facts about the upper casing that the case insensitive string trees compare with (<see cref="CharExt.FastToUpper"/>)
+        /// </summary>
+        static class TreeCase
+        {
+            /// <summary>
+            /// A bit per char below 128: set if the char is unchanged by the upper casing and no other char is upper cased to it (it only matches itself)
+            /// </summary>
+            static readonly ulong Alone0, Alone1;
+
+            static TreeCase()
+            {
+                ulong a0 = ~0UL, a1 = ~0UL;
+                for (int i = 0; i <= Char.MaxValue; ++i)
+                {
+                    var c = (Char)i;
+                    var u = c.FastToUpper();
+                    if (u == c)
+                        continue;
+                    if (c < 64)
+                        a0 &= ~(1UL << c);
+                    else if (c < 128)
+                        a1 &= ~(1UL << (c - 64));
+                    if (u < 64)
+                        a0 &= ~(1UL << u);
+                    else if (u < 128)
+                        a1 &= ~(1UL << (u - 64));
+                }
+                Alone0 = a0;
+                Alone1 = a1;
+            }
+
+            /// <summary>
+            /// True if a char only matches itself when the case is ignored
+            /// </summary>
+            public static bool IsAlone(Char c) => (c < 128) && (((c < 64 ? Alone0 >> c : Alone1 >> (c - 64)) & 1) != 0);
+        }
+
+        /// <summary>
+        /// Get the chars that every string ends with (or that the part after the transform position starts with), if they are few and seldom found in a text:
+        /// chars below 128 that aren't letters, digits, spaces or control chars (the delimiters of a variable, ex: "]"), that only match themselves.
+        /// </summary>
+        /// <param name="anchors">Receives the chars</param>
+        /// <param name="keys">The strings</param>
+        /// <param name="caseInSensitive">True to compare as a case insensitive string tree</param>
+        /// <param name="allowTransforms">True if the strings have transformed variants</param>
+        /// <param name="last">True to get the last chars, false to get the first chars</param>
+        /// <returns>The number of chars, 0 if there are too many or some string has another kind of char</returns>
+        static int GetAnchors(Span<Char> anchors, ReadOnlySpan<String> keys, bool caseInSensitive, bool allowTransforms, bool last)
+        {
+            int n = 0;
+            foreach (var key in keys)
+            {
+                Char c;
+                if (last)
+                {
+                    c = key[key.Length - 1];
+                }
+                else
+                {
+                    var at = allowTransforms ? TransformPosition(key) : -1;
+                    //  A letter or digit
+                    if (at >= 0)
+                        return 0;
+                    c = key[0];
+                }
+                if ((c <= ' ') || (c >= 127) || Char.IsAsciiLetterOrDigit(c))
+                    return 0;
+                if (caseInSensitive && !TreeCase.IsAlone(c))
+                    return 0;
+                if (anchors.Slice(0, n).Contains(c))
+                    continue;
+                if (n >= anchors.Length)
+                    return 0;
+                anchors[n++] = c;
+            }
+            return n;
+        }
+
+        /// <summary>
+        /// True if the text contains any of the strings or, if transforms are allowed, any of their transformed variants (a transform prefix inserted before the first letter or digit).
+        /// Compared as the string trees of the set / dictionary constructors compare: case insensitive = every char upper cased (<see cref="CharExt.FastToUpper"/>).
+        /// Nothing is allocated.
+        /// </summary>
+        /// <remarks>
+        /// Every string is found by its part after the transform position (the same in the string and in all of its variants), then what is before that part is tested.
+        /// </remarks>
+        /// <exception cref="ArgumentException">A string is empty</exception>
+        static bool ContainsAny(ReadOnlySpan<Char> text, ReadOnlySpan<String> keys, bool caseInSensitive, bool allowTransforms)
+        {
+            foreach (var key in keys)
+                StringTree.ValidateAdd(key);
+            if (text.Length <= 0)
+                return false;
+            //  One string, or a few strings and a short text: a search per string costs the least
+            if (!caseInSensitive && ((keys.Length == 1) || ((keys.Length <= 4) && (text.Length <= 256))))
+                return ContainsAnyPerKey(text, keys, allowTransforms);
+            //  The usual strings end (or start) with a delimiter: only the positions of the delimiters are tested
+            Span<Char> anchors = stackalloc Char[MaxAnchors];
+            var n = GetAnchors(anchors, keys, caseInSensitive, allowTransforms, true);
+            if (n > 0)
+                return ContainsAnyAt(text, keys, anchors.Slice(0, n), caseInSensitive, allowTransforms, true);
+            n = GetAnchors(anchors, keys, caseInSensitive, allowTransforms, false);
+            if (n > 0)
+                return ContainsAnyAt(text, keys, anchors.Slice(0, n), caseInSensitive, allowTransforms, false);
+            if (!caseInSensitive && (keys.Length <= MaxSearchPerKey))
+                return ContainsAnyPerKey(text, keys, allowTransforms);
+            return ContainsAnyOnePass(text, keys, caseInSensitive, allowTransforms);
+        }
+
+        /// <summary>
+        /// <see cref="ContainsAny(ReadOnlySpan{char}, ReadOnlySpan{string}, bool, bool)"/> for case sensitive strings: a vectorized search per string
+        /// </summary>
+        static bool ContainsAnyPerKey(ReadOnlySpan<Char> text, ReadOnlySpan<String> keys, bool allowTransforms)
+        {
+            foreach (var key in keys)
+            {
+                var at = allowTransforms ? TransformPosition(key) : 0;
+                if (at <= 0)
+                {
+                    //  No variants, or nothing before the transform position (the string itself is found before any of its variants)
+                    if (text.IndexOf(key.AsSpan()) >= 0)
+                        return true;
+                    continue;
+                }
+                var after = key.AsSpan(at);
+                var before = key.AsSpan(0, at);
+                int from = 0;
+                for (; ; )
+                {
+                    var h = text.Slice(from).IndexOf(after);
+                    if (h < 0)
+                        break;
+                    from += h;
+                    if (IsAfterStart(text, from, before, false))
+                        return true;
+                    ++from;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// <see cref="ContainsAny(ReadOnlySpan{char}, ReadOnlySpan{string}, bool, bool)"/> for strings that end (or start) with a few chars that only match themselves:
+        /// a vectorized search for those chars, the strings are tested at each position found.
+        /// </summary>
+        /// <param name="text">The text</param>
+        /// <param name="keys">The strings</param>
+        /// <param name="anchors">The chars, see <see cref="GetAnchors"/></param>
+        /// <param name="caseInSensitive">True to compare as a case insensitive string tree</param>
+        /// <param name="allowTransforms">True if the strings have transformed variants</param>
+        /// <param name="last">True if the chars are the last chars of the strings, false if they are the first chars (then no string has variants)</param>
+        static bool ContainsAnyAt(ReadOnlySpan<Char> text, ReadOnlySpan<String> keys, ReadOnlySpan<Char> anchors, bool caseInSensitive, bool allowTransforms, bool last)
+        {
+            var len = text.Length;
+            int from = 0;
+            while (from < len)
+            {
+                var h = text.Slice(from).IndexOfAny(anchors);
+                if (h < 0)
+                    return false;
+                var p = from + h;
+                from = p + 1;
+                var c = text[p];
+                foreach (var key in keys)
+                {
+                    var kl = key.Length;
+                    if (!last)
+                    {
+                        if ((key[0] != c) || (kl > (len - p)))
+                            continue;
+                        if (TreeEquals(text.Slice(p, kl), key, caseInSensitive))
+                            return true;
+                        continue;
+                    }
+                    if (key[kl - 1] != c)
+                        continue;
+                    var at = allowTransforms ? TransformPosition(key) : 0;
+                    if (at < 0)
+                        at = 0;
+                    //  Where the part after the transform position starts
+                    var start = p + 1 - (kl - at);
+                    if (start < 0)
+                        continue;
+                    if (!TreeEquals(text.Slice(start, kl - at), key.AsSpan(at), caseInSensitive))
+                        continue;
+                    if (at == 0)
+                        return true;
+                    if (IsAfterStart(text, start, key.AsSpan(0, at), caseInSensitive))
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// <see cref="ContainsAny(ReadOnlySpan{char}, ReadOnlySpan{string}, bool, bool)"/> for any strings: every position where the part after the transform position
+        /// of some string can start (by its first char) is tested against the strings.
+        /// </summary>
+        static bool ContainsAnyOnePass(ReadOnlySpan<Char> text, ReadOnlySpan<String> keys, bool caseInSensitive, bool allowTransforms)
+        {
+            var count = keys.Length;
+            int[] rented = null;
+            Span<int> positions = count <= 64 ? stackalloc int[64] : (rented = ArrayPool<int>.Shared.Rent(count));
+            try
+            {
+                //  The first chars (as compared) of the parts, a bit per char below 128
+                ulong first0 = 0, first1 = 0;
+                bool firstOther = false;
+                for (int i = 0; i < count; ++i)
+                {
+                    var key = keys[i];
+                    var at = allowTransforms ? TransformPosition(key) : -1;
+                    positions[i] = at;
+                    var c = key[at < 0 ? 0 : at];
+                    if (caseInSensitive)
+                        c = c.FastToUpper();
+                    if (c < 64)
+                        first0 |= 1UL << c;
+                    else if (c < 128)
+                        first1 |= 1UL << (c - 64);
+                    else
+                        firstOther = true;
+                }
+                var len = text.Length;
+                for (int p = 0; p < len; ++p)
+                {
+                    var c = text[p];
+                    if (caseInSensitive)
+                        c = c.FastToUpper();
+                    if (!(c < 128 ? (((c < 64 ? first0 >> c : first1 >> (c - 64)) & 1) != 0) : firstOther))
+                        continue;
+                    var rest = text.Slice(p);
+                    for (int i = 0; i < count; ++i)
+                    {
+                        var key = keys[i];
+                        var at = positions[i];
+                        var after = at <= 0 ? key.AsSpan() : key.AsSpan(at);
+                        if (after.Length > rest.Length)
+                            continue;
+                        var f = after[0];
+                        if ((caseInSensitive ? f.FastToUpper() : f) != c)
+                            continue;
+                        if (!TreeEquals(rest.Slice(0, after.Length), after, caseInSensitive))
+                            continue;
+                        if (at <= 0)
+                            return true;
+                        if (IsAfterStart(text, p, key.AsSpan(0, at), caseInSensitive))
+                            return true;
+                    }
+                }
+                return false;
+            }
+            finally
+            {
+                if (rented != null)
+                    ArrayPool<int>.Shared.Return(rented);
+            }
+        }
+
+        /// <summary>
+        /// Test if the part of a string after its transform position, found at a position of the text, is the end of the string or of one of its transformed variants:
+        /// the start of the string must be right before the position, or before a transform prefix that is right before the position.
+        /// </summary>
+        /// <param name="text">The text</param>
+        /// <param name="position">The position where the part after the transform position was found</param>
+        /// <param name="before">The start of the string (what is before the transform position), not empty</param>
+        /// <param name="caseInSensitive">True to compare as a case insensitive string tree</param>
+        static bool IsAfterStart(ReadOnlySpan<Char> text, int position, ReadOnlySpan<Char> before, bool caseInSensitive)
+        {
+            var bl = before.Length;
+            if (position < bl)
+                return false;
+            //  The string itself
+            if (TreeEquals(text.Slice(position - bl, bl), before, caseInSensitive))
+                return true;
+            //  A variant: the start, a transform prefix, the rest
+            var max = Math.Min(MaxTransformLength, position - bl);
+            for (int tl = 1; tl <= max; ++tl)
+            {
+                var prefixAt = position - tl;
+                if (!IsTransformPrefix(text.Slice(prefixAt, tl), caseInSensitive))
+                    continue;
+                if (TreeEquals(text.Slice(prefixAt - bl, bl), before, caseInSensitive))
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// True if a text is a transform prefix, as a string tree compares them
+        /// </summary>
+        static bool IsTransformPrefix(ReadOnlySpan<Char> text, bool caseInSensitive)
+        {
+            //  Case insensitive: the same when the upper casing doesn't change the prefix chars (and no other char becomes one)
+            if (!caseInSensitive || TransformScan.IgnoreCase)
+                return TransformsLookup.ContainsKey(text);
+            foreach (var key in TransformKeys)
+            {
+                if (TreeEquals(text, key, true))
+                    return true;
+            }
+            return false;
+        }
+
+        #endregion//TryGet
 
         /// <summary>
         /// Get a string from the template with the specified replacements
@@ -401,8 +1155,16 @@ namespace SysWeaver
         public String Get<TState>(TState state, Func<TState, String, String> getVars)
         {
             var count = Lookups.Length + Slots.Length;
+            //  No variables: the text of the template
             if (count <= 0)
-                return String.Create(StaticLen, new BuildState(this, null), static (dest, s) => s.Template.Build(dest, s.Values));
+                return Template;
+            //  A few values are kept on the stack
+            if (count <= InlineValueCount)
+            {
+                Inline8<String> buffer = default;
+                var inline = ((Span<String>)buffer).Slice(0, count);
+                return String.Create(Resolve(inline, state, getVars), new BuildState(this, inline), static (dest, s) => s.Template.Build(dest, s.Values));
+            }
             var values = ArrayPool<String>.Shared.Rent(count);
             try
             {
@@ -448,16 +1210,32 @@ namespace SysWeaver
         Byte[] GetUtf8Core<TState>(TState state, Func<TState, String, String> getVars, bool rent, out int length)
         {
             var count = Lookups.Length + Slots.Length;
+            //  No variables: the text of the template
+            if (count <= 0)
+            {
+                var temp = Template;
+                var tl = Encoding.UTF8.GetByteCount(temp);
+                var tb = rent ? ArrayPoolStream.Rent(Math.Max(1, tl)) : new Byte[tl];
+                length = Encoding.UTF8.GetBytes(temp, tb);
+                return tb;
+            }
+            //  A few values are kept on the stack
+            Inline8<String> buffer = default;
             String[] values = null;
-            if (count > 0)
+            Span<String> vals = buffer;
+            if (count > InlineValueCount)
+            {
                 values = ArrayPool<String>.Shared.Rent(count);
+                vals = values;
+            }
             Char[] chars = null;
             try
             {
-                var len = count > 0 ? Resolve(values, state, getVars) : StaticLen;
-                chars = ArrayPool<Char>.Shared.Rent(Math.Max(1, len));
-                var text = chars.AsSpan(0, len);
-                Build(text, values);
+                var len = Resolve(vals, state, getVars);
+                //  A short text is built on the stack
+                Span<Char> text = len <= 512 ? stackalloc Char[512] : (chars = ArrayPool<Char>.Shared.Rent(len));
+                text = text.Slice(0, len);
+                Build(text, vals);
                 var bl = Encoding.UTF8.GetByteCount(text);
                 var bytes = rent ? ArrayPoolStream.Rent(Math.Max(1, bl)) : new Byte[bl];
                 length = Encoding.UTF8.GetBytes(text, bytes);
@@ -490,7 +1268,16 @@ namespace SysWeaver
             var count = Lookups.Length + Slots.Length;
             if (count <= 0)
             {
-                Append(sb, null);
+                sb.Append(Template);
+                return;
+            }
+            //  A few values are kept on the stack
+            if (count <= InlineValueCount)
+            {
+                Inline8<String> buffer = default;
+                var inline = ((Span<String>)buffer).Slice(0, count);
+                Resolve(inline, state, getVars);
+                Append(sb, inline);
                 return;
             }
             var values = ArrayPool<String>.Shared.Rent(count);
@@ -528,32 +1315,20 @@ namespace SysWeaver
             var count = Lookups.Length + Slots.Length;
             if (count <= 0)
             {
-                Append(sb, null);
+                sb.Append(Template);
+                return;
+            }
+            //  A few values are kept on the stack (no array is rented and cleared for every call)
+            if (count <= InlineValueCount)
+            {
+                Inline8<ReadOnlyMemory<Char>> buffer = default;
+                AppendMemoryValues(sb, ((Span<ReadOnlyMemory<Char>>)buffer).Slice(0, count), state, getVars);
                 return;
             }
             var values = ArrayPool<ReadOnlyMemory<Char>>.Shared.Rent(count);
             try
             {
-                Resolve(values, state, getVars);
-                var blocks = Blocks;
-                var temp = Template;
-                var nl = Lookups.Length;
-                foreach (var block in blocks)
-                {
-                    if (block.Var != null)
-                    {
-                        var val = values[nl + block.Slot];
-                        //  Unresolved: left as is (the original text)
-                        if (IsNotFound(val))
-                        {
-                            sb.Append(temp, block.Start, block.Count);
-                            continue;
-                        }
-                        sb.Append(val.Span);
-                        continue;
-                    }
-                    sb.Append(temp, block.Start, block.Count);
-                }
+                AppendMemoryValues(sb, values, state, getVars);
             }
             finally
             {
@@ -561,6 +1336,42 @@ namespace SysWeaver
                 ArrayPool<ReadOnlyMemory<Char>>.Shared.Return(values);
             }
         }
+
+        /// <summary>
+        /// Read the values and append the text, see <see cref="AppendMemoryValuesTo"/>
+        /// </summary>
+        /// <param name="sb">The string builder to append the text to</param>
+        /// <param name="values">Room for the looked up values and the values of the variables</param>
+        /// <param name="state">The state passed to <paramref name="getVars"/></param>
+        /// <param name="getVars">The value provider</param>
+        void AppendMemoryValues<TState>(StringBuilder sb, Span<ReadOnlyMemory<Char>> values, TState state, Func<TState, String, ReadOnlyMemory<Char>> getVars)
+        {
+            Resolve(values, state, getVars);
+            var blocks = Blocks;
+            var temp = Template;
+            var nl = Lookups.Length;
+            for (int i = 0; i < blocks.Length; ++i)
+            {
+                ref readonly var block = ref blocks[i];
+                var slot = block.Slot;
+                if (slot >= 0)
+                {
+                    var val = values[nl + slot];
+                    //  Unresolved: left as is (the original text)
+                    if (!IsNotFound(val))
+                    {
+                        sb.Append(val.Span);
+                        continue;
+                    }
+                }
+                sb.Append(temp, block.Start, block.Count);
+            }
+        }
+
+        /// <summary>
+        /// Up to this many values (looked up values and the values of the variables) are kept on the stack while the text is built
+        /// </summary>
+        const int InlineValueCount = 8;
 
         /// <summary>
         /// True if a memory value means "not found" (no backing object, like a null string)
@@ -596,12 +1407,12 @@ namespace SysWeaver
             => ReferenceEquals(transform, HtmlAttributeEncodeTransform) && (text.IndexOfAny(HtmlAttributeEncodedChars) < 0);
 
         /// <summary>
-        /// Read the values of all variables as memory (one call of <paramref name="getVars"/> per name in <see cref="Lookups"/>), see <see cref="Resolve{TState}(string[], TState, Func{TState, string, string})"/>.
+        /// Read the values of all variables as memory (one call of <paramref name="getVars"/> per name in <see cref="Lookups"/>), see <see cref="Resolve{TState}(Span{String}, TState, Func{TState, string, string})"/>.
         /// </summary>
         /// <param name="values">Receives the looked up values (the first <see cref="Lookups"/> elements), then the value to write for each slot (<see cref="Slots"/>, not found = write the original text of each occurrence)</param>
         /// <param name="state">The state passed to <paramref name="getVars"/></param>
         /// <param name="getVars">The value provider</param>
-        void Resolve<TState>(ReadOnlyMemory<Char>[] values, TState state, Func<TState, String, ReadOnlyMemory<Char>> getVars)
+        void Resolve<TState>(Span<ReadOnlyMemory<Char>> values, TState state, Func<TState, String, ReadOnlyMemory<Char>> getVars)
         {
             var lookups = Lookups;
             var nl = lookups.Length;
@@ -644,7 +1455,7 @@ namespace SysWeaver
         /// <param name="state">The state passed to <paramref name="getVars"/></param>
         /// <param name="getVars">The value provider</param>
         /// <returns>The length of the result</returns>
-        int Resolve<TState>(String[] values, TState state, Func<TState, String, String> getVars)
+        int Resolve<TState>(Span<String> values, TState state, Func<TState, String, String> getVars)
         {
             var lookups = Lookups;
             var nl = lookups.Length;
@@ -693,21 +1504,16 @@ namespace SysWeaver
         {
             get
             {
-                foreach (var x in VarsAndFrequency.Where(x => !x.Value.Item3))
-                    yield return x.Key;
-                var t = TransformedVars;
-                if (t != null)
-                {
-                    foreach (var x in t)
-                        yield return x.Value.Item1;
-                }
+                var names = VarNames;
+                for (int i = 0; i < names.Length; ++i)
+                    yield return names[i];
             }
         }
 
         /// <summary>
         /// True if the text contains variables
         /// </summary>
-        public bool HaveVars => VarsAndFrequency.Count > 0;
+        public bool HaveVars => Slots.Length > 0;
 
         /// <summary>
         /// Replaces a bunch of key value pairs in a text (every occurrence of a key is replaced by its value)
@@ -773,19 +1579,10 @@ namespace SysWeaver
             => new TextTemplate(text, varBegin, varEnd, caseInSensitive, allowTransforms).Get(values);
 
 
-        readonly IReadOnlyDictionary<String, Tuple<int, String, bool, int>> VarsAndFrequency;
-
         /// <summary>
-        /// The <see cref="VarsAndFrequency"/> (in the same order), enumerated by Get without an enumerator allocation
+        /// The result of <see cref="Vars"/>: the keys of the variables that aren't transformed (in the order that their values are computed), then the names of the transformed variables
         /// </summary>
-        readonly KeyValuePair<String, Tuple<int, String, bool, int>>[] VarList;
-
-        /// <summary>
-        /// The <see cref="TransformedVars"/> (in the same order), enumerated by Get without an enumerator allocation, null if there are none (no dictionary of transformed values is needed)
-        /// </summary>
-        readonly KeyValuePair<String, Tuple<String, Func<String, String>>>[] TransformedList;
-
-        readonly IReadOnlyDictionary<String, Tuple<String, Func<String, String>>> TransformedVars;
+        readonly String[] VarNames;
 
         /// <summary>
         /// True if unresolved variables are rendered as their original text (token and set constructors), false to use the defaults (dictionary constructor)
@@ -793,9 +1590,471 @@ namespace SysWeaver
         readonly bool KeepUnresolved;
 
         /// <summary>
-        /// Default values of the (untransformed) variables used by transformed variables, only set by the dictionary constructor (else null).
+        /// A variable while a template is parsed (all occurrences of a key)
         /// </summary>
-        readonly IReadOnlyDictionary<String, String> TransformDefaults;
+        struct VarEntry
+        {
+            /// <summary>
+            /// The key of the first occurrence (with any transform prefix)
+            /// </summary>
+            public String Key;
+            /// <summary>
+            /// The default value (dictionary constructor, of the last occurrence)
+            /// </summary>
+            public String Default;
+            /// <summary>
+            /// The number of occurrences
+            /// </summary>
+            public int Count;
+            /// <summary>
+            /// The total length of the tokens (not used by the dictionary constructor)
+            /// </summary>
+            public int TokenLen;
+            /// <summary>
+            /// The index of the transformed variable of the key (set if any occurrence is transformed), else -1
+            /// </summary>
+            public int Transform;
+            /// <summary>
+            /// The index of the variable in <see cref="Slots"/> (set when the template is finished)
+            /// </summary>
+            public int Slot;
+            /// <summary>
+            /// True if the last occurrence is transformed
+            /// </summary>
+            public bool IsTransformed;
+        }
+
+        /// <summary>
+        /// A transformed variable while a template is parsed (all occurrences of a key with a transform prefix)
+        /// </summary>
+        struct TransformEntry
+        {
+            /// <summary>
+            /// The key of the first transformed occurrence (with the transform prefix)
+            /// </summary>
+            public String Key;
+            /// <summary>
+            /// The variable name (without the transform prefix) of the last occurrence
+            /// </summary>
+            public String Name;
+            /// <summary>
+            /// The transform of the last occurrence
+            /// </summary>
+            public Func<String, String> Func;
+        }
+
+        /// <summary>
+        /// The buffers used while a template is parsed, reused by the next template that is parsed on the thread
+        /// </summary>
+        sealed class Scratch
+        {
+            public Block[] Blocks = new Block[64];
+            public VarEntry[] Vars = new VarEntry[Builder.LinearMax];
+            public TransformEntry[] Transforms = new TransformEntry[4];
+        }
+
+        /// <summary>
+        /// The buffers of the last template that was parsed on this thread, null while they are used (a constructor can run inside another: the is variable callback)
+        /// </summary>
+        [ThreadStatic]
+        static Scratch ScratchCache;
+
+        /// <summary>
+        /// Collects the parts and the variables of a template while it's parsed (in reused buffers), then creates the arrays of the template.
+        /// The variables are kept in the order of their first occurrence, the keys are compared like a dictionary does:
+        /// case sensitive = ordinal, case insensitive = <see cref="StringComparer.InvariantCultureIgnoreCase"/>.
+        /// </summary>
+        struct Builder
+        {
+            /// <summary>
+            /// Up to this many variables are found by comparing the chars of the keys (no dictionary)
+            /// </summary>
+            public const int LinearMax = 8;
+
+            public Builder(bool caseInSensitive)
+            {
+                var s = ScratchCache ?? new Scratch();
+                ScratchCache = null;
+                S = s;
+                Ci = caseInSensitive;
+                Blocks = s.Blocks;
+                Vars = s.Vars;
+                Transforms = s.Transforms;
+            }
+
+            readonly Scratch S;
+            readonly bool Ci;
+            Block[] Blocks;
+            int BlockCount;
+
+            /// <summary>
+            /// The variables (the first <see cref="VarCount"/> elements), in the order of their first occurrence
+            /// </summary>
+            public VarEntry[] Vars;
+            public int VarCount;
+
+            TransformEntry[] Transforms;
+            int TransformCount;
+
+            /// <summary>
+            /// The total length of the static text
+            /// </summary>
+            public int StaticLen;
+
+            /// <summary>
+            /// The index of the variable of every key.
+            /// Case insensitive: created when a second key is seen (to find keys that are equal without having the same chars).
+            /// Case sensitive: created when there are more than <see cref="LinearMax"/> variables.
+            /// </summary>
+            Dictionary<String, int> Index;
+            Dictionary<String, int>.AlternateLookup<ReadOnlySpan<Char>> SpanIndex;
+            bool HaveSpanIndex;
+
+            /// <summary>
+            /// Add some static text (nothing is added if it's empty)
+            /// </summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void AddStatic(int start, int count)
+            {
+                if (count <= 0)
+                    return;
+                StaticLen += count;
+                AddBlock(new Block(start, count, -1));
+            }
+
+            /// <summary>
+            /// Add an occurrence of a variable
+            /// </summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void AddVar(int var, int start, int count) => AddBlock(new Block(start, count, var));
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            void AddBlock(Block block)
+            {
+                var i = BlockCount;
+                var a = Blocks;
+                if ((uint)i >= (uint)a.Length)
+                    a = GrowBlocks();
+                a[i] = block;
+                BlockCount = i + 1;
+            }
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            Block[] GrowBlocks()
+            {
+                Array.Resize(ref Blocks, Blocks.Length * 2);
+                return Blocks;
+            }
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            void CreateIndex()
+            {
+                var n = VarCount;
+                var index = new Dictionary<String, int>(Math.Max(n * 2, 4), Ci ? StringComparer.InvariantCultureIgnoreCase : StringComparer.Ordinal);
+                var vars = Vars;
+                for (int i = 0; i < n; ++i)
+                    index.Add(vars[i].Key, i);
+                Index = index;
+                HaveSpanIndex = index.TryGetAlternateLookup(out SpanIndex);
+            }
+
+            /// <summary>
+            /// Find the variable of a key.
+            /// </summary>
+            /// <param name="key">The key</param>
+            /// <param name="sameKey">True if the key of the variable has the same chars as the key</param>
+            /// <returns>The index of the variable, -1 if not found</returns>
+            public int Find(ReadOnlySpan<Char> key, out bool sameKey)
+            {
+                var n = VarCount;
+                if (n <= LinearMax)
+                {
+                    var vars = Vars;
+                    for (int i = 0; i < n; ++i)
+                    {
+                        if (key.SequenceEqual(vars[i].Key))
+                        {
+                            sameKey = true;
+                            return i;
+                        }
+                    }
+                    //  Case sensitive: no other key is equal
+                    if ((n == 0) || !Ci)
+                    {
+                        sameKey = false;
+                        return -1;
+                    }
+                }
+                if (Index == null)
+                    CreateIndex();
+                int index;
+                if (HaveSpanIndex)
+                {
+                    if (SpanIndex.TryGetValue(key, out var actualKey, out index))
+                    {
+                        sameKey = key.SequenceEqual(actualKey);
+                        return index;
+                    }
+                    sameKey = false;
+                    return -1;
+                }
+                sameKey = false;
+                return Index.TryGetValue(new String(key), out index) ? index : -1;
+            }
+
+            /// <summary>
+            /// Get the index of the variable of a key, the variable is added if it's not found.
+            /// </summary>
+            public int FindOrAdd(String key)
+            {
+                var n = VarCount;
+                if (n <= LinearMax)
+                {
+                    var vars = Vars;
+                    for (int i = 0; i < n; ++i)
+                    {
+                        var k = vars[i].Key;
+                        if (ReferenceEquals(k, key) || String.Equals(k, key))
+                            return i;
+                    }
+                    //  Case sensitive: no other key is equal
+                    if ((n == 0) || !Ci)
+                        return Add(key);
+                }
+                if (Index == null)
+                    CreateIndex();
+                return Index.TryGetValue(key, out var index) ? index : Add(key);
+            }
+
+            /// <summary>
+            /// Add a variable (the key must not be found)
+            /// </summary>
+            /// <returns>The index of the variable</returns>
+            public int Add(String key)
+            {
+                var i = VarCount;
+                if (i >= Vars.Length)
+                    Array.Resize(ref Vars, i * 2);
+                ref var v = ref Vars[i];
+                v.Key = key;
+                v.Default = null;
+                v.Count = 0;
+                v.TokenLen = 0;
+                v.Transform = -1;
+                v.IsTransformed = false;
+                //  More variables than what is searched char by char
+                if ((Index == null) && (i >= LinearMax))
+                    CreateIndex();
+                VarCount = i + 1;
+                Index?.Add(key, i);
+                return i;
+            }
+
+            /// <summary>
+            /// The name (without the transform prefix) of the last transformed occurrence of a variable, null if no occurrence is transformed
+            /// </summary>
+            public String GetTransformName(int var)
+            {
+                var t = Vars[var].Transform;
+                return t < 0 ? null : Transforms[t].Name;
+            }
+
+            /// <summary>
+            /// Set the name and transform of a transformed occurrence of a variable (the last occurrence is used)
+            /// </summary>
+            /// <param name="var">The index of the variable</param>
+            /// <param name="key">The key of the occurrence</param>
+            /// <param name="name">The variable name (without the transform prefix)</param>
+            /// <param name="func">The transform</param>
+            public void SetTransform(int var, String key, String name, Func<String, String> func)
+            {
+                ref var v = ref Vars[var];
+                var t = v.Transform;
+                if (t < 0)
+                {
+                    t = TransformCount;
+                    if (t >= Transforms.Length)
+                        Array.Resize(ref Transforms, t * 2);
+                    Transforms[t].Key = key;
+                    v.Transform = t;
+                    TransformCount = t + 1;
+                }
+                ref var e = ref Transforms[t];
+                e.Name = name;
+                e.Func = func;
+            }
+
+            /// <summary>
+            /// True if a frozen dictionary of the keys enumerates them in the order that they were added
+            /// </summary>
+            readonly bool KeepsOrder(int count, bool transforms)
+            {
+                if (count <= 1)
+                    return true;
+                //  Culture aware keys: the order of up to 4 keys is kept, more keys were ordered by hash codes that are different in every process (so no order was ever defined)
+                if (Ci)
+                    return true;
+                if (count > OrdinalStringKeys.SmallMaxCount)
+                    return false;
+                Inline8<String> keys = default;
+                Span<String> ks = keys;
+                for (int i = 0; i < count; ++i)
+                    ks[i] = transforms ? Transforms[i].Key : Vars[i].Key;
+                return OrdinalStringKeys.KeepsOrder(ks.Slice(0, count));
+            }
+
+            /// <summary>
+            /// Get the order that a frozen dictionary of the keys enumerates them in (the order that the values of the variables are looked up in)
+            /// </summary>
+            /// <param name="order">Receives the index of each key</param>
+            /// <param name="transforms">True for the transformed variables, false for the variables</param>
+            readonly void GetOrder(Span<int> order, bool transforms)
+            {
+                var n = order.Length;
+                if (KeepsOrder(n, transforms))
+                {
+                    for (int i = 0; i < n; ++i)
+                        order[i] = i;
+                    return;
+                }
+                var d = new Dictionary<String, int>(n, StringComparer.Ordinal);
+                for (int i = 0; i < n; ++i)
+                    d.Add(transforms ? Transforms[i].Key : Vars[i].Key, i);
+                int o = 0;
+                foreach (var x in d.Freeze())
+                    order[o++] = x.Value;
+            }
+
+            /// <summary>
+            /// Create the arrays of the template and release the buffers.
+            /// </summary>
+            /// <param name="keepUnresolved">True if an unresolved transformed variable is rendered as its transformed key (token and set constructors), false to use the defaults</param>
+            /// <param name="defs">The default values of the variables used by transformed variables (only used if not <paramref name="keepUnresolved"/>)</param>
+            /// <param name="varNames">The <see cref="TextTemplate.VarNames"/></param>
+            /// <param name="blocks">The <see cref="TextTemplate.Blocks"/></param>
+            /// <param name="lookups">The <see cref="TextTemplate.Lookups"/></param>
+            /// <param name="slots">The <see cref="TextTemplate.Slots"/></param>
+            public void Finish(bool keepUnresolved, Dictionary<String, String> defs, out String[] varNames, out Block[] blocks, out String[] lookups, out Slot[] slots)
+            {
+                var vl = VarCount;
+                var tl = TransformCount;
+                var vars = Vars;
+                var trs = Transforms;
+                if (vl <= 0)
+                {
+                    varNames = [];
+                    lookups = [];
+                    slots = [];
+                }
+                else
+                {
+                    Span<int> order = (vl + tl) <= 64 ? stackalloc int[64] : new int[vl + tl];
+                    var varOrder = order.Slice(0, vl);
+                    var trOrder = order.Slice(vl, tl);
+                    GetOrder(varOrder, false);
+                    GetOrder(trOrder, true);
+                    //  The names to look up, each name once (ordinal)
+                    var names = new String[tl + vl];
+                    int nl = 0;
+                    Dictionary<String, int> lookupIndex = null;
+                    int GetLookup(String name)
+                    {
+                        if (lookupIndex != null)
+                        {
+                            if (lookupIndex.TryGetValue(name, out var index))
+                                return index;
+                            lookupIndex.Add(name, nl);
+                        }
+                        else
+                        {
+                            for (int i = 0; i < nl; ++i)
+                            {
+                                if (String.Equals(names[i], name))
+                                    return i;
+                            }
+                            //  Many names: use a dictionary
+                            if (nl >= 12)
+                            {
+                                lookupIndex = new Dictionary<String, int>(names.Length, StringComparer.Ordinal);
+                                for (int i = 0; i < nl; ++i)
+                                    lookupIndex.Add(names[i], i);
+                                lookupIndex.Add(name, nl);
+                            }
+                        }
+                        names[nl] = name;
+                        return nl++;
+                    }
+                    //  The transformed variables, the value provider is called with the name without the transform prefix
+                    for (int i = 0; i < tl; ++i)
+                        GetLookup(trs[trOrder[i]].Name);
+                    var sl = new Slot[vl];
+                    int plain = 0;
+                    for (int i = 0; i < vl; ++i)
+                    {
+                        ref var v = ref vars[varOrder[i]];
+                        v.Slot = i;
+                        if (v.IsTransformed)
+                        {
+                            var ti = v.Transform;
+                            if (ti >= 0)
+                            {
+                                ref var t = ref trs[ti];
+                                var name = t.Name;
+                                var trDef = keepUnresolved ? t.Key : ((defs != null) && defs.TryGetValue(name, out var dv) ? dv : null) ?? String.Empty;
+                                sl[i] = new Slot(GetLookup(name), t.Func, trDef, v.Count, v.Default, v.TokenLen);
+                            }
+                            else
+                            {
+                                sl[i] = new Slot(-1, null, null, v.Count, v.Default, v.TokenLen);
+                            }
+                            continue;
+                        }
+                        ++plain;
+                        sl[i] = new Slot(GetLookup(v.Key), null, null, v.Count, v.Default, v.TokenLen);
+                    }
+                    slots = sl;
+                    lookups = nl == names.Length ? names : names.AsSpan(0, nl).ToArray();
+                    //  The result of Vars
+                    var vn = new String[plain + tl];
+                    int ni = 0;
+                    for (int i = 0; i < vl; ++i)
+                    {
+                        ref var v = ref vars[varOrder[i]];
+                        if (!v.IsTransformed)
+                            vn[ni++] = v.Key;
+                    }
+                    for (int i = 0; i < tl; ++i)
+                        vn[ni++] = trs[trOrder[i]].Name;
+                    varNames = vn;
+                }
+                //  The blocks, with the final index of the variables
+                var bc = BlockCount;
+                var src = Blocks;
+                Block[] res = [];
+                if (bc > 0)
+                {
+                    res = new Block[bc];
+                    for (int i = 0; i < bc; ++i)
+                    {
+                        var block = src[i];
+                        var slot = block.Slot;
+                        res[i] = slot < 0 ? block : new Block(block.Start, block.Count, vars[slot].Slot);
+                    }
+                }
+                blocks = res;
+                //  Release the buffers (very large buffers are not kept)
+                Array.Clear(vars, 0, vl);
+                Array.Clear(trs, 0, tl);
+                var s = S;
+                if (src.Length <= 16384)
+                    s.Blocks = src;
+                if (vars.Length <= 1024)
+                    s.Vars = vars;
+                if (trs.Length <= 1024)
+                    s.Transforms = trs;
+                ScratchCache = s;
+            }
+        }
 
         static readonly IReadOnlyDictionary<String, Func<String, String>> Transforms = new Dictionary<String, Func<String, String>>(StringComparer.Ordinal)
         {
@@ -852,10 +2111,314 @@ namespace SysWeaver
         /// </summary>
         static readonly FrozenDictionary<String, Func<String, String>>.AlternateLookup<ReadOnlySpan<Char>> TransformsLookup = Transforms.ToFrozenDictionary(StringComparer.Ordinal).GetAlternateLookup<ReadOnlySpan<Char>>();
 
-        static Dictionary<String, Tuple<String, Func<String, String>>> AddTransforms(ref StringTree tree, IEnumerable<String> replace, bool caseInSensitive, bool allowFormatting)
+        /// <summary>
+        /// The length of the longest transform prefix
+        /// </summary>
+        static readonly int MaxTransformLength = Transforms.Keys.Max(static x => x.Length);
+
+        /// <summary>
+        /// The transform prefixes
+        /// </summary>
+        static readonly String[] TransformKeys = Transforms.Keys.ToArray();
+
+        /// <summary>
+        /// Finds the strings of a set / dictionary template in a text: the same matches (first position, longest string) and the same errors as a <see cref="StringTree"/> of the strings.
+        /// A few strings (the usual case) are kept in a list and compared directly: a tree has a dictionary per char of every string and does a dictionary lookup per char of the text.
+        /// Many strings are put in a tree.
+        /// </summary>
+        struct KeyMatcher
         {
-            Dictionary<String, Tuple<String, Func<String, String>>> replaces = new Dictionary<String, Tuple<String, Func<String, String>>>(caseInSensitive ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+            /// <summary>
+            /// More strings than this are put in a tree
+            /// </summary>
+            public const int Max = 32;
+
+            /// <summary>
+            /// Up to this many different first chars are searched for with a vectorized search (case sensitive)
+            /// </summary>
+            const int MaxVectorFirst = 5;
+
+            readonly bool Ci;
+
+            /// <summary>
+            /// The tree, when there are more than <see cref="Max"/> strings
+            /// </summary>
+            StringTree Tree;
+
+            /// <summary>
+            /// The strings (rented)
+            /// </summary>
+            String[] Keys;
+
+            /// <summary>
+            /// The strings as a tree compares them: upper cased when case insensitive (rented), else the strings
+            /// </summary>
+            String[] Folded;
+
+            int Count;
+
+            /// <summary>
+            /// The first chars (as compared) below 128, a bit per char
+            /// </summary>
+            ulong First0, First1;
+
+            /// <summary>
+            /// True if a string starts with a char that isn't below 128
+            /// </summary>
+            bool FirstOther;
+
+            /// <summary>
+            /// The different first chars (case sensitive)
+            /// </summary>
+            Inline8<Char> FirstChars;
+
+            /// <summary>
+            /// The number of <see cref="FirstChars"/>, more than <see cref="MaxVectorFirst"/> = too many (not all are kept)
+            /// </summary>
+            int FirstCount;
+
+            /// <summary>
+            /// The same strings and errors as <see cref="StringTree.Build"/>
+            /// </summary>
+            public KeyMatcher(IEnumerable<String> strings, bool caseInSensitive)
+            {
+                Ci = caseInSensitive;
+                Tree = null;
+                Count = 0;
+                First0 = 0;
+                First1 = 0;
+                FirstOther = false;
+                FirstChars = default;
+                FirstCount = 0;
+                var keys = ArrayPool<String>.Shared.Rent(Max);
+                Keys = keys;
+                Folded = caseInSensitive ? ArrayPool<String>.Shared.Rent(Max) : keys;
+                try
+                {
+                    foreach (var s in strings)
+                        Add(s);
+                }
+                catch
+                {
+                    Dispose();
+                    throw;
+                }
+            }
+
+            /// <summary>
+            /// Return the rented arrays
+            /// </summary>
+            public void Dispose()
+            {
+                var keys = Keys;
+                if (keys == null)
+                    return;
+                var folded = Folded;
+                Keys = null;
+                Folded = null;
+                var n = Count;
+                Count = 0;
+                Array.Clear(keys, 0, n);
+                ArrayPool<String>.Shared.Return(keys);
+                if (!ReferenceEquals(folded, keys))
+                {
+                    Array.Clear(folded, 0, n);
+                    ArrayPool<String>.Shared.Return(folded);
+                }
+            }
+
+            /// <summary>
+            /// A string as a case insensitive tree keeps it (every char upper cased)
+            /// </summary>
+            static String Fold(String text)
+                => String.Create(text.Length, text, static (dest, s) =>
+                {
+                    var up = CharExt.FastUpper;
+                    for (int i = 0; i < dest.Length; ++i)
+                        dest[i] = up(s[i]);
+                });
+
+            /// <summary>
+            /// Add a string, the same errors as <see cref="StringTree.Add"/>
+            /// </summary>
+            /// <exception cref="ArgumentException">The string is empty</exception>
+            /// <exception cref="Exception">The string have already been added</exception>
+            public void Add(String text)
+            {
+                var tree = Tree;
+                if (tree != null)
+                {
+                    Tree = StringTree.Add(text, Ci, tree);
+                    return;
+                }
+                StringTree.ValidateAdd(text);
+                var f = Ci ? Fold(text) : text;
+                var n = Count;
+                var folded = Folded;
+                for (int i = 0; i < n; ++i)
+                {
+                    if (String.Equals(folded[i], f))
+                        throw new Exception("The string \"" + text + "\" have already been added!");
+                }
+                var keys = Keys;
+                if (n >= Max)
+                {
+                    //  Too many for a list
+                    tree = StringTree.Build(new ArraySegment<String>(keys, 0, n), Ci);
+                    Tree = StringTree.Add(text, Ci, tree);
+                    Dispose();
+                    return;
+                }
+                keys[n] = text;
+                folded[n] = f;
+                Count = n + 1;
+                var c = f[0];
+                if (c < 64)
+                    First0 |= 1UL << c;
+                else if (c < 128)
+                    First1 |= 1UL << (c - 64);
+                else
+                    FirstOther = true;
+                if (!Ci)
+                {
+                    var fc = FirstCount;
+                    if (fc <= MaxVectorFirst)
+                    {
+                        Span<Char> firsts = FirstChars;
+                        if (firsts.Slice(0, fc).IndexOf(c) < 0)
+                        {
+                            if (fc < MaxVectorFirst)
+                                firsts[fc] = c;
+                            FirstCount = fc + 1;
+                        }
+                    }
+                }
+            }
+
+            /// <summary>
+            /// Find the first position (from a start position) where a string starts, the same result as <see cref="IStringTreeExt.IndexOfAny"/> of a tree with the strings
+            /// </summary>
+            /// <param name="match">The longest string that matches at the returned position (the string that was added), null if there is no match</param>
+            /// <param name="text">The text to search</param>
+            /// <param name="start">The first position to test</param>
+            /// <returns>The position, -1 if no string is found</returns>
+            public readonly int IndexOfAny(out String match, String text, int start)
+            {
+                var tree = Tree;
+                if (tree != null)
+                    return tree.IndexOfAny(out match, text, start);
+                match = null;
+                var span = text.AsSpan();
+                var len = span.Length;
+                var n = Count;
+                if ((n <= 0) || (start >= len))
+                    return -1;
+                var keys = Keys;
+                var first0 = First0;
+                var first1 = First1;
+                var firstOther = FirstOther;
+                if (!Ci)
+                {
+                    var fc = FirstCount;
+                    ReadOnlySpan<Char> all = FirstChars;
+                    var firsts = all.Slice(0, Math.Min(fc, MaxVectorFirst));
+                    while (start < len)
+                    {
+                        if (fc <= MaxVectorFirst)
+                        {
+                            //  The next char that some string starts with
+                            var h = span.Slice(start).IndexOfAny(firsts);
+                            if (h < 0)
+                                return -1;
+                            start += h;
+                        }
+                        else
+                        {
+                            for (; start < len; ++start)
+                            {
+                                var c = span[start];
+                                if (c < 128 ? (((c < 64 ? first0 >> c : first1 >> (c - 64)) & 1) != 0) : firstOther)
+                                    break;
+                            }
+                            if (start >= len)
+                                return -1;
+                        }
+                        var rest = span.Slice(start);
+                        var ch = rest[0];
+                        String best = null;
+                        int bestLen = 0;
+                        for (int i = 0; i < n; ++i)
+                        {
+                            var k = keys[i];
+                            if ((k[0] == ch) && (k.Length > bestLen) && rest.StartsWith(k))
+                            {
+                                best = k;
+                                bestLen = k.Length;
+                            }
+                        }
+                        if (best != null)
+                        {
+                            match = best;
+                            return start;
+                        }
+                        ++start;
+                    }
+                    return -1;
+                }
+                //  Case insensitive: the upper cased chars of the text are compared to the upper cased strings (as a tree does)
+                var folded = Folded;
+                for (; start < len; ++start)
+                {
+                    var u = span[start].FastToUpper();
+                    if (!(u < 128 ? (((u < 64 ? first0 >> u : first1 >> (u - 64)) & 1) != 0) : firstOther))
+                        continue;
+                    var rest = span.Slice(start);
+                    String best = null;
+                    int bestLen = 0;
+                    for (int i = 0; i < n; ++i)
+                    {
+                        var f = folded[i];
+                        var fl = f.Length;
+                        if ((f[0] != u) || (fl <= bestLen) || (fl > rest.Length))
+                            continue;
+                        int j = 1;
+                        for (; j < fl; ++j)
+                        {
+                            if (rest[j].FastToUpper() != f[j])
+                                break;
+                        }
+                        if (j == fl)
+                        {
+                            best = keys[i];
+                            bestLen = fl;
+                        }
+                    }
+                    if (best != null)
+                    {
+                        match = best;
+                        return start;
+                    }
+                }
+                return -1;
+            }
+        }
+
+        /// <summary>
+        /// Add the transformed variants of some strings (a transform prefix inserted before the first letter or digit) to a string tree.
+        /// </summary>
+        /// <param name="tree">The tree with the strings, the variants are added to it</param>
+        /// <param name="replace">The strings</param>
+        /// <param name="caseInSensitive">True if the tree is case insensitive</param>
+        /// <param name="allowFormatting">False to add nothing</param>
+        /// <param name="text">The text that the tree is used on: a variant that isn't in the text can never be found, so only the variants in the text are added (when that is known to be the same)</param>
+        /// <returns>The string and transform of each added variant</returns>
+        static Dictionary<String, Tuple<String, Func<String, String>>> AddTransforms(ref KeyMatcher tree, IEnumerable<String> replace, bool caseInSensitive, bool allowFormatting, String text)
+        {
+            //  No transforms: nothing is added (null)
             if (!allowFormatting)
+                return null;
+            Dictionary<String, Tuple<String, Func<String, String>>> replaces = new Dictionary<String, Tuple<String, Func<String, String>>>(caseInSensitive ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+            if (TryAddUsedTransforms(ref tree, replaces, replace, caseInSensitive, text))
                 return replaces;
             foreach (var x in replace)
             {
@@ -876,42 +2439,300 @@ namespace SysWeaver
                 foreach (var c in Transforms)
                 {
                     var vn = String.Join(c.Key, pre, post);
-                    tree = StringTree.Add(vn, caseInSensitive, tree);
+                    tree.Add(vn);
                     replaces[vn] = Tuple.Create(x, c.Value);
                 }
             }
             return replaces;
         }
 
+        /// <summary>
+        /// Facts about the chars of the transform prefixes, that must hold to find the used variants by scanning the text for these chars
+        /// </summary>
+        static class TransformScan
+        {
+            /// <summary>
+            /// All chars of the transform prefixes
+            /// </summary>
+            public static readonly SearchValues<Char> Chars;
 
-        sealed class Block
+            /// <summary>
+            /// True if a case sensitive text can be scanned: every prefix is one or two chars and no prefix char is a letter or digit
+            /// </summary>
+            public static readonly bool Ordinal;
+
+            /// <summary>
+            /// True if a case insensitive text can be scanned: also no prefix char is changed by the upper casing of the string trees, no other char is upper cased to a prefix char
+            /// and the upper casing of ASCII chars is the ASCII upper casing
+            /// </summary>
+            public static readonly bool IgnoreCase;
+
+            static TransformScan()
+            {
+                var set = new HashSet<Char>();
+                bool ok = true;
+                foreach (var x in Transforms)
+                {
+                    var k = x.Key;
+                    if ((k.Length < 1) || (k.Length > 2))
+                        ok = false;
+                    foreach (var c in k)
+                    {
+                        set.Add(c);
+                        if (Char.IsLetterOrDigit(c))
+                            ok = false;
+                    }
+                }
+                var chars = new Char[set.Count];
+                set.CopyTo(chars);
+                var sv = SearchValues.Create(chars);
+                Chars = sv;
+                Ordinal = ok;
+                bool ci = ok;
+                for (int i = 0; (i <= Char.MaxValue) && ci; ++i)
+                {
+                    var c = (Char)i;
+                    var u = c.FastToUpper();
+                    if (sv.Contains(c) ? (u != c) : sv.Contains(u))
+                        ci = false;
+                    if (i < 128)
+                    {
+                        var e = ((c >= 'a') && (c <= 'z')) ? (Char)(c - 32) : c;
+                        if ((u != e) || (Char.ToUpperInvariant(c) != e))
+                            ci = false;
+                    }
+                }
+                foreach (var c in chars)
+                {
+                    if ((Char.ToUpperInvariant(c) != c) || (Char.ToLowerInvariant(c) != c))
+                        ci = false;
+                }
+                IgnoreCase = ci;
+            }
+        }
+
+        /// <summary>
+        /// Test if a part of a text is a string, as a string tree compares them (case insensitive: every char upper cased)
+        /// </summary>
+        static bool TreeEquals(ReadOnlySpan<Char> text, ReadOnlySpan<Char> s, bool caseInSensitive)
+        {
+            if (!caseInSensitive)
+                return text.SequenceEqual(s);
+            if (text.Length != s.Length)
+                return false;
+            for (int i = 0; i < s.Length; ++i)
+            {
+                var a = text[i];
+                var b = s[i];
+                if ((a != b) && (a.FastToUpper() != b.FastToUpper()))
+                    return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Add only the transformed variants that are found in the text (the same variants as <see cref="AddTransforms"/> adds, without the ones that can't be found).
+        /// A string tree finds the same strings in the text with and without the variants that aren't in the text, so the template is the same.
+        /// Only done when the result (including the errors for strings with clashing variants) is known to be the same:
+        /// the strings must have different texts after the transform position, and case insensitive strings must be ASCII.
+        /// </summary>
+        /// <returns>False if nothing was done (all variants must be added)</returns>
+        static bool TryAddUsedTransforms(ref KeyMatcher tree, Dictionary<String, Tuple<String, Func<String, String>>> replaces, IEnumerable<String> replace, bool caseInSensitive, String text)
+        {
+            if (!(caseInSensitive ? TransformScan.IgnoreCase : TransformScan.Ordinal))
+                return false;
+            if (!replaces.TryGetAlternateLookup<ReadOnlySpan<Char>>(out var added))
+                return false;
+            if (!replace.TryGetNonEnumeratedCount(out var count))
+                return false;
+            if (count == 0)
+                return true;
+            var strings = ArrayPool<String>.Shared.Rent(count);
+            var splits = ArrayPool<int>.Shared.Rent(count);
+            int n = 0;
+            try
+            {
+                //  The strings that have variants and the position of the transform prefix (the first letter or digit).
+                //  The chars before the prefix (last) and after the prefix (first) as bits (128 ASCII chars), to quickly skip most prefix chars in the text
+                ulong before0 = 0, before1 = 0, after0 = 0, after1 = 0;
+                bool useBefore = true;
+                bool useAfter = true;
+                int maxLen = 0;
+                foreach (var x in replace)
+                {
+                    var l = x.Length;
+                    int k = -1;
+                    for (int i = 0; i < l; ++i)
+                    {
+                        var c = x[i];
+                        if (caseInSensitive && (c >= 128))
+                            return false;
+                        if ((k < 0) && Char.IsLetterOrDigit(c))
+                        {
+                            k = i;
+                            if (!caseInSensitive)
+                                break;
+                        }
+                    }
+                    if (k < 0)
+                        continue;
+                    if (n >= count)
+                        return false;
+                    strings[n] = x;
+                    splits[n] = k;
+                    ++n;
+                    if (l > maxLen)
+                        maxLen = l;
+                    var a = caseInSensitive ? x[k].FastToUpper() : x[k];
+                    if (a < 64)
+                        after0 |= 1UL << a;
+                    else if (a < 128)
+                        after1 |= 1UL << (a - 64);
+                    else
+                        useAfter = false;
+                    if (k == 0)
+                    {
+                        useBefore = false;
+                    }
+                    else
+                    {
+                        var b = caseInSensitive ? x[k - 1].FastToUpper() : x[k - 1];
+                        if (b < 64)
+                            before0 |= 1UL << b;
+                        else if (b < 128)
+                            before1 |= 1UL << (b - 64);
+                        else
+                            useBefore = false;
+                    }
+                }
+                if (n == 0)
+                    return true;
+                //  Two strings with the same text after the prefix can have the same variant (an error), or a variant that is another string
+                if (n <= 24)
+                {
+                    for (int i = 1; i < n; ++i)
+                    {
+                        var a = strings[i].AsSpan(splits[i]);
+                        for (int j = 0; j < i; ++j)
+                        {
+                            var b = strings[j].AsSpan(splits[j]);
+                            if ((a.Length == b.Length) && TreeEquals(a, b, caseInSensitive))
+                                return false;
+                        }
+                    }
+                }
+                else
+                {
+                    var posts = new HashSet<String>(n, caseInSensitive ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+                    for (int i = 0; i < n; ++i)
+                    {
+                        if (!posts.Add(strings[i].Substring(splits[i])))
+                            return false;
+                    }
+                }
+                //  Every transform prefix char in the text: is it a prefix (one or two chars) that is inside one of the strings?
+                var span = text.AsSpan();
+                var len = span.Length;
+                var chars = TransformScan.Chars;
+                var fmt = TransformsLookup;
+                Span<Char> variant = stackalloc Char[258];
+                if ((maxLen + 2) > variant.Length)
+                    variant = new Char[maxLen + 2];
+                int pos = 0;
+                while (pos < len)
+                {
+                    var h = span.Slice(pos).IndexOfAny(chars);
+                    if (h < 0)
+                        break;
+                    pos += h;
+                    var at = pos;
+                    ++pos;
+                    if (useBefore)
+                    {
+                        if (at == 0)
+                            continue;
+                        var b = caseInSensitive ? span[at - 1].FastToUpper() : span[at - 1];
+                        if ((b >= 128) || (((b < 64 ? before0 >> b : before1 >> (b - 64)) & 1) == 0))
+                            continue;
+                    }
+                    for (int tl = 1; tl <= 2; ++tl)
+                    {
+                        //  At least one char after the prefix
+                        if ((at + tl) >= len)
+                            break;
+                        if (useAfter)
+                        {
+                            var a = caseInSensitive ? span[at + tl].FastToUpper() : span[at + tl];
+                            if ((a >= 128) || (((a < 64 ? after0 >> a : after1 >> (a - 64)) & 1) == 0))
+                                continue;
+                        }
+                        var prefix = span.Slice(at, tl);
+                        if (!fmt.TryGetValue(prefix, out var func))
+                            continue;
+                        var postAt = at + tl;
+                        for (int i = 0; i < n; ++i)
+                        {
+                            var x = strings[i];
+                            var k = splits[i];
+                            var pl = x.Length - k;
+                            if ((k > at) || ((len - postAt) < pl))
+                                continue;
+                            if (!TreeEquals(span.Slice(postAt, pl), x.AsSpan(k), caseInSensitive))
+                                continue;
+                            if (!TreeEquals(span.Slice(at - k, k), x.AsSpan(0, k), caseInSensitive))
+                                continue;
+                            //  The variant: the string with the prefix inserted
+                            var v = variant.Slice(0, x.Length + tl);
+                            x.AsSpan(0, k).CopyTo(v);
+                            prefix.CopyTo(v.Slice(k));
+                            x.AsSpan(k).CopyTo(v.Slice(k + tl));
+                            if (added.ContainsKey(v))
+                                continue;
+                            var vn = new String(v);
+                            tree.Add(vn);
+                            replaces[vn] = Tuple.Create(x, func);
+                        }
+                    }
+                }
+                return true;
+            }
+            finally
+            {
+                Array.Clear(strings, 0, n);
+                ArrayPool<String>.Shared.Return(strings);
+                ArrayPool<int>.Shared.Return(splits);
+            }
+        }
+
+
+        /// <summary>
+        /// A part of the template: some static text or an occurrence of a variable
+        /// </summary>
+        readonly struct Block
         {
 #if DEBUG
-            public override string ToString() => Var == null ? ("Text of length " + Count) : ("Variable " + Var);
+            public override string ToString() => Slot < 0 ? ("Text of length " + Count) : ("Variable " + Slot);
 #endif//DEBUG
 
-            public readonly String Var;
-            public readonly int Start;
-            public readonly int Count;
-            public readonly bool Transform;
             /// <summary>
-            /// The index of the variable in <see cref="Slots"/> (set after parsing, only used by variable blocks)
+            /// The position in the template
             /// </summary>
-            public int Slot;
+            public readonly int Start;
+            /// <summary>
+            /// The length in the template
+            /// </summary>
+            public readonly int Count;
+            /// <summary>
+            /// The index of the variable in <see cref="Slots"/> (while parsing: the order of the first occurrence of the variable), -1 for static text
+            /// </summary>
+            public readonly int Slot;
 
-            public Block(int start, int count)
+            public Block(int start, int count, int slot)
             {
                 Start = start;
                 Count = count;
+                Slot = slot;
             }
-            public Block(String var, bool haveTransform, int start, int count)
-            {
-                Var = var;
-                Transform = haveTransform;
-                Start = start;
-                Count = count;
-            }
-
         }
 
         readonly int StaticLen;
@@ -919,17 +2740,17 @@ namespace SysWeaver
         readonly Block[] Blocks;
 
         /// <summary>
-        /// The variable names passed to the value provider, once each (ordinal): the names used by the transformed variables (in <see cref="TransformedList"/> order), then the untransformed variables (in <see cref="VarList"/> order)
+        /// The variable names passed to the value provider, once each (ordinal): the names used by the transformed variables, then the untransformed variables (in <see cref="Slots"/> order)
         /// </summary>
         readonly String[] Lookups;
 
         /// <summary>
-        /// How to compute the value of each variable (in <see cref="VarList"/> order)
+        /// How to compute the value of each variable (in the order that a frozen dictionary of the variable keys enumerates them)
         /// </summary>
         readonly Slot[] Slots;
 
         /// <summary>
-        /// How to compute the value of a variable (an element of <see cref="VarList"/>)
+        /// How to compute the value of a variable
         /// </summary>
         readonly struct Slot
         {
@@ -969,109 +2790,48 @@ namespace SysWeaver
         }
 
         /// <summary>
-        /// Create the <see cref="Lookups"/> and <see cref="Slots"/> and set the <see cref="Block.Slot"/> of the variable blocks
+        /// The state of <see cref="Build(Span{char}, ReadOnlySpan{String})"/>
         /// </summary>
-        static (String[], Slot[]) CreateSlots(KeyValuePair<String, Tuple<int, String, bool, int>>[] varList, IEqualityComparer<String> varComparer,
-            KeyValuePair<String, Tuple<String, Func<String, String>>>[] trList, IEqualityComparer<String> trComparer, IReadOnlyDictionary<String, String> defs, Block[] blocks)
+        readonly ref struct BuildState
         {
-            var lookups = new List<String>();
-            var lookupIndex = new Dictionary<String, int>(StringComparer.Ordinal);
-            int GetLookup(String name)
-            {
-                if (!lookupIndex.TryGetValue(name, out var index))
-                {
-                    index = lookups.Count;
-                    lookups.Add(name);
-                    lookupIndex.Add(name, index);
-                }
-                return index;
-            }
-            //  The transformed variables, the value provider is called with the name without the transform prefix
-            Dictionary<String, int> trIndex = null;
-            var trCount = trList?.Length ?? 0;
-            if (trCount > 0)
-            {
-                trIndex = new Dictionary<String, int>(trComparer);
-                for (int i = 0; i < trCount; ++i)
-                {
-                    trIndex[trList[i].Key] = i;
-                    GetLookup(trList[i].Value.Item1);
-                }
-            }
-            var vl = varList.Length;
-            var slots = new Slot[vl];
-            var slotIndex = new Dictionary<String, int>(varComparer);
-            for (int i = 0; i < vl; ++i)
-            {
-                var x = varList[i];
-                var k = x.Key;
-                var v = x.Value;
-                slotIndex[k] = i;
-                if (v.Item3)
-                {
-                    if ((trIndex != null) && trIndex.TryGetValue(k, out var ti))
-                    {
-                        var t = trList[ti];
-                        var name = t.Value.Item1;
-                        var trDef = defs == null ? t.Key : (defs.TryGetValue(name, out var dv) ? dv : null) ?? String.Empty;
-                        slots[i] = new Slot(GetLookup(name), t.Value.Item2, trDef, v.Item1, v.Item2, v.Item4);
-                    }
-                    else
-                    {
-                        slots[i] = new Slot(-1, null, null, v.Item1, v.Item2, v.Item4);
-                    }
-                    continue;
-                }
-                slots[i] = new Slot(GetLookup(k), null, null, v.Item1, v.Item2, v.Item4);
-            }
-            foreach (var b in blocks)
-            {
-                var v = b.Var;
-                if (v != null)
-                    b.Slot = slotIndex[v];
-            }
-            return (lookups.ToArray(), slots);
-        }
-
-        /// <summary>
-        /// The state of <see cref="Build(Span{char}, String[])"/>
-        /// </summary>
-        readonly struct BuildState
-        {
-            public BuildState(TextTemplate template, String[] values)
+            public BuildState(TextTemplate template, ReadOnlySpan<String> values)
             {
                 Template = template;
                 Values = values;
             }
             public readonly TextTemplate Template;
             /// <summary>
-            /// The values computed by <see cref="Resolve{TState}(string[], TState, Func{TState, string, string})"/> (null if there are no variables)
+            /// The values computed by <see cref="Resolve{TState}(Span{String}, TState, Func{TState, string, string})"/>
             /// </summary>
-            public readonly String[] Values;
+            public readonly ReadOnlySpan<String> Values;
         }
 
-        void Build(Span<Char> dest, String[] values)
+        /// <summary>
+        /// Write the text
+        /// </summary>
+        /// <param name="dest">The text, must have the length returned by <see cref="Resolve{TState}(Span{String}, TState, Func{TState, string, string})"/></param>
+        /// <param name="values">The resolved values</param>
+        void Build(Span<Char> dest, ReadOnlySpan<String> values)
         {
             var blocks = Blocks;
             var temp = Template.AsSpan();
-            var nl = Lookups.Length;
+            //  The value to write for each slot
+            values = values.Slice(Lookups.Length);
             int offset = 0;
-            foreach (var block in blocks)
+            for (int i = 0; i < blocks.Length; ++i)
             {
-                if (block.Var != null)
+                ref readonly var block = ref blocks[i];
+                var slot = block.Slot;
+                if (slot >= 0)
                 {
-                    var val = values[nl + block.Slot];
+                    var val = values[slot];
                     //  Unresolved: left as is (the original text)
-                    if (val == null)
+                    if (val != null)
                     {
-                        var cl = block.Count;
-                        temp.Slice(block.Start, cl).CopyTo(dest.Slice(offset));
-                        offset += cl;
+                        val.CopyTo(dest.Slice(offset));
+                        offset += val.Length;
                         continue;
                     }
-                    val.AsSpan().CopyTo(dest.Slice(offset));
-                    offset += val.Length;
-                    continue;
                 }
                 var l = block.Count;
                 temp.Slice(block.Start, l).CopyTo(dest.Slice(offset));
@@ -1079,24 +2839,25 @@ namespace SysWeaver
             }
         }
 
-        void Append(StringBuilder sb, String[] values)
+        void Append(StringBuilder sb, ReadOnlySpan<String> values)
         {
             var blocks = Blocks;
             var temp = Template;
-            var nl = Lookups.Length;
-            foreach (var block in blocks)
+            //  The value to write for each slot
+            values = values.Slice(Lookups.Length);
+            for (int i = 0; i < blocks.Length; ++i)
             {
-                if (block.Var != null)
+                ref readonly var block = ref blocks[i];
+                var slot = block.Slot;
+                if (slot >= 0)
                 {
-                    var val = values[nl + block.Slot];
+                    var val = values[slot];
                     //  Unresolved: left as is (the original text)
-                    if (val == null)
+                    if (val != null)
                     {
-                        sb.Append(temp, block.Start, block.Count);
+                        sb.Append(val);
                         continue;
                     }
-                    sb.Append(val);
-                    continue;
                 }
                 sb.Append(temp, block.Start, block.Count);
             }

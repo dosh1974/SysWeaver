@@ -1,8 +1,6 @@
 ﻿using System;
 using System.Collections.Concurrent;
-using System.Collections.Frozen;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 
 namespace SysWeaver
@@ -75,7 +73,9 @@ namespace SysWeaver
         /// Only defined special folder names are resolved as folders (numeric values are not).
         /// The special folder paths are read once per process (cached on first use), a folder that is changed (redirected) while the process runs is not seen.
         /// How unknown variables are handled is defined by <see cref="TextTemplate"/>.
-        /// Parsed templates are cached per template string (thread safe, unbounded), the variables are evaluated on every call.
+        /// Parsed templates are cached per template string (thread safe, unbounded).
+        /// Without <paramref name="extra"/> variables the resolved path is cached too (the same string instance is returned until an env info variable changes, ex: <see cref="EnvInfo.AppName"/>),
+        /// with <paramref name="extra"/> variables the variables are evaluated on every call.
         /// </remarks>
         public static String Resolve(String template, IReadOnlyDictionary<String, String> extra = null, bool caseInSensitive = true, bool useEnv = true)
         {
@@ -83,46 +83,66 @@ namespace SysWeaver
                 return template;
             //  Cached per exact template text (only the variable names are case in-sensitive)
             var cache = caseInSensitive ? CachInSens : Cache;
-            if (!cache.TryGetValue(template, out var t))
+            if (!cache.TryGetValue(template, out var entry))
             {
-                t = new TextTemplate(template, "$(", ")", caseInSensitive);
-                cache[template] = t;
+                entry = new Entry(new TextTemplate(template, "$(", ")", caseInSensitive), caseInSensitive);
+                cache[template] = entry;
             }
+            var t = entry.Template;
             if ((extra != null) && (extra.Count <= 0))
                 extra = null;
             var env = useEnv ? (caseInSensitive ? EnvInfo.TextVarsCaseInsensitive : EnvInfo.TextVars) : null;
-            if ((extra != null) && useEnv)
+            if (extra == null)
             {
-            //  extra and env
-                if (caseInSensitive)
-                {
-                    return t.Get((Extra: extra, Env: env), static (s, key) =>
-                    {
-                        if (TryGetFolder(key, true, out var folder))
-                            return folder;
-                        var lk = key.FastToLower();
-                        if (s.Extra.TryGetValue(lk, out var val))
-                            return val;
-                        if (s.Env.TryGetValue(lk, out val))
-                            return val;
-                        return null;
-                    });
-                }
+                //  Without extra variables the path only depends on the special folders (read once per process) and the env info variables:
+                //  it's made once per template and set of env info variables (a new instance is made when any of them changes)
+                var done = env != null ? entry.WithEnv : entry.FoldersOnly;
+                if ((done != null) && ReferenceEquals(done.Vars, env))
+                    return done.Path;
+                done = new Resolved(env, ResolveNoExtra(t, env, caseInSensitive));
+                if (env != null)
+                    entry.WithEnv = done;
                 else
-                {
-                    return t.Get((Extra: extra, Env: env), static (s, key) =>
-                    {
-                        if (TryGetFolder(key, false, out var folder))
-                            return folder;
-                        if (s.Extra.TryGetValue(key, out var val))
-                            return val;
-                        if (s.Env.TryGetValue(key, out val))
-                            return val;
-                        return null;
-                    });
-                }
-
+                    entry.FoldersOnly = done;
+                return done.Path;
             }
+            //  With extra variables: what a name is (a special folder or not, its lower cased name) is looked up once per name of the template, the extra variables on every call
+            if (useEnv)
+            {
+                //  extra and env
+                return t.Get((Extra: extra, Env: env, Entry: entry), static (s, key) =>
+                {
+                    var n = s.Entry.GetName(key);
+                    if (n.IsFolder)
+                        return n.Folder;
+                    if (s.Extra.TryGetValue(n.Lookup, out var val))
+                        return val;
+                    if (s.Env.TryGetValue(n.Lookup, out val))
+                        return val;
+                    return null;
+                });
+            }
+            //  extra
+            return t.Get((Extra: extra, Entry: entry), static (s, key) =>
+            {
+                var n = s.Entry.GetName(key);
+                if (n.IsFolder)
+                    return n.Folder;
+                if (s.Extra.TryGetValue(n.Lookup, out var val))
+                    return val;
+                return null;
+            });
+        }
+
+        /// <summary>
+        /// Resolve a template without extra variables
+        /// </summary>
+        /// <param name="t">The template</param>
+        /// <param name="env">The env info variables, null to only use the special folders</param>
+        /// <param name="caseInSensitive">If true the variable names is case in-sensitive</param>
+        /// <returns>The resolved path</returns>
+        static String ResolveNoExtra(TextTemplate t, IReadOnlyDictionary<String, String> env, bool caseInSensitive)
+        {
             if (env != null)
             {
                 //  env
@@ -140,32 +160,6 @@ namespace SysWeaver
                 else
                 {
                     return t.Get(env, static (vars, key) =>
-                    {
-                        if (TryGetFolder(key, false, out var folder))
-                            return folder;
-                        if (vars.TryGetValue(key, out var val))
-                            return val;
-                        return null;
-                    });
-                }
-            }
-            if (extra != null)
-            {
-                //  extra
-                if (caseInSensitive)
-                {
-                    return t.Get(extra, static (vars, key) =>
-                    {
-                        if (TryGetFolder(key, true, out var folder))
-                            return folder;
-                        if (vars.TryGetValue(key.FastToLower(), out var val))
-                            return val;
-                        return null;
-                    });
-                }
-                else
-                {
-                    return t.Get(extra, static (vars, key) =>
                     {
                         if (TryGetFolder(key, false, out var folder))
                             return folder;
@@ -203,12 +197,12 @@ namespace SysWeaver
             var k = key.AsSpan().TrimStart();
             if ((k.Length <= 0) || !Char.IsLetter(k[0]))
                 return false;
-            //  A single name without surrounding white space: Enum.TryParse only accepts the exact name (ordinal, or ordinal ignore case), a frozen lookup gives the same result.
+            //  A single name without surrounding white space: Enum.TryParse only accepts the exact name (ordinal, or ordinal ignore case), a lookup of the names gives the same result.
             //  Else (white space to trim, comma separated combinations) the original parse
             var kl = key.Length;
             if ((key.IndexOf(',') < 0) && !Char.IsWhiteSpace(key[0]) && !Char.IsWhiteSpace(key[kl - 1]))
             {
-                if (!(ignoreCase ? FoldersIgnoreCase : Folders).TryGetValue(key, out var f))
+                if (!(ignoreCase ? SpecialFolders.NamesIgnoreCase : SpecialFolders.Names).TryGetValue(key, out var f))
                     return false;
                 folder = GetFolder(f);
                 return true;
@@ -233,11 +227,11 @@ namespace SysWeaver
         static String GetFolder(Environment.SpecialFolder f)
         {
             var i = (uint)(int)f;
-            var c = FolderPaths;
+            var c = SpecialFolders.Paths;
             String p;
             if (i >= (uint)c.Length)
             {
-                var s = SparseFolderPaths;
+                var s = SpecialFolders.SparsePaths;
                 if (s.TryGetValue(f, out p))
                     return p;
                 lock (c)
@@ -270,27 +264,167 @@ namespace SysWeaver
             => f == Environment.SpecialFolder.CommonApplicationData ? CommonApplicationData : Environment.GetFolderPath(f);
 
         /// <summary>
-        /// The cached special folder paths, indexed by the enum value (null = not read yet)
+        /// The special folder names and the paths read so far.
+        /// Set up when the first variable is looked up, not when the type is first used: every process reads <see cref="CommonApplicationData"/> (for its config) long before it resolves a template,
+        /// and plain dictionaries are made much faster than frozen ones (resolved paths are kept per template, so the lookups are few).
         /// </summary>
-        static readonly String[] FolderPaths = new String[Enum.GetValues<Environment.SpecialFolder>().Max(x => Math.Max((int)x, 0)) + 1];
+        static class SpecialFolders
+        {
+            static SpecialFolders()
+            {
+                //  The names and the values are in the same order (both are sorted by value, names that share a value are next to each other)
+                var names = Enum.GetNames<Environment.SpecialFolder>();
+                var values = Enum.GetValues<Environment.SpecialFolder>();
+                var byName = new Dictionary<String, Environment.SpecialFolder>(names.Length, StringComparer.Ordinal);
+                var ignoreCase = new Dictionary<String, Environment.SpecialFolder>(names.Length, StringComparer.OrdinalIgnoreCase);
+                int max = 0;
+                for (int i = 0; i < names.Length; ++i)
+                {
+                    var v = values[i];
+                    byName[names[i]] = v;
+                    ignoreCase.TryAdd(names[i], v);
+                    max = Math.Max(max, (int)v);
+                }
+                Names = byName;
+                NamesIgnoreCase = ignoreCase;
+                Paths = new String[max + 1];
+            }
+
+            /// <summary>
+            /// All special folder names (including names that share a value, ex: Personal / MyDocuments), case sensitive (as Enum.TryParse). Only read after it's made.
+            /// </summary>
+            internal static readonly Dictionary<String, Environment.SpecialFolder> Names;
+
+            /// <summary>
+            /// All special folder names, case in-sensitive (as Enum.TryParse with ignoreCase). Only read after it's made.
+            /// </summary>
+            internal static readonly Dictionary<String, Environment.SpecialFolder> NamesIgnoreCase;
+
+            /// <summary>
+            /// The cached special folder paths, indexed by the enum value (null = not read yet)
+            /// </summary>
+            internal static readonly String[] Paths;
+
+            /// <summary>
+            /// Cached paths of special folders with a value outside <see cref="Paths"/> (not used by the current .NET values)
+            /// </summary>
+            internal static readonly ConcurrentDictionary<Environment.SpecialFolder, String> SparsePaths = new();
+        }
 
         /// <summary>
-        /// Cached paths of special folders with a value outside <see cref="FolderPaths"/> (not used by the current .NET values)
+        /// A resolved path and the env info variables that it was made with
         /// </summary>
-        static readonly ConcurrentDictionary<Environment.SpecialFolder, String> SparseFolderPaths = new();
+        sealed class Resolved
+        {
+            public Resolved(IReadOnlyDictionary<String, String> vars, String path)
+            {
+                Vars = vars;
+                Path = path;
+            }
+
+            /// <summary>
+            /// The env info variables (the instance), null if only the special folders were used
+            /// </summary>
+            public readonly IReadOnlyDictionary<String, String> Vars;
+
+            public readonly String Path;
+        }
 
         /// <summary>
-        /// All special folder names (including names that share a value, ex: Personal / MyDocuments), case sensitive (as Enum.TryParse)
+        /// What is kept per template text: the parsed template, the paths that don't depend on extra variables and the lower cased variable names
         /// </summary>
-        static readonly FrozenDictionary<String, Environment.SpecialFolder> Folders = Enum.GetNames<Environment.SpecialFolder>().ToFrozenDictionary(x => x, Enum.Parse<Environment.SpecialFolder>, StringComparer.Ordinal);
+        sealed class Entry
+        {
+            public Entry(TextTemplate template, bool caseInSensitive)
+            {
+                Template = template;
+                CaseInSensitive = caseInSensitive;
+            }
+
+            public readonly TextTemplate Template;
+
+            readonly bool CaseInSensitive;
+
+            /// <summary>
+            /// The path made with the special folders and the env info variables
+            /// </summary>
+            public volatile Resolved WithEnv;
+
+            /// <summary>
+            /// The path made with the special folders only
+            /// </summary>
+            public volatile Resolved FoldersOnly;
+
+            /// <summary>
+            /// The variable names of the template that have been looked up (replaced when a name is added, never changed)
+            /// </summary>
+            volatile Name[] Names = [];
+
+            /// <summary>
+            /// What a variable name of the template is: looked up once per name, a template asks for the same name instance on every call.
+            /// (The path of a special folder is read once per process, so it can be kept.)
+            /// </summary>
+            public Name GetName(String key)
+            {
+                var names = Names;
+                foreach (var x in names)
+                {
+                    if (ReferenceEquals(x.Key, key))
+                        return x;
+                }
+                var isFolder = TryGetFolder(key, CaseInSensitive, out var folder);
+                var name = new Name(key, isFolder, folder, CaseInSensitive ? key.FastToLower() : key);
+                //  A template has a fixed set of names, but don't grow for ever if the names aren't the same instances on every call
+                if (names.Length < MaxNames)
+                {
+                    var n = new Name[names.Length + 1];
+                    Array.Copy(names, n, names.Length);
+                    n[names.Length] = name;
+                    //  A name added by another thread at the same time may be lost (it's added again at its next use)
+                    Names = n;
+                }
+                return name;
+            }
+
+            const int MaxNames = 16;
+        }
 
         /// <summary>
-        /// All special folder names, case in-sensitive (as Enum.TryParse with ignoreCase)
+        /// A variable name of a template
         /// </summary>
-        static readonly FrozenDictionary<String, Environment.SpecialFolder> FoldersIgnoreCase = Folders.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+        sealed class Name
+        {
+            public Name(String key, bool isFolder, String folder, String lookup)
+            {
+                Key = key;
+                IsFolder = isFolder;
+                Folder = folder;
+                Lookup = lookup;
+            }
 
-        static readonly ConcurrentDictionary<String, TextTemplate> Cache = new ConcurrentDictionary<String, TextTemplate>(StringComparer.Ordinal);
-        static readonly ConcurrentDictionary<String, TextTemplate> CachInSens = new ConcurrentDictionary<String, TextTemplate>(StringComparer.Ordinal);
+            /// <summary>
+            /// The name as the template gives it (the instance)
+            /// </summary>
+            public readonly String Key;
+
+            /// <summary>
+            /// True if the name is a special folder
+            /// </summary>
+            public readonly bool IsFolder;
+
+            /// <summary>
+            /// The path of the special folder (may be empty: a folder that doesn't exist on this OS)
+            /// </summary>
+            public readonly String Folder;
+
+            /// <summary>
+            /// The name to look up in the variables: lower cased if the names are case in-sensitive
+            /// </summary>
+            public readonly String Lookup;
+        }
+
+        static readonly ConcurrentDictionary<String, Entry> Cache = new ConcurrentDictionary<String, Entry>(StringComparer.Ordinal);
+        static readonly ConcurrentDictionary<String, Entry> CachInSens = new ConcurrentDictionary<String, Entry>(StringComparer.Ordinal);
     }
 
 }

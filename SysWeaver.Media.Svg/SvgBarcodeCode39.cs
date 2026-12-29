@@ -24,10 +24,14 @@ namespace SysWeaver.Media
         {
             Width = Math.Max(0.001, width);
             Height = Math.Max(Width * 4, height);
-            DecimalMask = decimalCount <= 0 ? "0" : ("0." + new string('#', decimalCount));
+            Decimals = Math.Max(0, decimalCount);
             barRatio = Math.Max(2.0, Math.Min(3.0, barRatio));
             width = Width;
-            BarWidths = [0, width, width * barRatio];
+            var w = new double[] { 0, width, width * barRatio };
+            BarWidths = w;
+            //  The texts that are the same for every bar
+            BarTexts = [S(w[0]), S(w[1]), S(w[2])];
+            HeightText = "v" + S(Height);
 
 /*            List<String> lines = new List<string>();
             foreach (var x in Widths)
@@ -39,10 +43,28 @@ namespace SysWeaver.Media
 
         readonly double[] BarWidths;
 
-        readonly String DecimalMask;
+        /// <summary>
+        /// The formatted <see cref="BarWidths"/>
+        /// </summary>
+        readonly String[] BarTexts;
+
+        /// <summary>
+        /// "v" and the formatted height
+        /// </summary>
+        readonly String HeightText;
+
+        /// <summary>
+        /// The maximum number of decimals
+        /// </summary>
+        readonly int Decimals;
 
         String S(double v)
-            => v.ToString(DecimalMask, CultureInfo.InvariantCulture);
+            => DecimalFormat.ToString(v, Decimals);
+
+        /// <summary>
+        /// The codes of data with at most this many chars are kept on the stack
+        /// </summary>
+        const int StackCodes = 128;
 
         /// <summary>
         /// Get the path of a bar code
@@ -55,63 +77,67 @@ namespace SysWeaver.Media
         public String GetPath(String data, double offsetX = 0, double offsetY = 0)
         {
             var l = data.Length;
-            List<int> codes = new(l + 4)
-            {
-                0
-            };
-            var m = CodeMap;
+            //  Start, a code per char, stop (no check sum)
+            Span<Byte> codes = (l + 2) <= StackCodes ? stackalloc Byte[StackCodes] : new Byte[l + 2];
+            codes[0] = 0;
+            var m = CharCodes;
             for (int i = 0; i < l; ++i)
             {
-                if (!m.TryGetValue(data[i], out var cl))
+                var ch = data[i];
+                Byte code;
+                if ((ch >= m.Length) || ((code = m[ch]) == 0))
                     throw new ArgumentException("Char '" + data[i] + "' is not valid for Code39!", nameof(data));
-                codes.AddRange(cl);
+                codes[i + 1] = code;
             }
-            AddChecksumAndEnd(codes);
-            return Render(codes, offsetX, offsetY);
+            codes[l + 1] = 0;
+            return Render(codes.Slice(0, l + 2), offsetX, offsetY);
         }
 
      
 
-        String Render(List<int> codes, double x, double y)
+        String Render(ReadOnlySpan<Byte> codes, double x, double y)
         {
-            var sb = new StringBuilder();
-            var cl = codes.Count;
-            for (int i = 0; i < cl; ++i)
-                AddChar(ref x, ref y, sb, codes[i]);
-            return sb.ToString();
-        }
-
-        void AddChecksumAndEnd(List<int> codes)
-        {
-/*            var cl = codes.Count;
-            //  Check sum
-            int cs = 0;
-            for (int i = 1; i < cl; ++i)
-                cs += (codes[i] - 1);
-*/
-            codes.Add(0);
-        }
-
-        void AddChar(ref double x, ref double y, StringBuilder c, int code)
-        {
-            var w = Widths[code];
+            var cl = codes.Length;
+            var allWidths = Widths;
             var sw = BarWidths;
-            var sbh = "v" + S(Height);
-            var sy = " " + S(y);
-            while (w > 0)
+            var st = BarTexts;
+            var sbh = HeightText;
+            var dec = Decimals;
+            var sy = S(y);
+            //  5 bars per code, built in a pooled buffer
+            var c = new SvgTextBuilder(cl * (5 * (16 + sy.Length + sbh.Length)) + 64);
+            try
             {
-                var width = sw[w & 0x3];
-                w >>= 2;
-                var sbw = S(width);
-                c.Append('M').Append(S(x)).Append(sy);
-                c.Append('h').Append(sbw);
-                c.Append(sbh);
-                c.Append("h-").Append(sbw);
-                c.Append('z');
-                x += width;
-                width = sw[w & 0x3];
-                w >>= 2;
-                x += width;
+                for (int i = 0; i < cl; ++i)
+                {
+                    var w = allWidths[codes[i]];
+                    while (w > 0)
+                    {
+                        var bar = w & 0x3;
+                        var width = sw[bar];
+                        w >>= 2;
+                        var sbw = st[bar];
+                        c.Append('M');
+                        c.Append(x, dec);
+                        c.Append(' ');
+                        c.Append(sy);
+                        c.Append('h');
+                        c.Append(sbw);
+                        c.Append(sbh);
+                        c.Append("h-");
+                        c.Append(sbw);
+                        c.Append('z');
+                        x += width;
+                        width = sw[w & 0x3];
+                        w >>= 2;
+                        x += width;
+                    }
+                }
+                return c.ToString();
+            }
+            finally
+            {
+                c.Dispose();
             }
         }
 
@@ -173,6 +199,19 @@ namespace SysWeaver.Media
             { '+', [42] },
             { '%', [43] },
         }.Freeze();
+
+        /// <summary>
+        /// The code of each char (index: the char, below 128), 0 for chars that can't be encoded
+        /// </summary>
+        static readonly Byte[] CharCodes = GetCharCodes();
+
+        static Byte[] GetCharCodes()
+        {
+            var c = new Byte[128];
+            foreach (var x in CodeMap)
+                c[x.Key] = (Byte)x.Value[0];
+            return c;
+        }
 
         static readonly int[] Widths =
         [

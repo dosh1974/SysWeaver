@@ -33,10 +33,13 @@ namespace SysWeaver.Media
         /// <returns>The css declarations</returns>
         public String GetCss()
         {
-            StringBuilder b = new StringBuilder();
+            //  Built in a pooled buffer (only the css text is allocated)
+            var nl = Environment.NewLine;
+            var b = new SvgTextBuilder(160);
             b.Append("\t\t\tfill: ");
             b.Append(String.IsNullOrEmpty(FillColor) ? "none" : FillColor);
-            b.AppendLine(";");
+            b.Append(';');
+            b.Append(nl);
             if (StrokeWidth > 0)
             {
                 var col = StrokeColor ?? FillColor;
@@ -44,23 +47,29 @@ namespace SysWeaver.Media
                 {
                     b.Append("\t\t\tstroke: ");
                     b.Append(col);
-                    b.AppendLine(";");
+                    b.Append(';');
+                    b.Append(nl);
                     if (!String.IsNullOrEmpty(LineJoin))
                     {
                         b.Append("\t\t\tstroke-linejoin: ");
                         b.Append(LineJoin);
-                        b.AppendLine(";");
+                        b.Append(';');
+                        b.Append(nl);
                     }
                     b.Append("\t\t\tstroke-width: ");
-                    b.Append(SvgTools.FullFormat(StrokeWidth));
-                    b.AppendLine("px;");
+                    b.Append(StrokeWidth, SvgTools.FullDecimals);
+                    b.Append("px;");
+                    b.Append(nl);
                 }
             }else
             {
                 if (StrokeColor == "none")
-                    b.AppendLine("\t\t\tstroke-width: 0px;");
+                {
+                    b.Append("\t\t\tstroke-width: 0px;");
+                    b.Append(nl);
+                }
             }
-            return b.ToString();
+            return b.ToStringAndDispose();
         }
 
         /// <summary>

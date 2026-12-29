@@ -125,6 +125,103 @@ namespace SysWeaver.Net
         }
 
         /// <summary>
+        /// Make the delegate that calls the API method on the service instance.
+        /// </summary>
+        /// <param name="ft">The delegate type: the parameters of the invoker (the input and / or the request) and the return type of the method</param>
+        /// <param name="o">The service instance</param>
+        /// <param name="objExp">The service instance as an expression</param>
+        /// <param name="method">The API method</param>
+        /// <param name="args">The parameters of the delegate as expressions (only used when a delegate can't be bound to the method)</param>
+        /// <returns>A delegate of the type <paramref name="ft"/></returns>
+        /// <remarks>
+        /// The delegate is bound directly to the method (no code is generated, the call is as fast as a direct call and nothing is compiled at the first request).
+        /// A virtual or interface method is resolved for the type of the instance, as a call would.
+        /// What can't be bound that way is compiled from an expression, as before: a value type instance (the expression calls a copy), and whatever fails
+        /// (a static method, a signature that doesn't fit), so that the exceptions are the same.
+        /// </remarks>
+        /// <exception cref="ArgumentException">The method can't be called on the instance with these parameters</exception>
+        static Delegate MakeCall(Type ft, Object o, ConstantExpression objExp, MethodInfo method, params ParameterExpression[] args)
+        {
+            if ((o != null) && (!method.IsStatic) && (!o.GetType().IsValueType))
+            {
+                try
+                {
+                    var d = Delegate.CreateDelegate(ft, o, method, false);
+                    if (d != null)
+                        return d;
+                }
+                catch
+                {
+                }
+            }
+            return Expression.Lambda(ft, Expression.Call(objExp, method, args), args).Compile();
+        }
+
+        /// <summary>
+        /// All attributes of a method or a type (inherited ones included), read once: every lookup of one attribute type reads all the attribute records of the member again.
+        /// </summary>
+        /// <param name="member">The method or the type</param>
+        /// <returns>The attributes, null if they can't all be created (an attribute that isn't one of ours throws): the attributes are then looked up one type at a time, as before</returns>
+        static Attribute[] ReadAttributes(MemberInfo member)
+        {
+            try
+            {
+                return member.GetCustomAttributes(typeof(Attribute), true) as Attribute[];
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// The attributes of the types that declare API methods (the settings of a method fall back to them), read once per type.
+        /// The entries don't keep the type alive.
+        /// </summary>
+        static readonly ConditionalWeakTable<Type, Attribute[]> TypeAttributes = new ConditionalWeakTable<Type, Attribute[]>();
+
+        static readonly Attribute[] NoAttributes = [];
+
+        /// <summary>
+        /// The attributes of a type that declares API methods, see <see cref="ReadAttributes"/>
+        /// </summary>
+        static Attribute[] ReadTypeAttributes(Type type)
+        {
+            var t = TypeAttributes;
+            if (t.TryGetValue(type, out var all))
+                return ReferenceEquals(all, NoAttributes) ? null : all;
+            all = ReadAttributes(type);
+            //  (a table can't hold null: "can't be read at once" is stored as the empty instance, a type without attributes has an array of its own)
+            t.TryAdd(type, all ?? NoAttributes);
+            return all;
+        }
+
+        /// <summary>
+        /// The same as <c>member.GetCustomAttribute&lt;T&gt;(true)</c>, found in the attributes that are already read
+        /// </summary>
+        /// <typeparam name="T">The type of the attribute</typeparam>
+        /// <param name="all">The attributes of the member (<see cref="ReadAttributes"/>), null to look it up</param>
+        /// <param name="member">The method or the type</param>
+        /// <returns>The attribute, null if the member doesn't have it</returns>
+        /// <exception cref="AmbiguousMatchException">The member has more than one attribute of the type</exception>
+        static T FindAttribute<T>(Attribute[] all, MemberInfo member) where T : Attribute
+        {
+            if (all == null)
+                return member.GetCustomAttribute<T>(true);
+            T found = null;
+            foreach (var a in all)
+            {
+                if (a is not T t)
+                    continue;
+                //  More than one: the lookup throws, as before
+                if (found != null)
+                    return member.GetCustomAttribute<T>(true);
+                found = t;
+            }
+            return found;
+        }
+
+        /// <summary>
         /// The serializers used to read input and write output.
         /// </summary>
         public readonly ApiIoParams IoParams;
@@ -225,6 +322,11 @@ namespace SysWeaver.Net
                     }
                 }
             }
+            //  The attributes of the method are read once, the ones of the type that declares it once per type (and only if a setting isn't on the method)
+            var attrs = ReadAttributes(method);
+            var declType = method.DeclaringType;
+            Attribute[] typeAttrs = null;
+            bool haveTypeAttrs = false;
             //  Check if we have some raw output instead of serializable content.
             String rawMime = null;
             bool rawCompress = false;
@@ -232,7 +334,7 @@ namespace SysWeaver.Net
             bool fileMime = false;
             ICompDecoder decoder = null;
             {
-                var raw = method.GetCustomAttribute<WebApiRawAttribute>(true);
+                var raw = FindAttribute<WebApiRawAttribute>(attrs, method);
                 if (raw != null)
                 {
                     //  [WebApiRaw("mime")] requires readonly memory, [WebApiRaw] (null) requires a MemoryFile (the mime type is taken from the file per call)
@@ -309,7 +411,7 @@ namespace SysWeaver.Net
                             if (hasContext)
                             {
                                 var ft = typeof(Func<,,>).MakeGenericType(serType, contextType, typeof(Task));
-                                var lambda = Expression.Lambda(ft, Expression.Call(objExp, method, arg, contextParam), arg, contextParam).Compile();
+                                var lambda = MakeCall(ft, o, objExp, method, arg, contextParam);
                                 getAsync = Activator.CreateInstance(typeof(ContextGetAsyncTaskA1<>).MakeGenericType(serType), lambda) as IInvokeApi;
                                 postAsync = Activator.CreateInstance(typeof(ContextPostAsyncTaskA1<>).MakeGenericType(serType), lambda) as IInvokeApi;
 
@@ -317,7 +419,7 @@ namespace SysWeaver.Net
                             else
                             {
                                 var ft = typeof(Func<,>).MakeGenericType(serType, typeof(Task));
-                                var lambda = Expression.Lambda(ft, Expression.Call(objExp, method, arg), arg).Compile();
+                                var lambda = MakeCall(ft, o, objExp, method, arg);
                                 getAsync = Activator.CreateInstance(typeof(GetAsyncTaskA1<>).MakeGenericType(serType), lambda) as IInvokeApi;
                                 postAsync = Activator.CreateInstance(typeof(PostAsyncTaskA1<>).MakeGenericType(serType), lambda) as IInvokeApi;
                             }
@@ -327,7 +429,7 @@ namespace SysWeaver.Net
                             if (hasContext)
                             {
                                 var ft = typeof(Func<,,>).MakeGenericType(serType, contextType, typeof(ValueTask));
-                                var lambda = Expression.Lambda(ft, Expression.Call(objExp, method, arg, contextParam), arg, contextParam).Compile();
+                                var lambda = MakeCall(ft, o, objExp, method, arg, contextParam);
                                 getAsync = Activator.CreateInstance(typeof(ContextGetAsyncValueTaskA1<>).MakeGenericType(serType), lambda) as IInvokeApi;
                                 postAsync = Activator.CreateInstance(typeof(ContextPostAsyncValueTaskA1<>).MakeGenericType(serType), lambda) as IInvokeApi;
 
@@ -335,7 +437,7 @@ namespace SysWeaver.Net
                             else
                             {
                                 var ft = typeof(Func<,>).MakeGenericType(serType, typeof(ValueTask));
-                                var lambda = Expression.Lambda(ft, Expression.Call(objExp, method, arg), arg).Compile();
+                                var lambda = MakeCall(ft, o, objExp, method, arg);
                                 getAsync = Activator.CreateInstance(typeof(GetAsyncValueTaskA1<>).MakeGenericType(serType), lambda) as IInvokeApi;
                                 postAsync = Activator.CreateInstance(typeof(PostAsyncValueTaskA1<>).MakeGenericType(serType), lambda) as IInvokeApi;
                             }
@@ -345,7 +447,7 @@ namespace SysWeaver.Net
                             if (hasContext)
                             {
                                 var ft = typeof(Action<,>).MakeGenericType(serType, contextType);
-                                var lambda = Expression.Lambda(ft, Expression.Call(objExp, method, arg, contextParam), arg, contextParam).Compile();
+                                var lambda = MakeCall(ft, o, objExp, method, arg, contextParam);
                                 get = Activator.CreateInstance(typeof(ContextGetA1<>).MakeGenericType(serType), lambda) as IInvokeApi;
                                 postAsync = Activator.CreateInstance(typeof(ContextPostAsyncA1<>).MakeGenericType(serType), lambda) as IInvokeApi;
 
@@ -353,7 +455,7 @@ namespace SysWeaver.Net
                             else
                             {
                                 var ft = typeof(Action<>).MakeGenericType(serType);
-                                var lambda = Expression.Lambda(ft, Expression.Call(objExp, method, arg), arg).Compile();
+                                var lambda = MakeCall(ft, o, objExp, method, arg);
                                 get = Activator.CreateInstance(typeof(GetA1<>).MakeGenericType(serType), lambda) as IInvokeApi;
                                 postAsync = Activator.CreateInstance(typeof(PostAsyncA1<>).MakeGenericType(serType), lambda) as IInvokeApi;
                             }
@@ -399,14 +501,14 @@ namespace SysWeaver.Net
                                 if (hasContext)
                                 {
                                     var ft = typeof(Func<,,>).MakeGenericType(serType, contextType, taskType);
-                                    var lambda = Expression.Lambda(ft, Expression.Call(objExp, method, arg, contextParam), arg, contextParam).Compile();
+                                    var lambda = MakeCall(ft, o, objExp, method, arg, contextParam);
                                     getAsync = Activator.CreateInstance(typeof(RawContextRetGetAsyncTaskA1<>).MakeGenericType(serType), lambda) as IInvokeApi;
                                     postAsync = Activator.CreateInstance(typeof(RawContextRetPostAsyncTaskA1<>).MakeGenericType(serType), lambda) as IInvokeApi;
                                 }
                                 else
                                 {
                                     var ft = typeof(Func<,>).MakeGenericType(serType, taskType);
-                                    var lambda = Expression.Lambda(ft, Expression.Call(objExp, method, arg), arg).Compile();
+                                    var lambda = MakeCall(ft, o, objExp, method, arg);
                                     getAsync = Activator.CreateInstance(typeof(RawRetGetAsyncTaskA1<>).MakeGenericType(serType), lambda) as IInvokeApi;
                                     postAsync = Activator.CreateInstance(typeof(RawRetPostAsyncTaskA1<>).MakeGenericType(serType), lambda) as IInvokeApi;
                                 }
@@ -418,14 +520,14 @@ namespace SysWeaver.Net
                                 if (hasContext)
                                 {
                                     var ft = typeof(Func<,,>).MakeGenericType(serType, contextType, taskType);
-                                    var lambda = Expression.Lambda(ft, Expression.Call(objExp, method, arg, contextParam), arg, contextParam).Compile();
+                                    var lambda = MakeCall(ft, o, objExp, method, arg, contextParam);
                                     getAsync = Activator.CreateInstance(typeof(RawContextRetGetAsyncValueTaskA1<>).MakeGenericType(serType), lambda) as IInvokeApi;
                                     postAsync = Activator.CreateInstance(typeof(RawContextRetPostAsyncValueTaskA1<>).MakeGenericType(serType), lambda) as IInvokeApi;
                                 }
                                 else
                                 {
                                     var ft = typeof(Func<,>).MakeGenericType(serType, taskType);
-                                    var lambda = Expression.Lambda(ft, Expression.Call(objExp, method, arg), arg).Compile();
+                                    var lambda = MakeCall(ft, o, objExp, method, arg);
                                     getAsync = Activator.CreateInstance(typeof(RawRetGetAsyncValueTaskA1<>).MakeGenericType(serType), lambda) as IInvokeApi;
                                     postAsync = Activator.CreateInstance(typeof(RawRetPostAsyncValueTaskA1<>).MakeGenericType(serType), lambda) as IInvokeApi;
                                 }
@@ -435,14 +537,14 @@ namespace SysWeaver.Net
                                 if (hasContext)
                                 {
                                     var ft = typeof(Func<,,>).MakeGenericType(serType, contextType, retSerType);
-                                    var lambda = Expression.Lambda(ft, Expression.Call(objExp, method, arg, contextParam), arg, contextParam).Compile();
+                                    var lambda = MakeCall(ft, o, objExp, method, arg, contextParam);
                                     get = Activator.CreateInstance(typeof(RawContextRetGetA1<>).MakeGenericType(serType), lambda) as IInvokeApi;
                                     postAsync = Activator.CreateInstance(typeof(RawContextRetPostAsyncA1<>).MakeGenericType(serType), lambda) as IInvokeApi;
                                 }
                                 else
                                 {
                                     var ft = typeof(Func<,>).MakeGenericType(serType, retSerType);
-                                    var lambda = Expression.Lambda(ft, Expression.Call(objExp, method, arg), arg).Compile();
+                                    var lambda = MakeCall(ft, o, objExp, method, arg);
                                     get = Activator.CreateInstance(typeof(RawRetGetA1<>).MakeGenericType(serType), lambda) as IInvokeApi;
                                     postAsync = Activator.CreateInstance(typeof(RawRetPostAsyncA1<>).MakeGenericType(serType), lambda) as IInvokeApi;
                                 }
@@ -463,14 +565,14 @@ namespace SysWeaver.Net
                                 if (hasContext)
                                 {
                                     var ft = typeof(Func<,,>).MakeGenericType(serType, contextType, taskType);
-                                    var lambda = Expression.Lambda(ft, Expression.Call(objExp, method, arg, contextParam), arg, contextParam).Compile();
+                                    var lambda = MakeCall(ft, o, objExp, method, arg, contextParam);
                                     getAsync = Activator.CreateInstance(typeof(ContextRetGetAsyncTaskA1<,>).MakeGenericType(serType, retSerType), lambda) as IInvokeApi;
                                     postAsync = Activator.CreateInstance(typeof(ContextRetPostAsyncTaskA1<,>).MakeGenericType(serType, retSerType), lambda) as IInvokeApi;
                                 }
                                 else
                                 {
                                     var ft = typeof(Func<,>).MakeGenericType(serType, taskType);
-                                    var lambda = Expression.Lambda(ft, Expression.Call(objExp, method, arg), arg).Compile();
+                                    var lambda = MakeCall(ft, o, objExp, method, arg);
                                     getAsync = Activator.CreateInstance(typeof(RetGetAsyncTaskA1<,>).MakeGenericType(serType, retSerType), lambda) as IInvokeApi;
                                     postAsync = Activator.CreateInstance(typeof(RetPostAsyncTaskA1<,>).MakeGenericType(serType, retSerType), lambda) as IInvokeApi;
                                 }
@@ -482,14 +584,14 @@ namespace SysWeaver.Net
                                 if (hasContext)
                                 {
                                     var ft = typeof(Func<,,>).MakeGenericType(serType, contextType, taskType);
-                                    var lambda = Expression.Lambda(ft, Expression.Call(objExp, method, arg, contextParam), arg, contextParam).Compile();
+                                    var lambda = MakeCall(ft, o, objExp, method, arg, contextParam);
                                     getAsync = Activator.CreateInstance(typeof(ContextRetGetAsyncValueTaskA1<,>).MakeGenericType(serType, retSerType), lambda) as IInvokeApi;
                                     postAsync = Activator.CreateInstance(typeof(ContextRetPostAsyncValueTaskA1<,>).MakeGenericType(serType, retSerType), lambda) as IInvokeApi;
                                 }
                                 else
                                 {
                                     var ft = typeof(Func<,>).MakeGenericType(serType, taskType);
-                                    var lambda = Expression.Lambda(ft, Expression.Call(objExp, method, arg), arg).Compile();
+                                    var lambda = MakeCall(ft, o, objExp, method, arg);
                                     getAsync = Activator.CreateInstance(typeof(RetGetAsyncValueTaskA1<,>).MakeGenericType(serType, retSerType), lambda) as IInvokeApi;
                                     postAsync = Activator.CreateInstance(typeof(RetPostAsyncValueTaskA1<,>).MakeGenericType(serType, retSerType), lambda) as IInvokeApi;
                                 }
@@ -499,14 +601,14 @@ namespace SysWeaver.Net
                                 if (hasContext)
                                 {
                                     var ft = typeof(Func<,,>).MakeGenericType(serType, contextType, retSerType);
-                                    var lambda = Expression.Lambda(ft, Expression.Call(objExp, method, arg, contextParam), arg, contextParam).Compile();
+                                    var lambda = MakeCall(ft, o, objExp, method, arg, contextParam);
                                     get = Activator.CreateInstance(typeof(ContextRetGetA1<,>).MakeGenericType(serType, retSerType), lambda) as IInvokeApi;
                                     postAsync = Activator.CreateInstance(typeof(ContextRetPostAsyncA1<,>).MakeGenericType(serType, retSerType), lambda) as IInvokeApi;
                                 }
                                 else
                                 {
                                     var ft = typeof(Func<,>).MakeGenericType(serType, retSerType);
-                                    var lambda = Expression.Lambda(ft, Expression.Call(objExp, method, arg), arg).Compile();
+                                    var lambda = MakeCall(ft, o, objExp, method, arg);
                                     get = Activator.CreateInstance(typeof(RetGetA1<,>).MakeGenericType(serType, retSerType), lambda) as IInvokeApi;
                                     postAsync = Activator.CreateInstance(typeof(RetPostAsyncA1<,>).MakeGenericType(serType, retSerType), lambda) as IInvokeApi;
                                 }
@@ -530,14 +632,14 @@ namespace SysWeaver.Net
                             if (hasContext)
                             {
                                 var ft = typeof(Func<HttpServerRequest, Task>);
-                                var lambda = Expression.Lambda(ft, Expression.Call(objExp, method, contextParam), contextParam).Compile();
+                                var lambda = MakeCall(ft, o, objExp, method, contextParam);
                                 getAsync = Activator.CreateInstance(typeof(ContextGetAsyncTaskA0), lambda) as IInvokeApi;
                                 postAsync = Activator.CreateInstance(typeof(ContextPostAsyncTaskA0), lambda) as IInvokeApi;
                             }
                             else
                             {
                                 var ft = typeof(Func<Task>);
-                                var lambda = Expression.Lambda(ft, Expression.Call(objExp, method)).Compile();
+                                var lambda = MakeCall(ft, o, objExp, method);
                                 getAsync = Activator.CreateInstance(typeof(GetAsyncTaskA0), lambda) as IInvokeApi;
                                 postAsync = Activator.CreateInstance(typeof(PostAsyncTaskA0), lambda) as IInvokeApi;
                             }
@@ -547,14 +649,14 @@ namespace SysWeaver.Net
                             if (hasContext)
                             {
                                 var ft = typeof(Func<HttpServerRequest, ValueTask>);
-                                var lambda = Expression.Lambda(ft, Expression.Call(objExp, method, contextParam), contextParam).Compile();
+                                var lambda = MakeCall(ft, o, objExp, method, contextParam);
                                 getAsync = Activator.CreateInstance(typeof(ContextGetAsyncValueTaskA0), lambda) as IInvokeApi;
                                 postAsync = Activator.CreateInstance(typeof(ContextPostAsyncValueTaskA0), lambda) as IInvokeApi;
                             }
                             else
                             {
                                 var ft = typeof(Func<ValueTask>);
-                                var lambda = Expression.Lambda(ft, Expression.Call(objExp, method)).Compile();
+                                var lambda = MakeCall(ft, o, objExp, method);
                                 getAsync = Activator.CreateInstance(typeof(GetAsyncValueTaskA0), lambda) as IInvokeApi;
                                 postAsync = Activator.CreateInstance(typeof(PostAsyncValueTaskA0), lambda) as IInvokeApi;
                             }
@@ -564,14 +666,14 @@ namespace SysWeaver.Net
                             if (hasContext)
                             {
                                 var ft = typeof(Action<HttpServerRequest>);
-                                var lambda = Expression.Lambda(ft, Expression.Call(objExp, method, contextParam), contextParam).Compile();
+                                var lambda = MakeCall(ft, o, objExp, method, contextParam);
                                 get = Activator.CreateInstance(typeof(ContextGetA0), lambda) as IInvokeApi;
                                 post = Activator.CreateInstance(typeof(ContextPostA0), lambda) as IInvokeApi;
                             }
                             else
                             {
                                 var ft = typeof(Action);
-                                var lambda = Expression.Lambda(ft, Expression.Call(objExp, method)).Compile();
+                                var lambda = MakeCall(ft, o, objExp, method);
                                 get = Activator.CreateInstance(typeof(GetA0), lambda) as IInvokeApi;
                                 post = Activator.CreateInstance(typeof(PostA0), lambda) as IInvokeApi;
                             }
@@ -617,14 +719,14 @@ namespace SysWeaver.Net
                                 if (hasContext)
                                 {
                                     var ft = typeof(Func<,>).MakeGenericType(contextType, taskType);
-                                    var lambda = Expression.Lambda(ft, Expression.Call(objExp, method, contextParam), contextParam).Compile();
+                                    var lambda = MakeCall(ft, o, objExp, method, contextParam);
                                     getAsync = Activator.CreateInstance(typeof(RawContextRetGetAsyncTaskA0), lambda) as IInvokeApi;
                                     postAsync = Activator.CreateInstance(typeof(RawContextRetPostAsyncTaskA0), lambda) as IInvokeApi;
                                 }
                                 else
                                 {
                                     var ft = typeof(Func<>).MakeGenericType(taskType);
-                                    var lambda = Expression.Lambda(ft, Expression.Call(objExp, method)).Compile();
+                                    var lambda = MakeCall(ft, o, objExp, method);
                                     getAsync = Activator.CreateInstance(typeof(RawRetGetAsyncTaskA0), lambda) as IInvokeApi;
                                     postAsync = Activator.CreateInstance(typeof(RawRetPostAsyncTaskA0), lambda) as IInvokeApi;
                                 }
@@ -636,14 +738,14 @@ namespace SysWeaver.Net
                                 if (hasContext)
                                 {
                                     var ft = typeof(Func<,>).MakeGenericType(contextType, taskType);
-                                    var lambda = Expression.Lambda(ft, Expression.Call(objExp, method, contextParam), contextParam).Compile();
+                                    var lambda = MakeCall(ft, o, objExp, method, contextParam);
                                     getAsync = Activator.CreateInstance(typeof(RawContextRetGetAsyncValueTaskA0), lambda) as IInvokeApi;
                                     postAsync = Activator.CreateInstance(typeof(RawContextRetPostAsyncValueTaskA0), lambda) as IInvokeApi;
                                 }
                                 else
                                 {
                                     var ft = typeof(Func<>).MakeGenericType(taskType);
-                                    var lambda = Expression.Lambda(ft, Expression.Call(objExp, method)).Compile();
+                                    var lambda = MakeCall(ft, o, objExp, method);
                                     getAsync = Activator.CreateInstance(typeof(RawRetGetAsyncValueTaskA0), lambda) as IInvokeApi;
                                     postAsync = Activator.CreateInstance(typeof(RawRetPostAsyncValueTaskA0), lambda) as IInvokeApi;
                                 }
@@ -653,14 +755,14 @@ namespace SysWeaver.Net
                                 if (hasContext)
                                 {
                                     var ft = typeof(Func<,>).MakeGenericType(contextType, retSerType);
-                                    var lambda = Expression.Lambda(ft, Expression.Call(objExp, method, contextParam), contextParam).Compile();
+                                    var lambda = MakeCall(ft, o, objExp, method, contextParam);
                                     get = Activator.CreateInstance(typeof(RawContextRetGetA0), lambda) as IInvokeApi;
                                     post = Activator.CreateInstance(typeof(RawContextRetPostA0), lambda) as IInvokeApi;
                                 }
                                 else
                                 {
                                     var ft = typeof(Func<>).MakeGenericType(retSerType);
-                                    var lambda = Expression.Lambda(ft, Expression.Call(objExp, method)).Compile();
+                                    var lambda = MakeCall(ft, o, objExp, method);
                                     get = Activator.CreateInstance(typeof(RawRetGetA0), lambda) as IInvokeApi;
                                     post = Activator.CreateInstance(typeof(RawRetPostA0), lambda) as IInvokeApi;
                                 }
@@ -681,14 +783,14 @@ namespace SysWeaver.Net
                                 if (hasContext)
                                 {
                                     var ft = typeof(Func<,>).MakeGenericType(contextType, taskType);
-                                    var lambda = Expression.Lambda(ft, Expression.Call(objExp, method, contextParam), contextParam).Compile();
+                                    var lambda = MakeCall(ft, o, objExp, method, contextParam);
                                     getAsync = Activator.CreateInstance(typeof(ContextRetGetAsyncTaskA0<>).MakeGenericType(retSerType), lambda) as IInvokeApi;
                                     postAsync = Activator.CreateInstance(typeof(ContextRetPostAsyncTaskA0<>).MakeGenericType(retSerType), lambda) as IInvokeApi;
                                 }
                                 else
                                 {
                                     var ft = typeof(Func<>).MakeGenericType(taskType);
-                                    var lambda = Expression.Lambda(ft, Expression.Call(objExp, method)).Compile();
+                                    var lambda = MakeCall(ft, o, objExp, method);
                                     getAsync = Activator.CreateInstance(typeof(RetGetAsyncTaskA0<>).MakeGenericType(retSerType), lambda) as IInvokeApi;
                                     postAsync = Activator.CreateInstance(typeof(RetPostAsyncTaskA0<>).MakeGenericType(retSerType), lambda) as IInvokeApi;
                                 }
@@ -700,14 +802,14 @@ namespace SysWeaver.Net
                                 if (hasContext)
                                 {
                                     var ft = typeof(Func<,>).MakeGenericType(contextType, taskType);
-                                    var lambda = Expression.Lambda(ft, Expression.Call(objExp, method, contextParam), contextParam).Compile();
+                                    var lambda = MakeCall(ft, o, objExp, method, contextParam);
                                     getAsync = Activator.CreateInstance(typeof(ContextRetGetAsyncValueTaskA0<>).MakeGenericType(retSerType), lambda) as IInvokeApi;
                                     postAsync = Activator.CreateInstance(typeof(ContextRetPostAsyncValueTaskA0<>).MakeGenericType(retSerType), lambda) as IInvokeApi;
                                 }
                                 else
                                 {
                                     var ft = typeof(Func<>).MakeGenericType(taskType);
-                                    var lambda = Expression.Lambda(ft, Expression.Call(objExp, method)).Compile();
+                                    var lambda = MakeCall(ft, o, objExp, method);
                                     getAsync = Activator.CreateInstance(typeof(RetGetAsyncValueTaskA0<>).MakeGenericType(retSerType), lambda) as IInvokeApi;
                                     postAsync = Activator.CreateInstance(typeof(RetPostAsyncValueTaskA0<>).MakeGenericType(retSerType), lambda) as IInvokeApi;
                                 }
@@ -717,14 +819,14 @@ namespace SysWeaver.Net
                                 if (hasContext)
                                 {
                                     var ft = typeof(Func<,>).MakeGenericType(contextType, retSerType);
-                                    var lambda = Expression.Lambda(ft, Expression.Call(objExp, method, contextParam), contextParam).Compile();
+                                    var lambda = MakeCall(ft, o, objExp, method, contextParam);
                                     get = Activator.CreateInstance(typeof(ContextRetGetA0<>).MakeGenericType(retSerType), lambda) as IInvokeApi;
                                     post = Activator.CreateInstance(typeof(ContextRetPostA0<>).MakeGenericType(retSerType), lambda) as IInvokeApi;
                                 }
                                 else
                                 {
                                     var ft = typeof(Func<>).MakeGenericType(retSerType);
-                                    var lambda = Expression.Lambda(ft, Expression.Call(objExp, method)).Compile();
+                                    var lambda = MakeCall(ft, o, objExp, method);
                                     get = Activator.CreateInstance(typeof(RetGetA0<>).MakeGenericType(retSerType), lambda) as IInvokeApi;
                                     post = Activator.CreateInstance(typeof(RetPostA0<>).MakeGenericType(retSerType), lambda) as IInvokeApi;
                                 }
@@ -739,14 +841,19 @@ namespace SysWeaver.Net
             //  Get auth
             String auth = null;
             {
-                var aa = method.GetCustomAttribute<WebApiAuthAttribute>(true);
+                var aa = FindAttribute<WebApiAuthAttribute>(attrs, method);
                 if (aa != null)
                 {
                     auth = aa.Auth;
                 }
                 else
                 {
-                    aa = method.DeclaringType.GetCustomAttribute<WebApiAuthAttribute>(true);
+                    if (!haveTypeAttrs)
+                    {
+                        typeAttrs = ReadTypeAttributes(declType);
+                        haveTypeAttrs = true;
+                    }
+                    aa = FindAttribute<WebApiAuthAttribute>(typeAttrs, declType);
                     if (aa != null)
                     {
                         auth = aa.Auth;
@@ -774,14 +881,19 @@ namespace SysWeaver.Net
             //  Get client cache duration
             int clientCacheDuration = 0;
             {
-                var aa = method.GetCustomAttribute<WebApiClientCacheAttribute>(true);
+                var aa = FindAttribute<WebApiClientCacheAttribute>(attrs, method);
                 if (aa != null)
                 {
                     clientCacheDuration = aa.Duration;
                 }
                 else
                 {
-                    aa = method.DeclaringType.GetCustomAttribute<WebApiClientCacheAttribute>(true);
+                    if (!haveTypeAttrs)
+                    {
+                        typeAttrs = ReadTypeAttributes(declType);
+                        haveTypeAttrs = true;
+                    }
+                    aa = FindAttribute<WebApiClientCacheAttribute>(typeAttrs, declType);
                     if (aa != null)
                         clientCacheDuration = aa.Duration;
                 }
@@ -789,7 +901,7 @@ namespace SysWeaver.Net
             //  Get request cache duration
             int requestCacheDuration = 0;
             {
-                var aa = method.GetCustomAttribute<WebApiRequestCacheAttribute>(true);
+                var aa = FindAttribute<WebApiRequestCacheAttribute>(attrs, method);
                 if (aa != null)
                 {
                     requestCacheDuration = aa.Duration;
@@ -798,7 +910,12 @@ namespace SysWeaver.Net
                 }
                 else
                 {
-                    aa = method.DeclaringType.GetCustomAttribute<WebApiRequestCacheAttribute>(true);
+                    if (!haveTypeAttrs)
+                    {
+                        typeAttrs = ReadTypeAttributes(declType);
+                        haveTypeAttrs = true;
+                    }
+                    aa = FindAttribute<WebApiRequestCacheAttribute>(typeAttrs, declType);
                     if (aa != null)
                     {
                         requestCacheDuration = aa.Duration;
@@ -811,14 +928,19 @@ namespace SysWeaver.Net
             //  Get compression method overrides
             String compression = requestCacheDuration > 0 ? defaultCachedCompression : defaultCompression;
             {
-                var aa = method.GetCustomAttribute<WebApiCompressionAttribute>(true);
+                var aa = FindAttribute<WebApiCompressionAttribute>(attrs, method);
                 if (aa != null)
                 {
                     compression = aa.Compression;
                 }
                 else
                 {
-                    aa = method.DeclaringType.GetCustomAttribute<WebApiCompressionAttribute>(true);
+                    if (!haveTypeAttrs)
+                    {
+                        typeAttrs = ReadTypeAttributes(declType);
+                        haveTypeAttrs = true;
+                    }
+                    aa = FindAttribute<WebApiCompressionAttribute>(typeAttrs, declType);
                     if (aa != null)
                         compression = aa.Compression;
                 }
@@ -829,7 +951,7 @@ namespace SysWeaver.Net
             //  Audit
             Func<long, HttpServerRequest, Object, Object> fixAuditParams = null;
             Func<long, HttpServerRequest, Object, Object> fixAuditReturn = null;
-            var audit = method.GetCustomAttribute<WebApiAuditAttribute>(true);
+            var audit = FindAttribute<WebApiAuditAttribute>(attrs, method);
             String auditGroup = null;
             if (audit != null)
             {
@@ -842,11 +964,11 @@ namespace SysWeaver.Net
                 ParameterExpression valValue = Expression.Parameter(typeof(Object), "value");
                 ConstantExpression valInstance = Expression.Constant(o, ot);
 
-                var filterParams = method.GetCustomAttribute<WebApiAuditFilterParamsAttribute>(true)?.MethodName;
+                var filterParams = FindAttribute<WebApiAuditFilterParamsAttribute>(attrs, method)?.MethodName;
                 if (filterParams != null)
                     fixAuditParams = BuildFilter(o, filterParams, "params");
 
-                var filterReturn = method.GetCustomAttribute<WebApiAuditFilterReturnAttribute>(true)?.MethodName;
+                var filterReturn = FindAttribute<WebApiAuditFilterReturnAttribute>(attrs, method)?.MethodName;
                 if (filterReturn != null)
                     fixAuditReturn = BuildFilter(o, filterReturn, "return");
 
@@ -860,7 +982,7 @@ namespace SysWeaver.Net
 
 
             HttpRateLimiter serviceRateLimiter = null;
-            var slimiter = method.GetCustomAttribute<WebApiServiceRateLimitAttribute>(true);
+            var slimiter = FindAttribute<WebApiServiceRateLimitAttribute>(attrs, method);
             if (slimiter != null)
             {
                 var pp = new HttpRateLimiterParams
@@ -874,7 +996,7 @@ namespace SysWeaver.Net
                 serviceRateLimiter = new HttpRateLimiter(pp);
             }
             HttpRateLimiterParams sessionRateLimiter = null;
-            var slimiterP = method.GetCustomAttribute<WebApiSessionRateLimitAttribute>(true);
+            var slimiterP = FindAttribute<WebApiSessionRateLimitAttribute>(attrs, method);
             if (slimiterP != null)
             {
                 sessionRateLimiter = new HttpRateLimiterParams
@@ -896,7 +1018,7 @@ namespace SysWeaver.Net
                 onStart, onEnd, onException, auditGroup, fixAuditParams, fixAuditReturn,
                 serviceRateLimiter, sessionRateLimiter, decoder
                 );
-            var ilimiter = method.GetCustomAttribute<WebApiIpRateLimitAttribute>(true);
+            var ilimiter = FindAttribute<WebApiIpRateLimitAttribute>(attrs, method);
             if (ilimiter != null)
             {
                 e.IpRateLimiters = new HttpIpRateLimiters(new HttpRateLimiterParams
@@ -908,7 +1030,7 @@ namespace SysWeaver.Net
                 });
             }
             //  Intrusion tracking: explicit attribute wins, else audited API's are tracked (if the server tracks them)
-            var it = method.GetCustomAttribute<WebApiIntrusionTrackAttribute>(true);
+            var it = FindAttribute<WebApiIntrusionTrackAttribute>(attrs, method);
             e.IntrusionTrack = it == null ? (auditGroup != null ? (bool?)null : false) : it.Track;
             return e;
         }

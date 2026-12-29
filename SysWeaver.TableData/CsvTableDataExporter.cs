@@ -166,6 +166,64 @@ namespace SysWeaver.Data
 
         static readonly Char[] QuoteChars = ['"', '\r', '\n'];
 
+        /// <summary>
+        /// The room for the text of a number (the longest is a <see cref="Decimal"/> or a <see cref="Double"/> of a culture with long signs)
+        /// </summary>
+        const int NumberTextLength = 96;
+
+        /// <summary>
+        /// Write the text of a number (or of a null value) without creating a string, for the conversions of this class:
+        /// the same chars as the conversion returns (<see cref="DefToString"/>: the current culture, as <see cref="Object.ToString"/>; the others: the invariant culture).
+        /// </summary>
+        /// <param name="fn">The conversion of the column</param>
+        /// <param name="value">The value</param>
+        /// <param name="text">Receives the text (<see cref="NumberTextLength"/> chars)</param>
+        /// <param name="length">The length of the text (0 for null)</param>
+        /// <returns>False if the conversion must be called (another conversion, another type or no room)</returns>
+        static bool TryNumberText(Func<Object, String> fn, Object value, Span<Char> text, out int length)
+        {
+            length = 0;
+            if (ReferenceEquals(fn, DefToString))
+            {
+                switch (value)
+                {
+                    case null:
+                        return true;
+                    case Int32 v:
+                        return v.TryFormat(text, out length);
+                    case Int64 v:
+                        return v.TryFormat(text, out length);
+                    case Double v:
+                        return v.TryFormat(text, out length);
+                    case Single v:
+                        return v.TryFormat(text, out length);
+                    case Decimal v:
+                        return v.TryFormat(text, out length);
+                    case Int16 v:
+                        return v.TryFormat(text, out length);
+                    case Byte v:
+                        return v.TryFormat(text, out length);
+                    case SByte v:
+                        return v.TryFormat(text, out length);
+                    case UInt16 v:
+                        return v.TryFormat(text, out length);
+                    case UInt32 v:
+                        return v.TryFormat(text, out length);
+                    case UInt64 v:
+                        return v.TryFormat(text, out length);
+                }
+                return false;
+            }
+            //  Only values of the type itself (other values are converted by the conversion)
+            if (ReferenceEquals(fn, DoubleToString))
+                return (value == null) || ((value is Double v) && v.TryFormat(text, out length, default, CultureInfo.InvariantCulture));
+            if (ReferenceEquals(fn, SingleToString))
+                return (value == null) || ((value is Single v) && v.TryFormat(text, out length, default, CultureInfo.InvariantCulture));
+            if (ReferenceEquals(fn, DecimalToString))
+                return (value == null) || ((value is Decimal v) && v.TryFormat(text, out length, default, CultureInfo.InvariantCulture));
+            return false;
+        }
+
         static readonly HashSet<String> RoundedTypes = new HashSet<String>(StringComparer.Ordinal)
         {
             typeof(Single).FullName, typeof(Double).FullName, typeof(Decimal).FullName,
@@ -218,7 +276,10 @@ namespace SysWeaver.Data
         public Task<MemoryFile> Export(BaseTableData tableData, Object context = null, TableDataExportOptions options = null)
         {
             options = options ?? new TableDataExportOptions();
-            StringBuilder sb = new StringBuilder();
+            var rows = tableData.Rows;
+            var rowCount = rows?.Length ?? 0;
+            //  The rows of a large file are encoded as they are made (see Utf8Rows): the text builder of a table with many rows has room for a part at once
+            StringBuilder sb = rowCount >= PresizeRows ? new StringBuilder(TableDataExporterTools.FlushChars + 2048) : new StringBuilder();
             var sep = Sep;
 
             var cols = tableData.Cols;
@@ -253,11 +314,21 @@ namespace SysWeaver.Data
                 if (headers)
                     sb.AppendLine();
             }
-            var rows = tableData.Rows;
+            //  (if a conversion throws, the rented buffer of the bytes is not returned: it's left to the garbage collector)
+            TableDataExporterTools.Utf8Rows utf8 = null;
             if (rows != null)
             {
+                Span<Char> numberText = stackalloc Char[NumberTextLength];
+                int rowsDone = 0;
                 foreach (var row in rows)
                 {
+                    ++rowsDone;
+                    //  The text so far is encoded (the same bytes as encoding the whole text at the end), so a large file is not kept as text
+                    if (sb.Length >= TableDataExporterTools.FlushChars)
+                    {
+                        utf8 ??= new TableDataExporterTools.Utf8Rows();
+                        utf8.AddAll(sb, rowsDone - 1, rowCount);
+                    }
                     var t = row.Values;
                     if (t != null)
                     {
@@ -281,7 +352,18 @@ namespace SysWeaver.Data
                                 if (didFirst)
                                     sb.Append(sep);
                                 didFirst = true;
-                                sb.Append(Escape(fn(t[x]), sep));
+                                var value = t[x];
+                                //  Numbers are written without a string per cell (when the text needs no quotes)
+                                if (TryNumberText(fn, value, numberText, out var nl))
+                                {
+                                    var nt = numberText.Slice(0, nl);
+                                    if ((nt.IndexOf(sep) < 0) && (nt.IndexOfAny('"', '\r', '\n') < 0))
+                                        sb.Append(nt);
+                                    else
+                                        sb.Append(Escape(nt.ToString(), sep));
+                                    continue;
+                                }
+                                sb.Append(Escape(fn(value), sep));
                             }
                             sb.AppendLine();
                         }
@@ -290,8 +372,21 @@ namespace SysWeaver.Data
 
             }
             var name = String.IsNullOrEmpty(options.Filename) ? "Table" : options.Filename;
-            return Task.FromResult(new MemoryFile(name + ".csv", Mimes.Utf8PlainText, TableDataExporterTools.GetUtf8Bytes(sb)));
+            Byte[] data;
+            if (utf8 == null)
+                data = TableDataExporterTools.GetUtf8Bytes(sb);
+            else
+            {
+                data = utf8.End(sb);
+                utf8.Dispose();
+            }
+            return Task.FromResult(new MemoryFile(name + ".csv", Mimes.Utf8PlainText, data));
         }
+
+        /// <summary>
+        /// A table with this many rows gets a text builder with room for a part of the file (<see cref="TableDataExporterTools.FlushChars"/>) at once
+        /// </summary>
+        const int PresizeRows = 512;
     }
 
 

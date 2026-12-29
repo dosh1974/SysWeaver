@@ -2,6 +2,9 @@
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using WaterTrans.GlyphLoader;
@@ -68,7 +71,70 @@ namespace SysWeaver.Media
         /// <param name="svgPath">The path data</param>
         /// <exception cref="FormatException">The path contains an unsupported command or an invalid number</exception>
         public static void UpdateMinMax(SvgMinMaxState state, String svgPath)
-            => Process(svgPath, state.Update);
+        {
+#if DEBUG
+            ArgumentNullException.ThrowIfNull(svgPath);
+#endif//DEBUG
+            //  The same null check as before (the update action was read first)
+            var sink = new SvgMinMaxPoints { State = state.Update != null ? state : null };
+            var tracker = new SvgPathTracker();
+            var r = new SvgPathReader(PathSpan(svgPath));
+            try
+            {
+                while (r.Read(out var c))
+                    tracker.Apply(ref sink, c, r.Nums);
+            }
+            finally
+            {
+                r.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// Add all points of a path to some bounds
+        /// </summary>
+        internal static void UpdateMinMax(SvgMinMaxState state, ReadOnlySpan<Char> svgPath)
+        {
+            var sink = new SvgMinMaxPoints { State = state };
+            var tracker = new SvgPathTracker();
+            var r = new SvgPathReader(svgPath);
+            try
+            {
+                while (r.Read(out var c))
+                    tracker.Apply(ref sink, c, r.Nums);
+            }
+            finally
+            {
+                r.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// The chars of a path (a null path fails as a null string does)
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static ReadOnlySpan<Char> PathSpan(String path) => path.AsSpan(0, path.Length);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void ThrowTooFew()
+            => throw new ArgumentOutOfRangeException("index", "Index was out of range. Must be non-negative and less than the size of the collection.");
+
+        /// <summary>
+        /// A number of a command, fails like a list does if the command has too few numbers
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static ref double At(Span<double> nums, int i)
+        {
+            if ((uint)i >= (uint)nums.Length)
+                ThrowTooFew();
+            return ref nums[i];
+        }
+
+        /// <summary>
+        /// True if the text of a formatted number starts with a '-'
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static bool StartsWithMinus(double v) => double.IsNegative(v) && !double.IsNaN(v);
 
 
         /// <summary>
@@ -88,186 +154,203 @@ namespace SysWeaver.Media
         /// <exception cref="NotSupportedException">The path contains a command that is not supported</exception>
         public static Tuple<String, double, double>[] Extrude(String path, double dx, double dy, int numDecimals = 3, bool doSort = true)
         {
-            var fmt = SvgTools.GetFormat(numDecimals);
+            //  Validates the number of decimals
+            DecimalFormat.GetFormatString(numDecimals);
             var dlen = Math.Sqrt(dx * dx + dy * dy);
             if (dlen <= 0)
                 throw new ArgumentException("Invalid dx or dy, the extrusion length must be greater than zero", nameof(dx));
 
-            StringBuilder svg = new StringBuilder();
-            double pDefault = Double.MinValue;
-            double pMax = pDefault;
-            List<Tuple<String, double, double>> shapes = new List<Tuple<string, double, double>>();
-
-            void Add(double x0, double y0, double x1, double y1)
-            {
-                double p = x0 * dx + y0 * dy;
-                if (p > pMax)
-                    pMax = p;
-                p = x1 * dx + y1 * dy;
-                if (p > pMax)
-                    pMax = p;
-
-                double vx = x1 - x0;
-                double vy = y1 - y0;
-                double len = Math.Sqrt(vx * vx + vy * vy);
-                if (len >= 0.000001)
-                {
-                    var nx = -vy;
-                    var ny = vx;
-                    var d = nx * dx + ny * dy;
-                    if (len > 0)
-                    {
-                        d /= (len * dlen);
-                        if (d < 0)
-                            d = -d;
-                    }
-                    shapes.Add(Tuple.Create(svg.ToString(), d, pMax));
-                }
-                svg.Clear();
-                pMax = pDefault;
-            }
-
-            //  The face of a line segment
-            void AddLine(double x, double y, double nx, double ny)
-            {
-                svg.Append('M');
-                svg.Append(fmt(x));
-                svg.Append(' ');
-                svg.Append(fmt(y));
-                svg.Append('L');
-                svg.Append(fmt(nx));
-                svg.Append(' ');
-                svg.Append(fmt(ny));
-                svg.Append(' ');
-                svg.Append(fmt(nx + dx));
-                svg.Append(' ');
-                svg.Append(fmt(ny + dy));
-                svg.Append(' ');
-                svg.Append(fmt(x + dx));
-                svg.Append(' ');
-                svg.Append(fmt(y + dy));
-                svg.Append(' ');
-                svg.Append(fmt(x));
-                svg.Append(' ');
-                svg.Append(fmt(y));
-                svg.Append('z');
-                Add(x, y, nx, ny);
-            }
-
+            //  The faces: the path, the max projection and the lighting value
+            var shapes = new List<Tuple<String, double, double>>();
             //  Start of the current sub path
             double sx = 0;
             double sy = 0;
-
-            Process(path, null, (x, y, cmd, nums) =>
+            var tracker = new SvgPathTracker();
+            var noPoints = new SvgNoPoints();
+            var dec = numDecimals;
+            var svg = new SvgTextBuilder(256);
+            var r = new SvgPathReader(PathSpan(path));
+            try
             {
-                var nl = nums.Count;
-                int i;
-                switch (cmd)
+                while (r.Read(out var cmd))
                 {
-                    case 'L':
-                        for (i = 0; i < nl; i += 2)
-                        {
-                            var nx = nums[i];
-                            var ny = nums[i + 1];
-                            AddLine(x, y, nx, ny);
-                            x = nx;
-                            y = ny;
-                        }
-                        break;
-                    case 'M':
-                        x = nums[0];
-                        y = nums[1];
-                        sx = x;
-                        sy = y;
-                        for (i = 2; i < nl; i += 2)
-                        {
-                            var nx = nums[i];
-                            var ny = nums[i + 1];
-                            AddLine(x, y, nx, ny);
-                            x = nx;
-                            y = ny;
-                        }
-                        break;
-                    case 'H':
-                        for (i = 0; i < nl; ++ i)
-                        {
-                            var nx = nums[i];
-                            var ny = y;
-                            AddLine(x, y, nx, ny);
-                            x = nx;
-                            y = ny;
-                        }
-                        break;
-                    case 'V':
-                        for (i = 0; i < nl; ++i)
-                        {
-                            var nx = x;
-                            var ny = nums[i];
-                            AddLine(x, y, nx, ny);
-                            x = nx;
-                            y = ny;
-                        }
-                        break;
-                    case 'Q':
-                        for (i = 0; i < nl; i += 4)
-                        {
-                            svg.Append('M');
-                            svg.Append(fmt(x));
-                            svg.Append(' ');
-                            svg.Append(fmt(y));
-                            var cx = nums[i];
-                            var cy = nums[i + 1];
-                            var nx = nums[i + 2];
-                            var ny = nums[i + 3];
+                    var nums = r.Nums;
+                    var nl = nums.Length;
+                    var x = tracker.X;
+                    var y = tracker.Y;
+                    int i;
+                    switch (cmd)
+                    {
+                        case 'L':
+                            for (i = 0; i < nl; i += 2)
+                            {
+                                var nx = nums[i];
+                                var ny = At(nums, i + 1);
+                                ExtrudeLine(ref svg, shapes, x, y, nx, ny, dx, dy, dlen, dec);
+                                x = nx;
+                                y = ny;
+                            }
+                            break;
+                        case 'M':
+                            x = At(nums, 0);
+                            y = At(nums, 1);
+                            sx = x;
+                            sy = y;
+                            for (i = 2; i < nl; i += 2)
+                            {
+                                var nx = nums[i];
+                                var ny = At(nums, i + 1);
+                                ExtrudeLine(ref svg, shapes, x, y, nx, ny, dx, dy, dlen, dec);
+                                x = nx;
+                                y = ny;
+                            }
+                            break;
+                        case 'H':
+                            for (i = 0; i < nl; ++i)
+                            {
+                                var nx = nums[i];
+                                ExtrudeLine(ref svg, shapes, x, y, nx, y, dx, dy, dlen, dec);
+                                x = nx;
+                            }
+                            break;
+                        case 'V':
+                            for (i = 0; i < nl; ++i)
+                            {
+                                var ny = nums[i];
+                                ExtrudeLine(ref svg, shapes, x, y, x, ny, dx, dy, dlen, dec);
+                                y = ny;
+                            }
+                            break;
+                        case 'Q':
+                            for (i = 0; i < nl; i += 4)
+                            {
+                                var cx = nums[i];
+                                var cy = At(nums, i + 1);
+                                var nx = At(nums, i + 2);
+                                var ny = At(nums, i + 3);
+                                svg.Append('M');
+                                svg.Append(x, dec);
+                                svg.Append(' ');
+                                svg.Append(y, dec);
 
-                            svg.Append('Q');
-                            svg.Append(fmt(cx));
-                            svg.Append(' ');
-                            svg.Append(fmt(cy));
-                            svg.Append(' ');
-                            svg.Append(fmt(nx));
-                            svg.Append(' ');
-                            svg.Append(fmt(ny));
+                                svg.Append('Q');
+                                svg.Append(cx, dec);
+                                svg.Append(' ');
+                                svg.Append(cy, dec);
+                                svg.Append(' ');
+                                svg.Append(nx, dec);
+                                svg.Append(' ');
+                                svg.Append(ny, dec);
 
-                            svg.Append('L');
-                            svg.Append(fmt(nx + dx));
-                            svg.Append(' ');
-                            svg.Append(fmt(ny + dy));
+                                svg.Append('L');
+                                svg.Append(nx + dx, dec);
+                                svg.Append(' ');
+                                svg.Append(ny + dy, dec);
 
-                            svg.Append('Q');
-                            svg.Append(fmt(cx + dx));
-                            svg.Append(' ');
-                            svg.Append(fmt(cy + dy));
-                            svg.Append(' ');
-                            svg.Append(fmt(x + dx));
-                            svg.Append(' ');
-                            svg.Append(fmt(y + dy));
+                                svg.Append('Q');
+                                svg.Append(cx + dx, dec);
+                                svg.Append(' ');
+                                svg.Append(cy + dy, dec);
+                                svg.Append(' ');
+                                svg.Append(x + dx, dec);
+                                svg.Append(' ');
+                                svg.Append(y + dy, dec);
 
-
-                            svg.Append('L');
-                            svg.Append(fmt(x));
-                            svg.Append(' ');
-                            svg.Append(fmt(y));
-                            svg.Append('z');
-                            Add(x, y, nx, ny);
-                            x = nx;
-                            y = ny;
-                        }
-                        break;
-                    case 'z':
-                    case 'Z':
-                        //  The closing segment (skipped if the current point is the start point)
-                        AddLine(x, y, sx, sy);
-                        break;
-                    default:
-                        throw new NotSupportedException("Unsupported command '" + cmd + "'");
-
+                                svg.Append('L');
+                                svg.Append(x, dec);
+                                svg.Append(' ');
+                                svg.Append(y, dec);
+                                svg.Append('z');
+                                ExtrudeAdd(ref svg, shapes, x, y, nx, ny, dx, dy, dlen);
+                                x = nx;
+                                y = ny;
+                            }
+                            break;
+                        case 'z':
+                        case 'Z':
+                            //  The closing segment (skipped if the current point is the start point)
+                            ExtrudeLine(ref svg, shapes, x, y, sx, sy, dx, dy, dlen, dec);
+                            break;
+                        default:
+                            throw new NotSupportedException("Unsupported command '" + cmd + "'");
+                    }
+                    tracker.Apply(ref noPoints, cmd, nums);
                 }
-
-            });
+            }
+            finally
+            {
+                r.Dispose();
+                svg.Dispose();
+            }
             if (doSort)
-                shapes.Sort((a, b) => a.Item2.CompareTo(b.Item2));
-            return shapes.Select(x => Tuple.Create(x.Item1, x.Item3, x.Item2)).ToArray();
+                shapes.Sort(ExtrudeCompare);
+            return shapes.ToArray();
+        }
+
+        /// <summary>
+        /// Order the faces of an extrusion on the lighting value
+        /// </summary>
+        static readonly Comparison<Tuple<String, double, double>> ExtrudeCompare = static (a, b) => a.Item3.CompareTo(b.Item3);
+
+        /// <summary>
+        /// Add the face in the builder (if the segment isn't too short) and clear the builder
+        /// </summary>
+        static void ExtrudeAdd(ref SvgTextBuilder svg, List<Tuple<String, double, double>> shapes, double x0, double y0, double x1, double y1, double dx, double dy, double dlen)
+        {
+            double pMax = Double.MinValue;
+            double p = x0 * dx + y0 * dy;
+            if (p > pMax)
+                pMax = p;
+            p = x1 * dx + y1 * dy;
+            if (p > pMax)
+                pMax = p;
+
+            double vx = x1 - x0;
+            double vy = y1 - y0;
+            double len = Math.Sqrt(vx * vx + vy * vy);
+            if (len >= 0.000001)
+            {
+                var nx = -vy;
+                var ny = vx;
+                var d = nx * dx + ny * dy;
+                if (len > 0)
+                {
+                    d /= (len * dlen);
+                    if (d < 0)
+                        d = -d;
+                }
+                shapes.Add(Tuple.Create(svg.ToString(), pMax, d));
+            }
+            svg.Clear();
+        }
+
+        /// <summary>
+        /// The face of a line segment
+        /// </summary>
+        static void ExtrudeLine(ref SvgTextBuilder svg, List<Tuple<String, double, double>> shapes, double x, double y, double nx, double ny, double dx, double dy, double dlen, int dec)
+        {
+            svg.Append('M');
+            svg.Append(x, dec);
+            svg.Append(' ');
+            svg.Append(y, dec);
+            svg.Append('L');
+            svg.Append(nx, dec);
+            svg.Append(' ');
+            svg.Append(ny, dec);
+            svg.Append(' ');
+            svg.Append(nx + dx, dec);
+            svg.Append(' ');
+            svg.Append(ny + dy, dec);
+            svg.Append(' ');
+            svg.Append(x + dx, dec);
+            svg.Append(' ');
+            svg.Append(y + dy, dec);
+            svg.Append(' ');
+            svg.Append(x, dec);
+            svg.Append(' ');
+            svg.Append(y, dec);
+            svg.Append('z');
+            ExtrudeAdd(ref svg, shapes, x, y, nx, ny, dx, dy, dlen);
         }
 
         /// <summary>
@@ -291,224 +374,44 @@ namespace SysWeaver.Media
 #if DEBUG
             ArgumentNullException.ThrowIfNull(path);
 #endif//DEBUG
-            double x = 0;
-            double y = 0;
-            //  Start of the current sub path (a close path command moves the current point here)
-            double sx = 0;
-            double sy = 0;
-            onPoint = onPoint ?? new Action<double, double>((xx, yy) => { });
-            onCommand = onCommand ?? new Action<double, double, Char, IList<double>>((xx, yy, cc, vv) => { });
-            List<double> nums = new List<double>();
-            void processCommand(Char c)
+            var tracker = new SvgPathTracker();
+            var r = new SvgPathReader(PathSpan(path));
+            try
             {
-                if (c == 0)
+                if (onCommand == null)
+                {
+                    if (onPoint == null)
+                    {
+                        //  Only validates the path
+                        var none = new SvgNoPoints();
+                        while (r.Read(out var c))
+                            tracker.Apply(ref none, c, r.Nums);
+                        return;
+                    }
+                    var points = new SvgDelegatePoints { OnPoint = onPoint };
+                    while (r.Read(out var c))
+                        tracker.Apply(ref points, c, r.Nums);
                     return;
-                onCommand(x, y, c, nums);
-                var nl = nums.Count;
-                switch (c)
+                }
+                //  The callback gets the numbers as a list (it may modify them, the current point then follows the modified values)
+                var nums = new List<double>();
+                var sink = new SvgDelegatePoints { OnPoint = onPoint ?? NoPoint };
+                while (r.Read(out var c))
                 {
-                    case 'm':
-                        for (int i = 0; i < nl; i += 2)
-                        {
-                            x += nums[i + 0];
-                            y += nums[i + 1];
-                            if (i == 0)
-                            {
-                                sx = x;
-                                sy = y;
-                            }
-                            onPoint(x, y);
-                        }
-                        break;
-                    case 'M':
-                        for (int i = 0; i < nl; i += 2)
-                        {
-                            x = nums[i + 0];
-                            y = nums[i + 1];
-                            if (i == 0)
-                            {
-                                sx = x;
-                                sy = y;
-                            }
-                            onPoint(x, y);
-                        }
-                        break;
-                    case 'L':
-                    case 'T':
-                        for (int i = 0; i < nl; i += 2)
-                        {
-                            x = nums[i + 0];
-                            y = nums[i + 1];
-                            onPoint(x, y);
-                        }
-                        break;
-                    case 'l':
-                    case 't':
-                        for (int i = 0; i < nl; i += 2)
-                        {
-                            x += nums[i + 0];
-                            y += nums[i + 1];
-                            onPoint(x, y);
-                        }
-                        break;
-                    case 'H':
-                        for (int i = 0; i < nl; ++i)
-                        {
-                            x = nums[i];
-                            onPoint(x, y);
-                        }
-                        break;
-                    case 'h':
-                        for (int i = 0; i < nl; ++i)
-                        {
-                            x += nums[i];
-                            onPoint(x, y);
-                        }
-                        break;
-                    case 'V':
-                        for (int i = 0; i < nl; ++i)
-                        {
-                            y = nums[i];
-                            onPoint(x, y);
-                        }
-                        break;
-                    case 'v':
-                        for (int i = 0; i < nl; ++i)
-                        {
-                            y += nums[i];
-                            onPoint(x, y);
-                        }
-                        break;
-                    case 'C':
-                        for (int i = 0; i < nl; i += 6)
-                        {
-                            onPoint(nums[i + 0], nums[i + 1]);
-                            onPoint(nums[i + 2], nums[i + 3]);
-                            x = nums[i + 4];
-                            y = nums[i + 5];
-                            onPoint(x, y);
-                        }
-                        break;
-                    case 'c':
-                        for (int i = 0; i < nl; i += 6)
-                        {
-                            onPoint(x + nums[i + 0], y + nums[i + 1]);
-                            onPoint(x + nums[i + 2], y + nums[i + 3]);
-                            x += nums[i + 4];
-                            y += nums[i + 5];
-                            onPoint(x, y);
-                        }
-                        break;
-                    case 'S':
-                    case 'Q':
-                        for (int i = 0; i < nl; i += 4)
-                        {
-                            onPoint(nums[i + 0], nums[i + 1]);
-                            x = nums[i + 2];
-                            y = nums[i + 3];
-                            onPoint(x, y);
-                        }
-                        break;
-                    case 's':
-                    case 'q':
-                        for (int i = 0; i < nl; i += 4)
-                        {
-                            onPoint(x + nums[i + 0], y + nums[i + 1]);
-                            x += nums[i + 2];
-                            y += nums[i + 3];
-                            onPoint(x, y);
-                        }
-                        break;
-                    case 'A':
-                        for (int i = 0; i < nl; i += 7)
-                        {
-                            x = nums[i + 5];
-                            y = nums[i + 6];
-                            onPoint(x, y);
-                        }
-                        break;
-                    case 'a':
-                        for (int i = 0; i < nl; i += 7)
-                        {
-                            x += nums[i + 5];
-                            y += nums[i + 6];
-                            onPoint(x, y);
-                        }
-                        break;
-                    case 'z':
-                    case 'Z':
-                        x = sx;
-                        y = sy;
-                        break;
-                    default:
-                        throw new FormatException("Path command '" + c + "' not understood!");
+                    var src = r.Nums;
+                    CollectionsMarshal.SetCount(nums, src.Length);
+                    src.CopyTo(CollectionsMarshal.AsSpan(nums));
+                    onCommand(tracker.X, tracker.Y, c, nums);
+                    tracker.Apply(ref sink, c, CollectionsMarshal.AsSpan(nums));
                 }
             }
-            var l = path.Length;
-            Char code = (Char)0;
-            int i = 0;
-            while (i < l)
+            finally
             {
-                char c = path[i];
-                //  Separators: any white space and ','
-                if ((c == ',') || Char.IsWhiteSpace(c))
-                {
-                    ++i;
-                    continue;
-                }
-                //  Commands (an 'e' / 'E' is only valid as an exponent)
-                if (Char.IsLetter(c) && ((c | 0x20) != 'e'))
-                {
-                    processCommand(code);
-                    code = c;
-                    nums.Clear();
-                    ++i;
-                    continue;
-                }
-                //  The large-arc-flag and sweep-flag of an arc are single chars, they don't need a separator ("0110 10")
-                if (((c == '0') || (c == '1')) && (((code | 0x20) == 'a')))
-                {
-                    var ai = nums.Count % 7;
-                    if ((ai == 3) || (ai == 4))
-                    {
-                        nums.Add(c - '0');
-                        ++i;
-                        continue;
-                    }
-                }
-                //  A number: optional sign, digits, optional '.' + digits, optional exponent.
-                //  A '.' after the decimals or a sign starts a new number ("1.5.5" is 1.5 and .5, "1-2" is 1 and -2)
-                var start = i;
-                if ((c == '-') || (c == '+'))
-                    ++i;
-                while ((i < l) && Char.IsAsciiDigit(path[i]))
-                    ++i;
-                if ((i < l) && (path[i] == '.'))
-                {
-                    ++i;
-                    while ((i < l) && Char.IsAsciiDigit(path[i]))
-                        ++i;
-                }
-                if ((i < l) && ((path[i] | 0x20) == 'e'))
-                {
-                    var e = i + 1;
-                    if ((e < l) && ((path[e] == '-') || (path[e] == '+')))
-                        ++e;
-                    if ((e < l) && Char.IsAsciiDigit(path[e]))
-                    {
-                        i = e + 1;
-                        while ((i < l) && Char.IsAsciiDigit(path[i]))
-                            ++i;
-                    }
-                }
-                if (i == start)
-                    throw new FormatException("Invalid char '" + c + "' at position " + i.ToString(CultureInfo.InvariantCulture) + " in the path");
-                if (!double.TryParse(path.AsSpan(start, i - start), NumberStyles.Float, CultureInfo.InvariantCulture, out var num))
-                    throw new FormatException("Invalid number \"" + path.Substring(start, i - start) + "\" at position " + start.ToString(CultureInfo.InvariantCulture) + " in the path");
-                nums.Add(num);
+                r.Dispose();
             }
-            processCommand(code);
         }
+
+        static readonly Action<double, double> NoPoint = static (x, y) => { };
 
 
         /// <summary>
@@ -521,8 +424,24 @@ namespace SysWeaver.Media
         {
             var mm = new SvgMinMaxState();
             var gl = paths.Count;
-            for (int i = 0; i < gl; ++i)
-                UpdateMinMax(mm, paths[i]);
+            if (gl <= 0)
+                return mm;
+            var sink = new SvgMinMaxPoints { State = mm };
+            var r = new SvgPathReader(default);
+            try
+            {
+                for (int i = 0; i < gl; ++i)
+                {
+                    var tracker = new SvgPathTracker();
+                    r.Reset(PathSpan(paths[i]));
+                    while (r.Read(out var c))
+                        tracker.Apply(ref sink, c, r.Nums);
+                }
+            }
+            finally
+            {
+                r.Dispose();
+            }
             return mm;
         }
 
@@ -543,122 +462,126 @@ namespace SysWeaver.Media
         public static void TransformPaths(IList<String> paths, double scaleX, double scaleY, double offsetX, double offsetY, int maxDecimals = 4)
         {
             var gl = paths.Count;
-            Action<IList<double>, int> ScaleX = (IList<double> p, int o) =>
+            //  Validates the number of decimals
+            DecimalFormat.GetFormatString(maxDecimals);
+            var noPoints = new SvgNoPoints();
+            var b = new SvgTextBuilder(1024);
+            var r = new SvgPathReader(default);
+            try
             {
-                var v = p[o];
-                v *= scaleX;
-                v += offsetX;
-                p[o] = v;
-            };
-
-            Action<IList<double>, int> ScaleY = (IList<double> p, int o) =>
-            {
-                var v = p[o];
-                v *= scaleY;
-                v += offsetY;
-                p[o] = v;
-            };
-
-            Action<IList<double>, int> ScaleRelX = (IList<double> p, int o) =>
-            {
-                var v = p[o];
-                v *= scaleX;
-                p[o] = v;
-            };
-
-            Action<IList<double>, int> ScaleRelY = (IList<double> p, int o) =>
-            {
-                var v = p[o];
-                v *= scaleY;
-                p[o] = v;
-            };
-
-            var fmt = SvgTools.GetFormat(maxDecimals);
-            StringBuilder b = new StringBuilder();
-            bool isFirst = true;
-            void onCmd(double px, double py, Char code, IList<double> nums)
-            {
-                var isRel = Char.IsLower(code);
-                var tx = isRel ? ScaleRelX : ScaleX;
-                var ty = isRel ? ScaleRelY : ScaleY;
-                //  The first pair of a relative move to that starts a path is absolute
-                var absFirst = isFirst && (code == 'm');
-                isFirst = false;
-                var c = nums.Count;
-                switch (code)
+                for (int pi = 0; pi < gl; ++pi)
                 {
-                    case 'h':
-                    case 'H':
-                        for (int i = 0; i < c; ++i)
-                            tx(nums, i);
-                        break;
-                    case 'v':
-                    case 'V':
-                        for (int i = 0; i < c; ++i)
-                            ty(nums, i);
-                        break;
-                    case 'a':
-                    case 'A':
-                        for (int i = 0; i < c; i += 7)
+                    b.Clear();
+                    bool isFirst = true;
+                    var tracker = new SvgPathTracker();
+                    r.Reset(PathSpan(paths[pi]));
+                    while (r.Read(out var code))
+                    {
+                        var nums = r.Nums;
+                        var c = nums.Length;
+                        var isRel = Char.IsLower(code);
+                        //  The first pair of a relative move to that starts a path is absolute
+                        var absFirst = isFirst && (code == 'm');
+                        isFirst = false;
+                        switch (code)
                         {
-                            TransformArc(nums, i, scaleX, scaleY);
-                            tx(nums, i + 5);
-                            ty(nums, i + 6);
+                            case 'h':
+                                for (int i = 0; i < c; ++i)
+                                    nums[i] *= scaleX;
+                                break;
+                            case 'H':
+                                for (int i = 0; i < c; ++i)
+                                    nums[i] = nums[i] * scaleX + offsetX;
+                                break;
+                            case 'v':
+                                for (int i = 0; i < c; ++i)
+                                    nums[i] *= scaleY;
+                                break;
+                            case 'V':
+                                for (int i = 0; i < c; ++i)
+                                    nums[i] = nums[i] * scaleY + offsetY;
+                                break;
+                            case 'a':
+                                for (int i = 0; i < c; i += 7)
+                                {
+                                    TransformArc(nums, i, scaleX, scaleY);
+                                    nums[i + 5] *= scaleX;
+                                    nums[i + 6] *= scaleY;
+                                }
+                                break;
+                            case 'A':
+                                for (int i = 0; i < c; i += 7)
+                                {
+                                    TransformArc(nums, i, scaleX, scaleY);
+                                    nums[i + 5] = nums[i + 5] * scaleX + offsetX;
+                                    nums[i + 6] = nums[i + 6] * scaleY + offsetY;
+                                }
+                                break;
+                            case 'm':
+                            case 'l':
+                            case 'c':
+                            case 'q':
+                            case 's':
+                            case 't':
+                                {
+                                    int i = 0;
+                                    if (absFirst && (c > 0))
+                                    {
+                                        nums[0] = nums[0] * scaleX + offsetX;
+                                        ref var y0 = ref At(nums, 1);
+                                        y0 = y0 * scaleY + offsetY;
+                                        i = 2;
+                                    }
+                                    for (; i < c; i += 2)
+                                    {
+                                        nums[i] *= scaleX;
+                                        At(nums, i + 1) *= scaleY;
+                                    }
+                                }
+                                break;
+                            case 'M':
+                            case 'L':
+                            case 'C':
+                            case 'Q':
+                            case 'S':
+                            case 'T':
+                                for (int i = 0; i < c; i += 2)
+                                {
+                                    nums[i] = nums[i] * scaleX + offsetX;
+                                    ref var y = ref At(nums, i + 1);
+                                    y = y * scaleY + offsetY;
+                                }
+                                break;
+                            default:
+                                break;
                         }
-                        break;
-                    case 'm':
-                    case 'M':
-                    case 'l':
-                    case 'L':
-                    case 'c':
-                    case 'C':
-                    case 'q':
-                    case 'Q':
-                    case 's':
-                    case 'S':
-                    case 't':
-                    case 'T':
-                        for (int i = 0; i < c; i += 2)
+                        b.Append(code);
+                        for (int i = 0; i < c; ++i)
                         {
-                            if ((i == 0) && absFirst)
-                            {
-                                ScaleX(nums, i);
-                                ScaleY(nums, i + 1);
-                                continue;
-                            }
-                            tx(nums, i);
-                            ty(nums, i + 1);
+                            if (i != 0)
+                                b.Append(' ');
+                            b.Append(nums[i], maxDecimals);
                         }
-                        break;
-                    case 'z':
-                    case 'Z':
-                        break;
-                    default:
-                        break;
-                }
-                b.Append(code);
-                for (int i = 0; i < c; ++i)
-                {
-                    if (i != 0)
-                        b.Append(' ');
-                    b.Append(fmt(nums[i]));
+                        tracker.Apply(ref noPoints, code, nums);
+                    }
+                    paths[pi] = b.ToString();
                 }
             }
-            for (int i = 0; i < gl; ++i)
+            finally
             {
-                b.Clear();
-                isFirst = true;
-                Process(paths[i], null, onCmd);
-                paths[i] = b.ToString();
+                r.Dispose();
+                b.Dispose();
             }
-
         }
 
         /// <summary>
         /// Transform the radii, x-axis-rotation and sweep flag of an arc (at offset o in nums) by a scale
         /// </summary>
-        static void TransformArc(IList<double> nums, int o, double scaleX, double scaleY)
+        static void TransformArc(Span<double> nums, int o, double scaleX, double scaleY)
         {
+            //  An arc has 7 numbers
+            if ((nums.Length - o) < 7)
+                ThrowTooFew();
             var rx = Math.Abs(nums[o]);
             var ry = Math.Abs(nums[o + 1]);
             var phiDeg = nums[o + 2];
@@ -856,17 +779,14 @@ namespace SysWeaver.Media
         {
             var gl = paths.Count;
             Point point = new Point();
-            var fmt = SvgTools.GetFormat(maxDecimals);
-            StringBuilder b = new StringBuilder();
+            //  Validates the number of decimals
+            DecimalFormat.GetFormatString(maxDecimals);
             //  The modified points
             List<double> temp = new List<double>();
-            //  The modified current point and start of the sub path
-            double ox = 0;
-            double oy = 0;
-            double osx = 0;
-            double osy = 0;
+            List<double> arcs = null;
+            var noPoints = new SvgNoPoints();
 
-            void Modify(double x, double y)
+            static void Modify(Point point, Action<Point> onPoint, List<double> temp, double x, double y)
             {
                 point.X = x;
                 point.Y = y;
@@ -875,115 +795,138 @@ namespace SysWeaver.Media
                 temp.Add(point.Y);
             }
 
-            void Append(Char code, int start, int step)
+            static void Append(ref SvgTextBuilder b, List<double> temp, Char code, int start, int step, int maxDecimals)
             {
                 b.Append(code);
-                var c = temp.Count;
+                var t = CollectionsMarshal.AsSpan(temp);
+                var c = t.Length;
                 for (int i = start; i < c; i += step)
                 {
                     if (i != start)
                         b.Append(' ');
-                    b.Append(fmt(temp[i]));
+                    b.Append(t[i], maxDecimals);
                 }
             }
 
-            //  The nums are not modified, so px, py is the original current point
-            void onCmd(double px, double py, Char code, IList<double> nums)
+            var b = new SvgTextBuilder(1024);
+            var r = new SvgPathReader(default);
+            try
             {
-                if (Char.IsLower(code) && (code != 'z'))
-                    throw new ArgumentException("May only use absolute paths!", nameof(paths));
-                var c = nums.Count;
-                temp.Clear();
-                switch (code)
+                for (int pi = 0; pi < gl; ++pi)
                 {
-                    case 'H':
-                    case 'V':
+                    b.Clear();
+                    //  The modified current point and start of the sub path
+                    double ox = 0;
+                    double oy = 0;
+                    double osx = 0;
+                    double osy = 0;
+                    var tracker = new SvgPathTracker();
+                    r.Reset(PathSpan(paths[pi]));
+                    while (r.Read(out var code))
+                    {
+                        //  The nums are not modified, so px, py is the original current point
+                        var nums = r.Nums;
+                        var px = tracker.X;
+                        var py = tracker.Y;
+                        if (Char.IsLower(code) && (code != 'z'))
+                            throw new ArgumentException("May only use absolute paths!", nameof(paths));
+                        var c = nums.Length;
+                        temp.Clear();
+                        bool track = true;
+                        switch (code)
                         {
-                            var isH = code == 'H';
-                            //  Still axis aligned if the other coordinate is unchanged
-                            bool aligned = true;
-                            var prev = isH ? oy : ox;
-                            for (int i = 0; i < c; ++i)
+                            case 'H':
+                            case 'V':
+                                {
+                                    var isH = code == 'H';
+                                    //  Still axis aligned if the other coordinate is unchanged
+                                    bool aligned = true;
+                                    var prev = isH ? oy : ox;
+                                    for (int i = 0; i < c; ++i)
+                                    {
+                                        if (isH)
+                                            Modify(point, onPoint, temp, nums[i], py);
+                                        else
+                                            Modify(point, onPoint, temp, px, nums[i]);
+                                        var other = isH ? point.Y : point.X;
+                                        aligned &= other == prev;
+                                        prev = other;
+                                    }
+                                    if (aligned)
+                                        Append(ref b, temp, code, isH ? 0 : 1, 2, maxDecimals);
+                                    else
+                                        Append(ref b, temp, 'L', 0, 1, maxDecimals);
+                                }
+                                break;
+                            case 'A':
+                                {
+                                    var x = px;
+                                    var y = py;
+                                    arcs ??= new List<double>();
+                                    arcs.Clear();
+                                    for (int i = 0; i < c; i += 7)
+                                    {
+                                        var ex = At(nums, i + 5);
+                                        var ey = At(nums, i + 6);
+                                        ArcToCubics(arcs, x, y, nums[i], nums[i + 1], nums[i + 2], nums[i + 3] != 0, nums[i + 4] != 0, ex, ey);
+                                        x = ex;
+                                        y = ey;
+                                    }
+                                    var ac = arcs.Count;
+                                    for (int i = 0; i < ac; i += 2)
+                                        Modify(point, onPoint, temp, arcs[i], arcs[i + 1]);
+                                    if (ac > 0)
+                                        Append(ref b, temp, 'C', 0, 1, maxDecimals);
+                                }
+                                break;
+                            case 'M':
+                            case 'L':
+                            case 'C':
+                            case 'Q':
+                            case 'S':
+                            case 'T':
+                                for (int i = 0; i < c; i += 2)
+                                    Modify(point, onPoint, temp, nums[i], At(nums, i + 1));
+                                Append(ref b, temp, code, 0, 1, maxDecimals);
+                                if ((code == 'M') && (c >= 2))
+                                {
+                                    osx = temp[0];
+                                    osy = temp[1];
+                                }
+                                break;
+                            case 'z':
+                            case 'Z':
+                                b.Append(code);
+                                ox = osx;
+                                oy = osy;
+                                track = false;
+                                break;
+                            default:
+                                for (int i = 0; i < c; ++i)
+                                    temp.Add(nums[i]);
+                                Append(ref b, temp, code, 0, 1, maxDecimals);
+                                track = false;
+                                break;
+                        }
+                        if (track)
+                        {
+                            var tc = temp.Count;
+                            if (tc >= 2)
                             {
-                                if (isH)
-                                    Modify(nums[i], py);
-                                else
-                                    Modify(px, nums[i]);
-                                var other = isH ? point.Y : point.X;
-                                aligned &= other == prev;
-                                prev = other;
+                                ox = temp[tc - 2];
+                                oy = temp[tc - 1];
                             }
-                            if (aligned)
-                                Append(code, isH ? 0 : 1, 2);
-                            else
-                                Append('L', 0, 1);
                         }
-                        break;
-                    case 'A':
-                        {
-                            var x = px;
-                            var y = py;
-                            var arcs = new List<double>();
-                            for (int i = 0; i < c; i += 7)
-                            {
-                                var ex = nums[i + 5];
-                                var ey = nums[i + 6];
-                                ArcToCubics(arcs, x, y, nums[i], nums[i + 1], nums[i + 2], nums[i + 3] != 0, nums[i + 4] != 0, ex, ey);
-                                x = ex;
-                                y = ey;
-                            }
-                            var ac = arcs.Count;
-                            for (int i = 0; i < ac; i += 2)
-                                Modify(arcs[i], arcs[i + 1]);
-                            if (ac > 0)
-                                Append('C', 0, 1);
-                        }
-                        break;
-                    case 'M':
-                    case 'L':
-                    case 'C':
-                    case 'Q':
-                    case 'S':
-                    case 'T':
-                        for (int i = 0; i < c; i += 2)
-                            Modify(nums[i], nums[i + 1]);
-                        Append(code, 0, 1);
-                        if ((code == 'M') && (c >= 2))
-                        {
-                            osx = temp[0];
-                            osy = temp[1];
-                        }
-                        break;
-                    case 'z':
-                    case 'Z':
-                        b.Append(code);
-                        ox = osx;
-                        oy = osy;
-                        return;
-                    default:
-                        for (int i = 0; i < c; ++i)
-                            temp.Add(nums[i]);
-                        Append(code, 0, 1);
-                        return;
-                }
-                var tc = temp.Count;
-                if (tc >= 2)
-                {
-                    ox = temp[tc - 2];
-                    oy = temp[tc - 1];
+                        tracker.Apply(ref noPoints, code, nums);
+                    }
+                    paths[pi] = b.ToString();
                 }
             }
-            for (int i = 0; i < gl; ++i)
+            finally
             {
-                b.Clear();
-                ox = 0;
-                oy = 0;
-                osx = 0;
-                osy = 0;
-                Process(paths[i], null, onCmd);
-                paths[i] = b.ToString();
+                r.Dispose();
+                b.Dispose();
             }
-
         }
 
 
@@ -997,31 +940,41 @@ namespace SysWeaver.Media
         public static void OptimizePaths(IList<String> paths, int maxDecimals = 4)
         {
             var gl = paths.Count;
-            var fmt = SvgTools.GetFormat(maxDecimals);
-            StringBuilder b = new StringBuilder();
-            void onCmd(double px, double py, Char code, IList<double> nums)
+            //  Validates the number of decimals
+            DecimalFormat.GetFormatString(maxDecimals);
+            var noPoints = new SvgNoPoints();
+            var b = new SvgTextBuilder(1024);
+            var r = new SvgPathReader(default);
+            try
             {
-                int c = nums.Count;
-                b.Append(code);
-                for (int i = 0; i < c; ++i)
+                for (int pi = 0; pi < gl; ++pi)
                 {
-                    var str = fmt(nums[i]);
-                    if (i != 0)
-                        if (str[0] != '-')
-                            b.Append(' ');
-                    b.Append(str);
+                    b.Clear();
+                    var tracker = new SvgPathTracker();
+                    r.Reset(PathSpan(paths[pi]));
+                    while (r.Read(out var code))
+                    {
+                        var nums = r.Nums;
+                        int c = nums.Length;
+                        b.Append(code);
+                        for (int i = 0; i < c; ++i)
+                        {
+                            var v = nums[i];
+                            if ((i != 0) && !StartsWithMinus(v))
+                                b.Append(' ');
+                            b.Append(v, maxDecimals);
+                        }
+                        tracker.Apply(ref noPoints, code, nums);
+                    }
+                    paths[pi] = b.ToString();
                 }
             }
-            for (int i = 0; i < gl; ++i)
+            finally
             {
-                b.Clear();
-                Process(paths[i], null, onCmd);
-                paths[i] = b.ToString();
+                r.Dispose();
+                b.Dispose();
             }
-
         }
-
-
 
         static readonly Char[] SplitZ = "zZ".ToCharArray();
 
@@ -1037,68 +990,128 @@ namespace SysWeaver.Media
         /// <exception cref="FormatException">The path contains an unsupported command or an invalid number</exception>
         public static double ComputeApproxCentroid(out double x, out double y, String path)
         {
-            var regions = path.Split(SplitZ, StringSplitOptions.RemoveEmptyEntries);
-            var c = regions.Length;
+            var span = PathSpan(path);
             double maxArea = 0;
             double maxX = 0;
             double maxY = 0;
             double totArea = 0;
-            for (int i = 0; i < c; ++ i)
+            var r = new SvgPathReader(default);
+            try
             {
-                var p = regions[i] + 'Z';
-                int j = 0;
-                double ox = 0;
-                double oy = 0;
-                double px = 0;
-                double py = 0;
-                double ccx = 0;
-                double ccy = 0;
-                double area = 0;
-                Process(p, (x, y) =>
+                //  Every region (the text between two Z)
+                while (!span.IsEmpty)
                 {
-                    switch (j)
+                    var e = span.IndexOfAny('z', 'Z');
+                    var region = e < 0 ? span : span.Slice(0, e);
+                    span = e < 0 ? default : span.Slice(e + 1);
+                    if (region.IsEmpty)
+                        continue;
+                    var sink = new CentroidPoints();
+                    var tracker = new SvgPathTracker();
+                    r.Reset(region);
+                    while (r.Read(out var c))
+                        tracker.Apply(ref sink, c, r.Nums);
+                    var area = sink.Area;
+                    bool isNeg = area < 0;
+                    double absArea = isNeg ? -area : area;
+                    totArea += absArea;
+                    if (absArea > maxArea)
                     {
-                        case 0:
-                            ox = x;
-                            oy = y;
-                            ++j;
-                            break;
-                        case 1:
-                            px = x;
-                            py = y;
-                            ++j;
-                            break;
-                        case 2:
-                            var dx0 = px - ox;
-                            var dy0 = py - oy;
-                            var dx1 = x - ox;
-                            var dy1 = y - oy;
-                            var cx = ox + px + x;
-                            var cy = oy + py + y;
-                            var a = dx0 * dy1 - dx1 * dy0;
-                            area += a;
-                            cx *= a;
-                            cy *= a;
-                            ccx += cx;
-                            ccy += cy;
-                            px = x;
-                            py = y;
-                            break;
+                        maxArea = absArea;
+                        maxX = sink.CCX / area;
+                        maxY = sink.CCY / area;
                     }
-                });
-                bool isNeg = area < 0;
-                double absArea = isNeg ? -area : area;
-                totArea += absArea;
-                if (absArea > maxArea)
-                {
-                    maxArea = absArea;
-                    maxX = ccx / area;
-                    maxY = ccy / area;
                 }
+            }
+            finally
+            {
+                r.Dispose();
             }
             x = maxX / 3;
             y = maxY / 3;
             return totArea * 0.5;
+        }
+
+        /// <summary>
+        /// Sums the area and the centroid of a region (as a triangle fan from the first point)
+        /// </summary>
+        struct CentroidPoints : ISvgPointSink
+        {
+            int J;
+            double OX, OY, PX, PY;
+            public double CCX, CCY, Area;
+
+            public void Point(double x, double y)
+            {
+                switch (J)
+                {
+                    case 0:
+                        OX = x;
+                        OY = y;
+                        J = 1;
+                        break;
+                    case 1:
+                        PX = x;
+                        PY = y;
+                        J = 2;
+                        break;
+                    default:
+                        var ox = OX;
+                        var oy = OY;
+                        var px = PX;
+                        var py = PY;
+                        var dx0 = px - ox;
+                        var dy0 = py - oy;
+                        var dx1 = x - ox;
+                        var dy1 = y - oy;
+                        var cx = ox + px + x;
+                        var cy = oy + py + y;
+                        var a = dx0 * dy1 - dx1 * dy0;
+                        Area += a;
+                        cx *= a;
+                        cy *= a;
+                        CCX += cx;
+                        CCY += cy;
+                        PX = x;
+                        PY = y;
+                        break;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Collects the points of a region (x divided by the x priority, repeated points removed) and the bounds of all regions
+        /// </summary>
+        struct InnerPoints : ISvgPointSink
+        {
+            public List<double> Buf;
+            public double XPrio;
+            public double MinX, MinY, MaxX, MaxY;
+
+            public void Point(double tx, double ty)
+            {
+                tx /= XPrio;
+
+                if (tx < MinX)
+                    MinX = tx;
+                if (ty < MinY)
+                    MinY = ty;
+
+                if (tx > MaxX)
+                    MaxX = tx;
+                if (ty > MaxY)
+                    MaxY = ty;
+                var buf = Buf;
+                var prev = buf.Count - 2;
+                if (prev >= 0)
+                {
+                    var s = CollectionsMarshal.AsSpan(buf);
+                    if ((tx == s[prev]) && (ty == s[prev + 1]))
+                        return;
+                }
+                buf.Add(tx);
+                buf.Add(ty);
+            }
         }
 
 
@@ -1122,138 +1135,161 @@ namespace SysWeaver.Media
         /// <exception cref="FormatException">The path contains an unsupported command or an invalid number</exception>
         public static void FindInnerMostPoint(out double x, out double y, String path, double xPrio = 1)
         {
-            var regions = path.Split(SplitZ, StringSplitOptions.RemoveEmptyEntries);
-            var c = regions.Length;
-
-            /*
-            double maxA = 0;
-            for (int i = 0; i < c; ++i)
+            var span = PathSpan(path);
+            //  The number of regions (the non empty texts between two Z)
+            int c = 0;
+            for (var t = span; !t.IsEmpty;)
             {
-                var p = regions[i] + 'Z';
-                var a = ComputeApproxCentroid(out var _, out var __, p);
-                if (a > maxA)
-                {
-                    maxA = a;
-                    regions[0] = regions[i];
-                }
+                var e = t.IndexOfAny('z', 'Z');
+                if (e != 0)
+                    ++c;
+                t = e < 0 ? default : t.Slice(e + 1);
             }
-            c = 1;
-            */
 
             //  Find bounds
-            double minX = double.MaxValue;
-            double maxX = double.MinValue;
-            double minY = double.MaxValue;
-            double maxY = double.MinValue;
-            //  The points of each region (x0, y0, x1, y1..) and its y range (min, max)
-            double[][] points = new double[c][];
+            //  The edges of each region (see InnerEdge) and its y range (min, max)
+            double[][] edges = new double[c][];
             double[] yRanges = new double[c * 2];
-            var buf = new List<double>();
-            Action<double, double> onPoint = (tx, ty) =>
+            var sink = new InnerPoints
             {
-                tx /= xPrio;
-
-                if (tx < minX)
-                    minX = tx;
-                if (ty < minY)
-                    minY = ty;
-
-                if (tx > maxX)
-                    maxX = tx;
-                if (ty > maxY)
-                    maxY = ty;
-                var prev = buf.Count - 2;
-                if (prev >= 0)
-                {
-                    if ((tx == buf[prev]) && (ty == buf[prev + 1]))
-                        return;
-                }
-                buf.Add(tx);
-                buf.Add(ty);
+                Buf = new List<double>(),
+                XPrio = xPrio,
+                MinX = double.MaxValue,
+                MaxX = double.MinValue,
+                MinY = double.MaxValue,
+                MaxY = double.MinValue,
             };
-            for (int i = 0; i < c; ++i)
+            var buf = sink.Buf;
+            var r = new SvgPathReader(default);
+            try
             {
-                var p = regions[i] + 'Z';
-                buf.Clear();
-                Process(p, onPoint);
-                var pl = buf.Count - 2;
-                if (pl > 0)
+                for (int i = 0; i < c;)
                 {
-                    if ((buf[pl] == buf[0]) && (buf[pl + 1] == buf[1]))
-                        buf.RemoveRange(pl, 2);
-                }
-                var a = buf.ToArray();
-                points[i] = a;
-                //  A point with a y outside of [min, max) can't be inside (no edge crosses it), NaN never skips
-                double lo = double.PositiveInfinity;
-                double hi = double.NegativeInfinity;
-                for (int k = 1; k < a.Length; k += 2)
-                {
-                    var v = a[k];
-                    if (double.IsNaN(v))
+                    var e = span.IndexOfAny('z', 'Z');
+                    var region = e < 0 ? span : span.Slice(0, e);
+                    span = e < 0 ? default : span.Slice(e + 1);
+                    if (region.IsEmpty)
+                        continue;
+                    buf.Clear();
+                    var tracker = new SvgPathTracker();
+                    r.Reset(region);
+                    while (r.Read(out var code))
+                        tracker.Apply(ref sink, code, r.Nums);
+                    var pl = buf.Count - 2;
+                    if (pl > 0)
                     {
-                        lo = double.NegativeInfinity;
-                        hi = double.PositiveInfinity;
-                        break;
+                        if ((buf[pl] == buf[0]) && (buf[pl + 1] == buf[1]))
+                            buf.RemoveRange(pl, 2);
                     }
-                    if (v < lo)
-                        lo = v;
-                    if (v > hi)
-                        hi = v;
-                }
-                yRanges[i * 2] = lo;
-                yRanges[i * 2 + 1] = hi;
-            }
-
-            bool IsInside(double pX, double pY, double[] polygon)
-            {
-                bool inside = false;
-                var pc = polygon.Length;
-
-                int j = pc - 2;
-                for (int i = 0; i < pc; i += 2)
-                {
-                    if ((polygon[i + 1] > pY) != (polygon[j + 1] > pY) &&
-                         pX < (polygon[j] - polygon[i]) * (pY - polygon[i + 1]) / (polygon[j + 1] - polygon[i + 1]) + polygon[i])
+                    var a = CollectionsMarshal.AsSpan(buf);
+                    //  A point with a y outside of [min, max) can't be inside (no edge crosses it), NaN never skips
+                    double lo = double.PositiveInfinity;
+                    double hi = double.NegativeInfinity;
+                    for (int k = 1; k < a.Length; k += 2)
                     {
-                        inside ^= true;
+                        var v = a[k];
+                        if (double.IsNaN(v))
+                        {
+                            lo = double.NegativeInfinity;
+                            hi = double.PositiveInfinity;
+                            break;
+                        }
+                        if (v < lo)
+                            lo = v;
+                        if (v > hi)
+                            hi = v;
                     }
-                    j = i;
+                    yRanges[i * 2] = lo;
+                    yRanges[i * 2 + 1] = hi;
+                    //  The edges, from the previous point (the last point for the first edge) to each point.
+                    //  One block per value (see InnerEdge), each padded with NaN (an edge that nothing crosses and that is never the closest) to whole vectors
+                    var pc = a.Length;
+                    var w = Vector<double>.Count;
+                    var en = ((pc >> 1) + w - 1) & ~(w - 1);
+                    var ed = new double[en * InnerEdge];
+                    ed.AsSpan().Fill(double.NaN);
+                    if (pc >= 2)
+                    {
+                        var prevx = a[pc - 2];
+                        var prevy = a[pc - 1];
+                        for (int k = 0, o = 0; k < pc; k += 2, ++o)
+                        {
+                            var tx = a[k];
+                            var ty = a[k + 1];
+                            var lx = tx - prevx;
+                            var ly = ty - prevy;
+                            ed[o] = tx;
+                            ed[o + en] = ty;
+                            ed[o + en * 2] = prevx;
+                            ed[o + en * 3] = prevy;
+                            ed[o + en * 4] = lx;
+                            ed[o + en * 5] = ly;
+                            ed[o + en * 6] = lx * lx + ly * ly;
+                            //  Used by the inside test
+                            ed[o + en * 7] = prevx - tx;
+                            ed[o + en * 8] = prevy - ty;
+                            prevx = tx;
+                            prevy = ty;
+                        }
+                    }
+                    edges[i] = ed;
+                    ++i;
                 }
-                return inside;
             }
-
-
-
-            double MinDist(double px, double py)
+            finally
             {
-                double m = double.MaxValue;
+                r.Dispose();
+            }
+            double minX = sink.MinX;
+            double maxX = sink.MaxX;
+            double minY = sink.MinY;
+            double maxY = sink.MaxY;
+
+            //  The squared distance to the closest edge of the regions that the point is inside, -1 if it's not inside any region
+            //  Some edges at a time (vectors): the same operations in the same order per edge as one edge at a time, so the result is exactly the same
+            static double MinDist(double px, double py, double[][] edges, double[] yRanges)
+            {
                 bool isInside = false;
-                for (int j = 0; j < c; ++j)
+                var w = Vector<double>.Count;
+                var vpx = new Vector<double>(px);
+                var vpy = new Vector<double>(py);
+                var vm = new Vector<double>(double.MaxValue);
+                for (int j = 0; j < edges.Length; ++j)
                 {
                     if ((py < yRanges[j * 2]) || (py >= yRanges[j * 2 + 1]))
                         continue;
-                    var pp = points[j];
-                    if (!IsInside(px, py, pp))
+                    var pp = edges[j];
+                    var n = pp.Length / InnerEdge;
+                    if (n <= 0)
+                        continue;
+                    ref double e = ref MemoryMarshal.GetArrayDataReference(pp);
+                    //  Inside if a ray crosses an odd number of edges
+                    var crossings = Vector<long>.Zero;
+                    for (int i = 0; i < n; i += w)
+                    {
+                        var ty = Vector.LoadUnsafe(ref e, (nuint)(i + n));
+                        var straddle = Vector.GreaterThan(ty, vpy) ^ Vector.GreaterThan(Vector.LoadUnsafe(ref e, (nuint)(i + n * 3)), vpy);
+                        if (straddle == Vector<long>.Zero)
+                            continue;
+                        var cross = Vector.LoadUnsafe(ref e, (nuint)(i + n * 7)) * (vpy - ty) / Vector.LoadUnsafe(ref e, (nuint)(i + n * 8)) + Vector.LoadUnsafe(ref e, (nuint)i);
+                        crossings ^= straddle & Vector.LessThan(vpx, cross);
+                    }
+                    //  Each crossing is -1
+                    if ((Vector.Sum(crossings) & 1) == 0)
                         continue;
                     isInside = true;
-                    var pc = pp.Length;
-                    var prevx = pp[pc - 2];
-                    var prevy = pp[pc - 1];
-                    for (int i = 0; i < pc; i += 2)
+                    var zero = Vector<double>.Zero;
+                    var one = Vector<double>.One;
+                    for (int i = 0; i < n; i += w)
                     {
-                        var tx = pp[i];
-                        var ty = pp[i + 1];
-                        var lx = tx - prevx;
-                        var ly = ty - prevy;
-                        double dx = px - prevx;
-                        double dy = py - prevy;
+                        var lx = Vector.LoadUnsafe(ref e, (nuint)(i + n * 4));
+                        var ly = Vector.LoadUnsafe(ref e, (nuint)(i + n * 5));
+                        var dx = vpx - Vector.LoadUnsafe(ref e, (nuint)(i + n * 2));
+                        var dy = vpy - Vector.LoadUnsafe(ref e, (nuint)(i + n * 3));
 
-                        double t = (lx * dx + ly * dy) / (lx * lx + ly * ly);
-                        if (t < 0)
-                            t = 0;
-                        if (t > 1)
-                            t = 1;
+                        var t = (lx * dx + ly * dy) / Vector.LoadUnsafe(ref e, (nuint)(i + n * 6));
+                        t = Vector.ConditionalSelect(Vector.LessThan(t, zero), zero, t);
+                        t = Vector.ConditionalSelect(Vector.GreaterThan(t, one), one, t);
 
                         lx *= t;
                         ly *= t;
@@ -1261,20 +1297,25 @@ namespace SysWeaver.Media
                         ly -= dy;
                         var dd = lx * lx + ly * ly;
 
-                        prevx = tx;
-                        prevy = ty;
-
-                        if (dd < m)
-                            m = dd;
+                        vm = Vector.ConditionalSelect(Vector.LessThan(dd, vm), dd, vm);
                     }
                 }
-                return isInside ? m : -1;
+                if (!isInside)
+                    return -1;
+                double m = vm[0];
+                for (int i = 1; i < w; ++i)
+                {
+                    var v = vm[i];
+                    if (v < m)
+                        m = v;
+                }
+                return m;
             }
 
         //  Try grid to find a starting point
             maxX -= minX;
             maxY -= minY;
-            double m = 0;
+            double best = 0;
             x = 0;
             y = 0;
             for (int xx = 1; xx < 50; ++ xx)
@@ -1283,10 +1324,10 @@ namespace SysWeaver.Media
                 for (int yy = 1; yy < 50; ++yy)
                 {
                     var ty = minY + (maxY * yy) / 50.0;
-                    var t = MinDist(tx, ty);
-                    if (t > m)
+                    var t = MinDist(tx, ty, edges, yRanges);
+                    if (t > best)
                     {
-                        m = t;
+                        best = t;
                         x = tx;
                         y = ty;
                     }
@@ -1304,20 +1345,26 @@ namespace SysWeaver.Media
                 {
                     var tx = ox + step * d[j];
                     var ty = oy + step * d[j + 1];
-                    double t = MinDist(tx, ty);
-                    if (t > m)
+                    double t = MinDist(tx, ty, edges, yRanges);
+                    if (t > best)
                     {
-                        m = t;
+                        best = t;
                         x = tx;
                         y = ty;
                     }
                 }
             }
-            
+
 
             x *= xPrio;
 
         }
+
+        /// <summary>
+        /// The number of values per edge of a region in <see cref="FindInnerMostPoint"/>: the point, the previous point, the delta, the squared length and the negated delta
+        /// (one block per value: all x, all y, ..)
+        /// </summary>
+        const int InnerEdge = 9;
 
 
         /// <summary>
@@ -1330,76 +1377,90 @@ namespace SysWeaver.Media
         public static void MakeAbsolute(IList<String> paths, int maxDecimals = 4)
         {
             var gl = paths.Count;
-            var fmt = SvgTools.GetFormat(maxDecimals);
-            StringBuilder b = new StringBuilder();
-            void writeNum(double val)
+            //  Validates the number of decimals
+            DecimalFormat.GetFormatString(maxDecimals);
+            var noPoints = new SvgNoPoints();
+
+            //  A space is only needed between two numbers if the second doesn't start with a '-'
+            static void WriteNum(ref SvgTextBuilder b, double val, int maxDecimals)
             {
-                var str = fmt(val);
-                if (Char.IsNumber(b[b.Length - 1]))
-                    if (str[0] != '-')
-                        b.Append(' ');
-                b.Append(str);
+                if (Char.IsNumber(b.Last) && !StartsWithMinus(val))
+                    b.Append(' ');
+                b.Append(val, maxDecimals);
             }
 
-            void onCmd(double x, double y, Char code, IList<double> nums)
+            var b = new SvgTextBuilder(1024);
+            var r = new SvgPathReader(default);
+            try
             {
-                int c = nums.Count;
-                if (Char.IsLower(code))
+                for (int pi = 0; pi < gl; ++pi)
                 {
-                    b.Append(code.FastToUpper());
-                    switch (code)
+                    b.Clear();
+                    var tracker = new SvgPathTracker();
+                    r.Reset(PathSpan(paths[pi]));
+                    while (r.Read(out var code))
                     {
-                        case 'm':
-                        case 'l':
-                        case 't':
-                            break;
-                        case 'h':
-                            for (int i = 0; i < c; ++ i)
+                        var nums = r.Nums;
+                        int c = nums.Length;
+                        var x = tracker.X;
+                        var y = tracker.Y;
+                        if (Char.IsLower(code))
+                        {
+                            b.Append(code.FastToUpper());
+                            switch (code)
                             {
-                                x += nums[i];
-                                writeNum(x);
+                                case 'm':
+                                case 'l':
+                                case 't':
+                                case 'z':
+                                    for (int i = 0; i < c; i += 2)
+                                    {
+                                        x += nums[i];
+                                        y += At(nums, i + 1);
+                                        WriteNum(ref b, x, maxDecimals);
+                                        WriteNum(ref b, y, maxDecimals);
+                                    }
+                                    break;
+                                case 'h':
+                                    for (int i = 0; i < c; ++i)
+                                    {
+                                        x += nums[i];
+                                        WriteNum(ref b, x, maxDecimals);
+                                    }
+                                    break;
+                                case 'v':
+                                    for (int i = 0; i < c; ++i)
+                                    {
+                                        y += nums[i];
+                                        WriteNum(ref b, y, maxDecimals);
+                                    }
+                                    break;
+                                default:
+                                    throw new NotSupportedException("Converting the relative command '" + code + "' to absolute is not implemented!");
                             }
-                            return;
-                        case 'v':
+                        }
+                        else
+                        {
+                            b.Append(code);
                             for (int i = 0; i < c; ++i)
                             {
-                                y += nums[i];
-                                writeNum(y);
+                                var v = nums[i];
+                                if ((i != 0) && !StartsWithMinus(v))
+                                    b.Append(' ');
+                                b.Append(v, maxDecimals);
                             }
-                            return;
-                        case 'z':
-                            break;
-                        default:
-                            throw new NotSupportedException("Converting the relative command '" + code + "' to absolute is not implemented!");
+                        }
+                        tracker.Apply(ref noPoints, code, nums);
                     }
-                    for (int i = 0; i < c; i += 2)
-                    {
-                        x += nums[i];
-                        y += nums[i + 1];
-                        writeNum(x);
-                        writeNum(y);
-                    }
-                    return;
-                }
-                b.Append(code);
-                for (int i = 0; i < c; ++i)
-                {
-                    var str = fmt(nums[i]);
-                    if (i != 0)
-                        if (str[0] != '-')
-                            b.Append(' ');
-                    b.Append(str);
+                    paths[pi] = b.ToString();
                 }
             }
-            for (int i = 0; i < gl; ++i)
+            finally
             {
-                b.Clear();
-                Process(paths[i], null, onCmd);
-                paths[i] = b.ToString();
+                r.Dispose();
+                b.Dispose();
             }
-
         }
-
 
 
         /// <summary>
@@ -1548,40 +1609,131 @@ namespace SysWeaver.Media
             double x = 0, y = 0;
             List<String> paths = new List<String>(text.Length);
             var dec = maxDecimals;
-            //  The glyph outline formatting is culture dependent, so use the invariant culture while formatting (restored when done)
-            var cult = Thread.CurrentThread.CurrentCulture;
-            Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
+            var map = tf.CharacterToGlyphMap;
+            double baseline = 0;
+            bool haveBaseline = false;
+            var b = new SvgTextBuilder(1024);
             try
             {
                 foreach (char c in text)
                 {
                     // Get glyph index
-                    if (!tf.CharacterToGlyphMap.TryGetValue((int)c, out var glyphIndex))
+                    if (!map.TryGetValue((int)c, out var glyphIndex))
                         continue;
 
-                    // Get glyph outline
-                    var geometry = tf.GetGlyphOutline(glyphIndex, size);
-
-                    // Get advanced width
-                    var advanceWidth = tf.AdvanceWidths[glyphIndex] * size;
+                    // Get glyph outline (cached) and advanced width
+                    var outline = font.GetOutline(glyphIndex, size);
 
                     // Get baseline
-                    double baseline = tf.Baseline * size;
+                    if (!haveBaseline)
+                    {
+                        baseline = tf.Baseline * size;
+                        haveBaseline = true;
+                    }
 
                     // Convert to path mini-language
-                    var figs = geometry.Figures;
-                    string miniLanguage = figs.ToString(x, y + baseline, dec);
-                    if (!String.IsNullOrEmpty(miniLanguage))
-                        paths.Add(miniLanguage);
-                    x += advanceWidth;
+                    if (outline.Fallback != null)
+                    {
+                        string miniLanguage = outline.Fallback.Figures.ToString(x, y + baseline, dec);
+                        if (!String.IsNullOrEmpty(miniLanguage))
+                            paths.Add(miniLanguage);
+                    }
+                    else if (outline.Cmds.Length > 0)
+                    {
+                        b.Clear();
+                        AppendGlyph(ref b, outline, x, y + baseline, dec);
+                        paths.Add(b.ToString());
+                    }
+                    x += outline.Advance;
                 }
             }
             finally
             {
-                Thread.CurrentThread.CurrentCulture = cult;
+                b.Dispose();
             }
             return paths;
         }
+
+        /// <summary>
+        /// Append the path of a glyph outline, the same text as the font reader makes: every coordinate is offset, rounded with <see cref="Math.Round(double, int)"/>
+        /// and formatted using the invariant culture, "x,y" pairs are separated by a space and every figure ends with "z ".
+        /// </summary>
+        /// <param name="b">The text to append to</param>
+        /// <param name="outline">The outline</param>
+        /// <param name="x">The x offset</param>
+        /// <param name="y">The y offset</param>
+        /// <param name="dec">The number of decimals to round to (more than 15 decimals keeps the value as is)</param>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="dec"/> is negative</exception>
+        static void AppendGlyph(ref SvgTextBuilder b, SvgGlyphOutline outline, double x, double y, int dec)
+        {
+            var pts = outline.Pts;
+            int pi = 0;
+            foreach (var cmd in outline.Cmds)
+            {
+                switch (cmd)
+                {
+                    case (Byte)'z':
+                        b.Append('z');
+                        b.Append(' ');
+                        continue;
+                    case (Byte)'Q':
+                        b.Append('Q');
+                        AppendRounded(ref b, DecimalFormat.Round(pts[pi] + x, dec), dec);
+                        b.Append(',');
+                        AppendRounded(ref b, DecimalFormat.Round(pts[pi + 1] + y, dec), dec);
+                        b.Append(' ');
+                        pi += 2;
+                        break;
+                    case (Byte)'C':
+                        b.Append('C');
+                        AppendRounded(ref b, DecimalFormat.Round(pts[pi] + x, dec), dec);
+                        b.Append(',');
+                        AppendRounded(ref b, DecimalFormat.Round(pts[pi + 1] + y, dec), dec);
+                        b.Append(' ');
+                        AppendRounded(ref b, DecimalFormat.Round(pts[pi + 2] + x, dec), dec);
+                        b.Append(',');
+                        AppendRounded(ref b, DecimalFormat.Round(pts[pi + 3] + y, dec), dec);
+                        b.Append(' ');
+                        pi += 4;
+                        break;
+                    default:
+                        b.Append((Char)cmd);
+                        break;
+                }
+                AppendRounded(ref b, DecimalFormat.Round(pts[pi] + x, dec), dec);
+                b.Append(',');
+                AppendRounded(ref b, DecimalFormat.Round(pts[pi + 1] + y, dec), dec);
+                pi += 2;
+            }
+        }
+
+        /// <summary>
+        /// Append a value that is rounded to some decimals, the same text as value.ToString(CultureInfo.InvariantCulture) (the shortest text that gives the same value when parsed).
+        /// </summary>
+        /// <param name="b">The text to append to</param>
+        /// <param name="r">The value, rounded to <paramref name="dec"/> decimals</param>
+        /// <param name="dec">The number of decimals that the value is rounded to</param>
+        internal static void AppendRounded(ref SvgTextBuilder b, double r, int dec)
+        {
+            //  A value with at most 15 significant digits that isn't written with an exponent: the shortest text is the decimal number without trailing zeros
+            var a = Math.Abs(r);
+            var max = RoundedFastMax;
+            if (((uint)dec < (uint)max.Length) && (a < max[dec]) && ((a >= 1e-4) || (a == 0)))
+            {
+                b.Append(r, dec);
+                return;
+            }
+            Span<Char> t = stackalloc Char[40];
+            if (r.TryFormat(t, out var w, default, CultureInfo.InvariantCulture))
+                b.Append(t.Slice(0, w));
+            else
+                b.Append(r.ToString(CultureInfo.InvariantCulture));
+        }
+
+        /// <summary>
+        /// Values (rounded to index decimals) below this have at most 15 significant digits
+        /// </summary>
+        static readonly double[] RoundedFastMax = [1e15, 1e14, 1e13, 1e12, 1e11, 1e10, 1e9, 1e8, 1e7, 1e6, 1e5, 1e4, 1e3, 1e2, 1e1, 1e0];
 
 
         /// <summary>
@@ -1625,8 +1777,8 @@ namespace SysWeaver.Media
         {
             if (n <= 2)
                 throw new ArgumentOutOfRangeException(nameof(n));
-            double[] x = new double[n];
-            double[] y = new double[n];
+            Span<double> x = n <= 128 ? stackalloc double[n] : new double[n];
+            Span<double> y = n <= 128 ? stackalloc double[n] : new double[n];
             double mx = 0;
             double my = 0;
             double scale = Math.PI * 2 / n;
@@ -1654,64 +1806,34 @@ namespace SysWeaver.Media
             size = rad / Math.Max(mx, my);
             offsetX += rad;
             offsetY += rad;
-            //  The format of SvgTools.GetFormat (same exception for a negative maxDecimals), each coordinate is formatted once into the builder
-            var numFormat = "0." + new String('#', maxDecimals);
-            var f = SvgTools.Format;
+            //  The format of SvgTools.GetFormat (same exception for a negative maxDecimals), each coordinate is formatted once into the text
+            DecimalFormat.GetFormatString(maxDecimals);
             //  The last vertex is written first and last
-            Span<Char> last = stackalloc Char[MaxStackVertex];
-            var lastLength = FormatVertex(last, x[n - 1] * size + offsetX, y[n - 1] * size + offsetY, numFormat, f);
-            String lastText = lastLength < 0 ? String.Join(' ', (x[n - 1] * size + offsetX).ToString(numFormat, f), (y[n - 1] * size + offsetY).ToString(numFormat, f)) : null;
-            StringBuilder b = new StringBuilder();
+            var lastX = x[n - 1] * size + offsetX;
+            var lastY = y[n - 1] * size + offsetY;
+            var b = new SvgTextBuilder(256);
             b.Append('M');
-            if (lastText == null)
-                b.Append(last.Slice(0, lastLength));
-            else
-                b.Append(lastText);
+            b.Append(lastX, maxDecimals);
+            b.Append(' ');
+            b.Append(lastY, maxDecimals);
             b.Append('L');
-            Span<Char> t = stackalloc Char[MaxStackVertex];
             var nl = n - 1;
             for (int i = 0; i < nl; i++)
             {
                 if (i > 0)
                     b.Append(' ');
-                var xp = x[i] * size + offsetX;
-                var yp = y[i] * size + offsetY;
-                var tl = FormatVertex(t, xp, yp, numFormat, f);
-                if (tl >= 0)
-                    b.Append(t.Slice(0, tl));
-                else
-                    b.Append(xp.ToString(numFormat, f)).Append(' ').Append(yp.ToString(numFormat, f));
+                b.Append(x[i] * size + offsetX, maxDecimals);
+                b.Append(' ');
+                b.Append(y[i] * size + offsetY, maxDecimals);
             }
             b.Append(' ');
-            if (lastText == null)
-                b.Append(last.Slice(0, lastLength));
-            else
-                b.Append(lastText);
+            b.Append(lastX, maxDecimals);
+            b.Append(' ');
+            b.Append(lastY, maxDecimals);
             b.Append('z');
-            return b.ToString();
+            return b.ToStringAndDispose();
         }
 
-        /// <summary>
-        /// The size of the stack buffers used to format a vertex
-        /// </summary>
-        const int MaxStackVertex = 128;
-
-        /// <summary>
-        /// Format "x y" with the number format (the same text as ToString(numFormat, f) of both)
-        /// </summary>
-        /// <returns>The number of chars written, -1 if the text doesn't fit</returns>
-        static int FormatVertex(Span<Char> d, double x, double y, String numFormat, IFormatProvider f)
-        {
-            if (!x.TryFormat(d, out var w, numFormat, f))
-                return -1;
-            if (w >= d.Length)
-                return -1;
-            d[w] = ' ';
-            ++w;
-            if (!y.TryFormat(d.Slice(w), out var w2, numFormat, f))
-                return -1;
-            return w + w2;
-        }
 
 
         /// <summary>
@@ -1735,67 +1857,68 @@ namespace SysWeaver.Media
             var x1 = offsetX + width;
             var y1 = offsetY + height;
 
-            var fmt = SvgTools.GetFormat(maxDecimals);
-            StringBuilder b = new StringBuilder();
+            //  Validates the number of decimals
+            DecimalFormat.GetFormatString(maxDecimals);
+            var b = new SvgTextBuilder(256);
             b.Append('M');
-            b.Append(fmt(offsetX + radius));
+            b.Append(offsetX + radius, maxDecimals);
             b.Append(' ');
-            b.Append(fmt(offsetY));
+            b.Append(offsetY, maxDecimals);
             if (haveX)
             {
                 b.Append('H');
-                b.Append(fmt(x1 - radius));
+                b.Append(x1 - radius, maxDecimals);
             }
             b.Append('Q');
-            b.Append(fmt(x1));
+            b.Append(x1, maxDecimals);
             b.Append(' ');
-            b.Append(fmt(offsetY));
+            b.Append(offsetY, maxDecimals);
             b.Append(' ');
-            b.Append(fmt(x1));
+            b.Append(x1, maxDecimals);
             b.Append(' ');
-            b.Append(fmt(offsetY + radius));
+            b.Append(offsetY + radius, maxDecimals);
             if (haveY)
             {
                 b.Append('V');
-                b.Append(fmt(y1 - radius));
+                b.Append(y1 - radius, maxDecimals);
             }
             b.Append('Q');
-            b.Append(fmt(x1));
+            b.Append(x1, maxDecimals);
             b.Append(' ');
-            b.Append(fmt(y1));
+            b.Append(y1, maxDecimals);
             b.Append(' ');
-            b.Append(fmt(x1 - radius));
+            b.Append(x1 - radius, maxDecimals);
             b.Append(' ');
-            b.Append(fmt(y1));
+            b.Append(y1, maxDecimals);
             if (haveX)
             {
                 b.Append('H');
-                b.Append(fmt(offsetX + radius));
+                b.Append(offsetX + radius, maxDecimals);
             }
             b.Append('Q');
-            b.Append(fmt(offsetX));
+            b.Append(offsetX, maxDecimals);
             b.Append(' ');
-            b.Append(fmt(y1));
+            b.Append(y1, maxDecimals);
             b.Append(' ');
-            b.Append(fmt(offsetX));
+            b.Append(offsetX, maxDecimals);
             b.Append(' ');
-            b.Append(fmt(y1 - radius));
+            b.Append(y1 - radius, maxDecimals);
             if (haveY)
             {
                 b.Append('V');
-                b.Append(fmt(offsetY + radius));
+                b.Append(offsetY + radius, maxDecimals);
             }
             b.Append('Q');
-            b.Append(fmt(offsetX));
+            b.Append(offsetX, maxDecimals);
             b.Append(' ');
-            b.Append(fmt(offsetY));
+            b.Append(offsetY, maxDecimals);
             b.Append(' ');
-            b.Append(fmt(offsetX + radius));
+            b.Append(offsetX + radius, maxDecimals);
             b.Append(' ');
-            b.Append(fmt(offsetY));
+            b.Append(offsetY, maxDecimals);
 
             b.Append('z');
-            return b.ToString();
+            return b.ToStringAndDispose();
         }
 
 
@@ -1888,17 +2011,18 @@ namespace SysWeaver.Media
             var x1 = offsetX + width;
             var y1 = offsetY + height;
 
-            var fmt = SvgTools.GetFormat(maxDecimals);
-            StringBuilder b = new StringBuilder();
+            //  Validates the number of decimals
+            DecimalFormat.GetFormatString(maxDecimals);
+            var b = new SvgTextBuilder(256);
         //  Top
             b.Append('M');
-            b.Append(fmt(offsetX + radTopLeftX));
+            b.Append(offsetX + radTopLeftX, maxDecimals);
             b.Append(' ');
-            b.Append(fmt(offsetY));
+            b.Append(offsetY, maxDecimals);
             if (haveTop)
             {
                 b.Append('H');
-                b.Append(fmt(x1 - radTopRightX));
+                b.Append(x1 - radTopRightX, maxDecimals);
             }
             //  Top right
             if ((radTopRightX > 0) || (radTopRightY > 0))
@@ -1908,23 +2032,23 @@ namespace SysWeaver.Media
                 {
                     var scale = exp * 0.5 + 0.5;
                     b.Append('Q');
-                    b.Append(fmt(x1 - radTopRightX + scale * radTopRightX));
+                    b.Append(x1 - radTopRightX + scale * radTopRightX, maxDecimals);
                     b.Append(' ');
-                    b.Append(fmt(offsetY + radTopRightY - scale * radTopRightY));
+                    b.Append(offsetY + radTopRightY - scale * radTopRightY, maxDecimals);
                     b.Append(' ');
                 }else
                 {
                     b.Append('L');
                 }
-                b.Append(fmt(x1));
+                b.Append(x1, maxDecimals);
                 b.Append(' ');
-                b.Append(fmt(offsetY + radTopRightY));
+                b.Append(offsetY + radTopRightY, maxDecimals);
             }
             //  Right
             if (haveRight)
             {
                 b.Append('V');
-                b.Append(fmt(y1 - radBottomRightY));
+                b.Append(y1 - radBottomRightY, maxDecimals);
             }
             //  Bottom right
             if ((radBottomRightX > 0) || (radBottomRightY > 0))
@@ -1934,24 +2058,24 @@ namespace SysWeaver.Media
                 {
                     var scale = exp * 0.5 + 0.5;
                     b.Append('Q');
-                    b.Append(fmt(x1 - radBottomRightX + scale * radBottomRightX));
+                    b.Append(x1 - radBottomRightX + scale * radBottomRightX, maxDecimals);
                     b.Append(' ');
-                    b.Append(fmt(y1 - radBottomRightY + scale * radBottomRightY));
+                    b.Append(y1 - radBottomRightY + scale * radBottomRightY, maxDecimals);
                     b.Append(' ');
                 }
                 else
                 {
                     b.Append('L');
                 }
-                b.Append(fmt(x1 - radBottomRightX));
+                b.Append(x1 - radBottomRightX, maxDecimals);
                 b.Append(' ');
-                b.Append(fmt(y1));
+                b.Append(y1, maxDecimals);
             }
             //  Bottom
             if (haveBottom)
             {
                 b.Append('H');
-                b.Append(fmt(offsetX + radBottomLeftX));
+                b.Append(offsetX + radBottomLeftX, maxDecimals);
             }
             //  Bottom left
             if ((radBottomLeftX > 0) || (radBottomLeftY > 0))
@@ -1961,24 +2085,24 @@ namespace SysWeaver.Media
                 {
                     var scale = exp * 0.5 + 0.5;
                     b.Append('Q');
-                    b.Append(fmt(offsetX + radBottomLeftX - scale * radBottomLeftX));
+                    b.Append(offsetX + radBottomLeftX - scale * radBottomLeftX, maxDecimals);
                     b.Append(' ');
-                    b.Append(fmt(y1 - radBottomLeftY + scale * radBottomLeftY));
+                    b.Append(y1 - radBottomLeftY + scale * radBottomLeftY, maxDecimals);
                     b.Append(' ');
                 }
                 else
                 {
                     b.Append('L');
                 }
-                b.Append(fmt(offsetX));
+                b.Append(offsetX, maxDecimals);
                 b.Append(' ');
-                b.Append(fmt(y1 - radBottomLeftY));
+                b.Append(y1 - radBottomLeftY, maxDecimals);
             }
             //  Left
             if (haveLeft)
             {
                 b.Append('V');
-                b.Append(fmt(offsetY + radTopLeftY));
+                b.Append(offsetY + radTopLeftY, maxDecimals);
             }
             //  Top left
             if ((radTopLeftX > 0) || (radTopLeftY > 0))
@@ -1989,21 +2113,21 @@ namespace SysWeaver.Media
                     var scale = exp * 0.5 + 0.5;
                     scale = topLeft.Exp * 0.5 + 0.5;
                     b.Append('Q');
-                    b.Append(fmt(offsetX + radTopLeftX - scale * radTopLeftX));
+                    b.Append(offsetX + radTopLeftX - scale * radTopLeftX, maxDecimals);
                     b.Append(' ');
-                    b.Append(fmt(offsetY + radTopLeftY - scale * radTopLeftY));
+                    b.Append(offsetY + radTopLeftY - scale * radTopLeftY, maxDecimals);
                     b.Append(' ');
                 }
                 else
                 {
                     b.Append('L');
                 }
-                b.Append(fmt(offsetX + radTopLeftX));
+                b.Append(offsetX + radTopLeftX, maxDecimals);
                 b.Append(' ');
-                b.Append(fmt(offsetY));
+                b.Append(offsetY, maxDecimals);
             }
             b.Append('z');
-            return b.ToString();
+            return b.ToStringAndDispose();
         }
 
 
@@ -2017,18 +2141,79 @@ namespace SysWeaver.Media
         /// <returns>The joined path (empty if there are no non-empty paths)</returns>
         public static String JoinPaths(IEnumerable<String> paths)
         {
-            bool needZ = false;
-            StringBuilder b = new StringBuilder();
-            foreach (var p in paths)
+            var j = new PathJoiner();
+            try
+            {
+                if (paths is List<String> list)
+                {
+                    //  No enumerator allocation
+                    foreach (var p in list)
+                        j.Add(p);
+                }
+                else
+                {
+                    foreach (var p in paths)
+                        j.Add(p);
+                }
+                return j.ToString();
+            }
+            finally
+            {
+                j.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// Joins paths, see <see cref="JoinPaths(IEnumerable{string})"/>
+        /// </summary>
+        ref struct PathJoiner
+        {
+            SvgTextBuilder B;
+            bool HaveB;
+            bool NeedZ;
+            /// <summary>
+            /// The first path (the result if there is only one)
+            /// </summary>
+            String First;
+
+            public void Add(String p)
             {
                 if (String.IsNullOrEmpty(p))
-                    continue;
-                if (needZ)
-                    b.Append('z');
-                b.Append(p);
-                needZ = !(p.EndsWith('z') || p.EndsWith('Z'));
+                    return;
+                var first = First;
+                if ((first == null) && !HaveB)
+                {
+                    First = p;
+                }
+                else
+                {
+                    if (!HaveB)
+                    {
+                        B = new SvgTextBuilder(Math.Max(1024, (first.Length + p.Length) * 2));
+                        HaveB = true;
+                        B.Append(first);
+                        First = null;
+                    }
+                    if (NeedZ)
+                        B.Append('z');
+                    B.Append(p);
+                }
+                var last = p[p.Length - 1];
+                NeedZ = !((last == 'z') || (last == 'Z'));
             }
-            return b.ToString();
+
+            public override String ToString()
+            {
+                if (HaveB)
+                    return B.ToString();
+                return First ?? String.Empty;
+            }
+
+            public void Dispose()
+            {
+                if (HaveB)
+                    B.Dispose();
+            }
         }
 
 

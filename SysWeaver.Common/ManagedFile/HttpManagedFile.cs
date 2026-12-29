@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Globalization;
-using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -68,10 +67,14 @@ namespace SysWeaver
                 using var r = new HttpRequestMessage(HttpMethod.Get, FileUrl);
                 //  A configured credentials file must exist and contain valid credentials (reported as a failed request)
                 if (P.GetUserPassword(out var user, out var password, !String.IsNullOrEmpty(P.CredFile)))
-                    r.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes(String.Join(":", user, password))));
+                    r.Headers.Authorization = GetBasic(user, password);
                 var lt = LastTime;
                 if (lt != null)
-                    r.Headers.Add("If-Modified-Since", lt);
+                {
+                    //  The text is a date that was parsed when it was received (in the exact format that it's sent in): it's not parsed again for every request
+                    if (!r.Headers.TryAddWithoutValidation("If-Modified-Since", lt))
+                        r.Headers.Add("If-Modified-Since", lt);
+                }
                 var et = ETag;
                 if (et != null)
                     r.Headers.IfNoneMatch.Add(et);
@@ -86,7 +89,16 @@ namespace SysWeaver
                 //  ETag is a response header (not a content header), keep the parsed value (it may be a weak tag)
                 ETag = res.Headers.ETag;
                 var d = DateTime.UtcNow;
-                var lm = h.TryGetValues("Last-Modified", out var v) ? v?.FirstOrDefault() : null;
+                String lm = null;
+                if (h.TryGetValues("Last-Modified", out var v) && (v != null))
+                {
+                    //  The first value
+                    foreach (var x in v)
+                    {
+                        lm = x;
+                        break;
+                    }
+                }
                 if (!String.IsNullOrEmpty(lm))
                 {
                     if (DateTime.TryParseExact(lm, "r", null, DateTimeStyles.RoundtripKind, out var rt))
@@ -103,6 +115,38 @@ namespace SysWeaver
             {
                 return new ManagedFileData(Url, Memory<Byte>.Empty, DateTime.MinValue, null, Manager, ex);
             }
+        }
+
+        /// <summary>
+        /// The basic authentication header of the last request and the credentials it was made from (the credentials are read for every request, but they rarely change)
+        /// </summary>
+        sealed class Basic
+        {
+            public Basic(String user, String password)
+            {
+                User = user;
+                Password = password;
+                Header = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes(String.Join(":", user, password))));
+            }
+            public readonly String User;
+            public readonly String Password;
+            public readonly AuthenticationHeaderValue Header;
+        }
+
+        Basic LastBasic;
+
+        /// <summary>
+        /// The basic authentication header for some credentials: made again only when the credentials have changed
+        /// </summary>
+        AuthenticationHeaderValue GetBasic(String user, String password)
+        {
+            var b = LastBasic;
+            if ((b == null) || !String.Equals(b.User, user, StringComparison.Ordinal) || !String.Equals(b.Password, password, StringComparison.Ordinal))
+            {
+                b = new Basic(user, password);
+                LastBasic = b;
+            }
+            return b.Header;
         }
 
         readonly String Url;

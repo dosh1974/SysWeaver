@@ -95,6 +95,11 @@ namespace SysWeaver.Security
         public IReadOnlyList<String> Purposes => PurposeOrder.ToArray();
 
         /// <summary>
+        /// The declared purposes (in declaration order), the list itself: only to read by index (see <see cref="OneTimeTokens{T}.RevokeOn"/>)
+        /// </summary>
+        internal List<String> DeclaredPurposes => PurposeOrder;
+
+        /// <summary>
         /// Every event that revokes something (in declaration order).
         /// </summary>
         public IReadOnlyList<String> Events => EventOrder.ToArray();

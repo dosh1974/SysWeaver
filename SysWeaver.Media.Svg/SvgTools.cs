@@ -33,15 +33,40 @@ namespace SysWeaver.Media
         /// <exception cref="ArgumentOutOfRangeException"><paramref name="decimalCount"/> is negative</exception>
         public static Func<double, String> GetFormat(int decimalCount)
         {
+            //  The usual decimal counts: one formatter each (made once), that formats without a format string (the same text, see DecimalFormat)
+            var cached = Formats;
+            if ((uint)decimalCount < (uint)cached.Length)
+                return cached[decimalCount];
             var t = "0." + new String('#', decimalCount);
             var f = Format;
             return v => v.ToString(t, f);
         }
 
         /// <summary>
+        /// The formatters for 0 to 15 decimals
+        /// </summary>
+        static readonly Func<double, String>[] Formats = CreateFormats();
+
+        static Func<double, String>[] CreateFormats()
+        {
+            var f = new Func<double, String>[16];
+            for (int i = 0; i < f.Length; ++i)
+            {
+                var decimals = i;
+                f[i] = v => DecimalFormat.ToString(v, decimals);
+            }
+            return f;
+        }
+
+        /// <summary>
         /// A number formatter with at most 12 decimals, see <see cref="GetFormat(int)"/>
         /// </summary>
-        public static readonly Func<double, String> FullFormat = GetFormat(12);
+        public static readonly Func<double, String> FullFormat = GetFormat(FullDecimals);
+
+        /// <summary>
+        /// The maximum number of decimals of <see cref="FullFormat"/>
+        /// </summary>
+        internal const int FullDecimals = 12;
 
         /// <summary>
         /// Get the number formatter with at most 12 decimals (<see cref="FullFormat"/>)

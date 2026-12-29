@@ -30,7 +30,7 @@ namespace SysWeaver.Media
             var s = style.GetCss();
             if (String.IsNullOrEmpty(s))
                 return null;
-            var name = "S" + StyleIndex;
+            var name = NewName('S');
             Styles.Add(String.Concat("\t\t.", name, "\n\t\t{\n", s, "\t\t}"));
             ++StyleIndex;
             return name;
@@ -54,7 +54,7 @@ namespace SysWeaver.Media
                     StrokeWidth = 0.25,
                 });
             }
-            var name = "M" + StyleIndex;
+            var name = NewName('M');
             Masks.Add(Tuple.Create(name, geometries, style, transform));
             ++StyleIndex;
             return name;
@@ -105,21 +105,26 @@ namespace SysWeaver.Media
         /// <returns>The fill / stroke value to use the gradient: "url(#id)", the id is "G" + index</returns>
         public String AddLinearGradient(double x0, double y0, double x1, double y1, bool userSpace, String transform, params SvgGradStop[] stops)
         {
-            var fmt = SvgTools.FullFormat;
-            var name = "G" + StyleIndex;
-            StringBuilder d = new StringBuilder();
-            d.Append($"\t\t<linearGradient id='{name}' x1='{fmt(x0)}' y1='{fmt(y0)}' x2='{fmt(x1)}' y2='{fmt(y1)}'");
-            if (userSpace)
-                d.Append($" gradientUnits='userSpaceOnUse'");
-            if (!String.IsNullOrEmpty(transform))
-                d.Append($" gradientTransform='{transform}'");
-            d.AppendLine(">");
-            foreach (var x in stops)
-                d.Append($"\t\t\t").AppendLine(x.ToSvg(fmt));
-            d.AppendLine($"\t\t</linearGradient>");
-            Defs.Add(d.ToString());
+            const int dec = SvgTools.FullDecimals;
+            var name = NewName('G');
+            var d = new SvgTextBuilder(256);
+            d.Append("\t\t<linearGradient id='");
+            d.Append(name);
+            d.Append("' x1='");
+            d.Append(x0, dec);
+            d.Append("' y1='");
+            d.Append(y0, dec);
+            d.Append("' x2='");
+            d.Append(x1, dec);
+            d.Append("' y2='");
+            d.Append(y1, dec);
+            d.Append('\'');
+            AppendGradient(ref d, userSpace, transform, stops);
+            d.Append("\t\t</linearGradient>");
+            d.Append(Environment.NewLine);
+            Defs.Add(d.ToStringAndDispose());
             ++StyleIndex;
-            return String.Join(name, "url(#", ')');
+            return String.Concat("url(#", name, ")");
         }
 
         /// <summary>
@@ -136,22 +141,86 @@ namespace SysWeaver.Media
         /// <returns>The fill / stroke value to use the gradient: "url(#id)", the id is "G" + index</returns>
         public String AddRadialGradient(double cx, double cy, double r, double fx, double fy, bool userSpace, String transform, params SvgGradStop[] stops)
         {
-            var fmt = SvgTools.FullFormat;
-            var name = "G" + StyleIndex;
-            StringBuilder d = new StringBuilder();
-            d.Append($"\t\t<radialGradient id='{name}' cx='{fmt(cx)}' cy='{fmt(cy)}' r='{fmt(r)}' fx='{fmt(fx)}' fy='{fmt(fy)}'");
-            if (userSpace)
-                d.Append($" gradientUnits='userSpaceOnUse'");
-            if (!String.IsNullOrEmpty(transform))
-                d.Append($" gradientTransform='{transform}'");
-            d.AppendLine(">");
-            foreach (var x in stops)
-                d.Append($"\t\t\t").AppendLine(x.ToSvg(fmt));
-            d.AppendLine($"\t\t</radialGradient>");
-            Defs.Add(d.ToString());
+            const int dec = SvgTools.FullDecimals;
+            var name = NewName('G');
+            var d = new SvgTextBuilder(256);
+            d.Append("\t\t<radialGradient id='");
+            d.Append(name);
+            d.Append("' cx='");
+            d.Append(cx, dec);
+            d.Append("' cy='");
+            d.Append(cy, dec);
+            d.Append("' r='");
+            d.Append(r, dec);
+            d.Append("' fx='");
+            d.Append(fx, dec);
+            d.Append("' fy='");
+            d.Append(fy, dec);
+            d.Append('\'');
+            AppendGradient(ref d, userSpace, transform, stops);
+            d.Append("\t\t</radialGradient>");
+            d.Append(Environment.NewLine);
+            Defs.Add(d.ToStringAndDispose());
             ++StyleIndex;
-            return String.Join(name, "url(#", ')');
+            return String.Concat("url(#", name, ")");
         }
+
+        /// <summary>
+        /// The rest of the start tag of a gradient and its stops
+        /// </summary>
+        static void AppendGradient(ref SvgTextBuilder d, bool userSpace, String transform, SvgGradStop[] stops)
+        {
+            var nl = Environment.NewLine;
+            if (userSpace)
+                d.Append(" gradientUnits='userSpaceOnUse'");
+            if (!String.IsNullOrEmpty(transform))
+            {
+                d.Append(" gradientTransform='");
+                d.Append(transform);
+                d.Append('\'');
+            }
+            d.Append('>');
+            d.Append(nl);
+            foreach (var x in stops)
+            {
+                //  The same text as SvgGradStop.ToSvg
+                d.Append("\t\t\t<stop offset='");
+                d.Append(x.Pos, SvgTools.FullDecimals);
+                d.Append("%' stop-color='");
+                d.Append(x.Color);
+                d.Append("' />");
+                d.Append(nl);
+            }
+        }
+
+        /// <summary>
+        /// The next generated name: a letter and the shared index (the caller increments the index)
+        /// </summary>
+        String NewName(Char prefix)
+        {
+            var i = StyleIndex;
+            //  The names of small scenes are shared strings
+            if ((uint)i < NameCount)
+            {
+                var names = prefix == 'S' ? StyleNames : (prefix == 'M' ? MaskNames : GradientNames);
+                return names[i];
+            }
+            return String.Create(System.Globalization.CultureInfo.InvariantCulture, $"{prefix}{i}");
+        }
+
+        const int NameCount = 64;
+
+        static String[] MakeNames(Char prefix)
+        {
+            var n = new String[NameCount];
+            for (int i = 0; i < NameCount; ++i)
+                n[i] = prefix + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return n;
+        }
+
+        static readonly String[] StyleNames = MakeNames('S');
+        static readonly String[] MaskNames = MakeNames('M');
+        static readonly String[] GradientNames = MakeNames('G');
 
         /// <summary>
         /// Add some svg elements (text, added as is, one line in the output)
@@ -211,15 +280,31 @@ namespace SysWeaver.Media
         public void AddRect(double x, double y, double w, double h, SvgColorStyle color, int maxDecimals = 4)
         {
             var style = AddStyle(color);
-            var fmt = SvgTools.GetFormat(maxDecimals);
-            var svg = new StringBuilder();
-            svg.Append($"\t\t\t<rect width='{fmt(w)}' height='{fmt(h)}' ");
+            //  (throws if the number of decimals is negative)
+            SvgTools.GetFormat(maxDecimals);
+            var svg = new SvgTextBuilder(128);
+            svg.Append("\t\t\t<rect width='");
+            svg.Append(w, maxDecimals);
+            svg.Append("' height='");
+            svg.Append(h, maxDecimals);
+            svg.Append("' ");
             if (x != 0)
-                svg.Append($"x='{fmt(x)}' ");
+            {
+                svg.Append("x='");
+                svg.Append(x, maxDecimals);
+                svg.Append("' ");
+            }
             if (y != 0)
-                svg.Append($"y='{fmt(y)}' ");
-            svg.AppendLine($"class='{style}' />");
-            AddGeometry(svg.ToString());
+            {
+                svg.Append("y='");
+                svg.Append(y, maxDecimals);
+                svg.Append("' ");
+            }
+            svg.Append("class='");
+            svg.Append(style);
+            svg.Append("' />");
+            svg.Append(Environment.NewLine);
+            AddGeometry(svg.ToStringAndDispose());
         }
 
         /// <summary>
@@ -376,43 +461,92 @@ namespace SysWeaver.Media
             var fmt = SvgTools.FullFormat;
             var tw = fmt(Width);
             var th = fmt(Height);
-            var svg = new StringBuilder();
-            svg.AppendLine($"<svg viewBox='0 0 {tw} {th}' xmlns='http://www.w3.org/2000/svg' version='1.1'>");
+            var nl = Environment.NewLine;
             var defs = Defs;
+            var css = Styles;
+            var masks = Masks;
+            var geometry = Geometry;
+            //  The size of the document: the text is built in one pooled buffer (only the document is allocated)
+            int size = 160 + tw.Length + th.Length;
+            foreach (var def in defs)
+                size += def?.Length ?? 0;
+            foreach (var style in css)
+                size += style.Length + 2;
+            foreach (var mask in masks)
+                size += 192 + ((tw.Length + th.Length) << 1) + mask.Item1.Length + (mask.Item2?.Length ?? 0) + (mask.Item3?.Length ?? 0) + (mask.Item4?.Length ?? 0);
+            foreach (var r in geometry)
+                size += (r?.Length ?? 0) + 2;
+            var svg = new SvgTextBuilder(size);
+            svg.Append("<svg viewBox='0 0 ");
+            svg.Append(tw);
+            svg.Append(' ');
+            svg.Append(th);
+            svg.Append("' xmlns='http://www.w3.org/2000/svg' version='1.1'>");
+            svg.Append(nl);
             if (defs.Count > 0)
             {
-                svg.AppendLine($"\t<defs>");
+                svg.Append("\t<defs>");
+                svg.Append(nl);
                 foreach (var def in defs)
                     svg.Append(def);
-                svg.AppendLine($"\t</defs>");
+                svg.Append("\t</defs>");
+                svg.Append(nl);
             }
-            var css = Styles;
             if (css.Count > 0)
             {
-                svg.AppendLine($"\t<style>");
+                svg.Append("\t<style>");
+                svg.Append(nl);
                 foreach (var style in css)
-                    svg.AppendLine(style);
-                svg.AppendLine($"\t</style>");
+                {
+                    svg.Append(style);
+                    svg.Append(nl);
+                }
+                svg.Append("\t</style>");
+                svg.Append(nl);
             }
-            foreach (var mask in Masks)
+            foreach (var mask in masks)
             {
-                svg.AppendLine($"\t<mask id='{mask.Item1}' maskUnits='objectBoundingBox' width='{tw}' height='{th}'>");
-                svg.AppendLine($"\t\t<rect width='{tw}' height='{th}' fill='#000' />");
-                svg.Append($"\t\t<g class='{mask.Item3}'");
+                svg.Append("\t<mask id='");
+                svg.Append(mask.Item1);
+                svg.Append("' maskUnits='objectBoundingBox' width='");
+                svg.Append(tw);
+                svg.Append("' height='");
+                svg.Append(th);
+                svg.Append("'>");
+                svg.Append(nl);
+                svg.Append("\t\t<rect width='");
+                svg.Append(tw);
+                svg.Append("' height='");
+                svg.Append(th);
+                svg.Append("' fill='#000' />");
+                svg.Append(nl);
+                svg.Append("\t\t<g class='");
+                svg.Append(mask.Item3);
+                svg.Append('\'');
                 if (!String.IsNullOrEmpty(mask.Item4))
-                    svg.Append($" transform='{mask.Item4}'");
-                svg.AppendLine(">");
-                if (mask.Item2.EndsWith("\n", StringComparison.Ordinal))
-                    svg.Append(mask.Item2);
-                else
-                    svg.AppendLine(mask.Item2);
-                svg.AppendLine($"\t\t</g>");
-                svg.AppendLine($"\t</mask>");
+                {
+                    svg.Append(" transform='");
+                    svg.Append(mask.Item4);
+                    svg.Append('\'');
+                }
+                svg.Append('>');
+                svg.Append(nl);
+                svg.Append(mask.Item2);
+                if (!mask.Item2.EndsWith('\n'))
+                    svg.Append(nl);
+                svg.Append("\t\t</g>");
+                svg.Append(nl);
+                svg.Append("\t</mask>");
+                svg.Append(nl);
             }
-            foreach (var r in Geometry)
-                svg.AppendLine(r);
-            svg.AppendLine("</svg>");
-            return svg.ToString();
+            foreach (var r in geometry)
+            {
+                svg.Append(r);
+                svg.Append(nl);
+            }
+            svg.Append("</svg>");
+            svg.Append(nl);
+            return svg.ToStringAndDispose();
         }
 
 

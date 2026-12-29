@@ -292,6 +292,26 @@ namespace SysWeaver
         }
 
         /// <summary>
+        /// The chars of the culture invariant lower case version of a string (the same chars as <see cref="FastToLower(String)"/>), without a new string:
+        /// the chars of the string itself if it's lower case already, else the chars are lower cased into the buffer.
+        /// </summary>
+        /// <param name="str">The string to transform into a culture invariant lower case</param>
+        /// <param name="buffer">Where the lower case chars are put when the string isn't lower case, must have room for the string</param>
+        /// <returns>The lower case chars (of the string or in the buffer), same length as the string</returns>
+        internal static ReadOnlySpan<Char> FastToLowerChars(String str, Span<Char> buffer)
+        {
+            var i = AsciiCase.FindChangeOrNonAscii(str, AsciiCase.ToLower);
+            if (i < 0)
+                return str;
+            var s = str.AsSpan();
+            if ((s[i] >= 0x80) && InternalFastIsLower(s.Slice(i), s.Length - i))
+                return s;
+            var dst = buffer.Slice(0, s.Length);
+            if (Ascii.ToLower(s, dst, out var done) != OperationStatus.Done)
+                s[done..].ToLowerInvariant(dst[done..]);
+            return dst;
+        }
+        /// <summary>
         /// Lower case a whole string, ASCII is converted using SIMD, the rest (if any) is converted using the invariant culture (exactly like TextInfo.ToLower)
         /// </summary>
         static readonly SpanAction<Char, String> LowerCasedString = (dst, src) =>

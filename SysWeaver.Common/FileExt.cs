@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Buffers;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -300,20 +301,280 @@ namespace SysWeaver
         /// <exception cref="DirectoryNotFoundException">The folder of the file doesn't exist.</exception>
         /// <exception cref="UnauthorizedAccessException">Access denied (ex: it's a directory).</exception>
         /// <exception cref="IOException">An I/O error occurred.</exception>
+        [SkipLocalsInit]
         public static String ReadNonCommentString(String filename, bool trimComment = false)
         {
-            var l = ReadLines(filename, null, true, true);
-            var lc = l.Length;
-            if (lc < 1)
-                return null;
-            for (int i = 0; i < lc; ++i)
+            using var h = OpenShared(filename);
+            Span<Byte> stack = stackalloc Byte[StackFileBytes];
+            var n = ReadAll(h, stack, out var rented);
+            try
             {
-                var t = l[i];
-                if (IsCommentOrBlank(ref t, trimComment))
+                ReadOnlySpan<Byte> data = rented != null ? rented.AsSpan(0, n) : stack.Slice(0, n);
+                SkipPreamble(ref data);
+                return NextNonComment(ref data, trimComment);
+            }
+            finally
+            {
+                if (rented != null)
+                    ArrayPool<Byte>.Shared.Return(rented);
+            }
+        }
+
+        /// <summary>
+        /// Files up to this size are read to a buffer on the stack (a key or credentials file is a line or two)
+        /// </summary>
+        const int StackFileBytes = 2048;
+
+        /// <summary>
+        /// Lines up to this number of bytes are decoded to a buffer on the stack
+        /// </summary>
+        const int StackLineChars = 512;
+
+        /// <summary>
+        /// Open a file for reading, others may have it open for writing (the same way as <see cref="ReadLines"/> opens it, same exceptions), without making a stream for it
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static SafeFileHandle OpenShared(String filename)
+            => File.OpenHandle(filename, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+
+        /// <summary>
+        /// Read a whole file: one read call for a file of a known size (mapping a small file into the process cost more than reading it).
+        /// As when a file is mapped, what is read is the file as long as it was when the read started.
+        /// </summary>
+        /// <param name="h">The file</param>
+        /// <param name="buffer">A buffer (on the stack) that is used if the file fits</param>
+        /// <param name="rented">The buffer that the file is in if it didn't fit in <paramref name="buffer"/> (return it to the shared pool), else null</param>
+        /// <returns>The number of bytes read</returns>
+        /// <exception cref="IOException">An I/O error occurred, or the file is too large to be read into memory</exception>
+        internal static int ReadAll(SafeFileHandle h, Span<Byte> buffer, out Byte[] rented)
+        {
+            rented = null;
+            long len;
+            try
+            {
+                len = RandomAccess.GetLength(h);
+            }
+            catch
+            {
+                //  Not a file with a length: read until the end
+                len = 0;
+            }
+            if (len > Array.MaxLength)
+                throw new IOException("The file is too large to be read into memory");
+            var pool = ArrayPool<Byte>.Shared;
+            Byte[] buf = null;
+            if (len > buffer.Length)
+                buf = pool.Rent((int)len);
+            try
+            {
+                int n = 0;
+                for (; ; )
+                {
+                    var dest = buf != null ? buf.AsSpan(n) : buffer.Slice(n);
+                    if (dest.IsEmpty)
+                    {
+                        //  A file without a known length (it reports 0, ex: /proc files) that is larger than the buffer
+                        var size = buf != null ? buf.Length : buffer.Length;
+                        if (size >= Array.MaxLength)
+                            throw new IOException("The file is too large to be read into memory");
+                        var bigger = pool.Rent((int)Math.Min((long)size * 2, Array.MaxLength));
+                        (buf != null ? buf.AsSpan(0, n) : buffer.Slice(0, n)).CopyTo(bigger);
+                        if (buf != null)
+                            pool.Return(buf);
+                        buf = bigger;
+                        dest = buf.AsSpan(n);
+                    }
+                    var r = RandomAccess.Read(h, dest, n);
+                    if (r <= 0)
+                        break;
+                    n += r;
+                    if (n == len)
+                        break;
+                }
+                rented = buf;
+                return n;
+            }
+            catch
+            {
+                if (buf != null)
+                    pool.Return(buf);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Read the content of a file and the time it was last written, with one open of the file (no stream, no mapping; the time is the one of the file that is read).
+        /// The file is opened with shared read only (FileShare.Read), as <see cref="ReadBytes(String)"/>: this fails while another process has the file open for writing (Windows only).
+        /// </summary>
+        /// <param name="filename">Name of the file to read</param>
+        /// <param name="lastWriteTimeUtc">When the file was last written (UTC)</param>
+        /// <returns>The content of the file</returns>
+        /// <exception cref="FileNotFoundException">The file doesn't exist.</exception>
+        /// <exception cref="DirectoryNotFoundException">The folder of the file doesn't exist.</exception>
+        /// <exception cref="UnauthorizedAccessException">Access denied (ex: it's a directory).</exception>
+        /// <exception cref="IOException">An I/O error occurred, or the file is too large for an array.</exception>
+        [SkipLocalsInit]
+        internal static Byte[] ReadBytes(String filename, out DateTime lastWriteTimeUtc)
+        {
+            using var h = File.OpenHandle(filename, FileMode.Open, FileAccess.Read, FileShare.Read);
+            lastWriteTimeUtc = File.GetLastWriteTimeUtc(h);
+            long len;
+            try
+            {
+                len = RandomAccess.GetLength(h);
+            }
+            catch
+            {
+                len = 0;
+            }
+            if (len > Array.MaxLength)
+                throw new IOException("The file is too large to be read into an array");
+            if (len <= 0)
+            {
+                //  An empty file, or one without a length (read to the end)
+                Span<Byte> stack = stackalloc Byte[512];
+                var n0 = ReadAll(h, stack, out var rented);
+                try
+                {
+                    if (n0 <= 0)
+                        return Array.Empty<Byte>();
+                    return (rented != null ? rented.AsSpan(0, n0) : stack.Slice(0, n0)).ToArray();
+                }
+                finally
+                {
+                    if (rented != null)
+                        ArrayPool<Byte>.Shared.Return(rented);
+                }
+            }
+            //  Read straight into the array
+            var res = GC.AllocateUninitializedArray<Byte>((int)len);
+            int n = 0;
+            while (n < res.Length)
+            {
+                var r = RandomAccess.Read(h, res.AsSpan(n), n);
+                if (r <= 0)
+                    break;
+                n += r;
+            }
+            //  (made shorter while it was read)
+            return n == res.Length ? res : res.AsSpan(0, n).ToArray();
+        }
+
+        /// <summary>
+        /// Skip the UTF-8 byte order mark at the start of a file
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static void SkipPreamble(ref ReadOnlySpan<Byte> data)
+        {
+            var preamble = Encoding.UTF8.Preamble;
+            if (data.StartsWith(preamble))
+                data = data.Slice(preamble.Length);
+        }
+
+        /// <summary>
+        /// Get the next line that isn't blank or a comment from UTF-8 text.
+        /// The same lines as decoding all the text, splitting it into trimmed non-empty lines and testing each with <see cref="IsCommentOrBlank"/>, but only the line that is returned is created:
+        /// the text is split at the '\n' bytes (a '\n' is never a part of another char in UTF-8) and a line is only decoded if it can be the one.
+        /// </summary>
+        /// <param name="data">The remaining text (without a byte order mark), set to what remains after the line</param>
+        /// <param name="trimComment">If true, everything on a line after a '#' is removed</param>
+        /// <returns>The line (white spaces are trimmed), null if there are no more lines</returns>
+        [SkipLocalsInit]
+        static String NextNonComment(ref ReadOnlySpan<Byte> data, bool trimComment)
+        {
+            Span<Char> stack = stackalloc Char[StackLineChars];
+            var encoding = Encoding.UTF8;
+            while (!data.IsEmpty)
+            {
+                ReadOnlySpan<Byte> line;
+                var i = data.IndexOf((Byte)'\n');
+                if (i < 0)
+                {
+                    line = data;
+                    data = default;
+                }
+                else
+                {
+                    line = data.Slice(0, i);
+                    data = data.Slice(i + 1);
+                }
+                //  Skip the leading white space that is ASCII: a line of only that is blank, and a '#' after it makes the line a comment (most lines of a file with comments)
+                int p = 0;
+                var ll = line.Length;
+                while (p < ll)
+                {
+                    var b = line[p];
+                    if ((b != (Byte)' ') && ((b < 9) || (b > 13)))
+                        break;
+                    ++p;
+                }
+                if ((p >= ll) || (line[p] == (Byte)'#'))
                     continue;
-                return t;
+                line = line.Slice(p);
+                //  Decode the line (invalid bytes become replacement chars, the same ones as when the whole text is decoded)
+                var max = encoding.GetMaxCharCount(line.Length);
+                Char[] rented = null;
+                var buffer = max <= StackLineChars ? stack : (rented = ArrayPool<Char>.Shared.Rent(max));
+                try
+                {
+                    ReadOnlySpan<Char> t = buffer.Slice(0, encoding.GetChars(line, buffer)).Trim();
+                    if (t.IsEmpty)
+                        continue;
+                    var ci = t.IndexOf('#');
+                    if (ci == 0)
+                        continue;
+                    if ((ci > 0) && trimComment)
+                        t = t.Slice(0, ci).TrimEnd();
+                    return new String(t);
+                }
+                finally
+                {
+                    if (rented != null)
+                        ArrayPool<Char>.Shared.Return(rented);
+                }
             }
             return null;
+        }
+
+        /// <summary>
+        /// All the lines that aren't blank or comments of UTF-8 text, see <see cref="NextNonComment"/>
+        /// </summary>
+        static String[] AllNonComment(ReadOnlySpan<Byte> data, bool trimComment)
+        {
+            SkipPreamble(ref data);
+            var first = NextNonComment(ref data, trimComment);
+            if (first == null)
+                return Array.Empty<String>();
+            var second = NextNonComment(ref data, trimComment);
+            if (second == null)
+                return [first];
+            var pool = ArrayPool<String>.Shared;
+            var lines = pool.Rent(16);
+            int n = 2;
+            try
+            {
+                lines[0] = first;
+                lines[1] = second;
+                for (; ; )
+                {
+                    var t = NextNonComment(ref data, trimComment);
+                    if (t == null)
+                        break;
+                    if (n == lines.Length)
+                    {
+                        var bigger = pool.Rent(n * 2);
+                        Array.Copy(lines, bigger, n);
+                        pool.Return(lines, true);
+                        lines = bigger;
+                    }
+                    lines[n++] = t;
+                }
+                return lines.AsSpan(0, n).ToArray();
+            }
+            finally
+            {
+                pool.Return(lines, true);
+            }
         }
 
         /// <summary>
@@ -328,25 +589,21 @@ namespace SysWeaver
         /// <exception cref="DirectoryNotFoundException">The folder of the file doesn't exist.</exception>
         /// <exception cref="UnauthorizedAccessException">Access denied (ex: it's a directory).</exception>
         /// <exception cref="IOException">An I/O error occurred.</exception>
+        [SkipLocalsInit]
         public static String[] ReadNonCommentLines(String filename, bool trimComment = false)
         {
-            var l = ReadLines(filename, null, true, true);
-            var lc = l.Length;
-            if (lc < 1)
-                return Array.Empty<String>();
-            int o = 0;
-            for (int i = 0; i < lc; ++i)
+            using var h = OpenShared(filename);
+            Span<Byte> stack = stackalloc Byte[StackFileBytes];
+            var n = ReadAll(h, stack, out var rented);
+            try
             {
-                var t = l[i];
-                if (IsCommentOrBlank(ref t, trimComment))
-                    continue;
-                l[o] = t;
-                ++o;
+                return AllNonComment(rented != null ? rented.AsSpan(0, n) : stack.Slice(0, n), trimComment);
             }
-            if (o <= 0)
-                return Array.Empty<String>();
-            Array.Resize(ref l, o);
-            return l;
+            finally
+            {
+                if (rented != null)
+                    ArrayPool<Byte>.Shared.Return(rented);
+            }
         }
 
         /// <summary>
@@ -361,20 +618,18 @@ namespace SysWeaver
         /// <exception cref="DirectoryNotFoundException">The folder of the file doesn't exist.</exception>
         /// <exception cref="UnauthorizedAccessException">Access denied (ex: it's a directory).</exception>
         /// <exception cref="IOException">An I/O error occurred.</exception>
-        public static async Task<String> ReadNonCommentStringAsync(String filename, bool trimComment = false)
+        public static Task<String> ReadNonCommentStringAsync(String filename, bool trimComment = false)
         {
-            var l = await ReadLinesAsync(filename, null, true, true).ConfigureAwait(false);
-            var lc = l.Length;
-            if (lc < 1)
-                return null;
-            for (int i = 0; i < lc; ++i)
+            //  The file was never read asynchronously (it was mapped, or read with a synchronous handle): the task is complete when it's returned, as before.
+            //  An error is in the task (thrown when it's awaited), as before.
+            try
             {
-                var t = l[i];
-                if (IsCommentOrBlank(ref t, trimComment))
-                    continue;
-                return t;
+                return Task.FromResult(ReadNonCommentString(filename, trimComment));
             }
-            return null;
+            catch (Exception ex)
+            {
+                return Task.FromException<String>(ex);
+            }
         }
 
         /// <summary>
@@ -389,25 +644,17 @@ namespace SysWeaver
         /// <exception cref="DirectoryNotFoundException">The folder of the file doesn't exist.</exception>
         /// <exception cref="UnauthorizedAccessException">Access denied (ex: it's a directory).</exception>
         /// <exception cref="IOException">An I/O error occurred.</exception>
-        public static async Task<String[]> ReadNonCommentLinesAsync(String filename, bool trimComment = false)
+        public static Task<String[]> ReadNonCommentLinesAsync(String filename, bool trimComment = false)
         {
-            var l = await ReadLinesAsync(filename, null, true, true).ConfigureAwait(false);
-            var lc = l.Length;
-            if (lc < 1)
-                return Array.Empty<String>();
-            int o = 0;
-            for (int i = 0; i < lc; ++i)
+            //  See ReadNonCommentStringAsync
+            try
             {
-                var t = l[i];
-                if (IsCommentOrBlank(ref t, trimComment))
-                    continue;
-                l[o] = t;
-                ++o;
+                return Task.FromResult(ReadNonCommentLines(filename, trimComment));
             }
-            if (o <= 0)
-                return Array.Empty<String>();
-            Array.Resize(ref l, o);
-            return l;
+            catch (Exception ex)
+            {
+                return Task.FromException<String[]>(ex);
+            }
         }
 
 
