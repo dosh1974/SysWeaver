@@ -95,7 +95,7 @@ namespace SysWeaver
             IsAnsiConsoleAvailable = isA;
             if (isA)
             {
-                SetProgress = (m, t) => Console.Write(String.Concat("\x1b]9;4;", (int)m, ';',t, "\x07"));
+                SetProgress = (m, t) => Console.Write($"\x1b]9;4;{(int)m};{t}\x07");
             }
             else
             {

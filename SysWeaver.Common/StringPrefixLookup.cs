@@ -110,7 +110,7 @@ namespace SysWeaver
         /// <summary>
         /// Create a lookup where the leaf of a string is an <see cref="Entry"/> with the value and the precomputed prefix values
         /// </summary>
-        StringPrefixLookup(KeyValuePair<String, T>[] strings) : base(strings.Select(x => x.Key).ToArray(), Entries(strings))
+        StringPrefixLookup(KeyValuePair<String, T>[] strings) : base(Array.ConvertAll(strings, x => x.Key), Entries(strings))
         {
         }
 
@@ -190,18 +190,32 @@ namespace SysWeaver
         static Object[] Entries(KeyValuePair<String, T>[] strings)
         {
             var res = new Object[strings.Length];
+            //  The prefixes of a string, sorted by length
+            var values = new T[strings.Length];
+            var lengths = new int[strings.Length];
             for (int i = 0; i < strings.Length; ++i)
             {
                 var s = strings[i].Key;
-                // Null strings are validated by the base class
+                int count = 0;
+                foreach (var x in strings)
+                {
+                    // Null strings are validated by the base class
+                    if ((s == null) || (x.Key == null) || !s.StartsWith(x.Key, StringComparison.Ordinal))
+                        continue;
+                    var l = x.Key.Length;
+                    int p = count++;
+                    for (; (p > 0) && (lengths[p - 1] > l); --p)
+                    {
+                        lengths[p] = lengths[p - 1];
+                        values[p] = values[p - 1];
+                    }
+                    lengths[p] = l;
+                    values[p] = x.Value;
+                }
                 res[i] = new Entry
                 {
                     Value = strings[i].Value,
-                    Prefixes = s == null ? [] : strings
-                        .Where(x => (x.Key != null) && s.StartsWith(x.Key, StringComparison.Ordinal))
-                        .OrderBy(x => x.Key.Length)
-                        .Select(x => x.Value)
-                        .ToArray(),
+                    Prefixes = values.AsSpan(0, count).ToArray(),
                 };
             }
             return res;

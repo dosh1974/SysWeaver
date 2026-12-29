@@ -18,18 +18,6 @@ namespace SysWeaver.Security
         /// The singleton instance.
         /// </summary>
         public static readonly IFirewallHandler Instance = new WindowsFirewallHandler();
-        static readonly IReadOnlyDictionary<FirewallDirections, String> Dirs = new Dictionary<FirewallDirections, string>
-        {
-            {  FirewallDirections.Inbound, "in" },
-            {  FirewallDirections.Outbound, "out" },
-        }.Freeze();
-
-        static readonly IReadOnlyDictionary<FirewallProtcols, String> Prots = new Dictionary<FirewallProtcols, string>
-        {
-            {  FirewallProtcols.Tcp, "tcp" },
-            {  FirewallProtcols.Udp, "udp" },
-            {  FirewallProtcols.TcpAndUdp, "any" },
-        }.Freeze();
 
 
         /// <summary>
@@ -53,8 +41,19 @@ namespace SysWeaver.Security
             List<String> log = new List<string>();
             var r = ExternalProcess.Run("netsh", args, (text, wrn) => log.Add(text));
 
-            var dirs = Dirs[direction];
-            var prots = Prots[protocol];
+            var dirs = direction switch
+            {
+                FirewallDirections.Inbound => "in",
+                FirewallDirections.Outbound => "out",
+                _ => throw new KeyNotFoundException(),
+            };
+            var prots = protocol switch
+            {
+                FirewallProtcols.Tcp => "tcp",
+                FirewallProtcols.Udp => "udp",
+                FirewallProtcols.TcpAndUdp => "any",
+                _ => throw new KeyNotFoundException(),
+            };
             var ports = port.ToString();
             if (r != 1)
             {

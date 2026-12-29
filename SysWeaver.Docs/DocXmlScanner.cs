@@ -94,18 +94,25 @@ namespace SysWeaver.Docs
         public readonly bool IsName(String name) => Text.AsSpan(NameStart, NameLen).SequenceEqual(name);
 
         /// <summary>
-        /// Decode the bytes of a file to text, only UTF-8 is supported (with or without a byte order mark).
+        /// Decode a part of the bytes of a file to text, only UTF-8 is supported.
         /// </summary>
-        /// <param name="file">The bytes of the file</param>
+        /// <param name="part">The bytes, starting with the bytes that were left by the previous part</param>
         /// <param name="text">Where to put the text, must have room for one char per byte</param>
+        /// <param name="last">True if this is the end of the file</param>
+        /// <param name="left">The number of bytes at the end of the part that weren't decoded (the start of a character that continues in the next part)</param>
         /// <param name="length">The number of chars</param>
         /// <returns>False if the bytes aren't valid UTF-8</returns>
-        public static bool TryDecode(ReadOnlySpan<Byte> file, Span<Char> text, out int length)
+        public static bool TryDecode(ReadOnlySpan<Byte> part, Span<Char> text, bool last, out int left, out int length)
         {
-            if (file.StartsWith((ReadOnlySpan<Byte>)[0xEF, 0xBB, 0xBF]))
-                file = file.Slice(3);
-            return Utf8.ToUtf16(file, text, out _, out length, replaceInvalidSequences: false, isFinalBlock: true) == OperationStatus.Done;
+            var status = Utf8.ToUtf16(part, text, out var used, out length, replaceInvalidSequences: false, isFinalBlock: last);
+            left = part.Length - used;
+            return (status == OperationStatus.Done) || ((status == OperationStatus.NeedMoreData) && !last);
         }
+
+        /// <summary>
+        /// The number of start tags with a name in the text that haven't been read yet, as "&lt;name " (also counts text in a comment or CDATA section, so only use it as a size hint)
+        /// </summary>
+        public readonly int CountElements(String name) => Text.AsSpan(Pos, Len - Pos).Count(String.Concat("<", name, " "));
 
         /// <summary>
         /// Check that the text only has chars that the reader supports and make all line breaks a line feed (in place).
@@ -343,7 +350,7 @@ namespace SysWeaver.Docs
                 text.Append(s);
         }
 
-        public readonly String GetAttribute(String name)
+        public readonly ReadOnlySpan<Char> GetAttribute(String name)
         {
             var n = AttrCount;
             ReadOnlySpan<Attr> attrs = Attributes;
@@ -354,9 +361,9 @@ namespace SysWeaver.Docs
                 if (!text.AsSpan(a.NameStart, a.NameLen).SequenceEqual(name))
                     continue;
                 var v = text.AsSpan(a.ValueStart, a.ValueLen);
-                return a.HasEntities ? Decode(v) : new String(v);
+                return a.HasEntities ? Decode(v) : v;
             }
-            return null;
+            return default;
         }
 
         /// <summary>

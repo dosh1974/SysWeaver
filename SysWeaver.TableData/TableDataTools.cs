@@ -499,7 +499,7 @@ namespace SysWeaver.Data
         /// <returns>A new array of values.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static Object[] GetValues<T>(T data)
-            => TableDataType<T>.Extract(data);
+            => TableDataType<T>.Extract.Get()(data);
 
         /// <summary>
         /// Convert an object into a table row.
@@ -509,7 +509,7 @@ namespace SysWeaver.Data
         /// <returns>A new row with one boxed value per column.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static TableDataRow GetRow<T>(T data)
-            => new TableDataRow { Values = TableDataType<T>.Extract(data) };
+            => new TableDataRow { Values = TableDataType<T>.Extract.Get()(data) };
 
 
         static readonly TableDataRequest DefRequest = new ()
@@ -886,14 +886,6 @@ namespace SysWeaver.Data
 
         #endregion //Runtime manipulation
 
-        internal static readonly MethodInfo Order = typeof(Enumerable).GetMethods(BindingFlags.Static | BindingFlags.Public).First(x => (x.Name == nameof(Enumerable.OrderBy)) && (x.GetParameters().Length == 2));
-        internal static readonly MethodInfo OrderDesc = typeof(Enumerable).GetMethods(BindingFlags.Static | BindingFlags.Public).First(x => (x.Name == nameof(Enumerable.OrderByDescending)) && (x.GetParameters().Length == 2));
-
-        internal static readonly MethodInfo ThenBy = typeof(Enumerable).GetMethods(BindingFlags.Static | BindingFlags.Public).First(x => (x.Name == nameof(Enumerable.ThenBy)) && (x.GetParameters().Length == 2));
-        internal static readonly MethodInfo ThenByDesc = typeof(Enumerable).GetMethods(BindingFlags.Static | BindingFlags.Public).First(x => (x.Name == nameof(Enumerable.ThenByDescending)) && (x.GetParameters().Length == 2));
-
-        internal static readonly MethodInfo Where = typeof(Enumerable).GetMethods(BindingFlags.Static | BindingFlags.Public).First(x => (x.Name == nameof(Enumerable.Where)) && (x.GetParameters().Length == 2));
-
         /// <summary>
         /// For a given type and column name (member name), get the column index (in <see cref="GetCols{T}"/> and in extracted value arrays).
         /// </summary>
@@ -1019,8 +1011,8 @@ namespace SysWeaver.Data
         static readonly MethodInfo StringEndsWith = typeof(String).GetMethod(nameof(String.EndsWith), BindingFlags.Public | BindingFlags.Instance, [typeof(String), typeof(StringComparison)]);
 
 
-        static readonly Expression CompCaseExp = Expression.Constant(StringComparison.Ordinal);
-        static readonly Expression CompNoCaseExp = Expression.Constant(StringComparison.OrdinalIgnoreCase);
+        internal static readonly Expression CompCaseExp = Expression.Constant(StringComparison.Ordinal);
+        internal static readonly Expression CompNoCaseExp = Expression.Constant(StringComparison.OrdinalIgnoreCase);
         static readonly Expression ConstInt32_0 = Expression.Constant(0, typeof(Int32));
         static readonly Expression ConstString_null = Expression.Constant(null, typeof(String));
         static readonly Expression ConstBoolean_false = Expression.Constant(false, typeof(Boolean));
@@ -1353,12 +1345,43 @@ namespace SysWeaver.Data
         internal static readonly ConstantExpression StringSplitOptionsExp = Expression.Constant(StringSplitOptions.TrimEntries);
 
         internal static readonly MethodInfo StringSplitMethod = typeof(String).GetMethod(nameof(String.Split), BindingFlags.Public | BindingFlags.Instance, new Type[] { typeof(Char[]), typeof(StringSplitOptions) });
-        internal static readonly MethodInfo LinqSelectMethod = typeof(Enumerable).GetMethods(BindingFlags.Public | BindingFlags.Static).Where(x => x.Name == nameof(Enumerable.Select)).First(mi => mi.GetParameters()[1].ParameterType.GetGenericArguments().Length == 2);
+        /// <summary>
+        /// The methods of <see cref="Enumerable"/> used in expressions (found when a filter that needs them is first used)
+        /// </summary>
+        static class LinqMethods
+        {
+            public static readonly MethodInfo Select;
+            static readonly MethodInfo Min;
+            static readonly MethodInfo Max;
+            static readonly Dictionary<Type, MethodInfo> MinTypes = new();
+            static readonly Dictionary<Type, MethodInfo> MaxTypes = new();
 
-        internal static readonly MethodInfo LinqMinMethod = typeof(Enumerable).GetMethods(BindingFlags.Public | BindingFlags.Static).Where(x => x.IsGenericMethod && x.Name == nameof(Enumerable.Min)).First(mi => mi.GetParameters().Length == 1);
-        internal static readonly MethodInfo LinqMaxMethod = typeof(Enumerable).GetMethods(BindingFlags.Public | BindingFlags.Static).Where(x => x.IsGenericMethod && x.Name == nameof(Enumerable.Max)).First(mi => mi.GetParameters().Length == 1);
-        internal static readonly IReadOnlyDictionary<Type, MethodInfo> LinqMinMethods;
-        internal static readonly IReadOnlyDictionary<Type, MethodInfo> LinqMaxMethods;
+            public static MethodInfo GetMin(Type type) => MinTypes.TryGetValue(type, out var m) ? m : Min.MakeGenericMethod(type);
+
+            public static MethodInfo GetMax(Type type) => MaxTypes.TryGetValue(type, out var m) ? m : Max.MakeGenericMethod(type);
+
+            static LinqMethods()
+            {
+                foreach (var x in typeof(Enumerable).GetMethods(BindingFlags.Public | BindingFlags.Static))
+                {
+                    var isMin = x.Name == nameof(Enumerable.Min);
+                    if (isMin || (x.Name == nameof(Enumerable.Max)))
+                    {
+                        if (x.GetParameters().Length != 1)
+                            continue;
+                        if (!x.IsGenericMethod)
+                            (isMin ? MinTypes : MaxTypes)[x.ReturnType] = x;
+                        else if (isMin)
+                            Min = x;
+                        else
+                            Max = x;
+                        continue;
+                    }
+                    if ((Select == null) && (x.Name == nameof(Enumerable.Select)) && (x.GetParameters()[1].ParameterType.GetGenericArguments().Length == 2))
+                        Select = x;
+                }
+            }
+        }
 
         /// <summary>
         /// Build an expression that splits a comma separated string (entries trimmed) and converts each entry to <paramref name="type"/>
@@ -1372,7 +1395,7 @@ namespace SysWeaver.Data
             var stringCol = Expression.Call(stringValueExpression, StringSplitMethod, CommaArrayCharExp, StringSplitOptionsExp);
             if (type != typeof(String))
             {
-                var selM = LinqSelectMethod.MakeGenericMethod(typeof(String), type);
+                var selM = LinqMethods.Select.MakeGenericMethod(typeof(String), type);
                 stringCol = Expression.Call(selM, stringCol, StringConverterExp.GetFromStringLambdaExp(type));
             }
             return stringCol;
@@ -1440,7 +1463,7 @@ namespace SysWeaver.Data
         {
             var et = enumExpression.Type;
             var elementType = et.HasElementType ? et.GetElementType() : et.GetGenericArguments()[0];
-            return Expression.Call(LinqMinMethods.TryGetValue(elementType, out var m) ? m : LinqMinMethod.MakeGenericMethod(elementType), enumExpression);
+            return Expression.Call(LinqMethods.GetMin(elementType), enumExpression);
         }
 
         /// <summary>
@@ -1452,7 +1475,7 @@ namespace SysWeaver.Data
         {
             var et = enumExpression.Type;
             var elementType = et.HasElementType ? et.GetElementType() : et.GetGenericArguments()[0];
-            return Expression.Call(LinqMaxMethods.TryGetValue(elementType, out var m) ? m : LinqMaxMethod.MakeGenericMethod(elementType), enumExpression);
+            return Expression.Call(LinqMethods.GetMax(elementType), enumExpression);
         }
 
         /// <summary>
@@ -1469,43 +1492,6 @@ namespace SysWeaver.Data
             return ce;
         }
 
-
-
-        static TableDataTools()
-        {
-            var min = new Dictionary<Type, MethodInfo>();
-            var max = new Dictionary<Type, MethodInfo>();
-            foreach (var x in typeof(Enumerable).GetMethods(BindingFlags.Public | BindingFlags.Static))
-            {
-                if (x.Name == nameof(Enumerable.Min))
-                {
-                    if (x.GetParameters().Length != 1)
-                        continue;
-                    if (x.IsGenericMethod)
-                    {
-                        LinqMinMethod = x;
-                        continue;
-                    }
-                    min[x.ReturnType] = x;
-                }
-                if (x.Name == nameof(Enumerable.Max))
-                {
-                    if (x.GetParameters().Length != 1)
-                        continue;
-                    if (x.IsGenericMethod)
-                    {
-                        LinqMaxMethod = x;
-                        continue;
-                    }
-                    max[x.ReturnType] = x;
-
-                }
-            }
-            LinqMinMethods = min.Freeze();
-            LinqMaxMethods = max.Freeze();
-        }
-
-
         /// <summary>
         /// Create a function that returns table data from some static data.
         /// </summary>
@@ -1521,7 +1507,14 @@ namespace SysWeaver.Data
         /// <exception cref="ArgumentException">The number of <paramref name="columns"/> doesn't match the type.</exception>
         public static Func<TableDataRequest, TableData> GetStaticTableFn<T>(IEnumerable<T> data, TableDataColumn[] columns = null, String title = null, long maxAllowedRows = DefaultMaxAllowedRows)
         {
-            var d = data.ToList();
+            return StaticTableFn(data.ToList(), columns, title, maxAllowedRows);
+        }
+
+        /// <summary>
+        /// Same as <see cref="GetStaticTableFn{T}"/>, but uses the list as it is (no copy)
+        /// </summary>
+        static Func<TableDataRequest, TableData> StaticTableFn<T>(List<T> d, TableDataColumn[] columns, String title, long maxAllowedRows)
+        {
             if (columns == null)
                 return r => Get(r, d, title, maxAllowedRows);
             var cols = TableDataType<T>.Cols;
@@ -1556,14 +1549,17 @@ namespace SysWeaver.Data
 
 
 
-        static readonly IReadOnlyDictionary<ValueTuple<Type, Type>, Func<Object, Object>> Converters = new Dictionary<ValueTuple<Type, Type>, Func<Object, Object>>()
+        /// <summary>
+        /// Converts texts to the types that <see cref="Convert.ChangeType(object, Type)"/> can't
+        /// </summary>
+        static readonly IReadOnlyDictionary<Type, Func<String, Object>> TextConverters = new Dictionary<Type, Func<String, Object>>()
         {
-            { ValueTuple.Create(typeof(String), typeof(TimeSpan)), new Func<Object,Object>(x => TimeSpan.Parse(x as String)) },
-            { ValueTuple.Create(typeof(String), typeof(DateTime)), new Func<Object,Object>(x => DateTime.Parse(x as String)) },
-            { ValueTuple.Create(typeof(String), typeof(DateOnly)), new Func<Object,Object>(x => DateOnly.Parse(x as String)) },
-            { ValueTuple.Create(typeof(String), typeof(TimeOnly)), new Func<Object,Object>(x => TimeOnly.Parse(x as String)) },
-            { ValueTuple.Create(typeof(String), typeof(DateTimeOffset)), new Func<Object,Object>(x => DateTimeOffset.Parse(x as String)) },
-            { ValueTuple.Create(typeof(String), typeof(Guid)), new Func<Object,Object>(x => Guid.Parse(x as String)) },
+            { typeof(TimeSpan), x => TimeSpan.Parse(x) },
+            { typeof(DateTime), x => DateTime.Parse(x) },
+            { typeof(DateOnly), x => DateOnly.Parse(x) },
+            { typeof(TimeOnly), x => TimeOnly.Parse(x) },
+            { typeof(DateTimeOffset), x => DateTimeOffset.Parse(x) },
+            { typeof(Guid), x => Guid.Parse(x) },
 
         }.Freeze();
 
@@ -1576,9 +1572,8 @@ namespace SysWeaver.Data
                 return val;
             try
             {
-                var kv = ValueTuple.Create(vt, type);
-                if (Converters.TryGetValue(kv, out var c))
-                    return c(val);
+                if ((val is String text) && TextConverters.TryGetValue(type, out var c))
+                    return c(text);
                 if (type.IsEnum)
                 {
                     val = ChangeType(val, type.GetEnumUnderlyingType());
@@ -1604,7 +1599,20 @@ namespace SysWeaver.Data
             return StringToObject.GetDefault(type);
         }
 
-        static readonly MethodInfo ChangeTypeMethod = typeof(TableDataTools).GetMethod(nameof(ChangeTypeOrDefault), BindingFlags.NonPublic| BindingFlags.Static);
+        /// <summary>
+        /// Same as <see cref="ChangeTypeOrDefault"/> for the type <typeparamref name="V"/>, values that have that type already (the usual case) are used as they are
+        /// </summary>
+        static V ValueOrDefault<V>(Object val)
+        {
+            if (val is V v)
+                return v;
+            //  (null for a type that can be null)
+            if ((val == null) && (default(V) == null))
+                return default;
+            return (V)ChangeTypeOrDefault(val, typeof(V));
+        }
+
+        static readonly MethodInfo ValueOrDefaultMethod = typeof(TableDataTools).GetMethod(nameof(ValueOrDefault), BindingFlags.NonPublic| BindingFlags.Static);
 
         /// <summary>
         /// Create a function that returns table data from some static untyped data.
@@ -1620,65 +1628,89 @@ namespace SysWeaver.Data
         /// <remarks>Null values, and values that can't be converted, are replaced by the default value of the column type (ex: 0 for numbers, null for reference types).</remarks>
         public static Func<TableDataRequest, TableData> GetStaticTableFn(TableDataColumn[] columns, IEnumerable<object[]> rows, String title = null, long maxAllowedRows = DefaultMaxAllowedRows)
         {
-            var type = GetDynType(out var createFn, columns);
-            using var it = rows.GetEnumerator();
-            return createFn(it, columns, title, maxAllowedRows);
+            return GetStaticTableCreator(columns)(rows, columns, title, maxAllowedRows);
         }
 
-        static readonly ParameterExpression InputRows = Expression.Parameter(typeof(IEnumerator<object[]>), "rows");
-        static readonly ParameterExpression VarCols = Expression.Variable(typeof(object[]), "columnValues");
-        static readonly ParameterExpression InputColumns = Expression.Variable(typeof(TableDataColumn[]), "colDefs");
-        static readonly ParameterExpression Title = Expression.Variable(typeof(String), "title");
-        static readonly ParameterExpression MaxAllowedRows = Expression.Variable(typeof(long), "maxAllowedRows");
+        /// <summary>
+        /// Get a function that makes a static table from rows of values
+        /// </summary>
+        /// <typeparam name="T">The type made for the columns</typeparam>
+        /// <param name="createRow">Makes a row from its values</param>
+        static Func<IEnumerable<Object[]>, TableDataColumn[], String, long, Func<TableDataRequest, TableData>> StaticTableCreator<T>(Func<Object[], T> createRow)
+            => (rows, columns, title, maxAllowedRows) =>
+            {
+                rows.TryGetNonEnumeratedCount(out var count);
+                var data = new List<T>(count);
+                foreach (var row in rows)
+                    data.Add(createRow(row));
+                return StaticTableFn(data, columns, title, maxAllowedRows);
+            };
+
+        /// <summary>
+        /// What's needed to make the row types of tables that only have column definitions (created when the first type is made)
+        /// </summary>
+        static class DynTypes
+        {
+            public static readonly ParameterExpression RowValues = Expression.Parameter(typeof(Object[]), "values");
+            public static readonly MethodInfo StaticTableCreatorMethod = typeof(TableDataTools).GetMethod(nameof(StaticTableCreator), BindingFlags.NonPublic | BindingFlags.Static);
+            public static readonly AssemblyName AsmName = new AssemblyName("TableDataDynamicTypes_" + Guid.NewGuid().ToString().Replace('-', '_'));
+            public static readonly AssemblyBuilder AsmBuilder = AssemblyBuilder.DefineDynamicAssembly(AsmName, AssemblyBuilderAccess.Run);
+            public static readonly ModuleBuilder ModuleBuilder = AsmBuilder.DefineDynamicModule(AsmName.Name);
+            public static readonly ConstructorInfo ObjectCon = typeof(Object).GetConstructor([]);
+        }
 
 
-        static readonly MethodInfo MethodMoveNext = typeof(IEnumerator).GetMethod(nameof(IEnumerator.MoveNext));
-        static readonly PropertyInfo PropCurrent = typeof(IEnumerator<Object[]>).GetProperties().First(x => (x.Name == nameof(IEnumerator<Object[]>.Current)) && (x.PropertyType != typeof(Object)));
-        static readonly MethodInfo MethodGetStaticTableFn = typeof(TableDataTools).GetMethods().First(x => (x.Name == nameof(GetStaticTableFn)) && x.IsGenericMethod);
-
-
-        static readonly AssemblyName AsmName = new AssemblyName("TableDataDynamicTypes_" + Guid.NewGuid().ToString().Replace('-', '_'));
-        static readonly AssemblyBuilder AsmBuilder = AssemblyBuilder.DefineDynamicAssembly(AsmName, AssemblyBuilderAccess.Run);
-        static readonly ModuleBuilder ModuleBuilder = AsmBuilder.DefineDynamicModule(AsmName.Name);
-
-        static readonly ConstructorInfo ObjectCon = typeof(Object).GetConstructor([]);
-
+        /// <summary>
+        /// Get the key of the type made for some columns: the full names of the types and the names of the columns
+        /// </summary>
+        static String GetTypeKey(out Type[] types, TableDataColumn[] defs)
+        {
+            var l = defs.Length;
+            types = new Type[l];
+            for (int i = 0; i < l; ++i)
+                types[i] = TypeFinder.Get(defs[i].Type);
+            var key = new DefaultInterpolatedStringHandler(0, 0, null, stackalloc Char[512]);
+            for (int i = 0; i < l; ++i)
+            {
+                if (i > 0)
+                    key.AppendLiteral("/");
+                key.AppendLiteral(types[i].FullName);
+            }
+            key.AppendLiteral("|");
+            for (int i = 0; i < l; ++i)
+            {
+                if (i > 0)
+                    key.AppendLiteral("\\");
+                key.AppendFormatted(defs[i].Name);
+            }
+            return key.ToStringAndClear();
+        }
 
         static long TypeName;
 
-        static Type GetDynType(out Func<IEnumerator<Object[]>, TableDataColumn[], String, long, Func<TableDataRequest, TableData>> createFn, TableDataColumn[] defs)
+        static Func<IEnumerable<Object[]>, TableDataColumn[], String, long, Func<TableDataRequest, TableData>> GetStaticTableCreator(TableDataColumn[] defs)
         {
-            var types = defs.Select(x => TypeFinder.Get(x.Type)).ToArray();
-            var names = defs.Select(x => x.Name).ToArray();
-            var key = String.Join('|', String.Join('/', types.Select(x => x.FullName)), String.Join("\\", names));
+            var key = GetTypeKey(out var types, defs);
             var cache = TypeCache;
-            if (cache.TryGetValue(key, out var c))
-            {
-                createFn = c.Item1;
-                return c.Item2;
-            }
+            if (cache.TryGetValue(key, out var createFn))
+                return createFn;
             lock (cache)
             {
-                if (cache.TryGetValue(key, out c))
-                {
-                    createFn = c.Item1;
-                    return c.Item2;
-                }
+                if (cache.TryGetValue(key, out createFn))
+                    return createFn;
                 var l = types.Length;
-                var inpRows = InputRows;
-                var varCols = VarCols;
 
                 var typeName = "TableDatatDynType" + Interlocked.Increment(ref TypeName);
-                var typeBuilder = ModuleBuilder.DefineType(typeName, TypeAttributes.NotPublic | TypeAttributes.Sealed | TypeAttributes.Class);
+                var typeBuilder = DynTypes.ModuleBuilder.DefineType(typeName, TypeAttributes.NotPublic | TypeAttributes.Sealed | TypeAttributes.Class);
                 var fields = new FieldBuilder[l];
                 for (int i = 0; i < l; ++ i)
-                    fields[i] = typeBuilder.DefineField(names[i], types[i], FieldAttributes.Public | FieldAttributes.InitOnly);
+                    fields[i] = typeBuilder.DefineField(defs[i].Name, types[i], FieldAttributes.Public | FieldAttributes.InitOnly);
 
                 var constructor = typeBuilder.DefineConstructor(MethodAttributes.Public, CallingConventions.Standard, types);
                 var constructorIl = constructor.GetILGenerator();
 
                 constructorIl.Emit(OpCodes.Ldarg_0);
-                constructorIl.Emit(OpCodes.Call, ObjectCon);
+                constructorIl.Emit(OpCodes.Call, DynTypes.ObjectCon);
                 for (int i = 0; i < l; ++ i)
                 {
                     constructorIl.Emit(OpCodes.Ldarg_0);
@@ -1690,53 +1722,19 @@ namespace SysWeaver.Data
 
                 var type = typeBuilder.CreateType();
 
-
-
-
-
-                var listType = typeof(List<>).MakeGenericType(type);
-                var MethodListAdd = listType.GetMethods().First(x => (x.Name == nameof(List<Object>.Add)) && (x.GetParameters()[0].ParameterType == type));
-
-
-                var varList = Expression.Variable(listType, "list");
-                List<Expression> program = new List<Expression>(4);
-                program.Add(Expression.Assign(varList, Expression.New(listType)));
-                List<Expression> innerLoop = new List<Expression>(4);
-                var label = Expression.Label("endLoop");
-                innerLoop.Add(Expression.IfThenElse(Expression.Call(inpRows, MethodMoveNext), Expression.Default(typeof(void)), Expression.Break(label)));
-                innerLoop.Add(Expression.Assign(varCols, Expression.Property(inpRows, PropCurrent)));
+                var values = DynTypes.RowValues;
                 var args = new Expression[l];
-                var ctm = ChangeTypeMethod;
+                var vod = ValueOrDefaultMethod;
                 for (int i = 0; i < l; i++)
-                {
-                    Expression val = Expression.ArrayAccess(varCols, Expression.Constant(i));
-                    var valType = types[i];
-                    val = Expression.Call(ctm, val, Expression.Constant(valType));
-                    args[i] = Expression.Convert(val, valType);
-                }
+                    args[i] = Expression.Call(vod.MakeGenericMethod(types[i]), Expression.ArrayIndex(values, Expression.Constant(i)));
                 var ci = type.GetConstructor(BindingFlags.Instance | BindingFlags.Public, types);
-                var ct = Expression.New(ci, args);
-                innerLoop.Add(Expression.Call(varList, MethodListAdd, ct));
-                program.Add(Expression.Loop(Expression.Block([varCols], innerLoop), label));
-                var m = MethodGetStaticTableFn.MakeGenericMethod(type);
-                var inpCols = InputColumns;
-                var inpTitle = Title;
-                var inpMax = MaxAllowedRows;
-                program.Add(Expression.Call(m, varList, inpCols, inpTitle, inpMax));
-                var expProg = Expression.Block([varList], program);
-                createFn = Expression.Lambda<Func<IEnumerator<Object[]>, TableDataColumn[], String, long, Func<TableDataRequest, TableData>>>(expProg, inpRows, inpCols, inpTitle, inpMax).Compile();
-                c = Tuple.Create(createFn, type);
-                if (!cache.TryAdd(key, c))
-                {
-                    c = cache[key];
-                    createFn = c.Item1;
-                    return c.Item2;
-                }
-                return type;
+                var createRow = Expression.Lambda(Expression.New(ci, args), values).Compile();
+                createFn = (Func<IEnumerable<Object[]>, TableDataColumn[], String, long, Func<TableDataRequest, TableData>>)DynTypes.StaticTableCreatorMethod.MakeGenericMethod(type).Invoke(null, [createRow]);
+                cache.TryAdd(key, createFn);
+                return createFn;
             }
         }
-
-        static readonly ConcurrentDictionary<String, Tuple<Func<IEnumerator<Object[]>, TableDataColumn[], String, long, Func<TableDataRequest, TableData>>, Type>> TypeCache = new (StringComparer.Ordinal);
+        static readonly ConcurrentDictionary<String, Func<IEnumerable<Object[]>, TableDataColumn[], String, long, Func<TableDataRequest, TableData>>> TypeCache = new (StringComparer.Ordinal);
 
 
 
@@ -1799,9 +1797,7 @@ namespace SysWeaver.Data
 
         static Type GetPropertyType(TableDataColumn[] defs)
         {
-            var types = defs.Select(x => TypeFinder.Get(x.Type)).ToArray();
-            var names = defs.Select(x => x.Name).ToArray();
-            var key = String.Join('|', String.Join('/', types.Select(x => x.FullName)), String.Join("\\", names));
+            var key = GetTypeKey(out var types, defs);
             var cache = PropertyTypeCache;
             if (cache.TryGetValue(key, out var type))
                 return type;
@@ -1810,13 +1806,10 @@ namespace SysWeaver.Data
                 if (cache.TryGetValue(key, out type))
                     return type;
                 var l = types.Length;
-                var inpRows = InputRows;
-                var varCols = VarCols;
-
                 var typeName = "TableDatatPropType" + Interlocked.Increment(ref TypeName);
-                var typeBuilder = ModuleBuilder.DefineType(typeName, TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.Class);
+                var typeBuilder = DynTypes.ModuleBuilder.DefineType(typeName, TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.Class);
                 for (int i = 0; i < l; ++i)
-                    typeBuilder.DefineAutoProperty(names[i], types[i]);
+                    typeBuilder.DefineAutoProperty(defs[i].Name, types[i]);
                 type = typeBuilder.CreateType();
                 if (!cache.TryAdd(key, type))
                     type = cache[key];

@@ -5,7 +5,6 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
-using System.Linq.Expressions;
 using System.Threading.Tasks;
 using SysWeaver.Translation;
 using SysWeaver.Auth;
@@ -27,7 +26,7 @@ namespace SysWeaver.MicroService
         {
             var rs = Menus;
             var r = rs.Count;
-            return String.Concat(r, r == 1 ? " menu: " : " menues: ", String.Join(", ", rs.Select(x => x.Key.ToQuoted())));
+            return String.Concat(r, r == 1 ? " menu: " : " menues: ", String.Join(", ", rs.Keys.Select(x => x.ToQuoted())));
         }
 
         /// <summary>
@@ -74,7 +73,6 @@ namespace SysWeaver.MicroService
                 return;
             var mid = m.Name;
             var mname = StringTools.RemoveCamelCase(mid);
-            var mtitle = m.XmlDoc().ToTitle();
             var authS = api.Auth;
             var auth = authS == null ? null : String.Join(',', authS);
             foreach (WebMenuAttribute attr in a)
@@ -92,7 +90,7 @@ namespace SysWeaver.MicroService
                 if (title != null)
                     title = String.Format(title, mname, mid);
                 else
-                    title = mtitle;
+                    title = m.XmlDoc().ToTitle();
                 var aa = auth;
                 if (attr.Auth == null)
                 {
@@ -123,11 +121,8 @@ namespace SysWeaver.MicroService
 
         void TryRemoveApi(IApiHttpServerEndPoint api)
         {
-            var m = api.MethodInfo;
-            var a = m.GetCustomAttributes(typeof(WebMenuAttribute), true);
-            if (a.Length <= 0)
-                return;
-            RemoveOwner(api);
+            if (api.MethodInfo.IsDefined(typeof(WebMenuAttribute), true))
+                RemoveOwner(api);
         }
 
         /// <summary>
@@ -143,9 +138,10 @@ namespace SysWeaver.MicroService
             if (owner == null)
                 return 0;
             int n = 0;
-            foreach (var m in Menus.Values)
+            Predicate<Object> isOwner = x => ReferenceEquals(x, owner);
+            foreach (var m in Menus)
             {
-                var items = m.Items;
+                var items = m.Value.Items;
                 foreach (var kv in items)
                 {
                     var item = kv.Value;
@@ -153,7 +149,7 @@ namespace SysWeaver.MicroService
                     lock (item)
                     {
                         var o = item.Owners;
-                        if (o.RemoveAll(x => ReferenceEquals(x, owner)) <= 0)
+                        if (o.RemoveAll(isOwner) <= 0)
                             continue;
                         remove = o.Count <= 0;
                     }
@@ -173,7 +169,6 @@ namespace SysWeaver.MicroService
 
             var mid = t.Name;
             var mname = StringTools.RemoveCamelCase(mid);
-            var mtitle = t.XmlDoc().ToTitle();
             foreach (WebMenuAttribute attr in a)
             {
                 var type = attr.Type;
@@ -189,7 +184,7 @@ namespace SysWeaver.MicroService
                 if (title != null)
                     title = String.Format(title, mname, mid);
                 else
-                    title = mtitle;
+                    title = t.XmlDoc().ToTitle();
                 switch (type)
                 {
                     case WebMenuItemTypes.Path:
@@ -356,28 +351,28 @@ namespace SysWeaver.MicroService
                     var methodName = p[pl];
                     //  The first accepted signature that the type has (see DynSigs), returning Task<bool> (show / hide) or Task<WebMenuItem[]> (replace with any number of items)
                     MethodInfo method = null;
-                    Expression[] args = null;
-                    foreach (var (types, values) in DynSigs)
+                    Type[] args = null;
+                    foreach (var types in DynSigs)
                     {
                         method = dtype.GetMethod(methodName, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance, types);
                         if ((method != null) && ((method.ReturnType == typeof(Task<Boolean>)) || (method.ReturnType == typeof(Task<WebMenuItem[]>))))
                         {
-                            args = values;
+                            args = types;
                             break;
                         }
                     }
                     if (args == null)
                         throw new Exception("No method named " + methodName.ToQuoted() + " with the signature " + DynSigText + " found in the type " + dtype.FullName.ToQuoted());
-                    var call = method.IsStatic ? Expression.Call(method, args) : Expression.Call(Expression.Constant(instance, instance.GetType()), method, args);
+                    var target = method.IsStatic ? null : instance;
                     if (method.ReturnType == typeof(Task<WebMenuItem[]>))
                     {
                         item.Dynamic = null;
-                        item.DynamicItems = Expression.Lambda<Func<HttpServerRequest, WebMenuItem, Task<WebMenuItem[]>>>(call, Params).Compile();
+                        item.DynamicItems = GetDynamic<WebMenuItem[]>(method, target, args);
                     }
                     else
                     {
                         item.DynamicItems = null;
-                        item.Dynamic = Expression.Lambda<Func<HttpServerRequest, WebMenuItem, Task<bool>>>(call, Params).Compile();
+                        item.Dynamic = GetDynamic<bool>(method, target, args);
                     }
                 }
             }
@@ -399,26 +394,46 @@ namespace SysWeaver.MicroService
             }
         }
 
-        static readonly ParameterExpression ParamReq = Expression.Parameter(typeof(HttpServerRequest), "req");
-        static readonly Expression ParamAuth = Expression.PropertyOrField(Expression.PropertyOrField(ParamReq, nameof(HttpServerRequest.Session)), nameof(HttpSession.Auth));
-        static readonly ParameterExpression ParamItem = Expression.Parameter(typeof(WebMenuItem), "item");
         /// <summary>
-        /// The accepted signatures of a dynamic menu item method, in the order they are looked for, with the
-        /// arguments passed to each: (HttpServerRequest, WebMenuItem), (Authorization, WebMenuItem), (HttpServerRequest), (Authorization).
+        /// Get a function that calls a dynamic menu item method.
+        /// </summary>
+        /// <param name="method">The method</param>
+        /// <param name="target">The instance to call it on, null for a static method</param>
+        /// <param name="args">The parameter types of the method, one of <see cref="DynSigs"/></param>
+        static Func<HttpServerRequest, WebMenuItem, Task<T>> GetDynamic<T>(MethodInfo method, Object target, Type[] args)
+        {
+            var isAuth = args[0] == typeof(Authorization);
+            if (args.Length > 1)
+            {
+                if (!isAuth)
+                    return method.CreateDelegate<Func<HttpServerRequest, WebMenuItem, Task<T>>>(target);
+                var authItem = method.CreateDelegate<Func<Authorization, WebMenuItem, Task<T>>>(target);
+                return (req, item) => authItem(req.Session.Auth, item);
+            }
+            if (isAuth)
+            {
+                var auth = method.CreateDelegate<Func<Authorization, Task<T>>>(target);
+                return (req, item) => auth(req.Session.Auth);
+            }
+            var request = method.CreateDelegate<Func<HttpServerRequest, Task<T>>>(target);
+            return (req, item) => request(req);
+        }
+
+        /// <summary>
+        /// The accepted signatures (parameter types) of a dynamic menu item method, in the order they are looked for: (HttpServerRequest, WebMenuItem), (Authorization, WebMenuItem), (HttpServerRequest), (Authorization).
         /// The method returns Task&lt;bool&gt; (true to show the item, it may change the item), or Task&lt;WebMenuItem[]&gt; to replace the item
         /// (a template) with any number of items (none to hide it) per request, ex: one item per external login. The returned items are siblings
         /// of the template (the same parent, sorted with the template's order, then by name), their ids must be unique among the siblings
         /// (no '/'), they can't have children (other items can't be added under them).
         /// </summary>
-        static readonly (Type[] Types, Expression[] Args)[] DynSigs =
+        static readonly Type[][] DynSigs =
         [
-            ([typeof(HttpServerRequest), typeof(WebMenuItem)], [ParamReq, ParamItem]),
-            ([typeof(Auth.Authorization), typeof(WebMenuItem)], [ParamAuth, ParamItem]),
-            ([typeof(HttpServerRequest)], [ParamReq]),
-            ([typeof(Auth.Authorization)], [ParamAuth]),
+            [typeof(HttpServerRequest), typeof(WebMenuItem)],
+            [typeof(Authorization), typeof(WebMenuItem)],
+            [typeof(HttpServerRequest)],
+            [typeof(Authorization)],
         ];
-        static readonly String DynSigText = String.Join(" or ", DynSigs.Select(s => String.Concat(typeof(Task<Boolean>), " (or ", typeof(Task<WebMenuItem[]>), ") Method(", String.Join(", ", s.Types.Select(x => x.ToString())), ')')));
-        static readonly ParameterExpression[] Params = [ParamReq, ParamItem];
+        static String DynSigText => String.Join(" or ", DynSigs.Select(s => String.Concat(typeof(Task<Boolean>), " (or ", typeof(Task<WebMenuItem[]>), ") Method(", String.Join(", ", s.Select(x => x.ToString())), ')')));
 
 
         /// <summary>

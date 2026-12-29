@@ -93,7 +93,7 @@ namespace SysWeaver.Net.IconModule
             var isDynamic = IsDynamic;
             var isStatic = IsStatic;
             var dynKeys = DynKeys;
-            var resStatic = new Dictionary<string, string>(StringComparer.Ordinal);
+            var resStatic = new Dictionary<string, IconText>(StringComparer.Ordinal);
             var resDynamic = new Dictionary<string, TextTemplate>(StringComparer.Ordinal);
             //  The lower cased resource names are built on the stack, the strings are only created when they are stored
             Span<Char> buf = stackalloc Char[MaxStackKey];
@@ -138,7 +138,7 @@ namespace SysWeaver.Net.IconModule
                     AddRes(GetUrl(root, r), asm, comp, x);
                     continue;
                 }
-                resStatic.Add(new String(r), GetText(asm, x, comp, ms));
+                resStatic.Add(new String(r), new IconText(asm, x, comp));
             }
             var resLookup = resStatic.GetAlternateLookup<ReadOnlySpan<Char>>();
             foreach (var k in IconMimeMap)
@@ -187,7 +187,7 @@ namespace SysWeaver.Net.IconModule
             nameof(StaticResources), ": ", StaticResources?.Count, ", ",
             nameof(DynamicResources), ": ", DynamicResources?.Count);
 
-        readonly IReadOnlyDictionary<String, String> StaticResources;
+        readonly IReadOnlyDictionary<String, IconText> StaticResources;
         readonly IReadOnlyDictionary<String, TextTemplate> DynamicResources;
         readonly StaticDataHttpServerModule Data;
         readonly TextTemplate Base;
@@ -274,6 +274,26 @@ namespace SysWeaver.Net.IconModule
         /// Keys up to this length are built on the stack
         /// </summary>
         const int MaxStackKey = 256;
+
+        /// <summary>
+        /// The text of an icon, read at the first use: a service has hundreds of icons (megabytes of text) and uses a few of them
+        /// </summary>
+        sealed class IconText(Assembly asm, String resource, ICompDecoder comp)
+        {
+            public String Value
+            {
+                get
+                {
+                    var t = Text;
+                    if (t != null)
+                        return t;
+                    using var ms = new ArrayPoolStream();
+                    return Text = GetText(asm, resource, comp, ms);
+                }
+            }
+
+            String Text;
+        }
 
         const String MimeKeyPrefix = "mime_";
         const String ExtKeyPrefix = "ext_";
@@ -444,15 +464,16 @@ namespace SysWeaver.Net.IconModule
                 //  Get icon
                 var res = StaticResources;
                 Span<Char> buf = stackalloc Char[MaxStackKey];
-                if (!res.TryGetValueSpan(MakeExtKey(buf, ext), out icon))
+                if (!res.TryGetValueSpan(MakeExtKey(buf, ext), out var text))
                 {
-                    if (!res.TryGetValueSpan(MakeKey(buf, MimeKeyPrefix, mime), out icon))
+                    if (!res.TryGetValueSpan(MakeKey(buf, MimeKeyPrefix, mime), out text))
                     {
-                        if (!res.TryGetValueSpan(MakeKey(buf, MimeKeyPrefix, type), out icon))
+                        if (!res.TryGetValueSpan(MakeKey(buf, MimeKeyPrefix, type), out text))
                         {
                         }
                     }
                 }
+                icon = text?.Value;
             }
         }
 
@@ -503,12 +524,13 @@ namespace SysWeaver.Net.IconModule
                 //  Get icon
                 var res = StaticResources;
                 Span<Char> buf = stackalloc Char[MaxStackKey];
-                if (!res.TryGetValueSpan(MakeKey(buf, MimeKeyPrefix, mime), out icon))
+                if (!res.TryGetValueSpan(MakeKey(buf, MimeKeyPrefix, mime), out var text))
                 {
-                    if (!res.TryGetValueSpan(MakeKey(buf, MimeKeyPrefix, type), out icon))
+                    if (!res.TryGetValueSpan(MakeKey(buf, MimeKeyPrefix, type), out text))
                     {
                     }
                 }
+                icon = text?.Value;
             }
         }
 

@@ -169,10 +169,12 @@ namespace SysWeaver
                 if (Style >= Styles.Verbose)
                 {
                     var localTime = message.Time.ToLocalTime();
-                    var timeStamp = localTime.ToString("HH:mm:ss");
-                    var s = localTime.ToString("yyyyMMdd");
+                    //  Every write is a call to the console, so the space after the time is written with it if nothing is in between
+                    var onlyTime = (Style < Styles.Debug) && (!Monochrome);
+                    var timeStamp = localTime.ToString(onlyTime ? "HH:mm:ss " : "HH:mm:ss");
+                    var s = message.GetDate(Prev);
                     SetColor(debug);
-                    if (s != Prev)
+                    if (s != null)
                     {
                         Prev = s;
                         Console.WriteLine(localTime.ToString("yyyy-MM-dd"));
@@ -191,24 +193,32 @@ namespace SysWeaver
                     }
                     else
                     {
-                        Console.Write(" ");
+                        if (!onlyTime)
+                            Console.Write(" ");
                         ++headerWidth;
                     }
                 }
-                var tab = new String(' ', headerWidth);
                 SetColor(e != null ? bright : normal);
                 var pre = message.Prefix;
-                var newLine = "\n" + new String(' ', headerWidth + pre.Length);
-                Console.WriteLine(pre + message.Text.Trim('\n', '\r').Replace("\n", newLine));
+                var text = message.Text.Trim('\n', '\r');
+                String newLine = null;
+                if ((e != null) || text.Contains('\n'))
+                {
+                    newLine = "\n" + new String(' ', headerWidth + pre.Length);
+                    text = text.Replace("\n", newLine);
+                }
+                Console.WriteLine(pre + text);
                 while (e != null)
                 {
+                    var tab = new String(' ', headerWidth);
                     SetColor(bright);
                     Console.WriteLine(String.Concat(tab, pre, e.Message.Trim('\n', '\r').Replace("\n", newLine)));
                     SetColor(normal);
                     Console.WriteLine(String.Concat(tab, pre, e.StackTrace?.Trim('\n', '\r')?.Replace("\n", newLine)));
                     e = e.InnerException;
                 }
-                SetColor(prevColor);
+                if (normal != prevColor)
+                    SetColor(prevColor);
             }
             return Task.CompletedTask;
         }

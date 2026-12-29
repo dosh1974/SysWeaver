@@ -38,62 +38,50 @@ namespace SysWeaver.OsServices
 
 
 
-        static readonly IReadOnlySet<ServiceVerbs> RequireServiceHost = ReadOnlyData.Set(
-            ServiceVerbs.Status,
-            ServiceVerbs.Install,
-            ServiceVerbs.Uninstall,
-            ServiceVerbs.Reinstall,
-            ServiceVerbs.Start,
-            ServiceVerbs.Stop,
-            ServiceVerbs.Pause,
-            ServiceVerbs.Continue,
-            ServiceVerbs.Restart,
-            ServiceVerbs.Daemon,
-            ServiceVerbs.Hash,
-            ServiceVerbs.Seal,
-            ServiceVerbs.Unseal,
-            ServiceVerbs.BackupTpm,
-            ServiceVerbs.RestoreTpm
-        );
+        //  Used once at startup: switches, a dictionary or set with enum keys or values needs a lot of code compiled at startup
 
-        static readonly IReadOnlyDictionary<ServiceVerbs, int> ArgCounts = new Dictionary<ServiceVerbs, int>()
+        static bool RequireServiceHost(ServiceVerbs verb) => verb switch
         {
-            { ServiceVerbs.Hash, 2 },
-            { ServiceVerbs.Seal, 1 },
-            { ServiceVerbs.Unseal, 1 },
-            { ServiceVerbs.BackupTpm, 2 },
-            { ServiceVerbs.RestoreTpm, 2 },
-        }.Freeze();
+            ServiceVerbs.None or ServiceVerbs.Help or ServiceVerbs.Debug or ServiceVerbs.Execute or ServiceVerbs.User => false,
+            _ => true,
+        };
 
-        static readonly IReadOnlyDictionary<String, ServiceVerbs> Verbs = new Dictionary<string, ServiceVerbs>(StringComparer.Ordinal)
+        static int ArgCount(ServiceVerbs verb) => verb switch
         {
-            { "-h", ServiceVerbs.Help },
-            { "/h", ServiceVerbs.Help },
-            { "-help", ServiceVerbs.Help },
-            { "/help", ServiceVerbs.Help },
-            { "-?", ServiceVerbs.Help },
-            { "/?", ServiceVerbs.Help },
-            { "?", ServiceVerbs.Help },
-            { "help", ServiceVerbs.Help },
-            { "status", ServiceVerbs.Status },
-            { "install", ServiceVerbs.Install },
-            { "uninstall", ServiceVerbs.Uninstall },
-            { "reinstall", ServiceVerbs.Reinstall },
-            { "start", ServiceVerbs.Start },
-            { "stop", ServiceVerbs.Stop },
-            { "pause", ServiceVerbs.Pause },
-            { "continue", ServiceVerbs.Continue },
-            { "restart", ServiceVerbs.Restart },
-            { "debug", ServiceVerbs.Debug },
-            { "execute", ServiceVerbs.Execute },
-            { "daemon", ServiceVerbs.Daemon },
-            { "hash", ServiceVerbs.Hash },
-            { "seal", ServiceVerbs.Seal },
-            { "unseal", ServiceVerbs.Unseal },
-            { "backup_tpm", ServiceVerbs.BackupTpm },
-            { "restore_tpm", ServiceVerbs.RestoreTpm },
-            { "user", ServiceVerbs.User },
-        }.Freeze();
+            ServiceVerbs.Hash => 2,
+            ServiceVerbs.Seal => 1,
+            ServiceVerbs.Unseal => 1,
+            ServiceVerbs.BackupTpm => 2,
+            ServiceVerbs.RestoreTpm => 2,
+            _ => 0,
+        };
+
+        /// <summary>
+        /// Get the verb of a (lower case) command line argument, <see cref="ServiceVerbs.None"/> if it's unknown
+        /// </summary>
+        static ServiceVerbs GetVerb(String arg) => arg switch
+        {
+            "-h" or "/h" or "-help" or "/help" or "-?" or "/?" or "?" or "help" => ServiceVerbs.Help,
+            "status" => ServiceVerbs.Status,
+            "install" => ServiceVerbs.Install,
+            "uninstall" => ServiceVerbs.Uninstall,
+            "reinstall" => ServiceVerbs.Reinstall,
+            "start" => ServiceVerbs.Start,
+            "stop" => ServiceVerbs.Stop,
+            "pause" => ServiceVerbs.Pause,
+            "continue" => ServiceVerbs.Continue,
+            "restart" => ServiceVerbs.Restart,
+            "debug" => ServiceVerbs.Debug,
+            "execute" => ServiceVerbs.Execute,
+            "daemon" => ServiceVerbs.Daemon,
+            "hash" => ServiceVerbs.Hash,
+            "seal" => ServiceVerbs.Seal,
+            "unseal" => ServiceVerbs.Unseal,
+            "backup_tpm" => ServiceVerbs.BackupTpm,
+            "restore_tpm" => ServiceVerbs.RestoreTpm,
+            "user" => ServiceVerbs.User,
+            _ => ServiceVerbs.None,
+        };
 
 
 
@@ -509,14 +497,10 @@ namespace SysWeaver.OsServices
             }
         }
 
-        static readonly IReadOnlyDictionary<int, char> BackLocs = new Dictionary<int, char>
-        {
-            { 4, '-' },
-            { 7, '-' },
-            { 10, '_' },
-            { 13, '_' },
-            { 16, '_' },
-        }.Freeze();
+        /// <summary>
+        /// The date of a backup name: '0' is a digit, the other chars must match
+        /// </summary>
+        const String BackPattern = "0000-00-00_00_00_00";
 
         static bool LegacyIsConfigBackupName(String filename, out string orgName)
         {
@@ -536,11 +520,12 @@ namespace SysWeaver.OsServices
             var len = filename.Length;
             if (len < 19)
                 return false;
-            var bl = BackLocs;
+            var bl = BackPattern;
             for (int i = 0; i < 19; ++i)
             {
                 var c = filename[i];
-                if (bl.TryGetValue(i, out var m))
+                var m = bl[i];
+                if (m != '0')
                 {
                     if (m == c)
                         continue;
@@ -566,20 +551,8 @@ namespace SysWeaver.OsServices
             return true;
         }
 
-        static readonly IReadOnlyDictionary<int, char> NewBackLocs = new Dictionary<int, char>
-        {
-            { 8, '-' },
-            { 11, '-' },
-            { 14, '_' },
-            { 17, '_' },
-            { 20, '_' },
-            { 23, '_' },
-            { 28, '-' },
-            { 31, '-' },
-            { 34, '_' },
-            { 37, '_' },
-            { 40, '_' },
-        }.Freeze();
+        const String NewBackPattern = "Bak_0000-00-00_00_00_00_0000-00-00_00_00_00";
+
         static bool NewIsConfigBackupName(String filename, out string orgName)
         {
             //"Bak_2012-12-01_09_40_20_2012-12-01_09_40_20.File.json"
@@ -593,11 +566,12 @@ namespace SysWeaver.OsServices
             var len = bak.Length;
             if (len < 43)
                 return false;
-            var bl = NewBackLocs;
+            var bl = NewBackPattern;
             for (int i = 4; i < 43; ++ i)
             {
                 var c = filename[i];
-                if (bl.TryGetValue(i, out var m))
+                var m = bl[i];
+                if (m != '0')
                 {
                     if (m == c)
                         continue;
@@ -978,7 +952,8 @@ namespace SysWeaver.OsServices
                 }
                 else
                 {
-                    if (!Verbs.TryGetValue(args[1].FastToLower(), out verb))
+                    verb = GetVerb(args[1].FastToLower());
+                    if (verb == ServiceVerbs.None)
                     {
                         //  The OS starts a service without a console, so the console output is lost: the file says why (the verb is in the line prefix)
                         WriteError("Invalid command, unknown verb (" + (al - 1) + " arguments), the executable is: " + EnvInfo.HostExecutable.ToQuoted());
@@ -986,8 +961,7 @@ namespace SysWeaver.OsServices
                         Console.WriteLine("Invalid command: " + Environment.CommandLine.ToQuoted());
                         return Usage(p, ServiceResponse.InvalidCommad, serviceManager);
                     }
-                    ArgCounts.TryGetValue(verb, out var expectedCount);
-                    expectedCount += 2;
+                    var expectedCount = ArgCount(verb) + 2;
                     //  The pipe name is optional
                     if ((verb == ServiceVerbs.User) && (al == 3))
                         expectedCount = 3;
@@ -1002,7 +976,7 @@ namespace SysWeaver.OsServices
                 }
                 if (serviceManager == null)
                 {
-                    if (RequireServiceHost.Contains(verb))
+                    if (RequireServiceHost(verb))
                     {
                         WriteError("Couldn't find a service system for this OS (" + Environment.OSVersion.Platform + "), expected a " + nameof(IServiceHostFactory).ToQuoted() + " type implementation named " + dname.ToQuoted());
                         setProgress(ConsoleProgressDisplays.Error, 100);

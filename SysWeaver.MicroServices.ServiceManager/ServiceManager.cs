@@ -348,12 +348,11 @@ namespace SysWeaver.MicroService
             AddMessage(Tag + " Unregistering and disposing owned services:");
             using (Tab())
             {
-                var k = Instances.OrderByDescending(x => x.Value.Order).Select(x => x.Key).ToList();
-                var kl = k.Count + 1;
-                var p = kl;
-                foreach (var i in k)
+                var k = GetOrderedInstances();
+                var kl = k.Length + 1;
+                for (int p = kl - 1; p > 0; --p)
                 {
-                    --p;
+                    var i = k[p - 1].Key;
                     setProgress(ConsoleProgressDisplays.Normal, (100 * p) / kl);
                     if (!Instances.ContainsKey(i))
                         continue;
@@ -901,10 +900,10 @@ namespace SysWeaver.MicroService
             if (val == type.FullName)
                 val = "";
             else
-                val = String.Join(val, " {", '}');
+                val = String.Concat(" {", val, "}");
             if (String.IsNullOrEmpty(x))
-                return String.Concat('"', n, '"', val);
-            return String.Concat('"', n, "\" [", x, ']', val);
+                return String.Concat("\"", n, "\"", val);
+            return String.Concat(["\"", n, "\" [", x, "]", val]);
         }
 
 
@@ -950,30 +949,6 @@ namespace SysWeaver.MicroService
 
         #endregion// Add / remove
 
-        #region Filters
-
-        static IEnumerable<KeyValuePair<Object, ServiceInfo>> FilterAny(IEnumerable<KeyValuePair<Object, ServiceInfo>> c) => c;
-
-        static IEnumerable<KeyValuePair<Object, ServiceInfo>> FilterLocalOnly(IEnumerable<KeyValuePair<Object, ServiceInfo>> c) => c.Where(x => !x.Value.Remote);
-
-        static IEnumerable<KeyValuePair<Object, ServiceInfo>> FilterRemoteOnly(IEnumerable<KeyValuePair<Object, ServiceInfo>> c) => c.Where(x => x.Value.Remote);
-
-        static IEnumerable<KeyValuePair<Object, ServiceInfo>> FilterLocalOrRemote(IEnumerable<KeyValuePair<Object, ServiceInfo>> c) => c.Where(x => !x.Value.Remote).Concat(c.Where(x => x.Value.Remote));
-        static IEnumerable<KeyValuePair<Object, ServiceInfo>> FilterRemoteAllLocal(IEnumerable<KeyValuePair<Object, ServiceInfo>> c) => c.Where(x => x.Value.Remote).Concat(c.Where(x => !x.Value.Remote));
-
-
-
-        static readonly Func<IEnumerable<KeyValuePair<Object, ServiceInfo>>, IEnumerable<KeyValuePair<Object, ServiceInfo>>>[] Filters = new Func<IEnumerable<KeyValuePair<object, ServiceInfo>>, IEnumerable<KeyValuePair<object, ServiceInfo>>>[]
-        {
-            FilterAny,
-            FilterLocalOnly,
-            FilterRemoteOnly,
-            FilterLocalOrRemote,
-            FilterRemoteAllLocal,
-        };
-
-        #endregion//Filters
-
         #region Orders
 
         static IEnumerable<KeyValuePair<Object, ServiceInfo>> OrderAny(IEnumerable<KeyValuePair<Object, ServiceInfo>> c) => c;
@@ -990,61 +965,6 @@ namespace SysWeaver.MicroService
             OrderOldest,
             OrderNewest,
         };
-
-        /// <summary>
-        /// Get the first instance of a sequence in an order, same as the first item of Orders[order](c) but without sorting (a single pass):
-        /// the sort is stable, so it's the first instance with the lowest (Oldest) / highest (Newest) order, or the first instance (Any)
-        /// </summary>
-        /// <param name="first">The first instance (if any)</param>
-        /// <param name="c">The instances</param>
-        /// <param name="order">The order, an invalid value throws an IndexOutOfRangeException (as the Orders lookup)</param>
-        /// <returns>True if the sequence isn't empty</returns>
-        static bool TryGetFirstInOrder(out KeyValuePair<Object, ServiceInfo> first, IEnumerable<KeyValuePair<Object, ServiceInfo>> c, ServiceInstanceOrders order)
-        {
-            _ = Orders[(int)order];
-            using var e = c.GetEnumerator();
-            if (!e.MoveNext())
-            {
-                first = default;
-                return false;
-            }
-            var best = e.Current;
-            switch (order)
-            {
-                case ServiceInstanceOrders.Oldest:
-                    {
-                        var o = best.Value.Order;
-                        while (e.MoveNext())
-                        {
-                            var x = e.Current;
-                            var xo = x.Value.Order;
-                            if (xo < o)
-                            {
-                                best = x;
-                                o = xo;
-                            }
-                        }
-                    }
-                    break;
-                case ServiceInstanceOrders.Newest:
-                    {
-                        var o = best.Value.Order;
-                        while (e.MoveNext())
-                        {
-                            var x = e.Current;
-                            var xo = x.Value.Order;
-                            if (xo > o)
-                            {
-                                best = x;
-                                o = xo;
-                            }
-                        }
-                    }
-                    break;
-            }
-            first = best;
-            return true;
-        }
 
         #endregion//Orders
 
@@ -1115,12 +1035,10 @@ namespace SysWeaver.MicroService
             var t = typeof(T);
             if (!TypeInstances.TryGetValue(t, out var x))
                 throw new Exception("No instance of type \"" + t.FullName + "\" is registered!");
-            IEnumerable<KeyValuePair<Object, ServiceInfo>> d = x;
-            d = Filters[(int)type](d);
             if (String.IsNullOrEmpty(instanceName))
             {
                 //  Only the first instance is needed, so it's found without sorting
-                if (!TryGetFirstInOrder(out var v, d, order))
+                if (!TryFindFirst(out var v, x, GetFilterPasses(type, order), order, null, false))
                     throw new Exception("No instance of type \"" + t.FullName + "\" is registered!");
                 info = v.Value;
                 info.OnUse();
@@ -1149,12 +1067,10 @@ namespace SysWeaver.MicroService
         {
             if (!TypeInstances.TryGetValue(t, out var x))
                 throw new Exception("No instance of type \"" + t.FullName + "\" is registered!");
-            IEnumerable<KeyValuePair<Object, ServiceInfo>> d = x;
-            d = Filters[(int)type](d);
             if (String.IsNullOrEmpty(instanceName))
             {
                 //  Only the first instance is needed, so it's found without sorting
-                if (!TryGetFirstInOrder(out var v, d, order))
+                if (!TryFindFirst(out var v, x, GetFilterPasses(type, order), order, null, false))
                     throw new Exception("No instance of type \"" + t.FullName + "\" is registered!");
                 info = v.Value;
                 info.OnUse();
@@ -1204,10 +1120,8 @@ namespace SysWeaver.MicroService
             info = null;
             if (!TypeInstances.TryGetValue(t, out var x))
                 return null;
-            IEnumerable<KeyValuePair<Object, ServiceInfo>> d = x;
-            d = Filters[(int)type](d);
             //  Only the first instance is needed, so it's found without sorting
-            if (!TryGetFirstInOrder(out var v, d, order))
+            if (!TryFindFirst(out var v, x, GetFilterPasses(type, order), order, null, false))
                 return null;
             info = v.Value;
             info.OnUse();
@@ -1261,10 +1175,8 @@ namespace SysWeaver.MicroService
             info = null;
             if (!TypeInstances.TryGetValue(t, out var x))
                 return null;
-            IEnumerable<KeyValuePair<Object, ServiceInfo>> d = x;
-            d = Filters[(int)type](d);
             //  Only the first instance is needed, so it's found without sorting
-            if (!TryGetFirstInOrder(out var v, d, order))
+            if (!TryFindFirst(out var v, x, GetFilterPasses(type, order), order, null, false))
                 return null;
             info = v.Value;
             info.OnUse();
@@ -1276,8 +1188,8 @@ namespace SysWeaver.MicroService
         #region Multiple instances
 
         /// <summary>
-        /// The passes of each filter (indexed by ServiceInstanceTypes, the same length as Filters): -1 = all instances, 0 = the local instances, 1 = the remote instances.
-        /// Filters[type] is the concatenation of the passes (ex: LocalOrRemote is the local instances followed by the remote instances)
+        /// The passes of each filter (indexed by ServiceInstanceTypes, one entry per type): -1 = all instances, 0 = the local instances, 1 = the remote instances.
+        /// The instances of a filter is the concatenation of the passes (ex: LocalOrRemote is the local instances followed by the remote instances)
         /// </summary>
         static readonly sbyte[][] FilterPasses =
         [
@@ -1294,7 +1206,7 @@ namespace SysWeaver.MicroService
         static readonly sbyte[] AllPass = [-1];
 
         /// <summary>
-        /// Get the filter passes of a filter and order, an invalid filter or order throws an IndexOutOfRangeException (as the Filters / Orders lookups)
+        /// Get the filter passes of a filter and order, an invalid filter or order throws an IndexOutOfRangeException (the lookups)
         /// </summary>
         static sbyte[] GetFilterPasses(ServiceInstanceTypes type, ServiceInstanceOrders order)
         {
@@ -1316,8 +1228,8 @@ namespace SysWeaver.MicroService
         static readonly Comparison<KeyValuePair<Object, ServiceInfo>> NewestFirst = static (x, y) => y.Value.Order.CompareTo(x.Value.Order);
 
         /// <summary>
-        /// Collect the instances of Orders[order](Filters[type](c)) (the same instances in the same order) into a buffer rented from the shared array pool.
-        /// An invalid filter or order throws an IndexOutOfRangeException (as the Filters / Orders lookups)
+        /// Collect the instances of the filter (type) in an order (the same instances in the same order) into a buffer rented from the shared array pool.
+        /// An invalid filter or order throws an IndexOutOfRangeException (the lookups)
         /// </summary>
         /// <param name="buffer">A buffer rented from ArrayPool.Shared, replaced by a larger one if needed (the old one is returned)</param>
         /// <param name="c">The instances</param>
@@ -1352,7 +1264,7 @@ namespace SysWeaver.MicroService
         }
 
         /// <summary>
-        /// Get the instances of Orders[order](Filters[type](c)) as an array, OnUse is called for every returned instance
+        /// Get the instances of the filter (type) in an order as an array, OnUse is called for every returned instance
         /// </summary>
         static R[] GetMaterialized<R>(ConcurrentDictionary<Object, ServiceInfo> c, ServiceInstanceTypes type, ServiceInstanceOrders order, Func<KeyValuePair<Object, ServiceInfo>, R> get)
         {
@@ -1388,7 +1300,7 @@ namespace SysWeaver.MicroService
         }
 
         /// <summary>
-        /// Find the first instance of Orders[order](Filters[type](c)) whose name matches (the first instance if <paramref name="instanceName"/> is null) without sorting, one pass per filter pass.
+        /// Find the first instance of the filter (type) in an order whose name matches (the first instance if <paramref name="instanceName"/> is null) without sorting, one pass per filter pass.
         /// </summary>
         /// <param name="found">The instance found</param>
         /// <param name="c">The instances</param>
@@ -1691,7 +1603,8 @@ namespace SysWeaver.MicroService
             {
                 if (xx.TryGetValue(t, out var v))
                     return v;
-                n = n ?? new ConcurrentDictionary<object, ServiceInfo>();
+                //  Few instances that are seldom added or removed: one lock, the default is one per processor (31 is the default capacity)
+                n = n ?? new ConcurrentDictionary<object, ServiceInfo>(1, 31);
                 if (xx.TryAdd(t, n))
                     return n;
             }
@@ -2473,8 +2386,9 @@ namespace SysWeaver.MicroService
                         continue;
                     MimeViewers.TryRemove(mime, out _);
                     //  Another extension of the same mime type (ex: "jpeg" when "jpg" is removed)
+                    var entries = Array.FindAll(MimeTypeMap.AllMimeEntries, e => String.Equals(e.Mime, mime, StringComparison.OrdinalIgnoreCase));
                     foreach (var kv in Viewers)
-                        if (GetExtensionMimes(kv.Key).Contains(mime, StringComparer.Ordinal) && MimeViewers.TryAdd(mime, Tuple.Create(kv.Value, kv.Key)))
+                        if (IsExtensionMime(kv.Key, mime, entries) && MimeViewers.TryAdd(mime, Tuple.Create(kv.Value, kv.Key)))
                             break;
                 }
             }
@@ -2491,23 +2405,46 @@ namespace SysWeaver.MicroService
             var res = new List<String>();
             if (MimeTypeMap.TryGetMimeType(ext, out var m, false) && !String.IsNullOrEmpty(m.Item1))
                 res.Add(NormalizeMime(m.Item1));
-            var dotExt = "." + ext;
             foreach (var e in MimeTypeMap.AllMimeEntries)
             {
-                var exts = e.Extensions;
-                if (String.IsNullOrEmpty(exts) || String.IsNullOrEmpty(e.Mime))
+                if (String.IsNullOrEmpty(e.Mime) || !HasExtension(e, ext))
                     continue;
-                foreach (var x in exts.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
-                {
-                    if (!String.Equals(x, dotExt, StringComparison.OrdinalIgnoreCase))
-                        continue;
-                    var mime = NormalizeMime(e.Mime);
-                    if (!res.Contains(mime))
-                        res.Add(mime);
-                    break;
-                }
+                var mime = NormalizeMime(e.Mime);
+                if (!res.Contains(mime))
+                    res.Add(mime);
             }
             return res;
+        }
+
+        /// <summary>
+        /// True if a mime type is one of the mime types of a file extension, same as GetExtensionMimes(ext).Contains(mime)
+        /// </summary>
+        /// <param name="ext">The extension (lower case without the leading dot)</param>
+        /// <param name="mime">The normalized mime type</param>
+        /// <param name="entries">The entries of the mime type</param>
+        static bool IsExtensionMime(String ext, String mime, MimeTypeMap.MimeEntry[] entries)
+        {
+            if (MimeTypeMap.TryGetMimeType(ext, out var m, false) && !String.IsNullOrEmpty(m.Item1) && (NormalizeMime(m.Item1) == mime))
+                return true;
+            foreach (var e in entries)
+                if (HasExtension(e, ext))
+                    return true;
+            return false;
+        }
+
+        /// <summary>
+        /// True if a mime type entry lists a file extension (without the leading dot)
+        /// </summary>
+        static bool HasExtension(MimeTypeMap.MimeEntry e, String ext)
+        {
+            var exts = e.Extensions.AsSpan();
+            foreach (var x in exts.Split(','))
+            {
+                var t = exts[x].Trim();
+                if ((t.Length == ext.Length + 1) && (t[0] == '.') && t.Slice(1).Equals(ext, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
         }
 
         /// <summary>

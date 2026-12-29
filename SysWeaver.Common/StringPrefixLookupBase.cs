@@ -50,9 +50,10 @@ namespace SysWeaver
                 MinLength = int.MaxValue;
                 return;
             }
-            MinLength = strings.Min(x => x.Length);
+            MinLength = int.MaxValue;
             foreach (var s in strings)
             {
+                MinLength = Math.Min(MinLength, s.Length);
                 var c = s[0];
                 if (c < 64)
                     FirstAscii0 |= 1UL << c;
@@ -69,7 +70,18 @@ namespace SysWeaver
             var key1 = keyChars - 4;
             Key1Offset = key1 * 2;
             // Find the hash multipliers with the least collisions
-            var heads = strings.Select(x => (Lo: Read(x, 0), Hi: Read(x, key1))).Distinct().ToArray();
+            var heads = new (UInt64 Lo, UInt64 Hi)[strings.Length];
+            int headCount = 0;
+            foreach (var s in strings)
+            {
+                var lo = Read(s, 0);
+                var hi = Read(s, key1);
+                int i = 0;
+                while ((i < headCount) && ((heads[i].Lo != lo) || (heads[i].Hi != hi)))
+                    ++i;
+                if (i == headCount)
+                    heads[headCount++] = (lo, hi);
+            }
             var rng = new Random(1);
             var used = new bool[SlotCount];
             int best = int.MaxValue;
@@ -79,9 +91,9 @@ namespace SysWeaver
                 var m1 = (UInt64)rng.NextInt64() | 1;
                 Array.Clear(used);
                 int collisions = 0;
-                foreach (var (lo, hi) in heads)
+                for (int i = 0; i < headCount; ++i)
                 {
-                    var h = Hash(lo, hi, m0, m1);
+                    var h = Hash(heads[i].Lo, heads[i].Hi, m0, m1);
                     if (used[h])
                         ++collisions;
                     used[h] = true;
@@ -96,14 +108,26 @@ namespace SysWeaver
             var entries = new Entry[strings.Length + 1];
             entries[0].Length = int.MaxValue;
             int ei = 0;
-            foreach (var slot in Enumerable.Range(0, strings.Length).GroupBy(i => Hash(Read(strings[i], 0), Read(strings[i], key1), M0, M1)))
+            // The slot of every string, -1 when it has an entry
+            var slots = Array.ConvertAll(strings, x => Hash(Read(x, 0), Read(x, key1), M0, M1));
+            foreach (var slot in slots)
             {
-                // Longest first, so that the first match is the longest match
-                var first = ei + 1;
-                var count = slot.Count();
-                foreach (var i in slot.OrderByDescending(i => strings[i].Length))
+                if (slot < 0)
+                    continue;
+                Slots[slot] = (Byte)(ei + 1);
+                for (; ; )
                 {
-                    var s = strings[i];
+                    // Longest first, so that the first match is the longest match
+                    int longest = -1;
+                    for (int i = 0; i < slots.Length; ++i)
+                    {
+                        if ((slots[i] == slot) && ((longest < 0) || (strings[i].Length > strings[longest].Length)))
+                            longest = i;
+                    }
+                    if (longest < 0)
+                        break;
+                    slots[longest] = -1;
+                    var s = strings[longest];
                     var l = s.Length;
                     ++ei;
                     ref var e = ref entries[ei];
@@ -114,12 +138,12 @@ namespace SysWeaver
                     else
                         e.Tail4 = Read(s, l - 4);
                     e.String = s;
-                    e.Leaf = leafs[i];
+                    e.Leaf = leafs[longest];
                     e.Length = l;
                     e.MiddleLength = Math.Max(0, l - VectorChars - keyChars);
-                    e.Next = ei < (first + count - 1) ? ei + 1 : 0;
+                    e.Next = ei + 1;
                 }
-                Slots[slot.Key] = (Byte)first;
+                entries[ei].Next = 0;
             }
             Entries = entries;
         }

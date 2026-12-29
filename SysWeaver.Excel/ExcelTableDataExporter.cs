@@ -116,6 +116,10 @@ namespace SysWeaver.Excel
             if (rows != null)
             {
                 rowCount = rows.Length;
+                var cellStyle = new CellStyle(file);
+                cellStyle.Font.Name = "Verdana";
+                cellStyle.Borders.SetBorders(MultipleBorders.All, SpreadsheetColor.FromName(ColorName.Accent1Lighter60Pct), LineStyle.Thin);
+                cellStyle.VerticalAlignment = VerticalAlignmentStyle.Top;
                 foreach (var sr in rows)
                 {
                     r = s.Rows[row];
@@ -126,9 +130,7 @@ namespace SysWeaver.Excel
                     {
                         var v = vals[i];
                         var c = r.Cells[colIndex];
-                        c.Style.Font.Name = "Verdana";
-                        c.Style.Borders.SetBorders(MultipleBorders.All, SpreadsheetColor.FromName(ColorName.Accent1Lighter60Pct), LineStyle.Thin);
-                        c.Style.VerticalAlignment = VerticalAlignmentStyle.Top;
+                        c.Style = cellStyle;
                         if (i < colCount)
                         {
                             var fmt = fmts[i];

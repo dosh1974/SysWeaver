@@ -160,13 +160,21 @@ namespace SysWeaver.Docs
                 type = type.GetElementType() ?? throw new NullReferenceException();
             if (type.IsGenericType)
                 type = type.GetGenericTypeDefinition();
-            var asms = GetAssemblies(type);
-            foreach (var asm in asms)
+            //  The documentation of the type's own assembly is used first: only read the files of the related assemblies if the type isn't documented there
+            var own = GetAsm(type.Assembly);
+            if ((own != null) && own.TryGetType(type, out var t))
             {
-                if (asm.TryGetType(type, out var t))
+                docType = t;
+            }
+            else
+            {
+                foreach (var asm in GetAssemblies(type))
                 {
-                    docType = t;
-                    break;
+                    if (asm.TryGetType(type, out t))
+                    {
+                        docType = t;
+                        break;
+                    }
                 }
             }
             cache.TryAdd(key, docType);
@@ -793,7 +801,7 @@ namespace SysWeaver.Docs
             /// </summary>
             Assembly Asm;
 
-            DocEntry[] Entries = new DocEntry[64];
+            DocEntry[] Entries = [];
             int Count;
 
             readonly Dictionary<String, DocGroup> Groups = new Dictionary<String, DocGroup>(StringComparer.Ordinal);
@@ -822,9 +830,12 @@ namespace SysWeaver.Docs
             /// <summary>
             /// Start reading the documentation file of an assembly
             /// </summary>
-            public void Begin(Assembly asm)
+            /// <param name="asm">The assembly</param>
+            /// <param name="sizeHint">The expected number of entries</param>
+            public void Begin(Assembly asm, int sizeHint)
             {
                 Asm = asm;
+                Entries = new DocEntry[Math.Max(1, sizeHint)];
             }
 
             /// <summary>
@@ -1655,36 +1666,41 @@ namespace SysWeaver.Docs
         {
             Byte[] bytes = null;
             Char[] chars = null;
-            //  The buffers are as large as the file (megabytes): they are kept for the next file, but only until the next garbage collection.
-            //  (Rented arrays would stay in the array pool long after the last file was read: 12 MB for a 2 MB file.)
+            //  The text is as large as the file (megabytes): the buffer is kept for the next file, but only until the next garbage collection.
+            //  (A rented array would stay in the array pool long after the last file was read: 8 MB for a 2 MB file.)
             try
             {
-                int size;
+                int count = 0;
                 using (var h = File.OpenHandle(docFile, FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.SequentialScan))
                 {
                     var length = RandomAccess.GetLength(h);
                     if ((length <= 0) || (length > MaxScanFileSize))
                         return false;
-                    size = (int)length;
-                    bytes = TakeScanBuffer(ref ScanBytes, size);
+                    var size = (int)length;
+                    chars = TakeScanBuffer(size);
+                    bytes = ArrayPool<Byte>.Shared.Rent(ScanReadSize);
                     int read = 0;
+                    int left = 0;
                     while (read < size)
                     {
-                        var n = RandomAccess.Read(h, bytes.AsSpan(read, size - read), read);
+                        var n = RandomAccess.Read(h, bytes.AsSpan(left, Math.Min(bytes.Length - left, size - read)), read);
                         if (n <= 0)
                             return false;
+                        ReadOnlySpan<Byte> part = bytes.AsSpan(0, left + n);
+                        //  The byte order mark
+                        if ((read == 0) && part.StartsWith((ReadOnlySpan<Byte>)[0xEF, 0xBB, 0xBF]))
+                            part = part.Slice(3);
                         read += n;
+                        if (!DocXmlScanner.TryDecode(part, chars.AsSpan(count), read >= size, out left, out var decoded))
+                            return false;
+                        count += decoded;
+                        part.Slice(part.Length - left).CopyTo(bytes);
                     }
                 }
-                chars = TakeScanBuffer(ref ScanChars, size);
-                if (!DocXmlScanner.TryDecode(bytes.AsSpan(0, size), chars, out var count))
-                    return false;
-                KeepScanBuffer(ref ScanBytes, bytes);
-                bytes = null;
                 var r = new DocXmlScanner(chars, count);
                 if (!r.Prepare())
                     return false;
-                new DocParser(doc, asm).Read(ref r);
+                new DocParser(doc, asm, r.CountElements(ElementMember)).Read(ref r);
                 return !r.Failed;
             }
             catch
@@ -1694,34 +1710,32 @@ namespace SysWeaver.Docs
             finally
             {
                 if (bytes != null)
-                    KeepScanBuffer(ref ScanBytes, bytes);
+                    ArrayPool<Byte>.Shared.Return(bytes);
                 if (chars != null)
-                    KeepScanBuffer(ref ScanChars, chars);
+                    Volatile.Write(ref ScanChars, new WeakReference<Char[]>(chars));
             }
         }
 
         /// <summary>
-        /// The buffers of the last file that was read by the fast reader (weak: gone after the next garbage collection that collects them), null while they are used
+        /// The number of bytes to read and decode at a time
         /// </summary>
-        static WeakReference<Byte[]> ScanBytes;
+        const int ScanReadSize = 64 << 10;
+
+        /// <summary>
+        /// The text buffer of the last file that was read by the fast reader (weak: gone after the next garbage collection that collects it), null while it's used
+        /// </summary>
         static WeakReference<Char[]> ScanChars;
 
         /// <summary>
-        /// Get a buffer with at least a number of elements: the one that was kept if it's still there and large enough, else a new one (the content is undefined)
+        /// Get a buffer with at least a number of chars: the one that was kept if it's still there and large enough, else a new one (the content is undefined)
         /// </summary>
-        static T[] TakeScanBuffer<T>(ref WeakReference<T[]> kept, int size) where T : struct
+        static Char[] TakeScanBuffer(int size)
         {
-            var w = Interlocked.Exchange(ref kept, null);
+            var w = Interlocked.Exchange(ref ScanChars, null);
             if ((w != null) && w.TryGetTarget(out var buffer) && (buffer.Length >= size))
                 return buffer;
-            return GC.AllocateUninitializedArray<T>(size);
+            return GC.AllocateUninitializedArray<Char>(size);
         }
-
-        /// <summary>
-        /// Keep a buffer for the next file
-        /// </summary>
-        static void KeepScanBuffer<T>(ref WeakReference<T[]> kept, T[] buffer) where T : struct
-            => Volatile.Write(ref kept, new WeakReference<T[]>(buffer));
 
         /// <summary>
         /// Loads (once) and reads the documentation file of an assembly (the types and members that it documents are looked up when they are needed, see <see cref="DocAssembly"/>).

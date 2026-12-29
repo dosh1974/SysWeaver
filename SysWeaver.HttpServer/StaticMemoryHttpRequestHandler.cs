@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace SysWeaver.Net
@@ -61,7 +62,6 @@ namespace SysWeaver.Net
             LastModified = lm;
             ETag = etag ?? (lastModified == null ? HttpServerTools.ToEtag(data.Span) : String.Concat(HttpServerTools.ToEtag(lm), ' ', HttpServerTools.ToEtag(data.Span)));
             Decoder = preCompressedFormat;
-            CackeKey = HttpServerTools.GetStaticCacheUrl();
             CompPreference = compression?.ToString();
             PreCompressed = preCompressedFormat?.HttpCode;
             Size = data.Length;
@@ -95,7 +95,14 @@ namespace SysWeaver.Net
         public bool IsDynamic { get; init; }
 
 
-        readonly ValueTask<String> CackeKey;
+        //  Created at the first request (most of the embedded resources are never requested)
+        String CacheKey;
+
+        String CreateCacheKey()
+        {
+            var key = HttpServerTools.GetStaticCacheUrl().Result;
+            return Interlocked.CompareExchange(ref CacheKey, key, null) ?? key;
+        }
 
         /// <inheritdoc/>
         public int ClientCacheDuration { get; init; }
@@ -112,7 +119,7 @@ namespace SysWeaver.Net
         /// </summary>
         /// <param name="request">The request (not used)</param>
         /// <returns>The cache key</returns>
-        public ValueTask<String> GetCacheKey(HttpServerRequest request) => CackeKey;
+        public ValueTask<String> GetCacheKey(HttpServerRequest request) => ValueTask.FromResult(CacheKey ?? CreateCacheKey());
         /// <summary>
         /// Always <see cref="HttpServerEndpointTypes.File"/>.
         /// </summary>

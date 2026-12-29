@@ -44,6 +44,16 @@ namespace SysWeaver.Serialization.SwJson.Reader
         public static TypedCreator Create;
 
         /// <summary>
+        /// Same as <see cref="Create"/> but boxed.
+        /// </summary>
+        public static Object CreateBoxed(JsonParserState state, Func<char, bool> endOn) => Create(state, endOn);
+
+        /// <summary>
+        /// <see cref="JsonReader.NewAndPopulate{T}"/>, boxed.
+        /// </summary>
+        public static Object NewAndPopulateBoxed(ReadOnlySpan<byte> header, JsonParserState state, Func<char, bool> endOn) => JsonReader.NewAndPopulate<T>(header, state, endOn);
+
+        /// <summary>
         /// Get the member look up (built on first use) and create a new instance to populate.
         /// </summary>
         /// <remarks>
