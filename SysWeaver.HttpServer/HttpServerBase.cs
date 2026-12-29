@@ -2771,7 +2771,7 @@ namespace SysWeaver.Net
                     if (haveTemplate)
                         vars = GetRequestVars(true, data);
                     //  The translations are cached per language, the variables inside of them are substituted per request
-                    langVars = SubstituteTranslationVars(await langTemplate.LangVars.GetOrUpdateAsync(lang, TranslationVarsFunc, langTemplate).ConfigureAwait(false), vars);
+                    langVars = await GetLangVars(langTemplate, cachedTemplate, lang, vars).ConfigureAwait(false);
                 }
                 //  Set mime unless it's already set
                 var mime = data.GetResMime();
@@ -2892,7 +2892,7 @@ namespace SysWeaver.Net
                                     //  Translated texts may contain dynamic variables (ex: "Welcome ${#Session.NickName}" inserted as "${#Vr1}"), the output of such a template depends on the request too
                                     isDynamicTemplate = IsDynamic(cachedTemplate) || HaveDynamicTranslationVars(langTemplate);
                                     vars = vars ?? GetRequestVars(isDynamicTemplate || isLanguageTemplate, data);
-                                    langVars = langVars ?? (langTemplate == null ? null : SubstituteTranslationVars(await langTemplate.LangVars.GetOrUpdateAsync(lang, TranslationVarsFunc, langTemplate).ConfigureAwait(false), vars));
+                                    langVars = langVars ?? (langTemplate == null ? null : await GetLangVars(langTemplate, cachedTemplate, lang, vars).ConfigureAwait(false));
                                     dec = null;
                                     textTemplate.Set(cachedTemplate, isDynamicTemplate, etag, langTemplate, lang);
                                     i.ChangeMem(ApplyTemplate(cachedTemplate, vars, langVars));
@@ -2911,7 +2911,7 @@ namespace SysWeaver.Net
                             if (cachedTemplate.HaveVars)
                             {
                                 vars = vars ?? GetRequestVars(isDynamicTemplate || isLanguageTemplate, data);
-                                langVars = langVars ?? (langTemplate == null ? null : SubstituteTranslationVars(await langTemplate.LangVars.GetOrUpdateAsync(lang, TranslationVarsFunc, langTemplate).ConfigureAwait(false), vars));
+                                langVars = langVars ?? (langTemplate == null ? null : await GetLangVars(langTemplate, cachedTemplate, lang, vars).ConfigureAwait(false));
                                 dec = null;
                                 textTemplate.SetLangLm(etag, lang);
                                 i.ChangeMem(ApplyTemplate(cachedTemplate, vars, langVars));
@@ -4514,6 +4514,8 @@ namespace SysWeaver.Net
             foreach (var e in NotFoundPageErrors.GetStats(sys, "NotFoundPage."))
                 yield return e;
             foreach (var e in TransformExceptions.GetStats(sys, "Transform."))
+                yield return e;
+            foreach (var e in LanguageValueExceptions.GetStats(sys, "TemplateLanguage."))
                 yield return e;
             foreach (var e in RequestStats.GetStats(sys, "", "Requests per second", "Input bytes per request", "Bytes per second"))
                 yield return e;

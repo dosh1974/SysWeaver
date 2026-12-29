@@ -21,6 +21,7 @@ A group (`ITemplateVariableGroup`) returns the value of one key, can enumerate a
 |---|---|
 | [`IHaveTemplateVariables.cs`](IHaveTemplateVariables.cs) | Implemented by services that provide template variables |
 | [`ITemplateVariableGroup.cs`](ITemplateVariableGroup.cs) | A group of variables: `IsDynamic`, `GetTemplateVariableValue`, `EnumTemplateVariableValues` |
+| [`ILanguageTemplateVariableGroup.cs`](ILanguageTemplateVariableGroup.cs) | Optional: a group where values depend on the language of the reader (`GetTemplateVariableValues`), used by the translated files of the HTTP server |
 | [`TemplateVariableGroup.cs`](TemplateVariableGroup.cs) | Implementation of `ITemplateVariableGroup` built from a getter and an enumerator delegate |
 
 ## Relationships

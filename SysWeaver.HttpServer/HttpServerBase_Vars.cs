@@ -501,7 +501,7 @@ namespace SysWeaver.Net
             {
                 using var _ = TrackGetTranslationVars.Track();
                 using var __ = TranslationVarsTrackers.Track(language);
-                var trs = await v.ConvertAsync(d => tr.TranslateSafe(d.Text, language, "en", d.Context)).ConfigureAwait(false);
+                var trs = await v.ConvertAsync(async d => await tr.TranslateSafe(d.Text, language, "en", await AddVariableContext(d.Text, d.Context, language).ConfigureAwait(false)).ConfigureAwait(false)).ConfigureAwait(false);
                 for (int i = 0; i < l; ++i)
                     r.Add(v[i].VarName, trs[i]);
             }
@@ -522,27 +522,36 @@ namespace SysWeaver.Net
                 r["EnvInfo.AppDescription"] = await tr.TranslateSafe(EnvInfo.AppDescription, language, "en", String.Concat("This is a description of the application named \"", EnvInfo.AppDisplayName, "\" and is displayed to the user"));
             }
             var frozen = r.Freeze();
-            //  Most pages have no translation that uses other variables: marked once here, so a request doesn't scan the translations for them
-            if (!HasInnerVars(frozen))
-                NoInnerVars.AddOrUpdate(frozen, null);
+            //  Most pages have no translation that uses other variables: the templates are made once here, so a request doesn't scan the translations for them
+            var inner = GetInnerTemplates(frozen);
+            if (inner.Length > 0)
+                InnerTemplates.AddOrUpdate(frozen, inner);
             return frozen;
         }
 
         /// <summary>
-        /// The translation variables (made by <see cref="GetTranslationVars"/>) that have no "${" in any variable whose name starts with 'V': nothing to
-        /// substitute per request (<see cref="SubstituteTranslationVars"/> returns them as they are)
+        /// The templates of the translations (made by <see cref="GetTranslationVars"/>) that use other variables, there is no entry if there are none
+        /// (<see cref="SubstituteTranslationVars"/> returns the translations as they are)
         /// </summary>
-        static readonly ConditionalWeakTable<IReadOnlyDictionary<String, String>, Object> NoInnerVars = new();
+        readonly ConditionalWeakTable<IReadOnlyDictionary<String, String>, KeyValuePair<String, TextTemplate>[]> InnerTemplates = new();
 
-        static bool HasInnerVars(IReadOnlyDictionary<String, String> translations)
+        /// <summary>
+        /// Create the templates of the translation variables whose name starts with 'V' (a text that contains other variables)
+        /// </summary>
+        KeyValuePair<String, TextTemplate>[] GetInnerTemplates(IReadOnlyDictionary<String, String> translations)
         {
+            List<KeyValuePair<String, TextTemplate>> res = null;
             foreach (var kv in translations)
             {
                 var key = kv.Key;
-                if ((key.Length > 0) && (key[0] == 'V') && (kv.Value?.IndexOf("${", StringComparison.Ordinal) >= 0))
-                    return true;
+                var v = kv.Value;
+                if ((key.Length <= 0) || (key[0] != 'V') || (v == null) || (v.IndexOf("${", StringComparison.Ordinal) < 0))
+                    continue;
+                var t = new TextTemplate(v, "${", "}", IsTemplateVariable);
+                if (t.HaveVars)
+                    (res ??= new()).Add(new(key, t));
             }
-            return false;
+            return res?.ToArray() ?? [];
         }
 
         /// <summary>
@@ -553,33 +562,146 @@ namespace SysWeaver.Net
         Func<String, LanguageTemplate, Task<IReadOnlyDictionary<String, String>>> TranslationVarsFunc => GetTranslationVarsFunc ??= GetTranslationVars;
 
         /// <summary>
-        /// Substitute the variables inside of the translation variables whose name starts with 'V' (ex: "Welcome ${Session.NickName}") using the per request variables.
+        /// Get the translations of a language template for a request: the variables inside of them are substituted, and the variables that depend on the language are added
+        /// </summary>
+        /// <param name="langTemplate">The language template</param>
+        /// <param name="template">The template of the file, may be null</param>
+        /// <param name="language">The language of the request</param>
+        /// <param name="vars">The per request variables (see <see cref="GetVars"/>), may be null</param>
+        /// <returns>The variables, may be null</returns>
+        async ValueTask<IReadOnlyDictionary<String, String>> GetLangVars(LanguageTemplate langTemplate, TextTemplate template, String language, IReadOnlyDictionary<String, String> vars)
+        {
+            var translations = await langTemplate.LangVars.GetOrUpdateAsync(language, TranslationVarsFunc, langTemplate).ConfigureAwait(false);
+            if (vars == null)
+                return translations;
+            IReadOnlyDictionary<String, String> langValues = null;
+            if (template != null)
+            {
+                if (!LanguageKeys.TryGetValue(template, out var keys))
+                {
+                    var texts = (langTemplate.Vars ?? []).Where(x => x.VarName.StartsWith('V')).SelectMany(x => new TextTemplate(x.Text, "${", "}", IsTemplateVariable).Vars);
+                    keys = GetLanguageKeys(template.Vars.Concat(texts));
+                    LanguageKeys.AddOrUpdate(template, keys);
+                }
+                if (keys.Length > 0)
+                    langValues = await GetLanguageValues(keys, language).ConfigureAwait(false);
+            }
+            return SubstituteTranslationVars(translations, vars, langValues);
+        }
+
+        /// <summary>
+        /// The variables of a file (its template and the texts in it) that belong to groups with values per language
+        /// </summary>
+        readonly ConditionalWeakTable<TextTemplate, KeyValuePair<String, String[]>[]> LanguageKeys = new();
+
+        /// <summary>
+        /// Get the variables that belong to a <see cref="ILanguageTemplateVariableGroup"/>
+        /// </summary>
+        /// <param name="names">Variable names (without any transform)</param>
+        /// <returns>The group names and the keys to get from each, empty if there are none</returns>
+        KeyValuePair<String, String[]>[] GetLanguageKeys(IEnumerable<String> names)
+            => names
+                .Distinct(StringComparer.Ordinal)
+                .Select(x => (Name: x, Dot: x.IndexOf('.')))
+                .Where(x => x.Dot > 0)
+                .GroupBy(x => x.Name.Substring(0, x.Dot), x => x.Name.Substring(x.Dot + 1), StringComparer.Ordinal)
+                .Where(x => TempVarGroups.TryGetValue(x.Key, out var g) && (g is ILanguageTemplateVariableGroup))
+                .Select(x => new KeyValuePair<String, String[]>(x.Key, x.ToArray()))
+                .ToArray();
+
+        /// <summary>
+        /// Get the values in a language of the variables from <see cref="GetLanguageKeys"/>
+        /// </summary>
+        /// <returns>The values by variable name (ex: "Group.Name"), a missing variable uses the value of its group without a language</returns>
+        async ValueTask<IReadOnlyDictionary<String, String>> GetLanguageValues(KeyValuePair<String, String[]>[] keys, String language)
+        {
+            //  (the same rule as GetTranslationVars: the texts are in English if they aren't translated)
+            if ((Translator == null) || String.IsNullOrEmpty(language))
+                language = "en";
+            var res = new Dictionary<String, String>(StringComparer.Ordinal);
+            foreach (var x in keys)
+            {
+                if (!TempVarGroups.TryGetValue(x.Key, out var g) || (g is not ILanguageTemplateVariableGroup lg))
+                    continue;
+                try
+                {
+                    foreach (var kv in await lg.GetTemplateVariableValues(language, x.Value).ConfigureAwait(false))
+                    {
+                        if (kv.Value != null)
+                            res[String.Concat(x.Key, ".", kv.Key)] = kv.Value;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    //  The page is still served, with the values that don't depend on the language
+                    LanguageValueExceptions.OnException(ex);
+                }
+            }
+            return res;
+        }
+
+        readonly ExceptionTracker LanguageValueExceptions = new ExceptionTracker();
+
+        /// <summary>
+        /// Tell the translator about the variables of a text that have values per language: they are kept, and what they are replaced with (the sentence must fit it).
+        /// </summary>
+        /// <param name="text">The text to translate</param>
+        /// <param name="context">The context of the text, may be null</param>
+        /// <param name="language">The language that the text is translated to</param>
+        /// <returns>The context, unchanged if the text has no such variables</returns>
+        async ValueTask<String> AddVariableContext(String text, String context, String language)
+        {
+            if ((text == null) || (text.IndexOf("${", StringComparison.Ordinal) < 0))
+                return context;
+            var keys = GetLanguageKeys(new TextTemplate(text, "${", "}", IsTemplateVariable).Vars);
+            if (keys.Length <= 0)
+                return context;
+            var values = await GetLanguageValues(keys, language).ConfigureAwait(false);
+            var sb = new StringBuilder(context);
+            if (sb.Length > 0)
+                sb.Append('\n');
+            sb.Append("The text has variables, written as ${Name}. Copy every variable to the translation exactly as it is written, with the ${ and the }: never translate, change, add or leave out a variable. They are replaced after the translation, so write the text to fit what replaces the variable (never write the replacement yourself):");
+            //  (without transforms the names are the tokens as they are written)
+            foreach (var token in new TextTemplate(text, "${", "}", false, false).Vars)
+            {
+                var written = String.Concat("${", token, "}");
+                var t = new TextTemplate(written, "${", "}", IsTemplateVariable);
+                if (!t.HaveVars || (GetLanguageKeys(t.Vars).Length <= 0))
+                    continue;
+                sb.Append("\n- ").Append(written).Append(" is replaced with \"")
+                    .Append(t.Get(new TemplateVarState(this, RequestVars.Empty, values), static (s, key) => s.Server.GetTemplateVar(s.Vars, s.Extra, key))).Append('"');
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// Substitute the variables inside of the translation variables whose name starts with 'V' (ex: "Welcome ${Session.NickName}"), using the per request variables,
+        /// the values in the language of the request, the static variables and the variable groups (as <see cref="ApplyTemplate"/>).
         /// </summary>
         /// <param name="translations">The (cached) translation variables, see <see cref="GetTranslationVars"/>, may be null</param>
-        /// <param name="vars">The per request variables (see <see cref="GetVars"/>), may be null</param>
-        /// <returns><paramref name="translations"/> if nothing was substituted, else a new dictionary</returns>
-        static IReadOnlyDictionary<String, String> SubstituteTranslationVars(IReadOnlyDictionary<String, String> translations, IReadOnlyDictionary<String, String> vars)
+        /// <param name="vars">The per request variables (see <see cref="GetVars"/>)</param>
+        /// <param name="langValues">The variables that depend on the language, may be null</param>
+        /// <returns><paramref name="translations"/> if there is nothing to substitute or add, else a new dictionary</returns>
+        IReadOnlyDictionary<String, String> SubstituteTranslationVars(IReadOnlyDictionary<String, String> translations, IReadOnlyDictionary<String, String> vars, IReadOnlyDictionary<String, String> langValues)
         {
-            if ((translations == null) || (vars == null))
+            if (translations == null)
+                return langValues;
+            InnerTemplates.TryGetValue(translations, out var inner);
+            if ((inner == null) && (langValues == null))
                 return translations;
-            if (NoInnerVars.TryGetValue(translations, out _))
-                return translations;
-            Dictionary<String, String> r = null;
-            foreach (var kv in translations)
+            var r = new Dictionary<String, String>(translations, StringComparer.Ordinal);
+            if (langValues != null)
             {
-                var key = kv.Key;
-                if ((key.Length <= 0) || (key[0] != 'V'))
-                    continue;
-                var v = kv.Value;
-                if ((v == null) || (v.IndexOf("${", StringComparison.Ordinal) < 0))
-                    continue;
-                var nv = TextTemplate.SearchAndReplaceVars(v, vars, "${", "}", false, true);
-                if (String.Equals(nv, v, StringComparison.Ordinal))
-                    continue;
-                r ??= new Dictionary<String, String>(translations, StringComparer.Ordinal);
-                r[key] = nv;
+                foreach (var kv in langValues)
+                    r[kv.Key] = kv.Value;
             }
-            return r ?? translations;
+            if (inner != null)
+            {
+                var state = new TemplateVarState(this, vars, langValues);
+                foreach (var x in inner)
+                    r[x.Key] = x.Value.Get(state, static (s, key) => s.Server.GetTemplateVar(s.Vars, s.Extra, key));
+            }
+            return r;
         }
 
         /// <summary>
