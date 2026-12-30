@@ -1302,7 +1302,7 @@ namespace SysWeaver.AI
         /// <summary>
         /// The reasoning effort that the session was created with (or that a user selected), null for the default of its AI service
         /// </summary>
-        internal AiReasoning? Reasoning;
+        public AiReasoning? Reasoning;
 
         long UsedInput;
         long UsedCachedInput;
