@@ -17,13 +17,13 @@ namespace SysWeaver
     /// and if the file is deleted (or moved) by someone else, the next message creates a new file.
     /// The size is tracked in memory (the file is only checked when the estimate exceeds the max, on the first write and every 256 writes).
     /// Write failures are not thrown, they are recorded and exposed through <see cref="GetStats"/>.
-    /// Since file I/O is async, prefer <see cref="MessageHandler.Modes.Async"/> or <see cref="MessageHandler.Modes.ForceSync"/>
-    /// (<see cref="MessageHandler.Modes.NativeSync"/> requires the write to complete synchronously).
+    /// Since file I/O can be slow, prefer <see cref="MessageHandler.Modes.Async"/> or <see cref="MessageHandler.Modes.ForceSync"/>
+    /// (<see cref="MessageHandler.Modes.NativeSync"/> writes on the thread that adds the message).
     /// </remarks>
     public sealed class FileLogMessageHandler : TextMessageHandler, IHaveStats, IPerfMonitored
     {
         /// <summary>
-        /// Create a file log handler, a "== File log started .. ==" line is appended (asynchronously) to the file.
+        /// Create a file log handler, a "== File log started .. ==" line is appended to the file.
         /// </summary>
         /// <param name="filename">The log file name (the folder must exist).</param>
         /// <param name="style">The amount of detail to include in the text.</param>
@@ -79,7 +79,8 @@ namespace SysWeaver
                     while (IsTruncating)
                         await Task.Delay(1).ConfigureAwait(false);
                     //  Write the file, this can fail in rare cases due to an update being in process
-                    await File.AppendAllTextAsync(fn, text).ConfigureAwait(false);
+                    //  Not async: a short append completes at once, and the async version (overlapped I/O) is 40% slower and allocates 6 times more
+                    File.AppendAllText(fn, text);
                     Interlocked.Add(ref WrittenChars, text.Length);
                     //  The size is tracked in memory, the file is only checked when the estimate exceeds the max, on the first write and every 256 writes
                     //  (the file may have been deleted, truncated or appended to by someone else)

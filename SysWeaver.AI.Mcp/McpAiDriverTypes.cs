@@ -231,6 +231,11 @@ namespace SysWeaver.AI
         public String Session;
 
         /// <summary>
+        /// "Agent": it answers an agent of the chat until its task is complete; "Query": one question (ex: of a critic), always for a new subagent
+        /// </summary>
+        public String Kind;
+
+        /// <summary>
         /// A short description of the session, ex: "Agent 'html' of session c1"
         /// </summary>
         public String Title;
@@ -248,7 +253,7 @@ namespace SysWeaver.AI
     {
         /// <summary>
         /// "Step": answer the step with ChatRespond; "StartHelpers": start a subagent in the background for each of Helpers, then call ChatNext again;
-        /// "Idle": there was nothing to do, call ChatNext again; "Done": only for a helper, stop
+        /// "Idle": there was nothing to do, call ChatNext again; "Done": only for a helper, stop; "NotAccepted": the answer wasn't taken, the Note says why
         /// </summary>
         public String Status;
 

@@ -943,11 +943,11 @@ namespace SysWeaver
         /// <summary>
         /// Substitutions of non ascii chars that doesn't have a diacritic decomposition
         /// </summary>
-        static readonly IReadOnlyDictionary<Char, Char> ToAscii = new Dictionary<Char, Char>()
+        static readonly Dictionary<Char, Char> ToAscii = new Dictionary<Char, Char>()
         {
             {  '✕', 'x' },
             {  '×', 'x' },
-        }.Freeze();
+        };
 
 
         static readonly SearchValues<Char> AsciiLetters = SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");

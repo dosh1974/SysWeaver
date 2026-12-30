@@ -326,7 +326,7 @@ namespace SysWeaver
 
         static MimeTypeMap()
         {
-            var mappings = new Dictionary<string, string>(StringComparer.Ordinal) {
+            var mappings = new Dictionary<string, string>(700, StringComparer.Ordinal) {
 
                 #region Big freaking list of mime types
             
@@ -994,17 +994,20 @@ namespace SysWeaver
 
                 };
 
-            Dictionary<String, Tuple<String, bool>> mimes = new(StringComparer.Ordinal);
-            Dictionary<String, Tuple<String, bool>> mimesWithCharSet = new(StringComparer.Ordinal);
-            Dictionary<String, HashSet<String>> mimeExts = new(StringComparer.Ordinal);
+            //  (an extension with and without the dot, about one mime type per extension)
+            var mimeCount = mappings.Count * 3;
+            Dictionary<String, Tuple<String, bool>> mimes = new(mimeCount, StringComparer.Ordinal);
+            Dictionary<String, Tuple<String, bool>> mimesWithCharSet = new(mimeCount, StringComparer.Ordinal);
+            Dictionary<String, List<String>> mimeExts = new(StringComparer.Ordinal);
             void addMime(String mime, String ext)
             {
                 if (!mimeExts.TryGetValue(mime, out var x))
                 {
-                    x = new HashSet<string>(StringComparer.Ordinal);
+                    x = new List<string>(1);
                     mimeExts[mime] = x;
                 }
-                x.Add(ext);
+                if (!x.Contains(ext))
+                    x.Add(ext);
             }
             foreach (var x in mappings)
             {
@@ -1020,24 +1023,31 @@ namespace SysWeaver
                 var mimeKey = mime.ToLowerInvariant();
                 var mimeCharKey = mimeChar.ToLowerInvariant();
 
+                var extName = ext.TrimStart('.');
+
                 mimes.TryAdd(ext, d);
-                mimes.TryAdd(ext.TrimStart('.'), d);
+                mimes.TryAdd(extName, d);
                 mimes.TryAdd(mimeKey, d);
                 mimes.TryAdd(mimeCharKey, d);
                 addMime(mime, ext);
 
-
-                d = Tuple.Create(mimeChar, comp);
+                if (mimeChar != mime)
+                {
+                    d = Tuple.Create(mimeChar, comp);
+                    addMime(mimeChar, ext);
+                }
                 mimesWithCharSet.TryAdd(ext, d);
-                mimesWithCharSet.TryAdd(ext.TrimStart('.'), d);
+                mimesWithCharSet.TryAdd(extName, d);
                 mimesWithCharSet.TryAdd(mimeKey, d);
                 mimesWithCharSet.TryAdd(mimeCharKey, d);
-                addMime(mimeChar, ext);
             }
 
-            Dictionary<String, String[]> mimeExtsF = new(StringComparer.Ordinal);
+            Dictionary<String, String[]> mimeExtsF = new(mimeExts.Count, StringComparer.Ordinal);
             foreach (var x in mimeExts)
-                mimeExtsF[x.Key] = x.Value.OrderBy(x => x).ToArray();
+            {
+                x.Value.Sort();
+                mimeExtsF[x.Key] = x.Value.ToArray();
+            }
             MimeExtensions = mimeExtsF.Freeze();
             Map = mimes.Freeze();
             int maxExtLength = 0;
@@ -1047,20 +1057,21 @@ namespace SysWeaver
             MaxExtLength = maxExtLength;
             var s = mimesWithCharSet.Freeze();
             MapWithCharSet = s;
-            AllExtensionEntries = Map.Where(x => x.Key[0] == '.').OrderBy(x => x.Key).Select(x => new ExtensionEntry
+            //  (the keys are sorted, not the key value pairs: sorting a struct needs more code compiled at startup)
+            AllExtensionEntries = mimes.Keys.Where(x => x[0] == '.').Order().Select(x => new ExtensionEntry
             {
-                Extension = x.Key,
-                I = x.Key.Substring(1),
-                Mime = x.Value.Item1,
-                Compressed = x.Value.Item2,
-                MimeCharSet = s[x.Key].Item1
+                Extension = x,
+                I = x.Substring(1),
+                Mime = mimes[x].Item1,
+                Compressed = mimes[x].Item2,
+                MimeCharSet = s[x].Item1
             }).ToArray();
-            AllMimeEntries = MimeExtensions.Where(x => !x.Key.Contains(';')).OrderBy(x => x.Key).Select(x => new MimeEntry
+            AllMimeEntries = mimeExtsF.Keys.Where(x => !x.Contains(';')).Order().Select(x => new MimeEntry
             {
-                Mime = x.Key,
-                Extensions = String.Join(", ", x.Value),
-                Compressed = s[x.Key.ToLowerInvariant()].Item2,
-                MimeCharSet = s[x.Key.ToLowerInvariant()].Item1
+                Mime = x,
+                Extensions = String.Join(", ", mimeExtsF[x]),
+                Compressed = s[x.ToLowerInvariant()].Item2,
+                MimeCharSet = s[x.ToLowerInvariant()].Item1
             }).ToArray();
 
         }

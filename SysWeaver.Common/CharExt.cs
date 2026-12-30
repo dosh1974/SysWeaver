@@ -17,7 +17,7 @@ namespace SysWeaver
         /// <summary>
         /// The number of chars in the case conversion tables (same as the IsLower / IsUpper bit tables), covers Latin, Greek, Cyrillic etc
         /// </summary>
-        const int TableCount = 256 * 8;
+        internal const int TableCount = 256 * 8;
 
         static CharExt()
         {

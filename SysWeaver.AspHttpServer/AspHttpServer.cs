@@ -589,12 +589,11 @@ namespace SysWeaver.Net
                 //  Telling ongoing requests that they should stop ASAP
                 InvokeCancel();
                 //  Give pending request a change to complete (around 3 seconds at most)
-                for (int i = 0; i < 30; ++i)
+                var end = Environment.TickCount64 + 3000;
+                while ((ReqCounter.Value != 0) && (Environment.TickCount64 < end))
                 {
-                    if (ReqCounter.Value == 0)
-                        break;
-                    //  Sleep a bit if there are any ongoing requests
-                    Thread.Sleep(100);
+                    //  Sleep a bit if there are any ongoing requests (short: an open page always has one, that completes at once)
+                    Thread.Sleep(1);
                 }
                 //  Stop listening
                 TryStop().RunAsync();

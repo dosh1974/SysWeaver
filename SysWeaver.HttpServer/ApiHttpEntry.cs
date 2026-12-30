@@ -1583,7 +1583,7 @@ namespace SysWeaver.Net
         /// The response data of an invoker result: if the result was serialized into a pooled buffer (<see cref="HttpServerRequest.ApiRentedOutput"/>)
         /// the data owns the buffer (returned to the pool when the response has been written, never cached).
         /// </summary>
-        static HttpRequestData ToData(ReadOnlyMemory<Byte> res, HttpServerRequest request)
+        internal static HttpRequestData ToData(ReadOnlyMemory<Byte> res, HttpServerRequest request)
         {
             request.ApiPooledEntry = null;
             var rented = request.ApiRentedOutput;
@@ -1595,6 +1595,26 @@ namespace SysWeaver.Net
             //  Not the data of the buffer (can't happen with the current invokers): the buffer isn't used
             ArrayPoolStream.Return(rented);
             return new HttpRequestData(res);
+        }
+
+        /// <summary>
+        /// The first half of <see cref="IHttpRequestHandler.GetAsync(HttpServerRequest)"/> for the server: start the measurement of the call and get the invoker of the request (GET or POST).
+        /// The server awaits <see cref="IInvokeApi.Run(ApiHttpEntry, HttpServerRequest)"/> itself, ends the measurement and makes the response data (<see cref="ToData(ReadOnlyMemory{byte}, HttpServerRequest)"/>):
+        /// the same as awaiting GetAsync with one waiting method less (an object less per request when the API method, or the read of its input, is pending).
+        /// </summary>
+        /// <param name="request">The request</param>
+        /// <param name="invoker">The invoker to run</param>
+        /// <returns>The measurement, ended (disposed) when the invoker is done or fails</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal PerfMesurement StartInvoke(HttpServerRequest request, out IInvokeApi invoker)
+        {
+            if (request.HttpMethod == HttpServerMethods.GET)
+            {
+                invoker = GetAsync;
+                return GetTracker.Track();
+            }
+            invoker = PostAsync;
+            return PostTracker.Track();
         }
 
         /// <summary>
@@ -1699,18 +1719,18 @@ namespace SysWeaver.Net
 
         }
 
-        static readonly IReadOnlyDictionary<Type, CallTypes> NoRetSerTypes = new Dictionary<Type, CallTypes>
+        static readonly Dictionary<Type, CallTypes> NoRetSerTypes = new Dictionary<Type, CallTypes>
         {
             { typeof(void), CallTypes.Sync },
             { typeof(Task), CallTypes.AsyncTask },
             { typeof(ValueTask), CallTypes.AsyncValueTask },
-        }.Freeze();
+        };
 
-        static readonly IReadOnlyDictionary<Type, CallTypes> GenTaskTypes = new Dictionary<Type, CallTypes>
+        static readonly Dictionary<Type, CallTypes> GenTaskTypes = new Dictionary<Type, CallTypes>
         { 
             { typeof(Task<>), CallTypes.AsyncTask  },
             { typeof(ValueTask<>), CallTypes.AsyncValueTask },
-        }.Freeze();
+        };
 
 
 
@@ -1952,8 +1972,8 @@ namespace SysWeaver.Net
                     var deser = iop.DefaultInput;
                     if (!String.IsNullOrEmpty(ct))
                     {
-                        //  The same lookup as TryGetValue(ct.FastTrimToLower()) without the string for a padded / upper case type
-                        if (!iop.InputSerializers.TryGetValueLower(ct.AsSpan().Trim(), out deser))
+                        //  The same lookup as TryGetValue(ct.FastTrimToLower()) without the string for a padded / upper case type (the usual header values are found by their text)
+                        if (!iop.TryGetInput(ct, out deser))
                             ThrowSerializer(ct.FastTrimToLower());
                     }
                     /*

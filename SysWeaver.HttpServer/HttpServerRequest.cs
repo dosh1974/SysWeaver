@@ -435,7 +435,6 @@ namespace SysWeaver.Net
             public NameValueCollection Iqp;
             public IReadOnlyDictionary<String, String> IqpL;
             public String ProxyIp;
-            public String ClientKey;
             public PeriodicCancellationTokenSource Ts;
             public volatile ConcurrentDictionary<String, Object> CustomData;
             public ConcurrentDictionary<String, Object> Data;
@@ -708,9 +707,10 @@ namespace SysWeaver.Net
 
         /// <summary>
         /// The address key of the client (<see cref="HttpIpRateLimiters.GetKey(string)"/>: the address, or the /64 network of an IPv6 address),
-        /// computed once per request (the rate limiters, the intrusion detection and the probe trap all use it)
+        /// used by the rate limiters, the intrusion detection and the probe trap.
+        /// Nothing is kept in the request (no object per request): the key of an IPv4 address is the address text itself, the key of an IPv6 address is taken from a small table of recent addresses.
         /// </summary>
-        public String ClientKey => Extras?.ClientKey ?? (GetExtras().ClientKey = HttpIpRateLimiters.GetKey(GetIpAddress()));
+        public String ClientKey => HttpIpRateLimiters.GetKeyCached(GetIpAddress());
 
         /// <summary>
         /// True if the client used https: the connection is https, or the connection comes from a trusted proxy (<see cref="HttpServerBaseParams.TrustedProxies"/>)

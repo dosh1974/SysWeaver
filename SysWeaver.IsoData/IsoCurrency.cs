@@ -453,7 +453,9 @@ namespace SysWeaver.IsoData
             }
             IsoToInfo = t.Freeze();
             NumberToInfo = t2.Freeze();
-            CurrencyGlyphs = hf.OrderBy(a => a).ToList();
+            var glyphs = new List<Char>(hf);
+            glyphs.Sort();
+            CurrencyGlyphs = glyphs;
             IsCurrencyGlyph = hf.Freeze();
         }
 

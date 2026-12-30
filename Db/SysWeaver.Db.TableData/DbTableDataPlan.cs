@@ -171,7 +171,7 @@ namespace SysWeaver.Db
         {
             if (FullScans == null || FullScans.Count == 0)
                 return Rows;
-            var info = await table.Db.Catalog.GetTableAsync(table.Name, table.Ref.Schema, true, ct);
+            var info = await table.Db.Catalog.ReadTableAsync(s, table.Name, table.Ref.Schema, true, ct);
             var total = Math.Max(0, Rows);
             foreach (var (rel, planRows) in FullScans)
             {

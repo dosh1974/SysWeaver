@@ -44,7 +44,7 @@ namespace SysWeaver.AI
         public int RedeliverSeconds = 180;
 
         /// <summary>
-        /// Ask the agent to start a helper (a subagent of its own, in the background) for each agent of the chats, so that they work in parallel. An agent
+        /// Ask the agent to start a helper (a subagent of its own, in the background) for each agent of the chats and each question of a tool, so that they work in parallel. An agent
         /// that can't do that says so, and gets all steps itself, one at a time. False to never ask.
         /// </summary>
         public bool Helpers = true;
@@ -71,6 +71,12 @@ namespace SysWeaver.AI
         /// is connected to it
         /// </summary>
         public int NoAgentTimeoutSeconds = 300;
+
+        /// <summary>
+        /// A question of a tool (ex: of a critic, a look at a picture) fails after this many seconds without an answer (the tool reports it and the chat goes on): one
+        /// lost question mustn't hold up the work for ever. 0 for no limit
+        /// </summary>
+        public int QuestionTimeoutSeconds = 1800;
 
         /// <summary>
         /// The most characters of a tool description in a step (longer ones are cut, ChatGetTools gives the whole description)

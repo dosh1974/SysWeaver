@@ -55,8 +55,8 @@ namespace SysWeaver
                 {
                     texts.Add(sbText.ToString());
                     colors.Add(sbColor.ToString());
-                    sbText = new StringBuilder();
-                    sbColor = new StringBuilder();
+                    sbText.Clear();
+                    sbColor.Clear();
                     continue;
                 }
                 sbText.Append(t);
@@ -127,9 +127,12 @@ namespace SysWeaver
         {
             var h = text.Length;
             var orgc = ConsoleTools.ForegroundColor;
+            //  Everything in one write: every write and color change is a call to the console
+            var sb = new StringBuilder();
             for (int y = 0; y < h; ++y)
             {
-                Console.Write(tab);
+                if (!String.IsNullOrEmpty(tab))
+                    sb.Append(GetAnsiForeground(orgc)).Append(tab);
                 var t = text[y];
                 var c = color[y];
 
@@ -147,23 +150,32 @@ namespace SysWeaver
                         current = col;
                         continue;
                     }
-                    ConsoleTools.ForegroundColor = current;
-                    Console.Write(t.Substring(s, e - s));
+                    sb.Append(GetAnsiForeground(current)).Append(t, s, e - s);
                     s = e;
                     current = col;
                 }
                 if (e != s)
-                {
-                    ConsoleTools.ForegroundColor = current;
-                    Console.WriteLine(t.Substring(s, e - s));
-                }
-                else
-                {
-                    Console.WriteLine();
-                }
-                ConsoleTools.ForegroundColor = orgc;
+                    sb.Append(GetAnsiForeground(current)).Append(t, s, e - s);
+                sb.AppendLine();
             }
+            Console.Write(sb.ToString());
+            ConsoleTools.ForegroundColor = orgc;
         }
+
+        /// <summary>
+        /// Get the escape code that sets the foreground color (an empty string if the console doesn't support it)
+        /// </summary>
+        static String GetAnsiForeground(ConsoleColor color) => ConsoleTools.IsAnsiConsoleAvailable ? AnsiForeground[(int)color] : "";
+
+        /// <summary>
+        /// Indexed by <see cref="ConsoleColor"/>. Gray is the default color of a Windows console (another color if the terminal has a theme),
+        /// the same color as when <see cref="Console.ForegroundColor"/> is set to it
+        /// </summary>
+        static readonly String[] AnsiForeground =
+        [
+            "\x1b[30m", "\x1b[34m", "\x1b[32m", "\x1b[36m", "\x1b[31m", "\x1b[35m", "\x1b[33m", OperatingSystem.IsWindows() ? "\x1b[39m" : "\x1b[37m",
+            "\x1b[90m", "\x1b[94m", "\x1b[92m", "\x1b[96m", "\x1b[91m", "\x1b[95m", "\x1b[93m", "\x1b[97m",
+        ];
 
 
         /// <summary>
@@ -187,7 +199,7 @@ namespace SysWeaver
             { '1', ConsoleColor.Gray },
             { '2', ConsoleColor.DarkGray},
             { '3', ConsoleColor.White },
-        }.Freeze();
+        }.AsReadOnly();
 
         /// <summary>
         /// The html color of every <see cref="ConsoleColor"/> (indexed by the enum value)

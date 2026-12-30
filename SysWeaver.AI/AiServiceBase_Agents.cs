@@ -499,7 +499,7 @@ namespace SysWeaver.AI
             ArgumentNullException.ThrowIfNull(query);
             if (!s.Agents.TryGet(query.AgentId, out var agent))
                 return new AiAgentResponse { Response = "There is no agent " + query.AgentId.ToQuoted() + " (create one with CreateAgent)" };
-            var error = agent.Start(query);
+            var error = (s.CheckAgentQuery is { } check ? await check(agent.Template.Id, agent.Session.Enhancer?.Id, query, request).ConfigureAwait(false) : null) ?? agent.Start(query);
             if (error != null)
                 return new AiAgentResponse { Response = error };
             return query.Wait > 0 ? await WaitForResponse(s, [agent], query.Wait).ConfigureAwait(false) : null;

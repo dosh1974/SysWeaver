@@ -219,7 +219,7 @@ namespace SysWeaver.Data
                                     var p = vars[k];
                                     varTemp[k] = p.Item2(values[p.Item1]);
                                 }
-                                return Convert.ChangeType(ev(varTemp), type);
+                                return ObjectConverter.ChangeType(ev(varTemp), type);
                             };
                         }
                     }

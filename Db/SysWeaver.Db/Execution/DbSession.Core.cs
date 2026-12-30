@@ -1336,6 +1336,11 @@ namespace SysWeaver.Db
                 TheDb.TheDiagnostics.Statement(this, st, null, file, line, start, 0, err);
                 throw err;
             }
+            finally
+            {
+                if (kind == DbEventKind.Ddl)
+                    TheDb.StructuresChanged();
+            }
             CurrentStatement = null;
             TheDb.TheDiagnostics.Event(kind, this, st, file, line, mode);
         }

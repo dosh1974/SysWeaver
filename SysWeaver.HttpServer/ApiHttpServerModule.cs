@@ -105,18 +105,31 @@ namespace SysWeaver.Net
         /// <exception cref="Exception">A <see cref="WebApiOptionalAttribute"/> refers to a missing or non-boolean member.</exception>
         public bool AddObject(Object o, String root = null)
         {
-            var t = o.GetType();
-            bool foundAny = false;
+            var methods = GetApiMethods(o.GetType());
+            foreach (var m in methods)
+                AddMethod(o, m.Item1, m.Item2, root);
+            return methods.Length > 0;
+        }
+
+        /// <summary>
+        /// Get the API methods of a type and their <see cref="WebApiAttribute.Url"/>, kept since the same methods are removed again by <see cref="RemoveObject"/>
+        /// (not for a collectible type, it couldn't be unloaded)
+        /// </summary>
+        Tuple<MethodInfo, String>[] GetApiMethods(Type type) => type.IsCollectible ? FindApiMethods(type) : ApiMethods.GetOrAdd(type, FindApiMethods);
+
+        static Tuple<MethodInfo, String>[] FindApiMethods(Type t)
+        {
+            var res = new List<Tuple<MethodInfo, String>>();
             foreach (var m in t.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.FlattenHierarchy))
             {
                 var a = m.GetCustomAttributeWithInterface<WebApiAttribute>(true);
-                if (a == null)
-                    continue;
-                AddMethod(o, m, a.Url, root);
-                foundAny = true;
+                if (a != null)
+                    res.Add(Tuple.Create(m, a.Url));
             }
-            return foundAny;
+            return res.ToArray();
         }
+
+        readonly ConcurrentDictionary<Type, Tuple<MethodInfo, String>[]> ApiMethods = new ConcurrentDictionary<Type, Tuple<MethodInfo, String>[]>();
 
         /// <summary>
         /// Unregister all API methods of an object, the reverse of <see cref="AddObject"/>.
@@ -127,18 +140,10 @@ namespace SysWeaver.Net
         /// <remarks>Entries are removed by URL only, so an entry registered at the same URL by another object would also be removed.</remarks>
         public bool RemoveObject(Object o, String root = null)
         {
-            var t = o.GetType();
-            bool foundAny = false;
-            foreach (var m in t.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.FlattenHierarchy))
-            {
-                var a = m.GetCustomAttributeWithInterface<WebApiAttribute>(true);
-                if (a != null)
-                {
-                    RemoveMethod(o, m, (a as WebApiAttribute)?.Url, root);
-                    foundAny = true;
-                }
-            }
-            return foundAny;
+            var methods = GetApiMethods(o.GetType());
+            foreach (var m in methods)
+                RemoveMethod(o, m.Item1, m.Item2, root);
+            return methods.Length > 0;
         }
 
         static String GetMethodSignature(MethodInfo m)
@@ -230,21 +235,23 @@ namespace SysWeaver.Net
             String typeUrl = null;
             var t = method.DeclaringType;
             if (t != null)
-            {
-                var a = t.GetCustomAttribute<WebApiUrlAttribute>(true);
-                if (a != null)
-                {
-                    typeUrl = a.Url;
-                    if (typeUrl != null)
-                        typeUrl = typeUrl.TrimEnd('/').Replace("{0}", t.Name);
-                }
-            }
+                typeUrl = t.IsCollectible ? FindTypeUrl(t) : TypeUrls.GetOrAdd(t, FindTypeUrl);
             var mn = method.Name;
             if (url != null)
                 url = url.Replace("{0}", mn);
             var baseUrl = HttpServerTools.CleanupPaths(HttpServerTools.CombinePaths(Root, root, typeUrl, url ?? mn));
             return baseUrl;
         }
+
+        /// <summary>
+        /// Get the url of a type that declares API methods, null if it doesn't have a <see cref="WebApiUrlAttribute"/>
+        /// </summary>
+        static String FindTypeUrl(Type t) => t.GetCustomAttribute<WebApiUrlAttribute>(true)?.Url?.TrimEnd('/').Replace("{0}", t.Name);
+
+        /// <summary>
+        /// See <see cref="FindTypeUrl"/>, used once per method
+        /// </summary>
+        readonly ConcurrentDictionary<Type, String> TypeUrls = new ConcurrentDictionary<Type, String>();
 
         /// <summary>
         /// Signature of method invoked before an audited API is invoked.

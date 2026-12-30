@@ -132,10 +132,10 @@ This server supports the following sizes:
                 return;
             StaticMod = sm;
             var t = ReadMeText;
-            foreach (var x in UserImageSizes.OrderBy(x => x.Key))
+            var sizes = UserImageSizes;
+            foreach (var n in sizes.Keys.OrderBy(x => x))
             {
-                var n = x.Key;
-                var s = x.Value;
+                var s = sizes[n];
                 t +=
                     s <= 0
                     ?

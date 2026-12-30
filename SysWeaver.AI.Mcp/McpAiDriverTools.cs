@@ -34,8 +34,8 @@ namespace SysWeaver.AI
 
         /// <summary>
         /// Start here, and call again whenever you have nothing to do. Waits for work (the user types in the chat at any time) and returns a step to
-        /// answer with ChatRespond, or Idle when nothing came: then call ChatNext again. StartHelpers: start a background subagent for each of Helpers (agents of the chat then work in
-        /// parallel) and call ChatNext again. Never stop calling it unless the person who runs you tells you to (a helper stops when the Status is Done).
+        /// answer with ChatRespond, or Idle when nothing came: then call ChatNext again. StartHelpers: start a new background subagent for each of Helpers (agents and questions of the chat then
+        /// are answered in parallel) and call ChatNext again. Never stop calling it unless the person who runs you tells you to (a helper stops when the Status is Done).
         /// </summary>
         /// <param name="args">How long to wait, and the helper that asks</param>
         /// <param name="request"></param>
@@ -59,6 +59,9 @@ namespace SysWeaver.AI
             var box = Box(request);
             if (String.IsNullOrWhiteSpace(args?.StepId))
                 return box.Next(args?.Helper, null, args?.WaitSeconds ?? 0, "No StepId: nothing was answered.");
+            var refused = box.Refuse(args.StepId, args.Helper, (args.ToolCalls?.Length ?? 0) > 0);
+            if (refused != null)
+                return Task.FromResult(new McpAiNext { Status = "NotAccepted", Note = "Not accepted: " + refused });
             var helper = args.Helper;
             var note = box.Respond(args.StepId, new McpAiReply
             {
@@ -165,13 +168,17 @@ namespace SysWeaver.AI
                 throw new ArgumentException("No url");
             MemoryFile f = null;
             var c = box.GetConversation(args.Session);
+            c?.SetOpened(url);
             if (url.StartsWith("file:", StringComparison.Ordinal))
             {
                 f = c?.GetAttachment(url);
                 if (f == null)
                     foreach (var x in box.GetConversations())
                         if ((f = x.GetAttachment(url)) != null)
+                        {
+                            x.SetOpened(url);
                             break;
+                        }
                 if (f == null)
                     throw new Exception("The file " + url.ToQuoted() + " is gone (a session keeps its latest files only)");
             }

@@ -217,18 +217,16 @@ namespace SysWeaver
         /// <exception cref="AmbiguousMatchException">More than one attribute of type <typeparamref name="T"/> is found.</exception>
         public static T GetCustomAttributeWithInterface<T>(this MethodInfo m, bool inherit) where T : Attribute
         {
-            var t = m.GetCustomAttribute<T>(inherit);
-            if (t != null)
-                return t;
-            var pt = m.GetParameters().Select(x => x.ParameterType).ToArray();
+            //  Most methods don't have the attribute: IsDefined is a lot cheaper than trying to get it
+            if (m.IsDefined(typeof(T), inherit))
+                return m.GetCustomAttribute<T>(inherit);
+            Type[] pt = null;
             foreach (var i in m.DeclaringType.GetInterfaces())
             {
+                pt ??= Array.ConvertAll(m.GetParameters(), x => x.ParameterType);
                 var p = i.GetMethod(m.Name, BindingFlags.Public | BindingFlags.Instance, pt);
-                if (p == null)
-                    continue;
-                t = p.GetCustomAttribute<T>();
-                if (t != null)
-                    return t;
+                if ((p != null) && p.IsDefined(typeof(T), true))
+                    return p.GetCustomAttribute<T>();
             }
             return null;
         }

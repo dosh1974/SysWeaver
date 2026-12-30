@@ -129,40 +129,37 @@ namespace SysWeaver
         }
 
         /// <summary>
-        /// Lower case chars (same as ToLowerInvariant), ASCII is converted using SIMD, the rest (if any) char by char, text with a surrogate is converted again with the invariant culture span method (surrogate pairs included)
+        /// Lower case chars (same as ToLowerInvariant), ASCII is converted using SIMD, then char by char while the chars are in the table of <see cref="CharExt"/>, the rest (if any) with the invariant culture span method (surrogate pairs included)
         /// </summary>
         /// <param name="source">The source chars</param>
         /// <param name="destination">The destination, same length as the source</param>
         static void LowerInto(ReadOnlySpan<Char> source, Span<Char> destination)
         {
-            if (Ascii.ToLower(source, destination, out var done) == OperationStatus.Done)
-                return;
-            // A non ASCII char, convert the rest one by one (faster than the span method), a surrogate pair needs the span method (rare)
-            var l = source.Length;
-            for (int i = done; i < l; ++i)
-                destination[i] = source[i].FastToLower();
-            CasePairs(source.Slice(done), destination.Slice(done), false);
+            if (Ascii.ToLower(source, destination, out var done) != OperationStatus.Done)
+                LowerRest(source[done..], destination[done..]);
         }
 
         /// <summary>
-        /// Convert the text again with the invariant culture span method if it has a surrogate (a letter outside the BMP, the char methods never change it)
+        /// The part of <see cref="LowerInto"/> from the first non ASCII char (a method of its own: optimized for such texts even when most texts are ASCII)
         /// </summary>
-        /// <param name="source">The source chars</param>
-        /// <param name="destination">The destination, same length as the source</param>
-        /// <param name="upper">True to upper case, false to lower case</param>
         [MethodImpl(MethodImplOptions.NoInlining)]
-        static void CasePairs(ReadOnlySpan<Char> source, Span<Char> destination, bool upper)
+        static void LowerRest(ReadOnlySpan<Char> source, Span<Char> destination)
         {
-            if (!source.ContainsAnyInRange('\uD800', '\uDFFF'))
-                return;
-            if (upper)
-                source.ToUpperInvariant(destination);
-            else
-                source.ToLowerInvariant(destination);
+            // The table is a lot faster than the span method, that is a lot faster than converting the chars outside the table one by one
+            for (int i = 0; i < source.Length; ++i)
+            {
+                var c = source[i];
+                if (c >= CharExt.TableCount)
+                {
+                    source[i..].ToLowerInvariant(destination[i..]);
+                    return;
+                }
+                destination[i] = c.FastToLower();
+            }
         }
 
         /// <summary>
-        /// Upper case chars (same as ToUpperInvariant), ASCII is converted using SIMD, the rest (if any) char by char, text with a surrogate is converted again with the invariant culture span method (surrogate pairs included)
+        /// Upper case chars (same as ToUpperInvariant), ASCII is converted using SIMD, then char by char while the chars are in the table of <see cref="CharExt"/>, the rest (if any) with the invariant culture span method (surrogate pairs included)
         /// </summary>
         /// <param name="source">The source chars</param>
         /// <param name="destination">The destination, same length as the source</param>
@@ -170,11 +167,17 @@ namespace SysWeaver
         {
             if (Ascii.ToUpper(source, destination, out var done) == OperationStatus.Done)
                 return;
-            // A non ASCII char, convert the rest one by one (faster than the span method), a surrogate pair needs the span method (rare)
-            var l = source.Length;
-            for (int i = done; i < l; ++i)
-                destination[i] = source[i].FastToUpper();
-            CasePairs(source.Slice(done), destination.Slice(done), true);
+            // A non ASCII char: the table is a lot faster than the span method, that is a lot faster than converting the chars outside the table one by one
+            for (var l = source.Length; done < l; ++done)
+            {
+                var c = source[done];
+                if (c >= CharExt.TableCount)
+                {
+                    source[done..].ToUpperInvariant(destination[done..]);
+                    return;
+                }
+                destination[done] = c.FastToUpper();
+            }
         }
 
         /// <summary>
@@ -185,7 +188,7 @@ namespace SysWeaver
         /// <summary>
         /// Lower cases the source (the state) into a new string, using the invariant culture
         /// </summary>
-        static readonly SpanAction<Char, ReadOnlySpan<Char>> LowerCaseSpan = (dst, src) => src.ToLowerInvariant(dst);
+        static readonly SpanAction<Char, ReadOnlySpan<Char>> LowerCaseSpan = (dst, src) => LowerInto(src, dst);
 
         /// <summary>
         /// Make a trimmed culture invariant lower case version of a string
@@ -293,33 +296,24 @@ namespace SysWeaver
 
         /// <summary>
         /// The chars of the culture invariant lower case version of a string (the same chars as <see cref="FastToLower(String)"/>), without a new string:
-        /// the chars of the string itself if it's lower case already, else the chars are lower cased into the buffer.
+        /// the chars of the string itself if it only has ASCII chars that are lower case already, else the chars are lower cased into the buffer.
         /// </summary>
         /// <param name="str">The string to transform into a culture invariant lower case</param>
         /// <param name="buffer">Where the lower case chars are put when the string isn't lower case, must have room for the string</param>
         /// <returns>The lower case chars (of the string or in the buffer), same length as the string</returns>
         internal static ReadOnlySpan<Char> FastToLowerChars(String str, Span<Char> buffer)
         {
-            var i = AsciiCase.FindChangeOrNonAscii(str, AsciiCase.ToLower);
-            if (i < 0)
+            if (AsciiCase.FindChangeOrNonAscii(str, AsciiCase.ToLower) < 0)
                 return str;
-            var s = str.AsSpan();
-            if ((s[i] >= 0x80) && InternalFastIsLower(s.Slice(i), s.Length - i))
-                return s;
-            var dst = buffer.Slice(0, s.Length);
-            if (Ascii.ToLower(s, dst, out var done) != OperationStatus.Done)
-                s[done..].ToLowerInvariant(dst[done..]);
+            var dst = buffer.Slice(0, str.Length);
+            LowerInto(str, dst);
             return dst;
         }
+
         /// <summary>
-        /// Lower case a whole string, ASCII is converted using SIMD, the rest (if any) is converted using the invariant culture (exactly like TextInfo.ToLower)
+        /// Lower case a whole string, see <see cref="LowerInto"/>
         /// </summary>
-        static readonly SpanAction<Char, String> LowerCasedString = (dst, src) =>
-        {
-            var s = src.AsSpan();
-            if (Ascii.ToLower(s, dst, out var done) != OperationStatus.Done)
-                s[done..].ToLowerInvariant(dst[done..]);
-        };
+        static readonly SpanAction<Char, String> LowerCasedString = (dst, src) => LowerInto(src, dst);
 
         #endregion//FastToLower
 
@@ -429,7 +423,7 @@ namespace SysWeaver
         /// <summary>
         /// Upper cases the source (the state) into a new string, using the invariant culture
         /// </summary>
-        static readonly SpanAction<Char, ReadOnlySpan<Char>> UpperCaseSpan = (dst, src) => src.ToUpperInvariant(dst);
+        static readonly SpanAction<Char, ReadOnlySpan<Char>> UpperCaseSpan = (dst, src) => UpperInto(src, dst);
 
         /// <summary>
         /// Make a trimmed culture invariant upper case version of a string
@@ -536,14 +530,9 @@ namespace SysWeaver
         }
 
         /// <summary>
-        /// Upper case a whole string, ASCII is converted using SIMD, the rest (if any) is converted using the invariant culture (exactly like TextInfo.ToUpper)
+        /// Upper case a whole string, see <see cref="UpperInto"/>
         /// </summary>
-        static readonly SpanAction<Char, String> UpperCasedString = (dst, src) =>
-        {
-            var s = src.AsSpan();
-            if (Ascii.ToUpper(s, dst, out var done) != OperationStatus.Done)
-                s[done..].ToUpperInvariant(dst[done..]);
-        };
+        static readonly SpanAction<Char, String> UpperCasedString = (dst, src) => UpperInto(src, dst);
 
         #endregion//FastToUpper
 

@@ -65,6 +65,11 @@ namespace SysWeaver.AI
         public bool HighDetail { get; init; } = true;
 
         /// <summary>
+        /// For videos, how many frames of each second the model looks at (if supported by the API), 0 for the API's default (Gemini: 1, at most 24)
+        /// </summary>
+        public double VideoFps { get; init; }
+
+        /// <summary>
         /// Create a text part
         /// </summary>
         /// <param name="text">The text</param>
@@ -100,6 +105,17 @@ namespace SysWeaver.AI
         /// <returns>The part</returns>
         public static AiContentPart CreateFilePart(BinaryData data, String mimeType, String filename)
             => new AiContentPart { Kind = AiContentPartKinds.File, Data = data, MimeType = mimeType, Filename = filename };
+
+        /// <summary>
+        /// Create a video part from bytes
+        /// </summary>
+        /// <param name="data">The video data</param>
+        /// <param name="mimeType">The mime type of the video, ex: "video/mp4"</param>
+        /// <param name="filename">The name of the file</param>
+        /// <param name="fps">How many frames of each second the model looks at (if supported by the API), 0 for the API's default. More see fast movements better and cost more</param>
+        /// <returns>The part</returns>
+        public static AiContentPart CreateVideoPart(BinaryData data, String mimeType, String filename, double fps = 0)
+            => new AiContentPart { Kind = AiContentPartKinds.File, Data = data, MimeType = mimeType, Filename = filename, VideoFps = fps };
 
         /// <summary>
         /// Create a file part from an uri

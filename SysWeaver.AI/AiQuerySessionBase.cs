@@ -452,6 +452,13 @@ namespace SysWeaver.AI
             => InternalAddTool(ToolCache.GetTool(instance, method, fn, perfMonitor, defaultAuth, defaultCachedCompression, defaultCompression));
 
         /// <summary>
+        /// A tool starts, or is over (<see cref="AiToolRun.Ended"/> is set then)
+        /// </summary>
+        /// <param name="run">The call</param>
+        /// <param name="request">The request of the call</param>
+        private protected virtual Task ReportTool(AiToolRun run, HttpServerRequest request) => Task.CompletedTask;
+
+        /// <summary>
         /// Make a tool call
         /// </summary>
         /// <param name="name">The name of the tool</param>
@@ -471,7 +478,11 @@ namespace SysWeaver.AI
                 info.Start = start;
                 onProgress();
             }
+            var run = new AiToolRun { Tool = name, Arguments = b?.ToString(), Started = start };
+            await ReportTool(run, request).ConfigureAwait(false);
             var res = await AiCall(name, b, request, start).ConfigureAwait(false);
+            (run.Ended, run.Result, run.Error) = (res.End, res.Ex == null ? res.Ret : null, res.Ex?.SafeMessage());
+            await ReportTool(run, request).ConfigureAwait(false);
             if (info != null)
             {
                 info.Duration = (res.End - start).TotalMilliseconds;
@@ -519,10 +530,31 @@ namespace SysWeaver.AI
         /// </summary>
         readonly ConcurrentDictionary<Task, ValueTuple<String, DateTime>> RunningTools = new();
 
+        /// <summary>
+        /// When a tool ended last (UTC ticks), 0 before the first
+        /// </summary>
+        long LastToolEnd;
+
+        /// <summary>
+        /// The tools that run now and since when, the oldest first; empty while the model works, or nothing does
+        /// </summary>
+        /// <returns>The names and start times (UTC)</returns>
+        public (String Name, DateTime Started)[] GetRunningTools()
+            => RunningTools.Values.OrderBy(x => x.Item2).Select(x => (x.Item1, x.Item2)).ToArray();
+
+        /// <summary>
+        /// When a tool of the session ended last (UTC): while a query runs without a tool, the model works since then. Null before the first tool
+        /// </summary>
+        public DateTime? ToolEnded => Volatile.Read(ref LastToolEnd) is > 0 and var t ? new DateTime(t, DateTimeKind.Utc) : null;
+
         void Track(String name, Task call)
         {
             RunningTools[call] = (name, DateTime.UtcNow);
-            call.ContinueWith(c => RunningTools.TryRemove(c, out _), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            call.ContinueWith(c =>
+            {
+                RunningTools.TryRemove(c, out _);
+                Volatile.Write(ref LastToolEnd, DateTime.UtcNow.Ticks);
+            }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }
 
         /// <summary>
