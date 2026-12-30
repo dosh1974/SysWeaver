@@ -2823,7 +2823,25 @@ namespace SysWeaver.Net
                 //  rcd is never changed from 0 to non zero below.
                 if ((rcd == 0) && (t is ApiHttpEntry))
                     data.ApiPooledEntry = (ApiHttpEntry)t;
-                using var i = useAsync ? await t.GetAsync(data).ConfigureAwait(false) : t.Get(data);
+                HttpRequestData handlerData;
+                if (useAsync)
+                {
+                    if (t is ApiHttpEntry apiCall)
+                    {
+                        //  The same as t.GetAsync(data), with the invoker awaited here: one waiting method less (an object less) when the API method, or the read of its input, is pending
+                        using (apiCall.StartInvoke(data, out var invoker))
+                            handlerData = ApiHttpEntry.ToData(await invoker.Run(apiCall, data).ConfigureAwait(false), data);
+                    }
+                    else
+                    {
+                        handlerData = await t.GetAsync(data).ConfigureAwait(false);
+                    }
+                }
+                else
+                {
+                    handlerData = t.Get(data);
+                }
+                using var i = handlerData;
                 { 
                     if (haveTemplate)
                     {

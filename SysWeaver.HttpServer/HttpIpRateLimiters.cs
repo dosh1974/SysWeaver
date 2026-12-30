@@ -75,6 +75,54 @@ namespace SysWeaver.Net
         }
 
         /// <summary>
+        /// The key of a recent IPv6 address (never changed once created)
+        /// </summary>
+        sealed class CachedKey
+        {
+            public CachedKey(String address, String key)
+            {
+                Address = address;
+                Key = key;
+            }
+            public readonly String Address;
+            public readonly String Key;
+        }
+
+        /// <summary>
+        /// The keys of recent IPv6 addresses, by the hash of the address text (a slot is replaced when another address has the same slot):
+        /// the key of a client that makes many requests is computed once instead of per request (parse, two address objects and two strings).
+        /// </summary>
+        static readonly CachedKey[] KeyCache = new CachedKey[KeyCacheSize];
+
+        /// <summary>
+        /// The number of slots in <see cref="KeyCache"/>, a power of two (at most this many keys are kept, 32 KB of slots).
+        /// Sized for thousands of IPv6 clients at the same time: with 5 000 clients in random order the key is found for more than half of the requests (5 % with 256 slots),
+        /// and for more than 9 of 10 when a client makes several requests in a row. With far more clients than slots the key is built per request, as before the table.
+        /// </summary>
+        const int KeyCacheSize = 4096;
+
+        /// <summary>
+        /// The same as <see cref="GetKey(string)"/>, without any allocation for an IPv4 address (the key is the address) and for an IPv6 address seen recently.
+        /// </summary>
+        /// <param name="address">The address as text</param>
+        /// <returns>The key</returns>
+        internal static String GetKeyCached(String address)
+        {
+            if (String.IsNullOrEmpty(address))
+                return "?";
+            if (address.IndexOf(':') < 0)
+                return address;
+            var cache = KeyCache;
+            var slot = address.GetHashCode() & (KeyCacheSize - 1);
+            var c = Volatile.Read(ref cache[slot]);
+            if ((c != null) && String.Equals(c.Address, address))
+                return c.Key;
+            var key = GetKey(address);
+            Volatile.Write(ref cache[slot], new CachedKey(address, key));
+            return key;
+        }
+
+        /// <summary>
         /// Get the limiter of the client of a request
         /// </summary>
         /// <param name="request">The request</param>

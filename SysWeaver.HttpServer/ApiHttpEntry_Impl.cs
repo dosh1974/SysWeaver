@@ -113,7 +113,7 @@ namespace SysWeaver.Net
         /// <summary>
         /// A compiled invoker for one HTTP method (GET or POST) of an API method signature.
         /// </summary>
-        interface IInvokeApi
+        internal interface IInvokeApi
         {
             /// <summary>
             /// Read the input from the request, invoke the API method and return the encoded response body.

@@ -131,6 +131,67 @@ namespace SysWeaver.Net
         const int MaxCachedAccept = 1024;
 
         /// <summary>
+        /// A Content-Type header value and the deserializer it selects (never changed once created)
+        /// </summary>
+        sealed class InputType
+        {
+            public InputType(String contentType, IDeserializer deserializer)
+            {
+                ContentType = contentType;
+                Deserializer = deserializer;
+            }
+            public readonly String ContentType;
+            public readonly IDeserializer Deserializer;
+        }
+
+        /// <summary>
+        /// The first Content-Type header values seen (as sent: any case, padding, parameters) and their deserializers.
+        /// Clients send a handful of values (ex: "application/json", "application/json; charset=UTF-8"), these are found by comparing the text
+        /// instead of a trim, a lower case test and a hash for every request. Slots are filled once and never replaced (nothing is allocated when the table is full).
+        /// </summary>
+        readonly InputType[] InputTypes = new InputType[MaxCachedInputTypes];
+
+        /// <summary>
+        /// The number of Content-Type header values kept in <see cref="InputTypes"/>
+        /// </summary>
+        const int MaxCachedInputTypes = 4;
+
+        /// <summary>
+        /// Longer Content-Type header values are not kept in <see cref="InputTypes"/> (the values are client supplied)
+        /// </summary>
+        const int MaxCachedInputTypeLength = 96;
+
+        /// <summary>
+        /// Get the deserializer of a request body from its Content-Type header: the same as looking up the trimmed, lower cased value in <see cref="InputSerializers"/>.
+        /// </summary>
+        /// <param name="contentType">The Content-Type header value (not null or empty)</param>
+        /// <param name="deserializer">The deserializer, null if no deserializer is registered for the type</param>
+        /// <returns>True if found</returns>
+        internal bool TryGetInput(String contentType, out IDeserializer deserializer)
+        {
+            var types = InputTypes;
+            int i = 0;
+            for (; i < types.Length; ++i)
+            {
+                var t = Volatile.Read(ref types[i]);
+                if (t == null)
+                    break;
+                if (String.Equals(t.ContentType, contentType))
+                {
+                    deserializer = t.Deserializer;
+                    return true;
+                }
+            }
+            //  The same lookup as TryGetValue(contentType.FastTrimToLower()) without the string for a padded / upper case type
+            if (!InputSerializers.TryGetValueLower(contentType.AsSpan().Trim(), out deserializer))
+                return false;
+            //  Remember it in the first free slot (a lost race only costs another lookup later)
+            if ((i < types.Length) && (contentType.Length <= MaxCachedInputTypeLength))
+                Interlocked.CompareExchange(ref types[i], new InputType(contentType, deserializer), null);
+            return true;
+        }
+
+        /// <summary>
         /// Build a lookup keyed by mime, mime header and extension (the first serializer wins for an extension, the last for a mime).
         /// </summary>
         static IReadOnlyDictionary<String, T> Get<T>(IReadOnlyList<T> l) where T : ISerializerInfo
@@ -501,6 +562,9 @@ namespace SysWeaver.Net
                     total += r;
                     if ((max > 0) && (total > max))
                         ThrowTooLarge(max);
+                    //  The whole body of a known length is read: no read for the end of the stream (the server ends the body stream at the Content-Length)
+                    if (total == len)
+                        break;
                 }
             }
             catch
@@ -582,6 +646,9 @@ namespace SysWeaver.Net
                     total += r;
                     if ((max > 0) && (total > max))
                         ThrowTooLarge(max);
+                    //  The whole body of a known length is read: no read for the end of the stream (the server ends the body stream at the Content-Length)
+                    if (total == len)
+                        break;
                 }
             }
             catch
