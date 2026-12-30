@@ -758,7 +758,7 @@ namespace SysWeaver.MicroService
         /// </summary>
         /// <param name="userId">The user id</param>
         /// <param name="message">The message key to send (key into the messages returned by getMessageData)</param>
-        /// <param name="getMessageData">A function that given the communication type (Email, WhatsApp, Sms) and language, returns the localized messages and variables to use (NOTE: the target is passed as the first argument, see the code)</param>
+        /// <param name="getMessageData">A function that given the communication type (Email, WhatsApp, Sms) and language, returns the localized messages and variables to use</param>
         /// <param name="fallBackLanguage">The language to use if the member haven't got a preferred language</param>
         /// <returns>The email and phone numbers that the message was sent to, prefixed with the kind (ex: "Email:a@b.com", see <see cref="UserManagerComKinds"/>)</returns>
         /// <exception cref="UserDoNotExistException"></exception>
@@ -778,9 +778,7 @@ namespace SysWeaver.MicroService
             var lang = user.Language ?? fallBackLanguage ?? "en";
             return await SendWithComs(targets, async (target, com) =>
             {
-                //  NOTE: the documentation says "the communication type" (the coms name) but the target is passed (as before): Hypnos parses it as
-                //  the type, so this fails for every target. Kept as it is until the owner decides (fixing it starts sending these messages).
-                var data = await getMessageData(target, com, lang).ConfigureAwait(false);
+                var data = await getMessageData(com.Name, com, lang).ConfigureAwait(false);
                 var vars = data.Item2 ?? new Dictionary<string, string>(StringComparer.Ordinal);
                 foreach (var x in commonVars)
                     vars.TryAdd(x.Key, x.Value);

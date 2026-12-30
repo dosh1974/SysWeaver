@@ -65,9 +65,17 @@ namespace SysWeaver.MicroService
         /// Send a text and tell how it went: a failed result (not on the channel, not cheap, refused etc) is not sent (null), the channel the
         /// provider used is the kind (a router may use another channel than this coms is named after)
         /// </summary>
-        async Task<String> SendText(String target, String body, String system, bool onlyIfCheap)
+        /// <param name="target">The phone number</param>
+        /// <param name="body">The text</param>
+        /// <param name="system">The system</param>
+        /// <param name="onlyIfCheap">Only if it's cheap</param>
+        /// <param name="onlyWhatsApp">True to never use another channel: the text is written for WhatsApp, and would be a long (expensive) SMS</param>
+        async Task<String> SendText(String target, String body, String system, bool onlyIfCheap, bool onlyWhatsApp = false)
         {
-            var res = await TextSender.Send(new OutgoingTextMessage { PhoneNumber = target, Text = body, System = system, OnlyIfCheap = onlyIfCheap }).ConfigureAwait(false);
+            var m = new OutgoingTextMessage { PhoneNumber = target, Text = body, System = system, OnlyIfCheap = onlyIfCheap };
+            if (onlyWhatsApp)
+                m.Channels = TextMessageChannels.WhatsApp;
+            var res = await TextSender.Send(m).ConfigureAwait(false);
             if ((res == null) || (res.Status == TextMessageStatuses.Failed))
                 return null;
             return UserManagerComKinds.FromChannel(res.Channel, UserManagerComKinds.WhatsApp);
@@ -144,7 +152,7 @@ namespace SysWeaver.MicroService
             vars["[Header]"] = header;
             vars["[Footer]"] = footer;
             var body = m.GetMessage(vars);
-            return SendText(target, body, system, onlyIfCheap);
+            return SendText(target, body, system, onlyIfCheap, true);
         }
         //  (Um* types: their built in template names are found among the embedded resources of this assembly, see UmManagedWhatsAppMessage)
         readonly UmManagedWhatsAppMessage[] Messages = new UmManagedWhatsAppMessage[(int)UserManagerComOps.Count];
