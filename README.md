@@ -24,7 +24,7 @@
 >         I move fast, refactor and break things regularly.  
 >         Use at your own risk!  
 
-# OVERVIEW
+# Overview
 
 A framework for building services in .NET on Linux and Windows.  
 Focus is on building robust primitives for large systems.  

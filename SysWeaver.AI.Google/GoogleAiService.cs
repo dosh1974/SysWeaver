@@ -76,6 +76,10 @@ namespace SysWeaver.AI
 
         readonly Lazy<Client> InternalClient;
 
+        /// <inheritdoc />
+        protected override AiLimit GetLimit(Exception ex)
+            => ex is ApiException a ? AiLimit.FromStatus(a.StatusCode, a.Message) : base.GetLimit(ex);
+
         /// <summary>
         /// The Google GenAI client used by this service
         /// </summary>
@@ -162,9 +166,9 @@ namespace SysWeaver.AI
         [WebApiAuth(Roles.Debug)]
         public async Task<String> ChatComplete(String prompt)
         {
-            GenerateContentResponse r;
-            using (var _ = await (ChatLock?.Lock() ?? AsyncLock.NoLock).ConfigureAwait(false))
-                r = await Client.Models.GenerateContentAsync(ValidateModel(null), prompt).ConfigureAwait(false);
+            GenerateContentResponse r = null;
+            var model = ValidateModel(null);
+            await Backoff.Run(model, ChatLock, async () => r = await Client.Models.GenerateContentAsync(model, prompt).ConfigureAwait(false), null, null, default).ConfigureAwait(false);
             var br = r.PromptFeedback?.BlockReason;
             if (br != null)
                 throw new Exception("Model refused to complete: " + br.Value);

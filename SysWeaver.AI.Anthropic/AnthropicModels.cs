@@ -579,7 +579,7 @@ namespace SysWeaver.AI
         /// <param name="build">Function used to build each request (from the history)</param>
         /// <param name="history">The conversation, model responses and tool results are added to this list</param>
         /// <param name="exec">Function used to execute tool calls</param>
-        /// <param name="chatLock">Optional lock to limit concurrency</param>
+        /// <param name="request">Sends a request (what sends it, what forgets a broken answer): <see cref="AiQuerySessionBase.SendRequest"/></param>
         /// <param name="monitor">Optional performance monitor</param>
         /// <param name="debug">Optional debug tracking</param>
         /// <param name="onUsage">Optional usage callback (called once)</param>
@@ -590,7 +590,7 @@ namespace SysWeaver.AI
         /// <returns>null if successful, else an error message</returns>
         internal static async Task<String> Run(IAnthropicClient client, String model, Func<List<MessageParam>, MessageCreateParams> build, List<MessageParam> history,
             Func<IReadOnlyList<AiFunctionCall>, Task<String[]>> exec,
-            AsyncLock chatLock, PerfMonitor monitor, AiDebugMessage debug, Func<String, long, long, Task> onUsage,
+            Func<Func<Task>, Action, Task> request, PerfMonitor monitor, AiDebugMessage debug, Func<String, long, long, Task> onUsage,
             Func<String, Task> onText, Func<Task> afterTools, StringBuilder text, CancellationToken cancel)
         {
             Func<String, Task> onDelta = onText == null ? null : t =>
@@ -603,12 +603,13 @@ namespace SysWeaver.AI
                 //  (a stopped run sends no more requests, also after its tool results are added)
                 cancel.ThrowIfCancellationRequested();
                 var p = build(history);
-                Message m;
-                using (var _ = await (chatLock?.Lock() ?? AsyncLock.NoLock).ConfigureAwait(false))
+                Message m = null;
+                var textStart = text.Length;
+                await request(async () =>
                 {
                     using var _m = monitor?.Track(nameof(Send));
                     m = await Send(client, p, onDelta, cancel).ConfigureAwait(false);
-                }
+                }, () => text.Length = textStart).ConfigureAwait(false);
                 var (i, cached, o) = GetUsage(m);
                 AiUsageScope.AddCached(cached);
                 //  (after every request: a long run of tool calls shows its cost while it works)

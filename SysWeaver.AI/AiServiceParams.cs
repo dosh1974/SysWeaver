@@ -106,6 +106,12 @@ namespace SysWeaver.AI
         public int MaxConcurrentChats = 32;
 
         /// <summary>
+        /// How long (in seconds) a request waits and is sent again when the provider refuses it for now (a usage limit, an overloaded service), 0 or less
+        /// to fail at once. A chat can have another patience (<see cref="AiChatSessionBase.LimitPatience"/>), see <see cref="AiBackoff"/>.
+        /// </summary>
+        public double LimitPatienceSeconds = 120;
+
+        /// <summary>
         /// The language models (chat, query and completion) that may be used, model id patterns ('*' matches any text, '?' one character, case is ignored),
         /// ex: ["gpt-5*", "o3"]. Null or empty: every model that isn't in <see cref="BlockedModels"/>.
         /// The other models aren't listed and can't be used (only the model pages of the AI models menu show them, marked as blocked).

@@ -157,7 +157,7 @@ namespace SysWeaver.AI
             ChatTokenUsage usage = null;
             String refusal = null;
             String resModel = null;
-            using (var _ = await (ChatLock?.Lock() ?? AsyncLock.NoLock).ConfigureAwait(false))
+            await Backoff.Run(model, ChatLock, async () =>
             {
                 if (onText == null)
                 {
@@ -240,7 +240,11 @@ namespace SysWeaver.AI
                             Arguments = x.Args.Length > 0 ? x.Args.ToString() : "{}",
                         });
                 }
-            }
+            }, () =>
+            {
+                sb.Clear();
+                (toolCalls, fr, usage, refusal, resModel) = (null, null, null, null, null);
+            }, request.OnWait, cancel).ConfigureAwait(false);
             long tin = usage?.InputTokenCount ?? 0;
             long tout = usage?.OutputTokenCount ?? 0;
             long tcached = usage?.InputTokenDetails?.CachedTokenCount ?? 0;
@@ -380,7 +384,7 @@ namespace SysWeaver.AI
             var cancel = request.Cancel;
             ResponseResult final = null;
             IList<ResponseItem> output = null;
-            using (var _ = await (ChatLock?.Lock() ?? AsyncLock.NoLock).ConfigureAwait(false))
+            await Backoff.Run(model, ChatLock, async () =>
             {
                 if (onText == null)
                 {
@@ -423,13 +427,14 @@ namespace SysWeaver.AI
                                 break;
                         }
                     }
+                    OpenAiService.ThrowIfLimit(failed);
                     if (failed != null)
                         throw new Exception("Response failed: " + failed);
                     output = final?.OutputItems;
                     if ((output == null) || (output.Count <= 0))
                         output = doneItems.Values.ToList();
                 }
-            }
+            }, () => (final, output) = (null, null), request.OnWait, cancel).ConfigureAwait(false);
             output ??= final?.OutputItems ?? [];
             //  Refusals
             var refusal = String.Concat(output.OfType<MessageResponseItem>().SelectMany(x => x.Content).Where(x => x.Kind == ResponseContentPartKind.Refusal).Select(x => x.Refusal));

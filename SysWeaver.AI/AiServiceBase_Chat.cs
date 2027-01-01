@@ -1181,6 +1181,20 @@ namespace SysWeaver.AI
 
             var m = NewAiMessage();
 
+            //  The request waits for the AI provider: the message says so at its end, until it goes on
+            String waiting = null;
+            void ShowWait(AiLimitWait wait)
+            {
+                lock (gate)
+                {
+                    if (waiting != null && m.Text?.EndsWith(waiting, StringComparison.Ordinal) == true)
+                        m.Text = m.Text.Substring(0, m.Text.Length - waiting.Length);
+                    waiting = wait == null ? null : "\n\n" + wait;
+                    m.Text += waiting;
+                    didChange = true;
+                }
+            }
+
             //  The links of the answers that were sent back (AiChatSessionBase.CheckAnswer)
             String keptLinks = null;
 
@@ -1229,6 +1243,8 @@ namespace SysWeaver.AI
             });
             try
             {
+                if (s is AiQuerySessionBase waits)
+                    waits.OnLimitWait = ShowWait;
                 String error;
                 using (var t = new PeriodicTask(() =>
                 {
@@ -1336,7 +1352,7 @@ namespace SysWeaver.AI
                             answered = m.Text;
                         var (forAi, forUser) = await check(request, answered, sentBack).ConfigureAwait(false);
                         s.TurnCancel.ThrowIfCancellationRequested();
-                        if (String.IsNullOrEmpty(forAi) || (sentBack >= AiChatSessionBase.MaxAnswerChecks))
+                        if (String.IsNullOrEmpty(forAi) || (sentBack >= ((AiChatSessionBase)s).AnswerChecks))
                         {
                             if (!String.IsNullOrEmpty(forUser))
                                 lock (gate)

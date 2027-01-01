@@ -606,8 +606,9 @@ namespace SysWeaver.AI
         [AiHideMcp]
         bool CloseAgent(String agentId, HttpServerRequest request)
         {
-            var list = GetAgentChat(request).Agents;
-            if (list.TryGet(agentId, out var a) && (a.KeepRunning() is { } keep))
+            var chat = GetAgentChat(request);
+            var list = chat.Agents;
+            if (list.TryGet(agentId, out var a) && (a.KeepRunning(chat) is { } keep))
                 throw new Exception(keep);
             return list.Close(agentId);
         }
@@ -639,10 +640,11 @@ namespace SysWeaver.AI
         [AiHideMcp]
         bool StopAgent(String agentId, HttpServerRequest request)
         {
-            if (!GetAgentChat(request).Agents.TryGet(agentId, out var a))
+            var chat = GetAgentChat(request);
+            if (!chat.Agents.TryGet(agentId, out var a))
                 throw new Exception("There is no agent " + agentId.ToQuoted());
             var running = a.IsRunning;
-            if (a.KeepRunning() is { } keep)
+            if (a.KeepRunning(chat) is { } keep)
                 throw new Exception(keep);
             a.Stop();
             return running;

@@ -479,42 +479,59 @@ namespace SysWeaver.AI
         /// <summary>
         /// What the agent does now, for the one that waits for it: the tool that runs, in it or in one of its agents. Null when no tool runs
         /// </summary>
-        public String Doing
-        {
-            get
-            {
-                if (!IsRunning)
-                    return null;
-                //  (an agent that waits for its own agent: what that one does)
-                foreach (var a in Session.Agents.All)
-                {
-                    var d = a.Doing;
-                    if (d != null)
-                        return "its agent " + a.Id + ": " + d;
-                }
-                if (!Session.TryGetRunningTool(out var name, out var time))
-                    return null;
-                return name + " has been running for " + (time.TotalMinutes >= 2 ? (int)time.TotalMinutes + " minutes" : (int)time.TotalSeconds + " seconds");
-            }
-        }
-
-        bool StopAsked;
+        public String Doing => Busy(out _);
 
         /// <summary>
-        /// Why the agent shouldn't be stopped now: a tool of it runs. Only the first time that it is asked for each query, the next stop is meant
+        /// The tool that runs, in the agent or in one of its agents
         /// </summary>
-        /// <returns>What to tell the one that wants to stop it, null to stop it</returns>
-        public String KeepRunning()
+        /// <param name="time">For how long it has been running</param>
+        /// <returns>What it is, null when no tool runs</returns>
+        String Busy(out TimeSpan time)
         {
-            var doing = Doing;
+            time = default;
+            if (!IsRunning)
+                return null;
+            //  (an agent that waits for its own agent: what that one does)
+            foreach (var a in Session.Agents.All)
+            {
+                var d = a.Busy(out time);
+                if (d != null)
+                    return "its agent " + a.Id + ": " + d;
+            }
+            if (!Session.TryGetRunningTool(out var name, out time))
+                return null;
+            return name + " has been running for " + (time.TotalMinutes >= 2 ? (int)time.TotalMinutes + " minutes" : (int)time.TotalSeconds + " seconds");
+        }
+
+        /// <summary>A tool that runs longer than this hangs: the agent can be stopped</summary>
+        static readonly TimeSpan LongestTool = TimeSpan.FromHours(2);
+
+        /// <summary>True when somebody was told that the agent is at work</summary>
+        bool StopAsked;
+
+        /// <summary>When the running query was started</summary>
+        DateTime Asked;
+
+        /// <summary>
+        /// Why the agent isn't stopped now: a tool of it runs. An AI takes long for stuck and would lose what is nearly done, however often it asks. It can stop the agent when no tool runs, when one has been running for
+        /// hours, or, asked twice, when the user has written since the agent got its query (the user may want it stopped)
+        /// </summary>
+        /// <param name="chat">The chat that wants to stop it</param>
+        /// <returns>What to tell the one that wants to stop it, null to stop it</returns>
+        public String KeepRunning(AiChatSessionBase chat)
+        {
+            var doing = Busy(out var time);
+            bool wished = (chat != null) && (chat.AgentDepth == 0);
             lock (Lock)
             {
-                if ((doing == null) || StopAsked)
+                wished &= chat?.LastUserMessage > Asked;
+                if ((doing == null) || (time > LongestTool) || (wished && StopAsked))
                     return null;
                 StopAsked = true;
             }
             return "Not stopped, the agent " + Id.ToQuoted() + " is at work: " + doing + ". It isn't stuck: long jobs (painting, cutting, rendering) take many minutes, and wait for their turn when others use the same machine, an hour in a busy time. "
-                + "What it has done would be lost, and another agent would wait just as long. Wait on with GetAgentResponse, or do something else meanwhile. Stop it again only if its work isn't wanted any more";
+                + "What it has done would be lost, and another agent would wait just as long. Wait on with GetAgentResponse, or do something else meanwhile; don't make its work in another way"
+                + (wished ? ". Stop it again only if the user wants it stopped" : "");
         }
 
         /// <summary>
@@ -613,7 +630,7 @@ namespace SysWeaver.AI
                 Session.NextTurnDebug = debug;
                 AiCallInstance.RecordAgentQuery(new AiDebugAgentQuery(Agent?.GetType().Name ?? Template.Id, Id, debug));
                 ++Queries;
-                StopAsked = false;
+                (StopAsked, Asked) = (false, DateTime.UtcNow);
                 var run = new AiAgentRun
                 {
                     AgentId = Id,

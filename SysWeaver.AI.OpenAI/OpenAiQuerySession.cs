@@ -123,9 +123,12 @@ namespace SysWeaver.AI
             {
                 //  (a stopped run sends no more requests, also after its tool results are added)
                 cancel.ThrowIfCancellationRequested();
-                ClientResult<ChatCompletion> r;
-                using (var _c = Monitor?.Track(nameof(Client.CompleteChatAsync)))
+                ClientResult<ChatCompletion> r = null;
+                await SendRequest(null, async () =>
+                {
+                    using var _c = Monitor?.Track(nameof(Client.CompleteChatAsync));
                     r = await Client.CompleteChatAsync(messages, options, cancel).ConfigureAwait(false);
+                }, null, cancel).ConfigureAwait(false);
                 var v = r.Value;
                 var e = v.Refusal;
                 var usage = v.Usage;

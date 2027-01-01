@@ -26,9 +26,8 @@ namespace SysWeaver.AI
                 tool = tool with { BlockedDomains = request.BlockedDomains.ToArray() };
             var p = AnthropicModels.BuildParams(model, s, GetSearchPrompt(request), null, AiCompletionToolChoices.Auto, null,
                 [new UserMessageParam { Content = request.Query }], false) with { Tools = [tool] };
-            Anthropic.Models.Messages.Message r;
-            using (var _ = await (ChatLock?.Lock() ?? AsyncLock.NoLock).ConfigureAwait(false))
-                r = await AnthropicModels.Send(Client, p, null, request.Cancel).ConfigureAwait(false);
+            Anthropic.Models.Messages.Message r = null;
+            await Backoff.Run(model, ChatLock, async () => r = await AnthropicModels.Send(Client, p, null, request.Cancel).ConfigureAwait(false), null, null, request.Cancel).ConfigureAwait(false);
             var err = AnthropicModels.GetStopError(r);
             if ((err != null) && err.StartsWith(AnthropicModels.ContentFilterError, StringComparison.Ordinal))
                 throw new AiCompletionException(err.Substring(7), "content_filter");

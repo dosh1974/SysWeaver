@@ -286,12 +286,12 @@ namespace SysWeaver.AI
                 IEnumerable<ChatMessage> mm = input;
                 if (mm == null)
                     mm = EnumMessages(session == null ? null : await BuildSystemPrompt(session).ConfigureAwait(false), first);
-                ClientResult<ChatCompletion> r;
-                using (var _b = await ((useLock ? ChatLock : null)?.Lock() ?? AsyncLock.NoLock).ConfigureAwait(false))
+                ClientResult<ChatCompletion> r = null;
+                await SendRequest(useLock ? ChatLock : null, async () =>
                 {
                     using var _c = Monitor?.Track(nameof(Client.CompleteChatAsync));
                     r = await Client.CompleteChatAsync(mm, options, cancel).ConfigureAwait(false);
-                }
+                }, null, cancel).ConfigureAwait(false);
                 var v = r.Value;
                 var e = v.Refusal;
                 var usage = v.Usage;
@@ -387,7 +387,7 @@ namespace SysWeaver.AI
                 List<StringBuilder> toolCalls = new List<StringBuilder>();
                 var p = await BuildSystemPrompt(session).ConfigureAwait(false);
                 var mm = EnumMessages(p, first);
-                using (var _ = await (ChatLock?.Lock() ?? AsyncLock.NoLock).ConfigureAwait(false))
+                await SendRequest(ChatLock, async () =>
                 {
                     using var _b = Monitor?.Track(nameof(Client.CompleteChatStreaming));
                     //                    await foreach (var sp in Client.CompleteChatStreamingAsync(mm, options))
@@ -460,7 +460,13 @@ namespace SysWeaver.AI
                             debug.OutputTokenCount += usage.OutputTokenCount;
                         }
                     }
-                }
+                }, () =>
+                {
+                    sb.Length = roundStart;
+                    e.Clear();
+                    toolCallIndices.Clear();
+                    toolCalls.Clear();
+                }, cancel).ConfigureAwait(false);
                 if (e.Length > 0)
                 {
                     throw new Exception("Model refused to complete: " + e.ToString());

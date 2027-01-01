@@ -401,12 +401,12 @@ namespace SysWeaver.AI
                     ? EnumMessages(await BuildSystemPrompt(session).ConfigureAwait(false), first)
                     : (input ?? EnumMessages(null, first));
                 var options = CreateOptions(mm);
-                ClientResult<ResponseResult> r;
-                using (var _b = await ((useLock ? ChatLock : null)?.Lock() ?? AsyncLock.NoLock).ConfigureAwait(false))
+                ClientResult<ResponseResult> r = null;
+                await SendRequest(useLock ? ChatLock : null, async () =>
                 {
                     using var _c = Monitor?.Track(nameof(Client.CreateResponseAsync));
                     r = await Client.CreateResponseAsync(options, cancel).ConfigureAwait(false);
-                }
+                }, null, cancel).ConfigureAwait(false);
                 var v = r.Value;
                 var usage = v.Usage;
                 if (usage != null)
@@ -521,7 +521,8 @@ namespace SysWeaver.AI
                 var p = await BuildSystemPrompt(session).ConfigureAwait(false);
                 var options = CreateOptions(EnumMessages(p, first));
                 options.StreamingEnabled = true;
-                using (var _ = await (ChatLock?.Lock() ?? AsyncLock.NoLock).ConfigureAwait(false))
+                var roundStart = sb.Length;
+                await SendRequest(ChatLock, async () =>
                 {
                     using var _b = Monitor?.Track(nameof(Client.CreateResponseStreamingAsync));
                     //  (a stopped turn stops the response too, also while the model thinks)
@@ -559,6 +560,7 @@ namespace SysWeaver.AI
                                 break;
                         }
                     }
+                    OpenAiService.ThrowIfLimit(failed);
 
                     var usage = final?.Usage;
                     if (usage != null)
@@ -573,7 +575,13 @@ namespace SysWeaver.AI
                             debug.OutputTokenCount += usage.OutputTokenCount;
                         }
                     }
-                }
+                }, () =>
+                {
+                    sb.Length = roundStart;
+                    e.Clear();
+                    doneItems.Clear();
+                    (final, failed) = (null, null);
+                }, cancel).ConfigureAwait(false);
                 if (e.Length > 0)
                 {
                     throw new Exception("Model refused to complete: " + e.ToString());

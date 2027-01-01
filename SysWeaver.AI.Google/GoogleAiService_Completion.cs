@@ -71,7 +71,7 @@ namespace SysWeaver.AI
                 if (cp != null)
                     parts.AddRange(cp);
             }
-            using (var _ = await (ChatLock?.Lock() ?? AsyncLock.NoLock).ConfigureAwait(false))
+            await Backoff.Run(model, ChatLock, async () =>
             {
                 if (onText == null)
                 {
@@ -101,7 +101,12 @@ namespace SysWeaver.AI
                             await onText(text.ToString()).ConfigureAwait(false);
                     }
                 }
-            }
+            }, () =>
+            {
+                parts.Clear();
+                text.Clear();
+                (last, usage, blocked) = (null, null, null);
+            }, request.OnWait, cancel).ConfigureAwait(false);
             if (blocked != null)
                 throw new AiCompletionException("Model refused to complete: " + blocked, "content_filter");
             List<AiCompletionToolCall> toolCalls = null;

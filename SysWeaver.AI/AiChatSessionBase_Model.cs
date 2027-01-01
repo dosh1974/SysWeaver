@@ -147,6 +147,8 @@ namespace SysWeaver.AI
             TakeEntries(Commands, from.Commands);
             //  Appearance (a name and an image that are the defaults of the model and the provider follow the new ones)
             ThinkMessage = from.ThinkMessage;
+            LimitPatience = from.LimitPatience;
+            AnswerChecks = from.AnswerChecks;
             if (!String.Equals(from.AgentName, from.Model, StringComparison.Ordinal))
             {
                 AgentName = from.AgentName;

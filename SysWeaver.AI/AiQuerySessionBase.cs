@@ -700,6 +700,34 @@ namespace SysWeaver.AI
         /// </summary>
         public String UsageService { get; internal set; }
 
+        /// <summary>
+        /// Sends the requests of the session, set by the AI service that made it; null to send them once
+        /// </summary>
+        internal AiBackoff Backoff;
+
+        /// <summary>
+        /// Is told when a request of this session waits for the provider (null: it goes on), null for nobody
+        /// </summary>
+        internal Action<AiLimitWait> OnLimitWait;
+
+        /// <summary>
+        /// Send a request to the model: every provider sends its requests through this, see <see cref="AiBackoff.Run"/>
+        /// </summary>
+        /// <param name="chatLock">Limits the number of requests at the same time (not held while waiting), null for none</param>
+        /// <param name="send">Sends the request and reads the answer</param>
+        /// <param name="undo">Forgets what was read of an answer that broke off, null when nothing is kept</param>
+        /// <param name="cancel">Stops the request, and the wait</param>
+        protected async Task SendRequest(AsyncLock chatLock, Func<Task> send, Action undo, CancellationToken cancel)
+        {
+            if (Backoff is { } b)
+            {
+                await b.Run(Model, chatLock, send, undo, w => OnLimitWait?.Invoke(w), cancel, (this as AiChatSessionBase)?.EffectiveLimitPatience).ConfigureAwait(false);
+                return;
+            }
+            using var _ = await (chatLock?.Lock() ?? AsyncLock.NoLock).ConfigureAwait(false);
+            await send().ConfigureAwait(false);
+        }
+
     }
 
 }

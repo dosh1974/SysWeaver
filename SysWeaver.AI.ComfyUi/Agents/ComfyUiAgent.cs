@@ -255,7 +255,7 @@ namespace SysWeaver.AI
             "- Write the prompt for the model: `ComfyWorkflowInfo(name)` returns its prompting guidance (call it once per model, before the first prompt " +
             "for it). Describe the subject, style, lighting, composition and colors concretely; don't use a negative prompt unless the guide says so.\n" +
             "- Sizes: leave `Width` and `Height` out for the model's default; otherwise both, within the limits listed (they are rounded to what the model " +
-            "accepts, a size beyond the limits is refused). A model's best sizes give the best quality.\n" +
+            "accepts; a size beyond the limits is changed to the nearest one, the result's `Note` says so: scale the picture afterwards). A model's best sizes give the best quality.\n" +
             "- `Seed`: leave it out for a random seed (every result tells the one used). Several variants: call again with the default (random) seed; " +
             "to make small changes to a result keep its seed. Audio and video: `Duration` is a maximum or the wanted length, per the model.\n" +
             "- Reference images (edits, a new image in the style of another, an image to animate, the picture of a 3D model, a voice to clone): give their " +
@@ -265,7 +265,7 @@ namespace SysWeaver.AI
             "**Make as many as the query asks for, no more:** what is a matter of taste, or a detail that isn't quite as ordered, goes into your answer and the one that ordered it decides. " +
             "An image can be changed once within a query. When the query asks for several candidates, don't repair them: one good one is enough, say what is wrong with each. " +
             "Audio, video and 3D can't be looked at: report what you can't verify.\n" +
-            "- A tool that fails (a refused size, a missing capability) says why: change the request, don't repeat it.\n" +
+            "- A tool that fails (a missing capability, a too long duration) says why: change the request, don't repeat it.\n" +
             "- Answer with the file urls, what each is (workflow, seed, size or length) and what remains wrong.\n\n" +
             "## Files go by url\n\n" +
             "- Inputs (references) and results are urls; results go to the chat's file store. Pass urls on, never a file's content or a data url.\n" +
@@ -501,6 +501,7 @@ namespace SysWeaver.AI
             var wf = p.Workflow == null ? DefaultOf(comfy, type) : comfy.GetTaskWorkflow(p.Workflow);
             if (wf == null)
                 throw new InvalidOperationException("The server has no " + type + " workflow");
+            var note = FitSize(p as IVisualComfyParams, ComfyWorkflowCapsStore.GetEffective(wf.Name));
             var key = ModelKey(wf);
             var u = Usages.GetOrCreateValue(comfy);
             bool switched;
@@ -552,7 +553,25 @@ namespace SysWeaver.AI
                 Seconds = Math.Round(watch.Elapsed.TotalSeconds, 1),
                 ModelSwitched = switched,
                 Server = r.ServerIndex,
+                Note = note,
             };
+        }
+
+        /// <summary>
+        /// Change a size that the workflow doesn't make to the nearest one it does
+        /// </summary>
+        /// <returns>What was changed, for the agent; null for nothing</returns>
+        static String FitSize(IVisualComfyParams p, ComfyWorkflowCaps caps)
+        {
+            if (p == null)
+                return null;
+            int w = p.Width, h = p.Height;
+            (p.Width, p.Height) = caps.FitSize(w, h);
+            if (p.Width == w && p.Height == h)
+                return null;
+            var same = Math.Abs(Math.Log((double)p.Width * h / ((double)p.Height * w))) < 0.05;
+            return String.Concat("Made at ", p.Width.ToString(), "x", p.Height.ToString(), ": the model doesn't make ", w.ToString(), "x", h.ToString(),
+                same ? ". Scale it to the size you need." : ". The shape differs too: crop it to what you need, then scale it.");
         }
 
         /// <summary>
@@ -975,7 +994,7 @@ namespace SysWeaver.AI
     /// </summary>
     public class ComfyVisualArgs : ComfyArgs
     {
-        /// <summary>The width in pixels; set both Width and Height or none (the model's default size)</summary>
+        /// <summary>The width in pixels; set both Width and Height or none (the model's default size). A size the model doesn't make is changed to the nearest one</summary>
         public int Width;
 
         /// <summary>The height in pixels; set both Width and Height or none (the model's default size)</summary>
@@ -1098,6 +1117,9 @@ namespace SysWeaver.AI
 
         /// <summary>How long it took in seconds</summary>
         public double Seconds;
+
+        /// <summary>What differs from what was asked for, ex: another size; null for nothing</summary>
+        public String Note;
 
         /// <summary>True if the server used another model before this one (the switch is part of the time)</summary>
         public bool ModelSwitched;

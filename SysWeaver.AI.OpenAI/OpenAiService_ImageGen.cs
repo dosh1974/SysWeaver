@@ -144,8 +144,8 @@ namespace SysWeaver.AI
                     //ResponseFormat = GeneratedImageFormat.Bytes,
                 };
            
-            GeneratedImage image;
-            image = await client.GenerateImageAsync(p.Prompt, options).ConfigureAwait(false);
+            GeneratedImage image = null;
+            await Backoff.Run(model, null, async () => image = await client.GenerateImageAsync(p.Prompt, options).ConfigureAwait(false), null, null, default).ConfigureAwait(false);
 
             RecordImageUse(model, request);
             return AiImageTools.AddPngInfo(image.ImageBytes.ToMemory(), String.Concat(model, ' ', options.Quality, ' ', options.Style), p.Prompt, p.Title, request?.Session?.Auth?.NickName);
@@ -179,11 +179,12 @@ namespace SysWeaver.AI
                     OutputFileFormat = GeneratedImageFileFormat.Png,
                 };
             var file = await AiImageTools.LoadImage(p.SourceImage, request).ConfigureAwait(false);
-            GeneratedImage image;
+            GeneratedImage image = null;
+            await Backoff.Run(model, null, async () =>
             {
                 using var ms = new MemoryStream(file.Data, false);
                 image = await client.GenerateImageEditAsync(ms, file.Name, p.Prompt, options).ConfigureAwait(false);
-            }
+            }, null, null, default).ConfigureAwait(false);
 
             RecordImageUse(model, request);
             return AiImageTools.AddPngInfo(image.ImageBytes.ToMemory(), String.Concat(model, ' ', options.Quality), p.Prompt, p.Title, request?.Session?.Auth?.NickName);

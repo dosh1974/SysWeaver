@@ -136,9 +136,8 @@ namespace SysWeaver.AI
             //SystemChatMessage
             //UserChatMessage
             //AssistantChatMessage
-            ClientResult<ChatCompletion> r;
-            using (var _ = await (ChatLock?.Lock() ?? AsyncLock.NoLock).ConfigureAwait(false))
-                r = await c.CompleteChatAsync(new UserChatMessage(prompt)).ConfigureAwait(false);
+            ClientResult<ChatCompletion> r = null;
+            await Backoff.Run(DefaultChatModel, ChatLock, async () => r = await c.CompleteChatAsync(new UserChatMessage(prompt)).ConfigureAwait(false), null, null, default).ConfigureAwait(false);
             var v = r.Value;
             var e = v.Refusal;
             if (!String.IsNullOrEmpty(e))

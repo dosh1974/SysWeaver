@@ -548,14 +548,19 @@ namespace SysWeaver.AI
         /// Optional check of an answer before it is done, null for none: it gets the request, the answer's text and how many times this turn was sent
         /// back (0 for the first answer). The text for the AI it returns sends the turn back: the AI goes on with it as a message (the user doesn't
         /// see it) and its next answer replaces this one. The text for the user is added to the answer. Both null: the answer is good.
-        /// It ends the "I have made it" of a model that didn't. The text for the AI is ignored after <see cref="MaxAnswerChecks"/> times.
+        /// It ends the "I have made it" of a model that didn't. The text for the AI is ignored after <see cref="AnswerChecks"/> times.
         /// </summary>
         public Func<HttpServerRequest, String, int, Task<(String ForAi, String ForUser)>> CheckAnswer { get; set; }
 
         /// <summary>
-        /// How many times <see cref="CheckAnswer"/> can send a turn back
+        /// How many times <see cref="CheckAnswer"/> can send a turn back, when the chat doesn't say (<see cref="AnswerChecks"/>)
         /// </summary>
         public const int MaxAnswerChecks = 3;
+
+        /// <summary>
+        /// How many times <see cref="CheckAnswer"/> can send a turn back. A check that sees whether the AI gets on with long work can allow many, and end it itself.
+        /// </summary>
+        public int AnswerChecks { get; set; } = MaxAnswerChecks;
 
         const String MemSection = """
                                   ## MEMORY  
@@ -945,6 +950,11 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
+        /// When the user wrote last, default for never
+        /// </summary>
+        internal DateTime LastUserMessage { get; private set; }
+
+        /// <summary>
         /// Start answering a user message, or queue it if an answer runs (it is then added to that answer, or starts the next one).
         /// </summary>
         /// <param name="message">The message</param>
@@ -954,6 +964,7 @@ namespace SysWeaver.AI
         {
             lock (InputLock)
             {
+                LastUserMessage = DateTime.UtcNow;
                 if (Disposed)
                 {
                     message.SetResult(AiPendingResults.Dropped);
@@ -1280,6 +1291,26 @@ namespace SysWeaver.AI
         /// The chat whose agent this chat is (the chat that created the agent), null for a chat that isn't an agent's
         /// </summary>
         public AiChatSessionBase ParentChat { get; internal set; }
+
+        /// <summary>
+        /// How long a request of this chat, its agents and its tools may wait for the AI provider (a usage limit, no credit, no connection ...), null for
+        /// the patience of the AI service (<see cref="AiServiceParams.LimitPatienceSeconds"/>). For work that goes on without the user, see <see cref="AiBackoff"/>.
+        /// </summary>
+        public TimeSpan? LimitPatience { get; set; }
+
+        /// <summary>
+        /// The <see cref="LimitPatience"/> of this chat, else of the nearest chat above it that has one
+        /// </summary>
+        internal TimeSpan? EffectiveLimitPatience
+        {
+            get
+            {
+                for (var c = this; c != null; c = c.ParentChat)
+                    if (c.LimitPatience is { } p)
+                        return p;
+                return null;
+            }
+        }
 
         /// <summary>
         /// The debug information that the next answer of this chat fills, null for a new one: an agent query sets it, so that the agent's calls

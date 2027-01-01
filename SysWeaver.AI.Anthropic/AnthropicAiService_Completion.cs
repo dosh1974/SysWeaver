@@ -33,12 +33,12 @@ namespace SysWeaver.AI
                 text.Append(t);
                 return onText(text.ToString());
             };
-            Anthropic.Models.Messages.Message r;
-            using (var _ = await (ChatLock?.Lock() ?? AsyncLock.NoLock).ConfigureAwait(false))
+            Anthropic.Models.Messages.Message r = null;
+            await Backoff.Run(model, ChatLock, async () =>
             {
                 using var _m = PerfMon.Track(nameof(AnthropicModels.Send));
                 r = await AnthropicModels.Send(Client, p, onDelta, request.Cancel).ConfigureAwait(false);
-            }
+            }, () => text.Clear(), request.OnWait, request.Cancel).ConfigureAwait(false);
             if (onText == null)
                 text.Append(AnthropicModels.GetText(r));
             List<AiCompletionToolCall> toolCalls = null;

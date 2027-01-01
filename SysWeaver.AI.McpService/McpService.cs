@@ -1748,7 +1748,7 @@ namespace SysWeaver.AI
                 {
                     while (((ex is TargetInvocationException) || (ex is AggregateException)) && (ex.InnerException != null))
                         ex = ex.InnerException;
-                    Msg?.AddMessage(MessageLevels.Debug, $"{LogPrefix}Tool {name.ToQuoted()} failed", ex);
+                    Msg?.AddMessage(MessageLevels.Debug, $"{LogPrefix}Tool {name.ToQuoted()} failed: {ex.SafeMessage()}", ex);
                     //  The error is sent to the MCP client, so sensitive information is removed
                     text = ex.SafeMessage();
                     isError = true;

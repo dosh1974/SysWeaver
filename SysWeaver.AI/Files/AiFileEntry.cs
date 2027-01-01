@@ -114,6 +114,11 @@ namespace SysWeaver.AI
         public String Name;
 
         /// <summary>
+        /// The name it was made with, before a unique suffix was added
+        /// </summary>
+        public String Wanted;
+
+        /// <summary>
         /// The mime type (with "; charset=UTF-8" for text)
         /// </summary>
         public String Mime;

@@ -82,9 +82,8 @@ namespace SysWeaver.AI
             if (request.Images)
                 options.IncludedProperties.Add(new IncludedResponseProperty("web_search_call.results"));
             var client = CreateResponsesClient();
-            ResponseResult r;
-            using (var _ = await (ChatLock?.Lock() ?? AsyncLock.NoLock).ConfigureAwait(false))
-                r = (await client.CreateResponseAsync(options, request.Cancel).ConfigureAwait(false)).Value;
+            ResponseResult r = null;
+            await Backoff.Run(options.Model, ChatLock, async () => r = (await client.CreateResponseAsync(options, request.Cancel).ConfigureAwait(false)).Value, null, null, request.Cancel).ConfigureAwait(false);
             if (r.Status == ResponseStatus.Failed)
                 throw new Exception(r.Error == null ? "The web search failed" : String.Concat("The web search failed: ", r.Error.Code.ToString(), " - ", r.Error.Message));
             var text = new StringBuilder();

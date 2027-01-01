@@ -245,7 +245,7 @@ namespace SysWeaver.AI
             var getConfig = ConfigBuilder(request?.Session);
             var err = await GoogleModels.Run(Client, Model, getConfig, GetPrefix(), messages,
                 calls => AiCalls(calls, request, debug, null, cancel),
-                ChatLock, Monitor, debug, onUsage, null, null, sb, cancel, MapConversation).ConfigureAwait(false);
+                (send, undo) => SendRequest(ChatLock, send, undo, cancel), Monitor, debug, onUsage, null, null, sb, cancel, MapConversation).ConfigureAwait(false);
             return err ?? sb.ToString();
         }
 
@@ -276,7 +276,7 @@ namespace SysWeaver.AI
             var getConfig = ConfigBuilder(request.Session);
             var err = await GoogleModels.Run(Client, Model, getConfig, GetPrefix(), messages,
                 calls => AiCalls(calls, request, debug, onTools, cancel),
-                ChatLock, Monitor, debug, onUsage,
+                (send, undo) => SendRequest(ChatLock, send, undo, cancel), Monitor, debug, onUsage,
                 t => onUpdate(t, link.ToString()),
                 async () =>
                 {

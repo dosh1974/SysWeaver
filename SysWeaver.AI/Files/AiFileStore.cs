@@ -258,6 +258,7 @@ namespace SysWeaver.AI
         {
             if (RandomNames)
                 name = String.Concat(Guid.NewGuid().ToString("N").AsSpan(0, 16), "_", name);
+            e.Wanted = name;
             //  (the unique suffix goes before all extensions of the file name: "a.paint.json" is taken, "a_2.paint.json" is free)
             var slash = name.LastIndexOf('/');
             var dot = name.IndexOf('.', slash + 1);
@@ -887,6 +888,29 @@ namespace SysWeaver.AI
         /// <param name="url">A url of a file</param>
         /// <returns>The url, null if it isn't a file of this store</returns>
         public String GetUrl(String url) => Find(url)?.Url;
+
+        /// <summary>
+        /// Find a document by the file name it was made with (the store adds a unique suffix to a name that is taken) or by the name it has: the one that was changed last
+        /// </summary>
+        /// <param name="name">The file name with its extension, ex: "Drum.sound.json"</param>
+        /// <returns>The url of the document, null if there is none</returns>
+        public String FindDocument(String name)
+        {
+            if (String.IsNullOrWhiteSpace(name))
+                return null;
+            name = CleanName(name, null);
+            return Entries.Values.Where(x => x.Location == AiFileLocations.Document && (name.Equals(x.Name, StringComparison.OrdinalIgnoreCase) || name.Equals(x.Wanted, StringComparison.OrdinalIgnoreCase)))
+                .MaxBy(x => x.Modified)?.Url;
+        }
+
+        /// <summary>
+        /// The file names of the documents with an extension
+        /// </summary>
+        /// <param name="extension">The extension, ex: ".sound.json"</param>
+        /// <returns>The names the documents were made with, sorted, each once</returns>
+        public String[] GetDocumentNames(String extension)
+            => Entries.Values.Where(x => x.Location == AiFileLocations.Document && x.Name.EndsWith(extension ?? "", StringComparison.OrdinalIgnoreCase)).Select(x => x.Wanted ?? x.Name)
+                .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
 
         /// <summary>
         /// The application's type of a document (<see cref="AiDocumentType"/>)

@@ -33,9 +33,8 @@ namespace SysWeaver.AI
             {
                 new Content { Role = "user", Parts = [new Part { Text = o.System ? request.Query : String.Concat(prompt, "\n\n", request.Query) }] },
             };
-            GenerateContentResponse r;
-            using (var _ = await (ChatLock?.Lock() ?? AsyncLock.NoLock).ConfigureAwait(false))
-                r = await Client.Models.GenerateContentAsync(model, contents, config, request.Cancel).ConfigureAwait(false);
+            GenerateContentResponse r = null;
+            await Backoff.Run(model, ChatLock, async () => r = await Client.Models.GenerateContentAsync(model, contents, config, request.Cancel).ConfigureAwait(false), null, null, request.Cancel).ConfigureAwait(false);
             var blocked = r.PromptFeedback?.BlockReason;
             if (blocked != null)
                 throw new AiCompletionException("Model refused to search: " + blocked.Value, "content_filter");

@@ -69,7 +69,7 @@ namespace SysWeaver.AI
             var config = CreateConfig();
             var err = await GoogleModels.Run(Client, Model, () => Task.FromResult(config), prefix, history,
                 calls => AiCalls(calls, null, debug, null, cancel),
-                null, Monitor, debug, onUsage, null, null, sb, cancel).ConfigureAwait(false);
+                (send, undo) => SendRequest(null, send, undo, cancel), Monitor, debug, onUsage, null, null, sb, cancel).ConfigureAwait(false);
             return err ?? sb.ToString();
         }
     }

@@ -316,7 +316,7 @@ namespace SysWeaver.AI
         /// <param name="prefix">Optional content to prefix each request with (system prompt for models that don't support system instructions)</param>
         /// <param name="history">The conversation, model responses and tool results are added to this list</param>
         /// <param name="exec">Function used to execute tool calls</param>
-        /// <param name="chatLock">Optional lock to limit concurrency</param>
+        /// <param name="request">Sends a request (what sends it, what forgets a broken answer): <see cref="AiQuerySessionBase.SendRequest"/></param>
         /// <param name="monitor">Optional performance monitor</param>
         /// <param name="debug">Optional debug tracking</param>
         /// <param name="onUsage">Optional usage callback (called once)</param>
@@ -328,7 +328,7 @@ namespace SysWeaver.AI
         /// <returns>null if successful, else an error message</returns>
         internal static async Task<String> Run(Client client, String model, Func<Task<GenerateContentConfig>> getConfig, Content prefix, List<Content> history,
             Func<IReadOnlyList<AiFunctionCall>, Task<String[]>> exec,
-            AsyncLock chatLock, PerfMonitor monitor, AiDebugMessage debug, Func<String, long, long, Task> onUsage,
+            Func<Func<Task>, Action, Task> request, PerfMonitor monitor, AiDebugMessage debug, Func<String, long, long, Task> onUsage,
             Func<String, Task> onText, Func<Task> afterTools, StringBuilder text, CancellationToken cancel,
             Func<List<Content>, bool, List<Content>> map = null)
         {
@@ -368,7 +368,8 @@ namespace SysWeaver.AI
                         if (KeepPart(p))
                             parts.Add(p);
                 }
-                using (var _ = await (chatLock?.Lock() ?? AsyncLock.NoLock).ConfigureAwait(false))
+                var textStart = text.Length;
+                await request(async () =>
                 {
                     if (onText == null)
                     {
@@ -395,7 +396,12 @@ namespace SysWeaver.AI
                                 await onText(text.ToString()).ConfigureAwait(false);
                         }
                     }
-                }
+                }, () =>
+                {
+                    parts.Clear();
+                    text.Length = textStart;
+                    (last, usage, blocked) = (null, null, null);
+                }).ConfigureAwait(false);
                 if (usage != null)
                 {
                     long i = (usage.PromptTokenCount ?? 0) + (usage.ToolUsePromptTokenCount ?? 0);

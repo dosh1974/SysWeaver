@@ -178,6 +178,49 @@ namespace SysWeaver.AI
         }
 
         /// <summary>
+        /// The nearest size that the workflow makes, in the same shape as far as its aspect ratio allows: a small one is made larger, a large one smaller, the short side of a long strip gets longer
+        /// </summary>
+        /// <param name="width">The requested width in pixels</param>
+        /// <param name="height">The requested height in pixels</param>
+        /// <returns>The size: the requested one when it is fine, not set (0) or can't be fitted</returns>
+        public (int Width, int Height) FitSize(int width, int height)
+        {
+            if (CheckSize(width, height) == null)
+                return (width, height);
+            double x = width, y = height;
+            if (MaxAspect > 0)
+            {
+                x = Math.Max(x, y / MaxAspect);
+                y = Math.Max(y, x / MaxAspect);
+            }
+            var grow = Math.Max(1, Math.Max(MinWidth / x, MinHeight / y));
+            (x, y) = (x * grow, y * grow);
+            var shrink = Math.Min(1, Math.Min(MaxWidth > 0 ? MaxWidth / x : 1, MaxHeight > 0 ? MaxHeight / y : 1));
+            if (MaxPixels > 0)
+                shrink = Math.Min(shrink, Math.Sqrt(MaxPixels / (x * y)));
+            (x, y) = (x * shrink, y * shrink);
+            //  In the steps of the model, so that the rounding when it runs doesn't change it again
+            var step = Math.Max(1, Multiple);
+            int Step(double v, int min, int max)
+            {
+                var r = Math.Max(step, (int)Math.Round(v / step) * step);
+                if (r < min)
+                    r = (min + step - 1) / step * step;
+                return (max > 0) && (r > max) ? max / step * step : r;
+            }
+            int w = Step(x, MinWidth, MaxWidth), h = Step(y, MinHeight, MaxHeight);
+            //  (rounded over the most pixels or the longest shape: a step less of the long side)
+            for (int i = 0; (i < 4) && (CheckSize(w, h) != null); ++i)
+            {
+                if (w >= h)
+                    w -= step;
+                else
+                    h -= step;
+            }
+            return (w > 0) && (h > 0) && (CheckSize(w, h) == null) ? (w, h) : (width, height);
+        }
+
+        /// <summary>
         /// Create a copy with every value cleaned: negative numbers become 0, a min above a max is dropped, sizes must be "[width]x[height]".
         /// </summary>
         /// <param name="workflow">The workflow name to use (null keeps the name of this instance)</param>

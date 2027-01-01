@@ -1,4 +1,5 @@
 using Anthropic;
+using Anthropic.Exceptions;
 using Anthropic.Models.Messages;
 using System;
 using System.Net.Http;
@@ -71,6 +72,17 @@ namespace SysWeaver.AI
         }
 
         readonly Lazy<IAnthropicClient> InternalClient;
+
+        /// <inheritdoc />
+        protected override AiLimit GetLimit(Exception ex)
+        {
+            if (ex is AnthropicApiException a)
+                return AiLimit.FromStatus((int)a.StatusCode, String.IsNullOrEmpty(a.ResponseBody) ? a.Message : a.ResponseBody);
+            //  (an error inside an answer that had begun)
+            if (ex is AnthropicSseException)
+                return AiLimit.FromStatus(ex.Message.Contains("overloaded", StringComparison.OrdinalIgnoreCase) ? 529 : ex.Message.Contains("rate_limit", StringComparison.OrdinalIgnoreCase) ? 429 : 500, ex.Message);
+            return base.GetLimit(ex);
+        }
 
         /// <summary>
         /// The Anthropic client used by this service
@@ -166,9 +178,8 @@ namespace SysWeaver.AI
             var model = ValidateModel(null);
             var s = AnthropicModels.GetSettings(AnthropicModels.GetOptions(model), DefaultReasoning, DefaultMaxTokens);
             var p = AnthropicModels.BuildParams(model, s, null, null, AiCompletionToolChoices.Auto, null, [AnthropicModels.CreateUserMessage(prompt, null, null)], false);
-            Anthropic.Models.Messages.Message r;
-            using (var _ = await (ChatLock?.Lock() ?? AsyncLock.NoLock).ConfigureAwait(false))
-                r = await AnthropicModels.Send(Client, p, null).ConfigureAwait(false);
+            Anthropic.Models.Messages.Message r = null;
+            await Backoff.Run(model, ChatLock, async () => r = await AnthropicModels.Send(Client, p, null).ConfigureAwait(false), null, null, default).ConfigureAwait(false);
             var err = AnthropicModels.GetStopError(r);
             if (err != null)
                 throw new Exception(err.Substring(7));

@@ -45,7 +45,8 @@ namespace SysWeaver.AI
                     OutputFileFormat = GeneratedImageFileFormat.Png,
                     Background = prompt.Transparent && SupportsTransparency(model) ? GeneratedImageBackground.Transparent : (GeneratedImageBackground?)null,
                 };
-            var image = await CreateImageClient(model).GenerateImageAsync(text, options).ConfigureAwait(false);
+            GeneratedImage image = null;
+            await Backoff.Run(model, null, async () => image = await CreateImageClient(model).GenerateImageAsync(text, options).ConfigureAwait(false), null, null, default).ConfigureAwait(false);
             RecordImageUse(model);
             return ToImageFile(image, model, sw, sh, prompt);
         }
@@ -84,9 +85,12 @@ namespace SysWeaver.AI
                     OutputFileFormat = GeneratedImageFileFormat.Png,
                     Background = prompt.Transparent && SupportsTransparency(model) ? GeneratedImageBackground.Transparent : (GeneratedImageBackground?)null,
                 };
-            GeneratedImage image;
-            using (var ms = new MemoryStream(source.Data, false))
+            GeneratedImage image = null;
+            await Backoff.Run(model, null, async () =>
+            {
+                using var ms = new MemoryStream(source.Data, false);
                 image = await CreateImageClient(model).GenerateImageEditAsync(ms, source.Name, text, options).ConfigureAwait(false);
+            }, null, null, default).ConfigureAwait(false);
             RecordImageUse(model);
             return ToImageFile(image, model, sw, sh, prompt);
         }

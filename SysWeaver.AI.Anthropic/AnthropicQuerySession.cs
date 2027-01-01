@@ -68,7 +68,7 @@ namespace SysWeaver.AI
                 h => AnthropicModels.BuildParams(Model, s, sp, tools, AiCompletionToolChoices.Auto, temp, h, cache),
                 history,
                 calls => AiCalls(calls, null, debug, null, cancel),
-                null, Monitor, debug, onUsage, null, null, sb, cancel).ConfigureAwait(false);
+                (send, undo) => SendRequest(null, send, undo, cancel), Monitor, debug, onUsage, null, null, sb, cancel).ConfigureAwait(false);
             return err ?? sb.ToString();
         }
     }

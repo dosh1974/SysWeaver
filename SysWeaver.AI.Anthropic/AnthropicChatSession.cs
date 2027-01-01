@@ -215,7 +215,7 @@ namespace SysWeaver.AI
             var sb = new StringBuilder();
             var err = await AnthropicModels.Run(Client, Model, RequestBuilder(SystemPrompt, false), history,
                 calls => AiCalls(calls, null, debug, null, cancel),
-                null, Monitor, debug, onUsage, null, null, sb, cancel).ConfigureAwait(false);
+                (send, undo) => SendRequest(null, send, undo, cancel), Monitor, debug, onUsage, null, null, sb, cancel).ConfigureAwait(false);
             return err ?? sb.ToString();
         }
 
@@ -232,7 +232,7 @@ namespace SysWeaver.AI
             {
                 err = await AnthropicModels.Run(Client, Model, build, messages,
                     calls => AiCalls(calls, request, debug, null, cancel),
-                    ChatLock, Monitor, debug, onUsage, null, null, sb, cancel).ConfigureAwait(false);
+                    (send, undo) => SendRequest(ChatLock, send, undo, cancel), Monitor, debug, onUsage, null, null, sb, cancel).ConfigureAwait(false);
             }
             finally
             {
@@ -271,7 +271,7 @@ namespace SysWeaver.AI
             {
                 err = await AnthropicModels.Run(Client, Model, build, messages,
                     calls => AiCalls(calls, request, debug, onTools, cancel),
-                    ChatLock, Monitor, debug, onUsage,
+                    (send, undo) => SendRequest(ChatLock, send, undo, cancel), Monitor, debug, onUsage,
                     t => onUpdate(t, link.ToString()),
                     async () =>
                     {

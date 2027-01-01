@@ -99,7 +99,8 @@ namespace SysWeaver.AI
             }
             else
             {
-                var r = await Client.Models.GenerateContentAsync(model, p.Prompt, CreateImageConfig(model, p)).ConfigureAwait(false);
+                GenerateContentResponse r = null;
+                await Backoff.Run(model, null, async () => r = await Client.Models.GenerateContentAsync(model, p.Prompt, CreateImageConfig(model, p)).ConfigureAwait(false), null, null, default).ConfigureAwait(false);
                 var img = GetImage(r);
                 png = ToPng(img.Data, img.MimeType);
             }
@@ -133,7 +134,8 @@ namespace SysWeaver.AI
                     new Part { Text = p.Prompt },
                 ],
             };
-            var r = await Client.Models.GenerateContentAsync(model, content, CreateImageConfig(model, p)).ConfigureAwait(false);
+            GenerateContentResponse r = null;
+            await Backoff.Run(model, null, async () => r = await Client.Models.GenerateContentAsync(model, content, CreateImageConfig(model, p)).ConfigureAwait(false), null, null, default).ConfigureAwait(false);
             var img = GetImage(r);
             var png = ToPng(img.Data, img.MimeType);
             RecordImageUse(model, request);

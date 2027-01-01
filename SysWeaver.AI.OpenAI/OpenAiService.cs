@@ -103,6 +103,33 @@ namespace SysWeaver.AI
             }
         }
 
+        /// <inheritdoc />
+        protected override AiLimit GetLimit(Exception ex)
+        {
+            if (ex is ClientResultException { Status: > 0 } c)
+            {
+                var r = c.GetRawResponse();
+                TimeSpan? after = r != null && r.Headers.TryGetValue("retry-after", out var v) && double.TryParse(v, System.Globalization.CultureInfo.InvariantCulture, out var s) && s > 0 && s < 1e6 ? TimeSpan.FromSeconds(s) : null;
+                return AiLimit.FromStatus(c.Status, c.Message, after);
+            }
+            //  (the client collects the errors of its own tries)
+            return base.GetLimit(ex);
+        }
+
+        /// <summary>
+        /// Throw the error that a streamed answer ended with, when sending the request again can help
+        /// </summary>
+        /// <param name="error">The error, null for none</param>
+        internal static void ThrowIfLimit(String error)
+        {
+            if (error == null)
+                return;
+            bool Has(String code) => error.Contains(code, StringComparison.OrdinalIgnoreCase);
+            var status = Has("insufficient_quota") || Has("rate_limit") || Has("RateLimit") ? 429 : Has("overloaded") ? 503 : Has("server_error") || Has("ServerError") ? 500 : 0;
+            if (AiLimit.FromStatus(status, error) is { } limit)
+                throw new AiLimitException(limit);
+        }
+
         readonly ApiKeyCredential ApiKey;
         readonly OpenAIClientOptions Options;
 

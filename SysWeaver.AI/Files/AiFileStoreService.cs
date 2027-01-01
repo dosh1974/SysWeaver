@@ -423,6 +423,17 @@ namespace SysWeaver.AI
             return s == null ? Task.FromResult<MemoryFile>(null) : s.TryRead(url, request);
         }
 
+        /// <summary>
+        /// Find a document by its file name in the store that has another file, ex: a script that names another one (see <see cref="AiFileStore.FindDocument"/>)
+        /// </summary>
+        /// <param name="url">The url of a file of the store</param>
+        /// <param name="name">The file name of the document</param>
+        /// <param name="request">The request (its http session)</param>
+        /// <param name="sm">The service manager, null for the only instance</param>
+        /// <returns>The url of the document, null if there is none (or the session may not read the store)</returns>
+        public static String FindBeside(String url, String name, HttpServerRequest request, ServiceManager sm = null)
+            => Get(sm)?.FindStore(GetLocalPath(url), request?.Session)?.FindDocument(name);
+
         #endregion//Stores
 
         #region IHttpServerModule

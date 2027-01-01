@@ -205,6 +205,12 @@ namespace SysWeaver.AI
         /// Stops the request: the request to the AI is aborted and <see cref="IAiService.Complete"/> throws an <see cref="OperationCanceledException"/>
         /// </summary>
         public CancellationToken Cancel;
+
+        /// <summary>
+        /// Is told when the request waits for the provider (<see cref="AiBackoff"/>), and gets null when it goes on; null for nobody. A caller with a time
+        /// limit stops its clock meanwhile.
+        /// </summary>
+        public Action<AiLimitWait> OnWait;
     }
 
     /// <summary>

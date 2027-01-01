@@ -58,6 +58,7 @@ namespace SysWeaver.AI
             DefaultReasoning = p.DefaultReasoning;
             OptimizePrompt = p.OptimizePrompt;
             MaxAgentsPerChat = p.MaxAgentsPerChat;
+            Backoff = new AiBackoff(n, TimeSpan.FromSeconds(Math.Max(0, p.LimitPatienceSeconds)), GetLimit, msg);
             MaxAgentDepth = p.MaxAgentDepth;
             if (p.GenericAgent)
                 AddAgentTemplate<GenericAgent>(new GenericAgentTemplate());
@@ -339,9 +340,24 @@ namespace SysWeaver.AI
         protected T RecordUsage<T>(T session) where T : class, IAiQuerySession
         {
             if (session is AiQuerySessionBase b)
+            {
                 b.UsageService = Name;
+                b.Backoff = Backoff;
+            }
             return session;
         }
+
+        /// <summary>
+        /// Sends the requests of this service: one that the provider refuses for now is sent again later
+        /// </summary>
+        protected readonly AiBackoff Backoff;
+
+        /// <summary>
+        /// Read an exception of a request to the provider: can it be sent again later (<see cref="AiBackoff"/>)? Override it to read the exceptions of the provider's library.
+        /// </summary>
+        /// <param name="ex">The exception</param>
+        /// <returns>Null if sending it again doesn't help</returns>
+        protected virtual AiLimit GetLimit(Exception ex) => (ex as AiLimitException)?.Limit ?? AiLimit.FromConnection(ex);
 
         /// <summary>
         /// Record generated or edited images in the usage statistics of this service (<see cref="AiModelUsage"/>)
