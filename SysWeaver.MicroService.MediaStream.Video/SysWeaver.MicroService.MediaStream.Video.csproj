@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+	  <TargetFramework>net11.0</TargetFramework>
+	  <GenerateDocumentationFile>True</GenerateDocumentationFile>
+	  <RootNamespace>SysWeaver.MicroService</RootNamespace>
+	  <NoWarn>1701;1702;1591</NoWarn>
+	  <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <PropertyGroup>
+	  <Features>runtime-async=on</Features>
+  </PropertyGroup>
+
+	<ItemGroup>
+	  <ProjectReference Include="..\SysWeaver.Common\SysWeaver.Common.csproj" />
+	  <ProjectReference Include="..\SysWeaver.Media.Video\SysWeaver.Media.Video.csproj" />
+	  <ProjectReference Include="..\SysWeaver.MicroService.MediaStream\SysWeaver.MicroService.MediaStream.csproj" />
+	</ItemGroup>
+
+	<ItemGroup>
+	  <InternalsVisibleTo Include="UnitTests" />
+	</ItemGroup>
+
+</Project>

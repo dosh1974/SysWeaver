@@ -130,6 +130,8 @@
   <Project Path="SysWeaver.MicroService.LanCertificateManager/SysWeaver.MicroService.LanCertificateManager.csproj" />
   <Project Path="SysWeaver.MicroService.Map/SysWeaver.MicroService.Map.csproj" />
   <Project Path="SysWeaver.MicroService.Media/SysWeaver.MicroService.Media.csproj" />
+  <Project Path="SysWeaver.MicroService.MediaStream.Video/SysWeaver.MicroService.MediaStream.Video.csproj" />
+  <Project Path="SysWeaver.MicroService.MediaStream/SysWeaver.MicroService.MediaStream.csproj" />
   <Project Path="SysWeaver.MicroService.MediaThumbnail/SysWeaver.MicroService.MediaThumbnail.csproj" />
   <Project Path="SysWeaver.MicroService.MySqlAudit/SysWeaver.MicroService.MySqlAudit.csproj" />
   <Project Path="SysWeaver.MicroService.NetHttpServer/SysWeaver.MicroService.NetHttpServer.csproj" />

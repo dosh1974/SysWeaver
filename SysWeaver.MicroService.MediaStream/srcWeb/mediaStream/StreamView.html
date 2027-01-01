@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en" xmlns="http://www.w3.org/1999/xhtml">
+<head>
+    <meta charset="utf-8" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title data-translation_context="Browser tab title of the page that shows a live video stream, ex: a camera">Live stream</title>
+    <!-- Shows a live stream: StreamView.html?id=<guid>[&no_stats][&no_controls][&muted][&keephud]; see README.md of SysWeaver.MicroService.MediaStream -->
+    <script defer src="../sw/core.js"></script>
+    <script defer src="../sw/ui.js"></script>
+    <script defer src="../common/anim.js"></script>
+    <script defer src="../mediaView/media.js"></script>
+    <script defer src="stream_player.js"></script>
+    <script defer src="streamView.js"></script>
+    <link rel="icon" type="image/x-icon" href="../favicon.ico" sizes="any">
+    <link rel="icon" type="image/svg+xml" href="../icon.svg">
+    <link rel="stylesheet" href="../common/theme.css">
+    <link rel="stylesheet" href="../sw/ui.css">
+    <link rel="stylesheet" href="../mediaView/media.css">
+    <link rel="stylesheet" href="stream_player.css">
+</head>
+<!-- SwWeb:no-page-header (a full window video player) -->
+<body class="sw-root media-page">
+</body>
+</html>

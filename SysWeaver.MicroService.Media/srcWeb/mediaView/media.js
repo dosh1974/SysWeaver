@@ -3189,11 +3189,15 @@
      *   links), for a player of something that isn't a media file (ex: Effect Weaver's editor view). Default true.
      * @param {function():boolean} [o.MediaClicks] False: a click / double click on the media doesn't play / pause / jump / go full screen
      *   (the host uses the pointer, ex: dragging sets a value). Default: always true.
+     * @param {boolean} [o.Live] True: a live stream (ex: a camera, Sw.StreamPlayer of the media stream service): no time line, jumps, stop,
+     *   loop or speed; a LIVE badge takes the place of the time (gray when not live, a click calls the player's `GoLive()`; the player's
+     *   `State` is "live" while it plays). A double click anywhere toggles full screen.
      */
     function CreateChrome(view, getPlayer, o) {
         const el = Sw.el;
         const player0 = getPlayer();
         const links = o.Links !== false;
+        const live = !!o.Live;
         //  The stage behind the media: the host's (o.Background), else the viewer's preference shown by the view (data-media-bg)
         const bg = o.Background || {
             Get: () => Prefs.Background(),
@@ -3241,7 +3245,7 @@
         let seekNext = null;
         const seek = async v => {
             const p = getPlayer();
-            if (!p || !p.CanPlay)
+            if (!p || !p.CanPlay || live)
                 return;
             seekNext = Math.max(0, v);
             if (seekBusy)
@@ -3393,7 +3397,7 @@
          */
         const skip = s => {
             const p = getPlayer();
-            if (!p || !p.CanPlay)
+            if (!p || !p.CanPlay || live)
                 return;
             const dur = p.Duration;
             let to = Math.max(0, (p.GetPos() || 0) + s);
@@ -3483,11 +3487,15 @@
             const items = [];
             if (p.CanPlay) {
                 items.push(
-                    { Text: p.Paused ? _TF("Play", "Tool tip of the play button of the media viewer") : _TF("Pause", "Tool tip of the pause button of the media viewer"), Icon: p.Paused ? "play" : "pause", Hint: _TF("Space", "The name of the space bar key (a keyboard shortcut shown in a menu)"), OnClick: togglePlay },
-                    { Text: _TF("Stop: back to the start", "Tool tip of the stop button of the media viewer"), Icon: "stop", OnClick: () => p.Stop() },
-                    { Text: _TF("Back 15 seconds", "Menu item of the media viewer: jump back 15 seconds (also a double tap on the left side)"), Icon: "left", Hint: "J", OnClick: () => skip(-15) },
-                    { Text: _TF("Forward 15 seconds", "Menu item of the media viewer: jump forward 15 seconds (also a double tap on the right side)"), Icon: "right", Hint: "L", OnClick: () => skip(15) },
-                    { Text: _TF("Loop: start again at the end", "Tool tip of the loop switch of the media viewer"), Checked: !!p.Looping, OnClick: toggleLoop });
+                    { Text: p.Paused ? _TF("Play", "Tool tip of the play button of the media viewer") : _TF("Pause", "Tool tip of the pause button of the media viewer"), Icon: p.Paused ? "play" : "pause", Hint: _TF("Space", "The name of the space bar key (a keyboard shortcut shown in a menu)"), OnClick: togglePlay });
+                if (!live)
+                    items.push(
+                        { Text: _TF("Stop: back to the start", "Tool tip of the stop button of the media viewer"), Icon: "stop", OnClick: () => p.Stop() },
+                        { Text: _TF("Back 15 seconds", "Menu item of the media viewer: jump back 15 seconds (also a double tap on the left side)"), Icon: "left", Hint: "J", OnClick: () => skip(-15) },
+                        { Text: _TF("Forward 15 seconds", "Menu item of the media viewer: jump forward 15 seconds (also a double tap on the right side)"), Icon: "right", Hint: "L", OnClick: () => skip(15) },
+                        { Text: _TF("Loop: start again at the end", "Tool tip of the loop switch of the media viewer"), Checked: !!p.Looping, OnClick: toggleLoop });
+                if (live && !p.Paused)
+                    items.push({ Text: _TF("Go to live", "Menu item of the media viewer for a live stream: skips what is buffered"), Icon: "right", OnClick: () => p.GoLive() });
                 if (typeof p.SetRate === "function") {
                     const max = p.MaxRate || Infinity;
                     const cur = p.Rate || 1;
@@ -3676,7 +3684,17 @@
             OnInput: v => seek(v), OnChange: v => seek(v),
         });
         timeS.E.classList.add("media-timeline");
-        const timeE = el("span.media-time", { attrs: { "aria-hidden": "true" } });
+        const timeE = live ? el("button.media-live", {
+            text: _TF("LIVE", "Badge of the media viewer on a live stream (upper case, short)"),
+            title: _TF("Go to live", "Tool tip of the LIVE badge of the media viewer: skips what is buffered"),
+            attrs: { type: "button" },
+            on: {
+                click: () => {
+                    getPlayer().GoLive();
+                    show();
+                },
+            },
+        }) : el("span.media-time", { attrs: { "aria-hidden": "true" } });
         const statsB = panel ? b("info", _TF("Statistics: the size, the time and the render details", "Tool tip of the statistics switch of the media viewer"), () => setStats(panel.hidden), { Pressable: true, AutoToggle: false, Shortcut: "I" }) : null;
         const ctlB = b("sliders", _TF("Controls: the live controls of the effect", "Tool tip of the controls switch of the media viewer (sliders that change an effect while it plays)"), () => setControls(ctl.E.hidden), { Pressable: true, AutoToggle: false, Shortcut: "C" });
         ctlB.E.hidden = !ctl;
@@ -3753,6 +3771,8 @@
                 c.E.hidden = true;
             timeS.E.hidden = true;
         }
+        if (live)
+            stopB.E.hidden = loopB.E.hidden = timeS.E.hidden = true;
         if (panel)
             setStats(Sw.Storage.Get(StatsKey) === "true");
 
@@ -4064,7 +4084,7 @@
                 return;
             const center = inCenter(ev);
             const now = Date.now();
-            const side = sideOf(ev);
+            const side = live ? 0 : sideOf(ev);
             const touch = now - lastTouch < 800;
             //  A tap / click right after a jump on the same side jumps again (YouTube like)
             if (skipping && side === lastSide && now - skipping < 700) {
@@ -4185,7 +4205,7 @@
                     break;
                 case "ArrowLeft":
                 case "ArrowRight":
-                    if (onSlider)
+                    if (onSlider || live)
                         return;
                     seek(p.GetPos() + (k === "ArrowLeft" ? -5 : 5));
                     break;
@@ -4303,6 +4323,8 @@
                     p.SetRateFor = rate;
                     p.SetRate(rate);
                 }
+                if (live)
+                    put("live", p.State === "live", v => timeE.classList.toggle("is-on", v));
                 const pos = p.GetPos() || 0;
                 const dur = p.Duration;
                 const open = !(dur > 0) || !isFinite(dur);
@@ -4313,8 +4335,10 @@
                 const shown = timeS.Dragging ? timeS.Get() : pos;
                 //  (a media shorter than 10 s shows tenths: a 0.7 s sound reads 0:00.0 / 0:00.7)
                 const fine = !open && dur > 0 && dur < 10;
-                put("time", FormatTime(shown, fine) + " / " + (open ? "∞" : FormatTime(dur, fine)), v => timeE.textContent = v);
-                put("open", open, v => timeE.title = v ? _TF("The media has no end (∞): the time line grows while it plays", "Tool tip of the time of the media viewer for a media without an end, ex: an effect") : "");
+                if (!live)
+                    put("time", FormatTime(shown, fine) + " / " + (open ? "∞" : FormatTime(dur, fine)), v => timeE.textContent = v);
+                if (!live)
+                    put("open", open, v => timeE.title = v ? _TF("The media has no end (∞): the time line grows while it plays", "Tool tip of the time of the media viewer for a media without an end, ex: an effect") : "");
                 if (p.HaveAudio) {
                     const vol = p.Muted ? 0 : p.Volume;
                     put("vol", vol, v => {
